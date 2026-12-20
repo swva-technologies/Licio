@@ -339,9 +339,21 @@ export class HttpKnomosisGateway implements KnomosisGateway {
     if (response.status !== 200) {
       return { kind: 'unavailable', detail: `gateway info status ${response.status}` };
     }
+    // Read the body and parse it in two steps: a body that stalls past the
+    // timeout or a dropped connection is an outage (retryable), while a
+    // body that arrives but is not JSON is a contract mismatch.
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      return {
+        kind: 'unavailable',
+        detail: `gateway info body unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
     let body: unknown;
     try {
-      body = await response.json();
+      body = JSON.parse(text);
     } catch {
       return { kind: 'mismatch', detail: 'unparseable gateway info body' };
     }

@@ -301,6 +301,46 @@ describe('HttpKnomosisGateway (pinned contract version, LI.5)', () => {
     expect(submit.kind).toBe('unavailable');
   });
 
+  it('treats a /v1/info body that fails mid-read as an outage, not a protocol error', async () => {
+    const calls: string[] = [];
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: async (input) => {
+        calls.push(new URL(String(input)).pathname);
+        // 200 headers, then the body stream errors (a dropped connection
+        // or a body that stalls past the timeout).
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error('connection reset'));
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+      expectedContractVersion: '0.14.7',
+    });
+    const submit = await gw.submitAction({
+      signedAction: signedAction('0x1'),
+      idempotencyKey: 'a',
+    });
+    expect(submit.kind).toBe('unavailable');
+    expect(calls).toEqual(['/v1/info']);
+  });
+
+  it('still FAILS CLOSED on a /v1/info body that arrives but is not JSON', async () => {
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: async () => new Response('not json', { status: 200 }),
+      expectedContractVersion: '0.14.7',
+    });
+    const submit = await gw.submitAction({
+      signedAction: signedAction('0x1'),
+      idempotencyKey: 'a',
+    });
+    expect(submit.kind).toBe('protocol_error');
+  });
+
   it('re-checks the contract once the confirmation is older than the recheck window', async () => {
     const calls: string[] = [];
     const gw = new HttpKnomosisGateway({
