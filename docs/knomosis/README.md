@@ -209,3 +209,14 @@ production-deployment prerequisite.
    case is stored best-effort and surfaced by the `knomosis.ingest.oversized_
    seq_group` alert (never silent).  **Closure:** a composite `(seq, index)`
    cursor if the external gateway's `?since=` API gains an index parameter.
+
+7. **The signed object is not yet a Knomosis action.**  Wallets sign one of
+   the six Licio typed-data structs, while the gateway accepts only a CBE
+   `SignedAction` signed over the Knomosis sign input.  `action-mapping.md`
+   (Knomosis plan unit LI.0) names the Knomosis action for each of the six:
+   `treasury_deposit` and `bounty_contribution` are `transfer`s to the room
+   treasury actor; the other four are governance laws Knomosis adds in its
+   GL workstream.  **Closure:** Knomosis LI.1 (a TypeScript CBE encoder and
+   `SignedAction` builder pinned by Lean vectors) and LI.2 (gateway schemas
+   from the OpenAPI document), after GL.1b/GL.1c for the governance actions;
+   LI.3's contract test against a real gateway then replaces the fake.
