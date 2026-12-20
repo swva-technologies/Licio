@@ -68,7 +68,20 @@ const OUTPUT_FILE = join(DIST_DIR, 'bundle-size.json');
 // 214.5 KiB — the total budget bounds what a session downloads across
 // route-split chunks, which is a materially weaker constraint.  Raising the two
 // together would have given away the guarantee that actually matters.
-const INITIAL_JS_BUDGET_BYTES = 216 * 1024;
+//
+// It was then raised ONCE, 216 -> 224 KiB, for security patches the project
+// cannot decline (2026-12-20 dependency refresh, which cleared 59 high/critical
+// advisories).  The first-paint cost of those patches, measured build against
+// build: zod 4.4.3 -> 4.6.7 +7.3 KiB (GHSA-mrhx-c7xc-m3w5 is fixed only from
+// 4.6.6, and the classic API ships every prototype method, so it does not tree-
+// shake); vite 8.2.2 -> 8.4.4 +2.6 KiB (GHSA-p4f5-76q4-ffq7, a critical dev-
+// server RCE; the newer rolldown splits the entry into more preloaded chunks and
+// pays per-boundary cost); DOMPurify 3.4.14 -> 3.5.1 +1.3 KiB (GHSA-hrxw-jjj6-
+// 2g2j, eager because the Trusted Types default policy needs it).  The build
+// measured 220.7 KiB, so 224 keeps the ~3 KiB ratchet margin.  The raise is
+// TRACKED DEBT, not a new baseline: recover the bytes and restore 216 KiB under
+// docs/planning/04-pwa-client.md WS-C.5.1 "Tracked debt".
+const INITIAL_JS_BUDGET_BYTES = 224 * 1024;
 const TOTAL_JS_BUDGET_BYTES = 480 * 1024;
 const CSS_BUDGET_BYTES = 50 * 1024;
 
