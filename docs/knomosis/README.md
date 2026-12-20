@@ -86,7 +86,7 @@ Server (`apps/api/src/knomosis/`):
 | `signatures.ts` | EIP-712 digest + ECDSA (low-s) + EIP-1271 verification (viem) |
 | `killswitch.ts` | WS-L.3.5f substrate: 5 switches, scope precedence, two-person deactivation |
 | `ports.ts` | fail-closed WS-N compliance + region + WS-M obligation seams |
-| `gateway.ts` | the `knomosis-gateway` v0.4 seam: `HttpKnomosisGateway` + deterministic `FakeKnomosisGateway` |
+| `gateway.ts` | the `knomosis-gateway` seam (refuses a gateway whose `/v1/info` `contractVersion` differs from the pin): `HttpKnomosisGateway` + deterministic `FakeKnomosisGateway` |
 | `wallet.ts` | WS-L.2.3a/2.5 link lifecycle, abuse limits, risk state |
 | `preflight.ts` | WS-L.3.1a-c ordered pipeline + single-use token |
 | `submission.ts` | WS-L.3.2a/b/c submit + §23.5 state machine + anti-replay nonce |

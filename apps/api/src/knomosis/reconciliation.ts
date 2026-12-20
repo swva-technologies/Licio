@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-L.3.4a/b — three-source reconciliation and divergence detection.  Under
-// the v0.4 gateway contract the third source is MEDIATED by Knomosis: Licio
+// the gateway contract the third source is MEDIATED by Knomosis: Licio
 // compares (1) product-DB state (action records + the per-actor deposit
 // ledger they imply), (2) Knomosis receipts (the verdicts/receipts attached
 // to those records), and (3) the gateway's authoritative indexer views

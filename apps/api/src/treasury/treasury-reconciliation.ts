@@ -9,7 +9,7 @@
 //      receipt was actually written (WS-L.3.4c);
 //   3. the OBSERVED stream — restricted to intents whose action record carries
 //      an INDEXED gateway/on-chain event (WS-L.3.3), the mediated third source
-//      under the v0.4 gateway contract.
+//      under the gateway contract.
 //
 // The result is ZERO-OR-EXPLAINED (§28.3): a gap equal to zero is `synced`
 // (and republishes the dashboard balance snapshot); a non-zero gap fully

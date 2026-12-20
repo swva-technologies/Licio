@@ -57,7 +57,9 @@ export const pinConfigSchema = z
     version: z.number().int().min(1),
     typed_data_registry_version: z.string().min(1).max(16),
     validation_memo: z.string().min(1).max(256),
-    gateway_contract_version: z.string().min(1).max(32),
+    /** The Knomosis release whose gateway contract this build speaks: equal to
+     *  the gateway's `/v1/info` `contractVersion` (checked per call). */
+    gateway_contract_version: z.string().regex(/^\d+\.\d+\.\d+$/),
     toolchains: z
       .object({
         lean: z.string().min(1).max(64),

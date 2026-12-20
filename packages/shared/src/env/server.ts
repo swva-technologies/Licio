@@ -98,7 +98,7 @@ export const serverEnvSchema = z.object({
   // sign-in verification, as JSON: {"1":"https://...","8453":"https://..."}.
   // When unset, only EOA wallet sign-in is available.
   CHAIN_RPC_URLS: z.string().optional(),
-  // WS-L knomosis-gateway service transport (BFF → gateway, contract v0.4).
+  // WS-L knomosis-gateway service transport (BFF → gateway; contract version pinned in pin.config.json).
   // ALL-OR-NONE: when unset, no HTTP gateway is configured — in development a
   // deterministic in-memory fake serves the local pinned deployment; in
   // production every gateway consumer degrades CLOSED (submission rejected,
