@@ -1264,6 +1264,8 @@ The initial-JS-payload budget is enforced by failing CI if the entry chunk excee
 
 **Accessibility/privacy notes:** CLS ≤ 0.1 is also an accessibility property (content not jumping under the user); skeleton/content parity (WS-B) and reserved media dimensions are the levers. RUM carries no PII, consistent with Section 19.
 
+**Tracked debt (initial-JS budget, opened 2026-12-20):** the dependency refresh that cleared the Security Audit gate (zod 4.6.7, vite 8.4.4, DOMPurify 3.5.1) raised the measured initial payload from ~214.5 to 220.7 KiB gz, and the gate in `scripts/check-bundle-size.ts` was raised 216 → 224 KiB to admit those mandatory patches. Closure target: before the WS-P launch gate, win back ≥ 5 KiB of first-paint JS (candidates: move first-paint validation to tree-shakeable `zod/mini` schemas, or fold the small chunks rolldown 1.3+ now splits off the entry back into it) and restore the 216 KiB constant.
+
 ---
 
 ## Task dependency summary

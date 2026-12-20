@@ -345,11 +345,15 @@ in `package.json`, so an override placed there is silently ignored.
 
 | Pin | Reason | Drop when |
 |-----|--------|-----------|
-| `brace-expansion ^5.0.9` | GHSA-mh99-v99m-4gvg (unbounded-expansion OOM) lists EVERY prior release vulnerable (`<=5.0.7`), and the follow-up GHSA-rgw5-rvv9-x895 extends that to `<5.0.9` — 5.0.8's mitigation is bypassable, so 5.0.9 is the first patched version and there is still no backported 1.x/2.x fix | the advisories gain a backported fix, or nothing resolves brace-expansion below 5.0.9 |
-| `filelist ^2.0.2` | pairs with the pin above: the workbox dev chain (`…off-main-thread`→ejs→jake→filelist) pulled `minimatch@5`, whose CJS `require('brace-expansion')` expects the pre-5.x DEFAULT export and throws `expand is not a function` under 5.0.8.  filelist 2.x moves to `minimatch@^10.2.1`, which uses the patched line | jake ships a release depending on `filelist >= 2` |
-| `ws ^8.21.0` | patched line for viem→isows (old `ws@8.20.1` DoS advisory); no `ws` server runs here | viem/isows guarantees a patched `ws` |
-| `fast-uri ^3.1.5` | dev-only toolchain (ajv→workbox-build→vite-plugin-pwa); 3.1.4 patched one host-confusion advisory and GHSA-7p8r-x3mc-p8w7 found another (a backslash authority introducer) | ajv/workbox resolve `fast-uri >= 3.1.5` |
-| `undici ^7.29.0` | test-only (jsdom `fetch`); 7.28.0 patched two 7.27.2 advisories and GHSA-4cwx-7wf7-3272 added a third (cross-user disclosure via degenerate private cache directives) | jsdom pins `undici >= 7.29.0` |
+| `brace-expansion ^5.0.11` | GHSA-mh99-v99m-4gvg / GHSA-rgw5-rvv9-x895 (unbounded-expansion OOM) left no patched release below 5.0.9, and GHSA-6j4f-fj2g-mc7p (<5.0.10) + GHSA-qhr7-859c-m2p7 (<5.0.11) add two stack-exhaustion DoS fixes on top; there is still no backported 1.x/2.x fix | the advisories gain a backported fix, or nothing resolves brace-expansion below 5.0.11 |
+| `filelist ^2.0.2` | pairs with the pin above: the workbox dev chain (`…off-main-thread`→ejs→jake→filelist) pulled `minimatch@5`, whose CJS `require('brace-expansion')` expects the pre-5.x DEFAULT export and throws `expand is not a function` under 5.x.  filelist 2.x moves to `minimatch@^10.2.1`, which uses the patched line | jake ships a release depending on `filelist >= 2` |
+| `ws ^8.23.4` | patched line for viem→isows (GHSA-37g9-w4hg-h9qr pong-flood memory DoS, `<8.23.0`); no `ws` server runs here | viem/isows guarantees `ws >= 8.23.0` |
+| `fast-uri ^3.1.9` | dev-only toolchain (ajv→workbox-build→vite-plugin-pwa); the 3.x line accumulated host-confusion / SSRF / authority-injection advisories through `<3.1.7` (GHSA-qw65-cvwx-89v3 the latest) | ajv/workbox resolve `fast-uri >= 3.1.9` |
+| `undici ^7.30.5` | test-only (jsdom `fetch`); six advisories through `<7.30.1` (TLS-option drops in Agent/BalancedPool, cross-origin-redirect cache poisoning, renegotiation and content-encoding DoS) | jsdom pins `undici >= 7.30.1` |
+| `cross-spawn ^7.1.2` | dev-only (@capacitor/cli→@ionic/utils-subprocess, workbox→glob→foreground-child); three Windows command/argument-injection advisories through `<7.1.1` | both chains resolve `cross-spawn >= 7.1.1` |
+| `@xmldom/xmldom ^0.9.12` | dev-only (@capacitor/cli→plist); eleven injection/ReDoS/quadratic-time advisories through `<=0.9.11` | plist resolves `@xmldom/xmldom >= 0.9.12` |
+| `seroval` + `seroval-plugins ^1.6.12` | runtime (TanStack router-core's SSR serializer); three `fromJSON` DoS / callable-invocation advisories through `<=1.6.7` | `@tanstack/router-core` requires `seroval >= 1.6.8` |
+| `source-map-js ^1.2.2` | build/test-only (postcss, tailwind, css-tree, magicast); GHSA-68fv-2mgg-jv7q section-offset DoS `<1.2.2` | postcss/css-tree resolve `source-map-js >= 1.2.2` |
 | `esbuild ^0.28.1` | dev-only toolchain; dedupes onto one audited line | bump with the Vite major |
 | `@noble/curves 2.0.1` + `@noble/ciphers 2.1.1` (EXACT) | `ts-mls@1.6.2` declares them as exact peers (KAT cross-checks guard the pin) | `ts-mls` widens its `@noble/*` peer range |
 

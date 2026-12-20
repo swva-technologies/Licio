@@ -32,9 +32,14 @@ allowBuilds:
 
 # Security/peer pins (rationale + drop conditions: CLAUDE.md "Pinned dependencies").
 overrides:
-  brace-expansion: ^5.0.9
+  '@xmldom/xmldom': ^0.9.12
+  brace-expansion: ^5.0.11
+  cross-spawn: ^7.1.2
   esbuild: ^0.28.1
-  fast-uri: ^3.1.5
+  fast-uri: ^3.1.9
   filelist: ^2.0.2
-  undici: ^7.29.0
-  ws: ^8.21.0
+  seroval: ^1.6.12
+  seroval-plugins: ^1.6.12
+  source-map-js: ^1.2.2
+  undici: ^7.30.5
+  ws: ^8.23.4
