@@ -84,12 +84,7 @@ export type GovernanceModeName = GovernanceMode;
  *                         (readiness re-evaluated for the target).
  */
 export type ModeTransitionGate =
-  | 'free'
-  | 'rollback'
-  | 'readiness'
-  | 'emergency'
-  | 'post_remediation'
-  | 'resume';
+  'free' | 'rollback' | 'readiness' | 'emergency' | 'post_remediation' | 'resume';
 
 export interface ModeEdge {
   from: GovernanceModeName;

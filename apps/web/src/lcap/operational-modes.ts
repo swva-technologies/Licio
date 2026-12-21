@@ -23,12 +23,7 @@
 import { STORAGE_MODES, type StorageMode, type StorageModeConfig } from './storage-modes.js';
 
 export type OperationalMode =
-  | 'minimal'
-  | 'standard'
-  | 'courier'
-  | 'relay'
-  | 'stealth'
-  | 'emergency';
+  'minimal' | 'standard' | 'courier' | 'relay' | 'stealth' | 'emergency';
 
 /** The §21.1 priority class (P0..P4); LOWER number = more essential (C0 = P0). */
 export type LcapPriorityClass = 0 | 1 | 2 | 3 | 4;

@@ -37,10 +37,7 @@ export const SUMMARY_SWEEP_THREAD_LIMIT = 50;
 const MAX_THREAD_ATTEMPTS = 3;
 
 export type AiGovernanceSchedulerTask =
-  | 'config_reload'
-  | 'runtime_monitor'
-  | 'accuracy_recompute'
-  | 'summary_sweep';
+  'config_reload' | 'runtime_monitor' | 'accuracy_recompute' | 'summary_sweep';
 
 /**
  * WS-K.1.4a — generate the automated-draft summaries the pipeline exists to

@@ -143,8 +143,7 @@ export interface KillSwitchRequestContext {
 }
 
 export type KillSwitchDecision =
-  | { engaged: false }
-  | { engaged: true; scope: 'global' | 'region' | 'room' | 'unreadable_state' };
+  { engaged: false } | { engaged: true; scope: 'global' | 'region' | 'room' | 'unreadable_state' };
 
 /**
  * Decide whether `switchId` blocks THIS request (WS-L.3.5f precedence:

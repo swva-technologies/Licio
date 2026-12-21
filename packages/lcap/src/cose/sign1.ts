@@ -101,13 +101,10 @@ export async function buildAndSign(params: BuildAndSignParams): Promise<Detached
 
 /** The subset of `ObjectStatusV2.status` (§16.11) a proof check can emit. */
 export type VerifyStatus =
-  | 'rejected_bad_cid'
-  | 'rejected_bad_signature'
-  | 'rejected_high_s_signature';
+  'rejected_bad_cid' | 'rejected_bad_signature' | 'rejected_high_s_signature';
 
 export type VerifyResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly status: VerifyStatus };
+  { readonly ok: true } | { readonly ok: false; readonly status: VerifyStatus };
 
 export interface VerifyParams {
   readonly networkId: string;

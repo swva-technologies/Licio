@@ -14,8 +14,7 @@ import type { CheckpointBundle } from './record.js';
 export type ConsistencyVerifyStatus = 'algorithm_mismatch' | 'size_mismatch' | 'inconsistent';
 
 export type ConsistencyVerification =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly status: ConsistencyVerifyStatus };
+  { readonly ok: true } | { readonly ok: false; readonly status: ConsistencyVerifyStatus };
 
 /**
  * Verify a consistency proof links the old → new checkpoint of one room.  Both

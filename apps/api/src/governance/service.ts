@@ -136,8 +136,7 @@ export interface GovernanceServiceDeps {
 }
 
 export type GovernanceResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; code: string; message: string };
+  { ok: true; value: T } | { ok: false; code: string; message: string };
 
 const ok = <T>(value: T): GovernanceResult<T> => ({ ok: true, value });
 const err = (code: string, message: string): GovernanceResult<never> => ({

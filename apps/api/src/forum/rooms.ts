@@ -94,8 +94,7 @@ export function slugify(name: string): string {
 }
 
 export type RoomCreateAuthz =
-  | { ok: true }
-  | { ok: false; code: 'forbidden_steward_room'; message: string };
+  { ok: true } | { ok: false; code: 'forbidden_steward_room'; message: string };
 
 /**
  * WS-Q.3.3a authorization: any verified account may create a PUBLIC or PRIVATE

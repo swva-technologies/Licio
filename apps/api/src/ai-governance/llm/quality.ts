@@ -46,8 +46,7 @@ export interface LawmakingSummaryQualityInput {
 }
 
 export type LawmakingSummaryQualityResult =
-  | { ok: true; headline: string; summary: string }
-  | { ok: false; failures: string[] };
+  { ok: true; headline: string; summary: string } | { ok: false; failures: string[] };
 
 /** Trim common trailing prose punctuation off a URL token before matching. */
 function stripTrailingPunctuation(token: string): string {

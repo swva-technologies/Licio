@@ -113,8 +113,7 @@ export const localeSchema = z.string().min(2).max(35);
 // ---------------------------------------------------------------------------
 
 export type AgeGateResult =
-  | { allowed: true; band: AgeBand }
-  | { allowed: false; reason: 'under_13' | 'invalid_date' };
+  { allowed: true; band: AgeBand } | { allowed: false; reason: 'under_13' | 'invalid_date' };
 
 /** Minimum age (years) for any account at all (§19.4 "not directed to children under 13"). */
 export const MINIMUM_AGE_YEARS = 13;

@@ -50,10 +50,7 @@
 
 /** Redundancy-class family, in priority order. */
 export type MeriClassFamily =
-  | 'url_duplicate'
-  | 'near_duplicate'
-  | 'source_lineage'
-  | 'evidence_lineage';
+  'url_duplicate' | 'near_duplicate' | 'source_lineage' | 'evidence_lineage';
 
 export interface MeriExposure {
   /** Stable exposure id (story id). */

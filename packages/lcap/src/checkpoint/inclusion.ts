@@ -11,13 +11,10 @@ import type { InclusionProofRecordV2, RoomCheckpointRecordV2 } from '../schemas/
 import { leafHash, verifyInclusion } from './merkle.js';
 
 export type InclusionVerifyStatus =
-  | 'tree_size_mismatch'
-  | 'leaf_index_out_of_range'
-  | 'root_mismatch';
+  'tree_size_mismatch' | 'leaf_index_out_of_range' | 'root_mismatch';
 
 export type InclusionVerification =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly status: InclusionVerifyStatus };
+  { readonly ok: true } | { readonly ok: false; readonly status: InclusionVerifyStatus };
 
 /**
  * Verify an inclusion proof against a checkpoint.  The proof's `tree_size` must

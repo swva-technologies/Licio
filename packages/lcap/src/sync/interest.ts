@@ -12,11 +12,7 @@ import type { InterestDescriptorV2 } from '../schemas/sync.js';
 
 /** The counterparty an interest would be sent to, in increasing untrustedness. */
 export type InterestAudience =
-  | 'authenticated_https'
-  | 'trusted_peer'
-  | 'unknown_peer'
-  | 'relay'
-  | 'manual';
+  'authenticated_https' | 'trusted_peer' | 'unknown_peer' | 'relay' | 'manual';
 
 /** Audiences each `privacy_level` permits (§26.1). */
 const ALLOWED_AUDIENCES: Readonly<

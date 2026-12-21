@@ -168,8 +168,7 @@ export interface PolicyProblem {
   problem: string;
 }
 export type ValidatePolicyResult =
-  | { ok: true; policy: JurisdictionFeaturePolicy }
-  | { ok: false; problems: PolicyProblem[] };
+  { ok: true; policy: JurisdictionFeaturePolicy } | { ok: false; problems: PolicyProblem[] };
 
 /**
  * The WS-N.1.1a-2 `validatePolicy` helper: strict shape validation PLUS the

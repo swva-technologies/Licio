@@ -81,8 +81,7 @@ export type AdmissionReason =
   | 'capacity';
 
 export type AdmissionDecision =
-  | { readonly admit: true }
-  | { readonly admit: false; readonly reason: AdmissionReason };
+  { readonly admit: true } | { readonly admit: false; readonly reason: AdmissionReason };
 
 const deny = (reason: AdmissionReason): AdmissionDecision => ({ admit: false, reason });
 

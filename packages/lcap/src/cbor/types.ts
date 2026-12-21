@@ -23,14 +23,7 @@ export type LdcKey = number | bigint | string;
  * COSE headers expressible and the key ordering explicit.
  */
 export type LdcValue =
-  | number
-  | bigint
-  | string
-  | Uint8Array
-  | boolean
-  | null
-  | readonly LdcValue[]
-  | LdcMap;
+  number | bigint | string | Uint8Array | boolean | null | readonly LdcValue[] | LdcMap;
 
 /** An LDC map: an insertion-ordered key→value map; the encoder re-sorts keys. */
 export type LdcMap = Map<LdcKey, LdcValue>;

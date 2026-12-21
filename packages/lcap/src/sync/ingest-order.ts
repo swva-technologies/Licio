@@ -24,12 +24,7 @@
 
 /** The §24.4 processing classes, in priority order (lowest rank processed first). */
 export type IngestionClass =
-  | 'cert'
-  | 'capability'
-  | 'revocation'
-  | 'checkpoint'
-  | 'moderation'
-  | 'record';
+  'cert' | 'capability' | 'revocation' | 'checkpoint' | 'moderation' | 'record';
 
 const CLASS_RANK: Record<IngestionClass, number> = {
   cert: 0,

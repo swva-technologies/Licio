@@ -396,8 +396,7 @@ export interface ContributionStore {
 }
 
 export type RoomCreateOutcome =
-  | { ok: true; room: RoomRecord }
-  | { ok: false; reason: 'duplicate_name' | 'duplicate_slug' };
+  { ok: true; room: RoomRecord } | { ok: false; reason: 'duplicate_name' | 'duplicate_slug' };
 
 /**
  * The room-insert input.  WS-S.1.1 — `storageMode` is OPTIONAL here and
@@ -543,8 +542,7 @@ export interface RoomStore {
 }
 
 export type LensCreateOutcome =
-  | { ok: true; lens: LensRecord }
-  | { ok: false; reason: 'duplicate_lens_type' };
+  { ok: true; lens: LensRecord } | { ok: false; reason: 'duplicate_lens_type' };
 
 export interface LensStore {
   insert(record: Omit<LensRecord, 'createdAt' | 'updatedAt'>): Promise<LensCreateOutcome>;

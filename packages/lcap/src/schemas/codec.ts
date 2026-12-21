@@ -131,10 +131,7 @@ function asPlainObject(bytes: Uint8Array): Record<string, unknown> {
 
 /** The closed set of v0.2 record bodies routed by `decodeAndRouteRecord`. */
 export type LcapRecordV2 =
-  | DeviceCertificateRecordV2
-  | CapabilityRecordV2
-  | RevocationRecordV2
-  | ContributionEventRecordV2;
+  DeviceCertificateRecordV2 | CapabilityRecordV2 | RevocationRecordV2 | ContributionEventRecordV2;
 
 /**
  * Decode a record body and route it to the schema for its `kind`, rejecting an

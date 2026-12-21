@@ -630,10 +630,7 @@ export function simulatedArticleBody(url: URL): string {
 // ---------------------------------------------------------------------------
 
 export type CommentFlavor =
-  | 'root_question'
-  | 'root_observation'
-  | 'reply_answer'
-  | 'reply_followup';
+  'root_question' | 'root_observation' | 'reply_answer' | 'reply_followup';
 
 const COMMENT_BANKS: Readonly<Record<CommentFlavor, readonly string[]>> = {
   root_question: [

@@ -62,8 +62,7 @@ export interface CertVerified {
 }
 
 export type CertVerification =
-  | CertVerified
-  | { readonly ok: false; readonly status: CertVerifyStatus };
+  CertVerified | { readonly ok: false; readonly status: CertVerifyStatus };
 
 export interface CertVerifyContext {
   readonly networkId: string;

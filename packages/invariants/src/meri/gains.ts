@@ -59,12 +59,7 @@ export interface MeriGainCandidate extends MeriExposure {
 }
 
 export type MeriGainCategory =
-  | 'duplicate'
-  | 'same_claim_new_source'
-  | 'new_evidence'
-  | 'new_lens'
-  | 'rank_gain'
-  | 'redundant';
+  'duplicate' | 'same_claim_new_source' | 'new_evidence' | 'new_lens' | 'rank_gain' | 'redundant';
 
 export interface MeriGainResult {
   gain: number;

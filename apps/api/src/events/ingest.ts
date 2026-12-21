@@ -86,9 +86,7 @@ export const MAX_INGEST_WINDOW_MS =
   OFFLINE_SYNC_ACCEPTANCE.maxPastMs + OFFLINE_SYNC_ACCEPTANCE.maxFutureMs;
 
 export type AttentionIngestEvent =
-  | AttentionAggregateEvent
-  | SourceOpenedAggregateEvent
-  | ContentSavedAggregateEvent;
+  AttentionAggregateEvent | SourceOpenedAggregateEvent | ContentSavedAggregateEvent;
 
 export type IngestOutcome =
   | 'accepted'

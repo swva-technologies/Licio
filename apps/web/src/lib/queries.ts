@@ -675,8 +675,7 @@ export function useUpdateSettingsMutation() {
 
 /** Save or unsave input: saving needs the story; unsaving needs only its id. */
 export type SaveStoryInput =
-  | { action: 'save'; story: StoryDetail }
-  | { action: 'unsave'; storyId: string };
+  { action: 'save'; story: StoryDetail } | { action: 'unsave'; storyId: string };
 
 /**
  * Save/unsave a story for offline reading. Writes through to IndexedDB and

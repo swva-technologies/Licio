@@ -21,12 +21,7 @@ export type RatificationStatus = 'open' | 'settled' | 'cancelled';
 export type RatificationOutcome = 'approved' | 'rejected';
 export type ElectionMode = 'simulated' | 'testnet' | 'onchain';
 export type ModelStatus =
-  | 'proposed'
-  | 'evaluating'
-  | 'eligible'
-  | 'rejected'
-  | 'approved'
-  | 'superseded';
+  'proposed' | 'evaluating' | 'eligible' | 'rejected' | 'approved' | 'superseded';
 
 export interface StewardSeatRecord {
   roomId: string;

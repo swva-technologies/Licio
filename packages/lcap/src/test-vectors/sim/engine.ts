@@ -45,11 +45,7 @@ export interface SimObject {
  * the worst-case untrusted ferry the receiver's real scheduler + closure must survive.
  */
 export type NodeBehavior =
-  | 'honest'
-  | 'withholding'
-  | 'flooding'
-  | 'equivocating'
-  | 'malicious-courier';
+  'honest' | 'withholding' | 'flooding' | 'equivocating' | 'malicious-courier';
 
 export interface SimNodeSpec {
   readonly id: string;

@@ -55,10 +55,7 @@ export function stealthPolicy(enabled: boolean): StealthPolicy {
 
 /** A sync/advertise channel a stealth policy may gate. */
 export type SyncChannel =
-  | 'local_discovery'
-  | 'courier_advertise'
-  | 'background_sync'
-  | 'user_initiated';
+  'local_discovery' | 'courier_advertise' | 'background_sync' | 'user_initiated';
 
 /**
  * Whether a channel is permitted under `policy`.  A user-initiated exchange is ALWAYS
