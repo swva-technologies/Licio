@@ -41,8 +41,7 @@ export type RegisterOutcome =
     };
 
 export type VersionOutcome =
-  | RegisterOutcome
-  | { ok: false; code: 'history_not_appendonly' | 'not_found'; message: string };
+  RegisterOutcome | { ok: false; code: 'history_not_appendonly' | 'not_found'; message: string };
 
 export type DeployOutcome =
   | { ok: true; model: RegisteredModel }

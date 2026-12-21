@@ -101,8 +101,7 @@ export async function buildEncryptedPayloadBlock(
 export type EncryptedPayloadVerifyStatus = BlockVerifyStatus | 'wrong_role' | 'cid_mismatch';
 
 export type EncryptedPayloadVerification =
-  | { ok: true }
-  | { ok: false; status: EncryptedPayloadVerifyStatus };
+  { ok: true } | { ok: false; status: EncryptedPayloadVerifyStatus };
 
 /**
  * Verify, WITHOUT decrypting, that a descriptor + block descriptor faithfully

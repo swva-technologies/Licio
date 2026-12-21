@@ -8,9 +8,10 @@
 // `none` (no device fingerprinting), and cloned-authenticator (counter-regression)
 // detection surfaced as a distinct result so the caller can raise a security alert.
 
+import { WEBAUTHN_TRANSPORTS } from '@licio/shared';
 import type {
   AuthenticationResponseJSON,
-  AuthenticatorTransportFuture,
+  AuthenticatorTransport,
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
@@ -41,7 +42,7 @@ const authChallengeKey = (ref: string): string => `webauthn:auth-challenge:${ref
 
 export interface ExistingCredentialRef {
   id: string; // base64url credential id
-  transports?: AuthenticatorTransportFuture[];
+  transports?: AuthenticatorTransport[];
 }
 
 /** Build registration options and store the single-use challenge (WS-D.1.2a). */
@@ -77,11 +78,26 @@ export async function createRegistrationOptions(
   return options;
 }
 
+/** A transport hint the credential store accepts (`webauthnTransportSchema`). */
+export type StoredTransport = (typeof WEBAUTHN_TRANSPORTS)[number];
+
+const STORED_TRANSPORTS: ReadonlySet<string> = new Set(WEBAUTHN_TRANSPORTS);
+
+/**
+ * The authenticator's transport hints, kept only where the credential store
+ * knows them.  `@simplewebauthn/server` 14 reports them as the raw strings the
+ * browser sent, so an unknown or future hint is dropped here rather than
+ * failing the stored record's enum on insert (hints are advisory).
+ */
+function storedTransports(hints: readonly string[] | undefined): StoredTransport[] {
+  return (hints ?? []).filter((t): t is StoredTransport => STORED_TRANSPORTS.has(t));
+}
+
 export interface VerifiedRegistrationCredential {
   credentialId: string; // base64url
   publicKey: Uint8Array;
   counter: number;
-  transports: AuthenticatorTransportFuture[];
+  transports: StoredTransport[];
   deviceType: 'platform' | 'cross-platform';
   backedUp: boolean;
 }
@@ -122,7 +138,7 @@ export async function verifyRegistration(
       credentialId: credential.id,
       publicKey: credential.publicKey,
       counter: credential.counter,
-      transports: credential.transports ?? [],
+      transports: storedTransports(credential.transports),
       deviceType:
         params.response.authenticatorAttachment === 'cross-platform'
           ? 'cross-platform'
@@ -162,7 +178,7 @@ export interface StoredAuthCredential {
   credentialId: string; // base64url
   publicKey: Uint8Array;
   counter: number;
-  transports?: AuthenticatorTransportFuture[];
+  transports?: AuthenticatorTransport[];
 }
 
 export type AuthenticationResult =

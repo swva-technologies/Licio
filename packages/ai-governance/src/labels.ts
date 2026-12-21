@@ -10,8 +10,7 @@
 import { type AiLabelAction, type AiProvenanceLabel, LABEL_RANK } from './schemas/labels.js';
 
 export type LabelRevisionResult =
-  | { ok: true; label: AiProvenanceLabel }
-  | { ok: false; reason: string };
+  { ok: true; label: AiProvenanceLabel } | { ok: false; reason: string };
 
 /**
  * Apply a human revision action to an artifact's current provenance label.

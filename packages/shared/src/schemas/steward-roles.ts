@@ -222,10 +222,7 @@ export const enforcementActionTypeSchema = z.enum(ENFORCEMENT_ACTION_TYPES);
 export const DEFAULT_BAN_APPEAL_COOLDOWN_HOURS = 24;
 
 export type AppealIneligibleReason =
-  | 'ban_cooldown'
-  | 'emergency_deferred'
-  | 'lawful_basis'
-  | 'shadow_notice_pending';
+  'ban_cooldown' | 'emergency_deferred' | 'lawful_basis' | 'shadow_notice_pending';
 
 export interface AppealEligibility {
   appealable: boolean;

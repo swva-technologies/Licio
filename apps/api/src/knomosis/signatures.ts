@@ -36,10 +36,7 @@ const SECP256K1_N = BigInt('0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbf
 const SECP256K1_HALF_N = SECP256K1_N >> 1n;
 
 export type SignatureFailureReason =
-  | 'message_invalid'
-  | 'signature_malformed'
-  | 'signature_malleable'
-  | 'signature_invalid';
+  'message_invalid' | 'signature_malformed' | 'signature_malleable' | 'signature_invalid';
 
 export type ActionSignatureResult =
   | {

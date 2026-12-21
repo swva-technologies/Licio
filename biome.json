@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.7/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -55,7 +55,8 @@
       "complexity": {
         "noUselessSwitchCase": "error",
         "useLiteralKeys": "off",
-        "noImportantStyles": "off"
+        "noImportantStyles": "off",
+        "useMathMinMax": "off"
       }
     }
   },
@@ -78,6 +79,17 @@
     ]
   },
   "overrides": [
+    {
+      "includes": ["**/*.test.ts", "**/*.test.tsx"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noPlaywrightMissingAwait": "off",
+            "noComponentHookFactories": "off"
+          }
+        }
+      }
+    },
     {
       "includes": ["**/packages/shared/src/types/**"],
       "linter": {

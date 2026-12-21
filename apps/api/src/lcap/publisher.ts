@@ -54,8 +54,7 @@ export type ReviewRefusalReason = 'review_required';
  * the gate is an apps/api concern over a content entity — so the refusal is added here.
  */
 export type ReviewedOutcome =
-  | PublishOutcome
-  | { readonly ok: false; readonly reason: ReviewRefusalReason };
+  PublishOutcome | { readonly ok: false; readonly reason: ReviewRefusalReason };
 
 /** The content signals a publish candidate carries — its REAL visibility/encryption state. */
 export interface PublishCandidate {

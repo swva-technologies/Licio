@@ -128,7 +128,11 @@ every build command; consult it before adding new scripts.
 **Toolchain.**  Node 22 (pinned in `.nvmrc`), pnpm 11.15.1 (pinned
 in `package.json` `packageManager`; engines require pnpm >= 11 — the
 security overrides live in `pnpm-workspace.yaml`, which pnpm 9 would
-silently ignore), TypeScript 7.0.2, Vite 8.1.5, Biome 2.5.5.  pnpm 11's
+silently ignore), TypeScript 7.0.2 (held at `~7.0.2`: 7.1 retires the
+`typescript/unstable/*` API the compiler-backed gates use — tracked in
+`docs/planning/01-repository-foundation.md` WS-0.6.2), Vite 8.1.5, Biome
+2.6.11, React 19.2 (held at `~19.2`: 19.3 overruns the initial-JS budget,
+same section).  pnpm 11's
 default supply-chain gate (24h `minimumReleaseAge`) vets every
 resolution: a version published less than 24 hours ago is held back
 until it ages — do NOT weaken or bypass the gate to force a

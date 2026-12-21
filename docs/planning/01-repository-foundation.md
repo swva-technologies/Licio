@@ -1994,6 +1994,23 @@ Configure automated dependency updates and vulnerability scanning. This ensures 
   would work again if the workflow were restored — and it should not be.  The
   reason is the supply-chain argument above, which depends on no ruleset.
 - Flag packages with install scripts for manual review
+- **Held update — TypeScript 7.1 (tracked debt, 2026-12-21).**  Dependabot
+  #222 moved `typescript` to `^7.1.2`.  7.1 retires the `typescript/unstable/*`
+  entry points (`ast`, `fs`, `sync`) that the compiler-backed gates import
+  (`scripts/ts-source.ts`, `resolve-export-references.ts`, `check-prod-parity.ts`,
+  `check-governance-kyc.ts` and the other `scripts/check-*.ts` that walk the
+  AST), and its `API` no longer exposes `updateSnapshot`, so those gates do not
+  compile on it.  The workspace is held at `~7.0.2` until the gates are ported
+  to the 7.1 API (`typescript/ast`, `typescript/sync` with its retained source
+  files and snapshot programs); closure target: that port, landed as its own
+  PR with every gate re-run against a known violation before and after.
+- **Held update — React 19.3 (tracked debt, 2026-12-21).**  The same group
+  moved `react`/`react-dom` to `^19.3.1`.  19.3 adds 8.4 KB gzipped to the
+  `react` chunk, which every first paint loads, taking the initial-JS payload
+  from 220.0 KB to 228.4 KB against the 224 KB budget (`check-bundle-size.ts`,
+  WS-C.5.1).  `react`, `react-dom` and their `@types` are held at `~19.2`
+  until either the initial payload is trimmed enough to absorb it or the budget
+  is raised by the maintainer; closure target: the WS-C.5.1 trim.
 - Alert on known CVEs immediately (not just on schedule), via the security advisory integration
 - Respect the dependency budget (Section 6.12.12): new direct dependencies require human review and re-run the dep-budget check
 

@@ -78,10 +78,7 @@ export async function verifyCapability(
 }
 
 export type AuthorizationDenial =
-  | 'room_mismatch'
-  | 'visibility_denied'
-  | 'operation_denied'
-  | 'subject_mismatch';
+  'room_mismatch' | 'visibility_denied' | 'operation_denied' | 'subject_mismatch';
 
 /** What a record needs the capability to authorize. */
 export interface AuthorizationRequest {

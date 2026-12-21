@@ -42,8 +42,7 @@ export interface RecordCorrectionInput {
 }
 
 export type CorrectionOutcome =
-  | { ok: true; correction: AiCorrection }
-  | { ok: false; reason: 'output_not_found' | 'invalid' };
+  { ok: true; correction: AiCorrection } | { ok: false; reason: 'output_not_found' | 'invalid' };
 
 /** Record a steward correction (WS-K.1.3c). Links back to the output record. */
 export async function recordCorrection(

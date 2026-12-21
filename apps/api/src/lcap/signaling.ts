@@ -44,8 +44,7 @@ export const DEFAULT_SIGNAL_CONFIG: SignalMailboxConfig = {
 const PEER_KEY = /^[A-Za-z0-9_-]{1,128}$/;
 
 export type PostResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly status: 400 | 413 | 429 };
+  { readonly ok: true } | { readonly ok: false; readonly status: 400 | 413 | 429 };
 
 /** The mailbox contract the routes consume.  Methods may be sync (the
  *  in-memory adapter) or async (the Redis adapter) — callers always await. */

@@ -19,8 +19,7 @@ const LEGAL_SAFETY_TRANSITIONS: Readonly<
 };
 
 export type SafetyTransitionResult =
-  | { ok: true; next: ItemSafetyState }
-  | { ok: false; reason: string };
+  { ok: true; next: ItemSafetyState } | { ok: false; reason: string };
 
 /** Apply a safety action to a state; illegal transitions are rejected. */
 export function transitionItemSafetyState(

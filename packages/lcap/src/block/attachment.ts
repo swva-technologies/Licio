@@ -16,11 +16,7 @@
 import type { LcapPriority } from '../priority.js';
 
 export type ContributionObjectRole =
-  | 'event_record'
-  | 'body_text'
-  | 'thumbnail'
-  | 'attachment_manifest'
-  | 'media_chunk';
+  'event_record' | 'body_text' | 'thumbnail' | 'attachment_manifest' | 'media_chunk';
 
 export interface ContributionObject {
   readonly cid: string;

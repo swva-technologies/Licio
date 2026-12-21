@@ -59,11 +59,7 @@ export async function ensureProfile(
 }
 
 export type GovernanceOperation =
-  | 'deposits'
-  | 'proposals'
-  | 'executions'
-  | 'voting'
-  | 'configuration';
+  'deposits' | 'proposals' | 'executions' | 'voting' | 'configuration';
 
 /**
  * The WS-M.2.4a-1 guard: every WS-M endpoint calls this BEFORE any side

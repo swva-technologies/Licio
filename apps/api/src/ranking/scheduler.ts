@@ -21,11 +21,7 @@ export const RANKING_JOB_LEASE = 'ranking_hourly';
 export const RANKING_SCHEDULER_INTERVAL_MS = 60 * 60 * 1000;
 
 export type RankingSchedulerTask =
-  | 'feature_batch'
-  | 'decision_log_sweep'
-  | 'replay_regression'
-  | 'config_reload'
-  | 'lease';
+  'feature_batch' | 'decision_log_sweep' | 'replay_regression' | 'config_reload' | 'lease';
 
 /** One scheduler tick; exported for tests and manual recovery. */
 export async function runRankingTick(

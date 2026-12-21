@@ -41,8 +41,7 @@ export async function signManifest(params: {
 }
 
 export type ManifestVerification =
-  | { readonly ok: true; readonly preparerKeyId: string }
-  | { readonly ok: false };
+  { readonly ok: true; readonly preparerKeyId: string } | { readonly ok: false };
 
 /**
  * Verify a manifest's preparer signature.  This authenticates ONLY who prepared

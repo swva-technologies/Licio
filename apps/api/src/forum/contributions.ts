@@ -1032,8 +1032,7 @@ export async function createContribution(
 }
 
 export type ContributionEditOutcome =
-  | { ok: true; contribution: ContributionRecord }
-  | { ok: false; rejection: ContributionRejection };
+  { ok: true; contribution: ContributionRecord } | { ok: false; rejection: ContributionRejection };
 
 /**
  * Author-only edit (§15.5 "edit history for material changes"): body/

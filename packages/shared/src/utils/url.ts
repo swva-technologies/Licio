@@ -107,10 +107,7 @@ export const DEFAULT_TRACKER_DENYLIST: TrackerDenylist = {
 
 /** Why a URL was rejected (typed, for field-level 400 responses). */
 export type UrlNormalizationFailure =
-  | 'malformed_url'
-  | 'unsupported_scheme'
-  | 'missing_host'
-  | 'url_too_long';
+  'malformed_url' | 'unsupported_scheme' | 'missing_host' | 'url_too_long';
 
 export type NormalizedUrl =
   | {

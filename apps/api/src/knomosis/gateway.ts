@@ -86,9 +86,7 @@ export interface GatewayStandingRead<T> {
   etag: string | null;
 }
 export type GatewayReadResult<T> =
-  | GatewayStandingRead<T>
-  | { kind: 'not_modified' }
-  | { kind: 'unavailable'; detail: string };
+  GatewayStandingRead<T> | { kind: 'not_modified' } | { kind: 'unavailable'; detail: string };
 
 /** Balances: resource → decimal-string amount; absent cell reads "0". */
 export type GatewayBalances = Record<string, string>;

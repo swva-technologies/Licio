@@ -26,10 +26,7 @@ import type { BlockVisibility } from './bridge.js';
 
 /** Why a candidate is INELIGIBLE for the public gateway/DHT (empty when eligible). */
 export type PublicGatewayRejectReason =
-  | 'not_public'
-  | 'encrypted'
-  | 'taken_down'
-  | 'private_room_cid';
+  'not_public' | 'encrypted' | 'taken_down' | 'private_room_cid';
 
 /** The signals the guard evaluates before any public-gateway egress. */
 export interface PublicGatewayEligibilityInput {

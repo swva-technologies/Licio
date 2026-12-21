@@ -161,8 +161,7 @@ export const SIMULATED_GOVERNANCE_LLM_MODEL_ID = 'licio-governance-sim';
 /** The transport a decision selected (the key/URL live here, NEVER in the
  *  model-identity config that gets hashed into output records). */
 export type GovernanceLlmBackend =
-  | { kind: 'anthropic'; apiKey: string }
-  | { kind: 'local'; baseUrl: string };
+  { kind: 'anthropic'; apiKey: string } | { kind: 'local'; baseUrl: string };
 
 /** One resolved model lane: the transport plus the lane's settings (whose
  *  `modelId`/`reasoningEffort` are lane-specific; the budget/breaker numbers
@@ -227,9 +226,7 @@ export interface GovernanceLlmEnvInput {
 }
 
 export type GovernanceLlmDisabledReason =
-  | 'not_requested'
-  | 'missing_api_key'
-  | 'local_url_not_loopback';
+  'not_requested' | 'missing_api_key' | 'local_url_not_loopback';
 
 export type GovernanceLlmDecision =
   | { enabled: false; reason: GovernanceLlmDisabledReason }

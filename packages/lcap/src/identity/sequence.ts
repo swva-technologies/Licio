@@ -67,10 +67,7 @@ export interface CapabilityUsage {
 const ZERO_USAGE: CapabilityUsage = { events: 0, totalBytes: 0, mediaBytes: 0 };
 
 export type QuotaReason =
-  | 'max_single_event_bytes'
-  | 'max_offline_events'
-  | 'max_total_payload_bytes'
-  | 'max_media_bytes';
+  'max_single_event_bytes' | 'max_offline_events' | 'max_total_payload_bytes' | 'max_media_bytes';
 
 export type ConsumeResult =
   | { readonly ok: true; readonly usage: CapabilityUsage }
