@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-L.3 — the `knomosis-gateway` transport seam (gateway contract v0.4,
-// HTTP/JSON + SSE; pinned in pin.config.json).  Licio's BFF is the gateway's
+// WS-L.3 — the `knomosis-gateway` transport seam (the gateway
+// contract, HTTP/JSON + SSE; its version is pinned in pin.config.json).  Licio's BFF is the gateway's
 // first consumer: `POST /v1/actions` returns a SYNCHRONOUS verdict (no chain
 // receipt; `seq` is null today), standing reads are eventual-consistent
 // snapshots tagged `X-Knomosis-Seq` + a weak ETag, and events replay by
@@ -14,7 +14,8 @@
 //    window truncation) with no network.
 //  - `HttpKnomosisGateway` — fetch-based client with file-loaded bearer-token
 //    service auth; an UNKNOWN verdict or malformed body is a typed
-//    `protocol_error` (fail closed), never an accept.
+//    `protocol_error` (fail closed), never an accept.  It refuses to talk to
+//    a gateway whose `/v1/info` `contractVersion` differs from the pin.
 //  - absent (gateway not configured) — every caller degrades closed.
 //
 // The gateway NEVER holds user keys and neither does this client: the signed
@@ -282,13 +283,33 @@ export interface HttpGatewayOptions {
   bearerToken: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /**
+   * The gateway contract version this deployment is pinned to
+   * (`gateway_contract_version` in pin.config.json).  When set, every call
+   * first confirms that `GET /v1/info` reports exactly this `contractVersion`
+   * and FAILS CLOSED otherwise: a gateway serving another contract is never
+   * spoken to as though it served the pinned one.
+   */
+  expectedContractVersion?: string;
+  /** How long a confirmed contract version is trusted before re-checking. */
+  contractRecheckMs?: number;
 }
+
+/** `GET /v1/info`, read only for the fields this client pins. */
+const gatewayInfoSchema = z.object({ contractVersion: z.string().min(1).max(32) });
+
+/** Outcome of the contract-version check: `null` = matches the pin. */
+type ContractCheck = null | { kind: 'unavailable' | 'mismatch'; detail: string };
 
 export class HttpKnomosisGateway implements KnomosisGateway {
   readonly #options: Required<Pick<HttpGatewayOptions, 'baseUrl' | 'bearerToken'>> & {
     fetchImpl: typeof fetch;
     timeoutMs: number;
+    expectedContractVersion: string | null;
+    contractRecheckMs: number;
   };
+  /** When the pinned contract version was last confirmed (ms since epoch). */
+  #contractConfirmedAt: number | null = null;
 
   constructor(options: HttpGatewayOptions) {
     this.#options = {
@@ -296,7 +317,59 @@ export class HttpKnomosisGateway implements KnomosisGateway {
       bearerToken: options.bearerToken,
       fetchImpl: options.fetchImpl ?? fetch,
       timeoutMs: options.timeoutMs ?? 10_000,
+      expectedContractVersion: options.expectedContractVersion ?? null,
+      contractRecheckMs: options.contractRecheckMs ?? 60_000,
     };
+  }
+
+  /**
+   * Confirm the gateway serves the pinned contract (LI.5).  A match is
+   * cached for `contractRecheckMs`; an unreachable gateway or a mismatch is
+   * never cached, so the next call asks again.
+   */
+  async #checkContract(): Promise<ContractCheck> {
+    const expected = this.#options.expectedContractVersion;
+    if (expected === null) return null;
+    const confirmedAt = this.#contractConfirmedAt;
+    if (confirmedAt !== null && Date.now() - confirmedAt < this.#options.contractRecheckMs) {
+      return null;
+    }
+    const response = await this.#request('GET', '/v1/info');
+    if ('error' in response) return { kind: 'unavailable', detail: response.error };
+    if (response.status !== 200) {
+      return { kind: 'unavailable', detail: `gateway info status ${response.status}` };
+    }
+    // Read the body and parse it in two steps: a body that stalls past the
+    // timeout or a dropped connection is an outage (retryable), while a
+    // body that arrives but is not JSON is a contract mismatch.
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      return {
+        kind: 'unavailable',
+        detail: `gateway info body unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return { kind: 'mismatch', detail: 'unparseable gateway info body' };
+    }
+    const parsed = gatewayInfoSchema.safeParse(body);
+    if (!parsed.success) {
+      return { kind: 'mismatch', detail: 'gateway info carries no contractVersion' };
+    }
+    if (parsed.data.contractVersion !== expected) {
+      this.#contractConfirmedAt = null;
+      return {
+        kind: 'mismatch',
+        detail: `gateway serves contract ${parsed.data.contractVersion}, pinned ${expected}`,
+      };
+    }
+    this.#contractConfirmedAt = Date.now();
+    return null;
   }
 
   async #request(
@@ -325,6 +398,14 @@ export class HttpKnomosisGateway implements KnomosisGateway {
     signedAction: GatewaySignedAction;
     idempotencyKey: string;
   }): Promise<GatewaySubmitResult> {
+    const contract = await this.#checkContract();
+    if (contract !== null) {
+      // A contract mismatch is a protocol error (never retried as an outage);
+      // an unreachable gateway is the ordinary `unavailable`.
+      return contract.kind === 'mismatch'
+        ? { kind: 'protocol_error', detail: contract.detail }
+        : { kind: 'unavailable', detail: contract.detail };
+    }
     const response = await this.#request('POST', '/v1/actions', {
       body: args.signedAction,
       headers: { 'idempotency-key': args.idempotencyKey },
@@ -354,6 +435,8 @@ export class HttpKnomosisGateway implements KnomosisGateway {
     schema: z.ZodType<T>,
     etag?: string | null,
   ): Promise<GatewayReadResult<T>> {
+    const contract = await this.#checkContract();
+    if (contract !== null) return { kind: 'unavailable', detail: contract.detail };
     const response = await this.#request('GET', path, {
       headers: etag !== undefined && etag !== null ? { 'if-none-match': etag } : {},
     });
@@ -405,6 +488,8 @@ export class HttpKnomosisGateway implements KnomosisGateway {
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {
+    const contract = await this.#checkContract();
+    if (contract !== null) return { kind: 'unavailable', detail: contract.detail };
     const since = sinceSeq === null ? '' : `since=${encodeURIComponent(sinceSeq)}&`;
     const response = await this.#request('GET', `/v1/events?${since}limit=${limit}`);
     if ('error' in response) return { kind: 'unavailable', detail: response.error };

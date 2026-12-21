@@ -1,12 +1,12 @@
-# The knomosis-gateway v0.4 contract as consumed by Licio
+# The knomosis-gateway contract as consumed by Licio
 
 | | |
 |---|---|
 | Status | reviewed draft |
 | Date | 2026-07-06 |
 | Task | WS-L.3 intro (`docs/planning/13-knomosis-and-wallets.md`, "Gateway transport contract") |
-| Contract pin | `gateway_contract_version: "v0.4"` in `apps/api/src/knomosis/pin.config.json`, validated at boot by `apps/api/src/knomosis/pin.ts` (fail-closed strict zod; sentinel pins permitted only for `environment=local`) |
-| Upstream artifact | Knomosis project `docs/planning/gateway_integration_plan.md` v0.4 draft; authoritative OpenAPI 3.1 at `docs/api/gateway.openapi.yaml` (Knomosis repo) |
+| Contract pin | `gateway_contract_version: "0.14.7"` in `apps/api/src/knomosis/pin.config.json`, validated at boot by `apps/api/src/knomosis/pin.ts` (fail-closed strict zod; sentinel pins permitted only for `environment=local`).  The value is the Knomosis release version, which is also the OpenAPI document's `info.version` and the `contractVersion` the gateway reports on `GET /v1/info`; `HttpKnomosisGateway` checks it before talking to the gateway (re-checked every 60 s) and fails closed on a mismatch |
+| Upstream artifact | Knomosis project `docs/planning/gateway_integration_plan.md`; authoritative OpenAPI 3.1 at `docs/api/gateway.openapi.yaml` (Knomosis repo) |
 
 This document records the `knomosis-gateway` HTTP/JSON + SSE contract **as
 Licio consumes it** — not the gateway's own documentation. Where the gateway

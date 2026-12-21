@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-L.3.3a/b — gateway event ingestion.  Under the v0.4 gateway contract
+// WS-L.3.3a/b — gateway event ingestion.  Under the gateway contract
 // Licio does NOT tail L1: it consumes the gateway's already-decoded,
 // ALREADY-POST-REORG event stream by cursor.  Ingestion is idempotent over
 // the (deployment, gateway_seq, gateway_index) partial-unique key (no drop,

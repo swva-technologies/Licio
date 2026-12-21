@@ -1608,7 +1608,11 @@ if (env.KNOMOSIS_GATEWAY_URL !== undefined && env.KNOMOSIS_GATEWAY_TOKEN_FILE !=
   }
   setServicesGateway(
     knomosisServices,
-    new HttpKnomosisGateway({ baseUrl: env.KNOMOSIS_GATEWAY_URL, bearerToken }),
+    new HttpKnomosisGateway({
+      baseUrl: env.KNOMOSIS_GATEWAY_URL,
+      bearerToken,
+      expectedContractVersion: KNOMOSIS_PIN.gateway_contract_version,
+    }),
   );
 } else if (env.NODE_ENV !== 'production') {
   setServicesGateway(knomosisServices, new FakeKnomosisGateway());

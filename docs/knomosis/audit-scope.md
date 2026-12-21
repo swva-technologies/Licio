@@ -89,7 +89,7 @@ kill-switch/flag bypass, compliance-seam fail-open, verdict spoofing.
 |---|---|
 | `apps/api/src/knomosis/preflight.ts` | The ordered short-circuit pipeline (action_type → governance_mode → signature → role_permission → caps → policy_conflict → sanctions → fraud_risk → contract_allowlist); the single-use TTL'd preflight token binding the exact typed-data hash (anti-TOCTOU); summary↔payload hash pairing (§23.5); fail-closed on unknown action/deployment/jurisdiction/unavailable screening/un-allowlisted contract |
 | `apps/api/src/knomosis/submission.ts` | Preflight-token consumption + recomputed-hash equality (no payload substitution); idempotency-key replay returning the original result; atomic per-(user, deployment) nonce consumption before the gateway call; the §23.5 state machine (submitted/accepted/settled/finalized/challenged/reverted/frozen/failed); protocol error fails closed, outage leaves `submitted` for idempotent re-submit |
-| `apps/api/src/knomosis/gateway.ts` | Gateway contract v0.4 client: unknown verdict / malformed body = typed `protocol_error` (never an accept); file-loaded bearer service auth; the `FakeKnomosisGateway` semantics used by tests; absent gateway degrades closed |
+| `apps/api/src/knomosis/gateway.ts` | Gateway contract client (refuses a gateway serving another `contractVersion` than the pin): unknown verdict / malformed body = typed `protocol_error` (never an accept); file-loaded bearer service auth; the `FakeKnomosisGateway` semantics used by tests; absent gateway degrades closed |
 | `apps/api/src/knomosis/ports.ts` | Fail-closed WS-N seams (sanctions/fraud/jurisdiction default `unavailable`/`unknown` ⇒ real-funds rejection); §19.1 self-declared-region resolution (no network address); structurally attention-free request shapes |
 | `apps/api/src/knomosis/killswitch.ts` | Scope precedence (global > region > room), unreadable registry = all engaged globally, immutable audit entries, two-person deactivation |
 | `apps/api/src/knomosis/pin.ts` + `pin.config.json` | Boot-time fail-closed pin validation; sentinel values allowed only for `environment = local`; the production contract allowlist consumed by preflight |
@@ -259,7 +259,7 @@ on any of:
 4. **Typed-data or gateway contract version bump** —
    `KNOMOSIS_TYPED_DATA_REGISTRY_VERSION`
    (`packages/shared/src/knomosis/typed-data.ts`) or the pinned
-   `gateway_contract_version` (currently v0.4): both change what users sign
+   `gateway_contract_version` (currently 0.14.7, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
    or how verdicts are interpreted.
 5. **Custody model change** — leaving the non-custodial connector model
    (§17.10) re-opens the full scope.

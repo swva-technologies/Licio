@@ -211,3 +211,147 @@ describe('HttpKnomosisGateway (fail-closed parsing)', () => {
     ).toBe('unavailable');
   });
 });
+
+describe('HttpKnomosisGateway (pinned contract version, LI.5)', () => {
+  /** A gateway whose /v1/info reports `contractVersion`; other paths answer
+   *  with a well-formed Ok verdict / empty event page.  Records each path. */
+  function gateway(contractVersion: unknown, calls: string[]) {
+    return async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      calls.push(path);
+      if (path === '/v1/info') {
+        return new Response(JSON.stringify({ contractVersion, deploymentId: 'd' }), {
+          status: 200,
+        });
+      }
+      if (path === '/v1/events') {
+        return new Response(JSON.stringify({ events: [], latestSeq: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ accepted: true, verdict: 'Ok', seq: null }), {
+        status: 200,
+      });
+    };
+  }
+
+  it('talks to a gateway serving the pinned contract, checking it once', async () => {
+    const calls: string[] = [];
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: gateway('0.14.7', calls),
+      expectedContractVersion: '0.14.7',
+    });
+    const first = await gw.submitAction({ signedAction: signedAction('0x1'), idempotencyKey: 'a' });
+    const second = await gw.getEvents(null, 10);
+    expect(first.kind).toBe('verdict');
+    expect(second.kind).toBe('events');
+    // The match is cached: one /v1/info for two calls.
+    expect(calls).toEqual(['/v1/info', '/v1/actions', '/v1/events']);
+  });
+
+  it('FAILS CLOSED on a gateway serving another contract', async () => {
+    const calls: string[] = [];
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: gateway('0.14.8', calls),
+      expectedContractVersion: '0.14.7',
+    });
+    const submit = await gw.submitAction({
+      signedAction: signedAction('0x1'),
+      idempotencyKey: 'a',
+    });
+    expect(submit).toEqual({
+      kind: 'protocol_error',
+      detail: 'gateway serves contract 0.14.8, pinned 0.14.7',
+    });
+    expect((await gw.getEvents(null, 10)).kind).toBe('unavailable');
+    expect((await gw.getBalances('1')).kind).toBe('unavailable');
+    // The action was never sent, and a mismatch is not cached as a match.
+    expect(calls).toEqual(['/v1/info', '/v1/info', '/v1/info']);
+  });
+
+  it('FAILS CLOSED on a gateway that reports no contract version', async () => {
+    const calls: string[] = [];
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: gateway(undefined, calls),
+      expectedContractVersion: '0.14.7',
+    });
+    const submit = await gw.submitAction({
+      signedAction: signedAction('0x1'),
+      idempotencyKey: 'a',
+    });
+    expect(submit.kind).toBe('protocol_error');
+    expect(calls).toEqual(['/v1/info']);
+  });
+
+  it('treats an unreachable /v1/info as an outage, not a protocol error', async () => {
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: async () => new Response(null, { status: 503 }),
+      expectedContractVersion: '0.14.7',
+    });
+    const submit = await gw.submitAction({
+      signedAction: signedAction('0x1'),
+      idempotencyKey: 'a',
+    });
+    expect(submit.kind).toBe('unavailable');
+  });
+
+  it('treats a /v1/info body that fails mid-read as an outage, not a protocol error', async () => {
+    const calls: string[] = [];
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: async (input) => {
+        calls.push(new URL(String(input)).pathname);
+        // 200 headers, then the body stream errors (a dropped connection
+        // or a body that stalls past the timeout).
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error('connection reset'));
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+      expectedContractVersion: '0.14.7',
+    });
+    const submit = await gw.submitAction({
+      signedAction: signedAction('0x1'),
+      idempotencyKey: 'a',
+    });
+    expect(submit.kind).toBe('unavailable');
+    expect(calls).toEqual(['/v1/info']);
+  });
+
+  it('still FAILS CLOSED on a /v1/info body that arrives but is not JSON', async () => {
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: async () => new Response('not json', { status: 200 }),
+      expectedContractVersion: '0.14.7',
+    });
+    const submit = await gw.submitAction({
+      signedAction: signedAction('0x1'),
+      idempotencyKey: 'a',
+    });
+    expect(submit.kind).toBe('protocol_error');
+  });
+
+  it('re-checks the contract once the confirmation is older than the recheck window', async () => {
+    const calls: string[] = [];
+    const gw = new HttpKnomosisGateway({
+      baseUrl: 'http://gw',
+      bearerToken: 't',
+      fetchImpl: gateway('0.14.7', calls),
+      expectedContractVersion: '0.14.7',
+      contractRecheckMs: 0,
+    });
+    await gw.getEvents(null, 10);
+    await gw.getEvents(null, 10);
+    expect(calls).toEqual(['/v1/info', '/v1/events', '/v1/info', '/v1/events']);
+  });
+});
