@@ -38,6 +38,7 @@ overrides:
   esbuild: ^0.28.1
   fast-uri: ^3.1.9
   filelist: ^2.0.2
+  plist: ^5.2.2
   seroval: ^1.6.12
   seroval-plugins: ^1.6.12
   source-map-js: ^1.2.2
