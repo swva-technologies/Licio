@@ -25,8 +25,10 @@ import {
   type CompliancePort,
   defaultCompliancePort,
   defaultRegionResolverPort,
+  defaultRoomTreasuryPort,
   defaultTreasuryObligationsPort,
   type RegionResolverPort,
+  type RoomTreasuryPort,
   type TreasuryObligationsPort,
 } from './ports.js';
 import type { LawPackPort, RoomGovernancePort } from './preflight.js';
@@ -144,6 +146,7 @@ export interface KnomosisServices {
   // Ports (fail-closed defaults; production boot swaps the real ones in).
   compliance: CompliancePort;
   treasuryObligations: TreasuryObligationsPort;
+  roomTreasuries: RoomTreasuryPort;
   regionResolver: RegionResolverPort;
   readinessChecklist: ReadinessChecklistPort;
   rooms: RoomGovernancePort | null;
@@ -210,6 +213,7 @@ export function createInMemoryKnomosisServices(options: InMemoryKnomosisOptions)
 
     compliance: defaultCompliancePort,
     treasuryObligations: defaultTreasuryObligationsPort,
+    roomTreasuries: defaultRoomTreasuryPort,
     regionResolver: defaultRegionResolverPort,
     readinessChecklist: failClosedReadinessChecklistPort,
     rooms: null,

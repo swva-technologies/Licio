@@ -24,6 +24,7 @@ import {
   freshKnomosisServices,
   resetKnomosisFixture,
   signedSiweLink,
+  storedAction,
   testAccount,
 } from './knomosis-test-helpers.js';
 
@@ -40,9 +41,7 @@ function walletDeps(fixture: KnomosisFixture, now?: () => number): WalletService
     abuse: services.abuse,
     masterSecret: services.masterSecret,
     siweBase: services.siweBase,
-    chainAllowlist: () => [
-      ...new Set(KNOMOSIS_PIN.deployments.flatMap((d) => [d.chain_id, d.l1_chain_id])),
-    ],
+    chainAllowlist: () => KNOMOSIS_PIN.deployments.map((d) => d.chain_id),
     config: services.config,
     now: now ?? services.now,
     uuid: services.uuid,
@@ -171,25 +170,6 @@ describe('WS-L.2.3a nonce + WS-L.2.5a link (REAL SIWE)', () => {
     if (!result.ok) expect(result.code).toBe('siwe_chain_not_allowed');
   });
 
-  it('accepts a link on the L1 settlement chain (Sepolia) via the pinned allowlist', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const deps = walletDeps(fixture);
-    const nonce = await issueWalletLinkNonce(deps, { userId, sessionTokenHash: 's1' });
-    if (!nonce.ok) throw new Error('nonce failed');
-    // 11155111 (Sepolia L1) is NOT the deployment's L2 chain (8357) but IS its
-    // `l1_chain_id`, so the pin-derived allowlist accepts it (WS-L.2.5a).
-    const signed = await signedSiweLink(nonce.nonce, testAccount, { chainId: 11155111 });
-    const result = await linkWallet(deps, {
-      userId,
-      sessionTokenHash: 's1',
-      message: signed.message,
-      signature: signed.signature,
-    });
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.wallet.chainId).toBe(11155111);
-  });
-
   it('re-linking the same wallet is idempotent (same record, already_linked)', async () => {
     const fixture = await freshKnomosisServices();
     const { userId } = await seedUserWithSession(fixture.identity);
@@ -243,9 +223,7 @@ describe('WS-L.2.3a nonce + WS-L.2.5a link (REAL SIWE)', () => {
   it('links the SAME address on TWO active chains as distinct per-chain rows (G1)', async () => {
     const fixture = await freshKnomosisServices();
     const { userId } = await seedUserWithSession(fixture.identity);
-    // The two Knomosis wallet chains: the L2 (8357) and its L1 settlement chain
-    // (Sepolia, 11155111) — both in the allowlist for this test.
-    const deps = { ...walletDeps(fixture), chainAllowlist: () => [8357, 11155111] };
+    const deps = { ...walletDeps(fixture), chainAllowlist: () => [1, 11155111] };
     const linkOn = async (session: string, chainId: number) => {
       const nonce = await issueWalletLinkNonce(deps, { userId, sessionTokenHash: session });
       if (!nonce.ok) throw new Error('nonce failed');
@@ -257,11 +235,11 @@ describe('WS-L.2.3a nonce + WS-L.2.5a link (REAL SIWE)', () => {
         signature: signed.signature,
       });
     };
-    const link1 = await linkOn('s1', 8357);
+    const link1 = await linkOn('s1', 1);
     expect(link1.ok).toBe(true);
     if (link1.ok) expect(link1.alreadyLinked).toBe(false);
     // The SAME address on a DIFFERENT active chain → a NEW row (not already_linked),
-    // instead of returning the L2 wallet that the chain gate would then reject.
+    // instead of returning the wallet that the chain gate would then reject.
     const link2 = await linkOn('s2', 11155111);
     expect(link2.ok).toBe(true);
     if (link2.ok) {
@@ -270,7 +248,7 @@ describe('WS-L.2.3a nonce + WS-L.2.5a link (REAL SIWE)', () => {
     }
     const wallets = await fixture.knomosis.wallets.listByUser(userId, false);
     expect(wallets).toHaveLength(2);
-    expect(new Set(wallets.map((w) => w.chainId))).toEqual(new Set([8357, 11155111]));
+    expect(new Set(wallets.map((w) => w.chainId))).toEqual(new Set([1, 11155111]));
   });
 
   it('enforces the max-wallets cap (WS-L.2.5d)', async () => {
@@ -284,7 +262,7 @@ describe('WS-L.2.3a nonce + WS-L.2.5a link (REAL SIWE)', () => {
         userId,
         addressHashHex: `aa${i.toString().padStart(62, '0')}`,
         addressTruncated: `0x0${i}…ff`,
-        chainId: 8357,
+        chainId: 11155111,
         walletType: 'eoa',
         unlinkState: 'active',
         riskState: 'pending',
@@ -422,7 +400,7 @@ describe('WS-L.2.5b unlink lifecycle + WS-L.2.5c list/label', () => {
         userId,
         addressHashHex: `bb${i.toString().padStart(62, '0')}`,
         addressTruncated: `0x1${i}…ee`,
-        chainId: 8357,
+        chainId: 11155111,
         walletType: 'eoa',
         unlinkState: 'active',
         riskState: 'pending',
@@ -457,7 +435,7 @@ describe('WS-L.2.5b unlink lifecycle + WS-L.2.5c list/label', () => {
       actorUserId: userId,
       payloadHash: `0x${'11'.repeat(32)}`,
       typedDataHash: `0x${'11'.repeat(32)}`,
-      signedAction: { message: {}, signature: '0x' },
+      signedAction: storedAction(),
       submissionState: 'accepted', // non-terminal ⇒ an obligation
       failureReason: null,
       indexedEventRef: null,

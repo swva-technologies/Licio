@@ -7,12 +7,13 @@
 // — there is no divergent second definition, so a user can never sign one thing
 // while the server validates another.
 //
-// Every struct carries the uniform anti-replay/domain-binding quartet the
-// planning doc requires: `nonce` (per-(user, deployment), WS-L.3.2c),
-// `expiration` (unix seconds), `deploymentId` (cross-deployment binding), and
-// `actor` (the signing wallet).  Cross-chain replay is defeated by the EIP-712
-// domain `chainId` + `verifyingContract` (WS-L.2.4c); same-chain replay by the
-// nonce.  This module is PURE DATA + string math (no crypto): digests and
+// There are two sorts.  An action Licio itself verifies carries the quartet
+// `nonce`, `expiration`, `deploymentId` and `actor`, and its struct is what the
+// wallet signs: replay on another chain is defeated by the EIP-712 domain's
+// `chainId` and `verifyingContract` (WS-L.2.4c), and on this one by the nonce.
+// An action the LEDGER carries (`LEDGER_SIGNED_ACTION_TYPES`) is signed as the
+// ledger's own action, so its struct is the context around it: `signer` and
+// `nonce` are the ledger account and its next nonce.  This module is PURE DATA + string math (no crypto): digests and
 // signature verification happen server-side via viem (apps/api), and the wallet
 // itself hashes the client payload — `@licio/shared` never needs keccak.
 //
@@ -30,7 +31,7 @@ import {
 export { KNOMOSIS_SIGNED_ACTION_TYPES, type KnomosisSignedActionType };
 
 /** Registry version, pinned alongside the deployment (WS-L.2.4d). */
-export const KNOMOSIS_TYPED_DATA_REGISTRY_VERSION = '2' as const;
+export const KNOMOSIS_TYPED_DATA_REGISTRY_VERSION = '3' as const;
 
 /** EIP-712 domain `name` for every Licio signed action. */
 export const KNOMOSIS_EIP712_DOMAIN_NAME = 'Licio' as const;
@@ -80,10 +81,32 @@ const bindingFields: readonly TypedDataField[] = [
   { name: 'deploymentId', type: 'string', label: 'Knomosis deployment' },
 ] as const;
 
+/** An action the ledger carries: the account that signs it and that account's
+ *  next nonce, which is what stops a replay.  The ledger has no expiry. */
+const ledgerBindingFields: readonly TypedDataField[] = [
+  { name: 'actor', type: 'address', label: 'Signing wallet' },
+  { name: 'signer', type: 'uint256', label: 'Signing account' },
+  { name: 'nonce', type: 'uint256', label: 'Account nonce' },
+  { name: 'deploymentId', type: 'string', label: 'Knomosis deployment' },
+] as const;
+
 const bindingShape = {
   actor: hexAddressSchema,
   nonce: uint256StringSchema,
   expiration: uint256StringSchema,
+  deploymentId: uuidStringSchema,
+} as const;
+
+/** An unsigned 64-bit ledger number (account, nonce, proposal) in decimal. */
+export const uint64StringSchema = z
+  .string()
+  .regex(/^(0|[1-9]\d{0,19})$/, { message: 'must be a canonical uint64 decimal string' })
+  .refine((s) => BigInt(s) < 1n << 64n, { message: 'exceeds the uint64 ceiling (2^64-1)' });
+
+const ledgerBindingShape = {
+  actor: hexAddressSchema,
+  signer: uint64StringSchema,
+  nonce: uint64StringSchema,
   deploymentId: uuidStringSchema,
 } as const;
 
@@ -113,7 +136,7 @@ export const treasuryDepositMessageSchema = z
     treasuryId: uuidStringSchema,
     asset: assetCodeSchema,
     amount: uint256StringSchema,
-    ...bindingShape,
+    ...ledgerBindingShape,
   })
   .strict();
 export type TreasuryDepositMessage = z.infer<typeof treasuryDepositMessageSchema>;
@@ -122,10 +145,14 @@ export const grantPayoutMessageSchema = z
   .object({
     roomId: uuidStringSchema,
     grantId: uuidStringSchema,
+    /** The passed payout proposal this pays, by its number in the room. */
+    ledgerProposal: uint64StringSchema,
     recipient: hexAddressSchema,
+    /** The ledger account of that wallet: where the money goes. */
+    recipientAccount: uint64StringSchema,
     asset: assetCodeSchema,
     amount: uint256StringSchema,
-    ...bindingShape,
+    ...ledgerBindingShape,
   })
   .strict();
 export type GrantPayoutMessage = z.infer<typeof grantPayoutMessageSchema>;
@@ -147,7 +174,7 @@ export const bountyContributionMessageSchema = z
     bountyId: uuidStringSchema,
     asset: assetCodeSchema,
     amount: uint256StringSchema,
-    ...bindingShape,
+    ...ledgerBindingShape,
   })
   .strict();
 export type BountyContributionMessage = z.infer<typeof bountyContributionMessageSchema>;
@@ -185,6 +212,10 @@ const structFields = (own: readonly TypedDataField[]): readonly TypedDataField[]
   ...own,
   ...bindingFields,
 ];
+const ledgerFields = (own: readonly TypedDataField[]): readonly TypedDataField[] => [
+  ...own,
+  ...ledgerBindingFields,
+];
 
 /**
  * THE registry (WS-L.2.4d).  Exactly one struct per signed action type; adding a
@@ -208,7 +239,7 @@ export const KNOMOSIS_TYPED_DATA_REGISTRY: Readonly<
   treasury_deposit: {
     actionType: 'treasury_deposit',
     primaryType: 'TreasuryDeposit',
-    fields: structFields([
+    fields: ledgerFields([
       { name: 'roomId', type: 'string', label: 'Room' },
       { name: 'treasuryId', type: 'string', label: 'Room treasury' },
       { name: 'asset', type: 'string', label: 'Asset' },
@@ -220,10 +251,12 @@ export const KNOMOSIS_TYPED_DATA_REGISTRY: Readonly<
   grant_payout: {
     actionType: 'grant_payout',
     primaryType: 'GrantPayout',
-    fields: structFields([
+    fields: ledgerFields([
       { name: 'roomId', type: 'string', label: 'Room' },
       { name: 'grantId', type: 'string', label: 'Grant' },
+      { name: 'ledgerProposal', type: 'uint256', label: 'Ledger proposal' },
       { name: 'recipient', type: 'address', label: 'Recipient wallet' },
+      { name: 'recipientAccount', type: 'uint256', label: 'Recipient account' },
       { name: 'asset', type: 'string', label: 'Asset' },
       { name: 'amount', type: 'uint256', label: 'Amount (minor units)' },
     ]),
@@ -244,7 +277,7 @@ export const KNOMOSIS_TYPED_DATA_REGISTRY: Readonly<
   bounty_contribution: {
     actionType: 'bounty_contribution',
     primaryType: 'BountyContribution',
-    fields: structFields([
+    fields: ledgerFields([
       { name: 'roomId', type: 'string', label: 'Room' },
       { name: 'bountyId', type: 'string', label: 'Evidence bounty' },
       { name: 'asset', type: 'string', label: 'Asset' },
@@ -265,6 +298,22 @@ export const KNOMOSIS_TYPED_DATA_REGISTRY: Readonly<
     actionName: 'Approve steward rotation',
   },
 };
+
+/**
+ * The actions the ledger carries.  What a wallet signs for one of these is the
+ * ledger's own action (`ledger-binding.ts`); the struct above is what Licio
+ * knows about it (the room, the treasury, the grant) and is never signed.
+ */
+export const LEDGER_SIGNED_ACTION_TYPES = [
+  'treasury_deposit',
+  'bounty_contribution',
+  'grant_payout',
+] as const satisfies readonly KnomosisSignedActionType[];
+export type LedgerSignedActionType = (typeof LEDGER_SIGNED_ACTION_TYPES)[number];
+
+export function isLedgerSignedActionType(value: string): value is LedgerSignedActionType {
+  return (LEDGER_SIGNED_ACTION_TYPES as readonly string[]).includes(value);
+}
 
 /** Fail-closed lookup: `undefined` for anything not in the registry. */
 export function getTypedDataStruct(actionType: string): KnomosisTypedDataStruct | undefined {
@@ -303,11 +352,12 @@ export interface KnomosisTypedDataPayload {
 }
 
 /**
- * Build the full typed-data payload for an action.  Throws on an unregistered
+ * Build the full typed-data payload for an action Licio verifies itself (one
+ * the ledger carries is signed as a ledger action instead).  Throws on an unregistered
  * action type or a message that fails the struct's strict schema (fail-closed).
  */
 export function buildTypedDataPayload(
-  actionType: KnomosisSignedActionType,
+  actionType: Exclude<KnomosisSignedActionType, LedgerSignedActionType>,
   domain: KnomosisEip712Domain,
   message: Record<string, string>,
 ): KnomosisTypedDataPayload {

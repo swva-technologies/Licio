@@ -22,6 +22,9 @@ import {
   knomosisManifestResponseSchema,
   knomosisPreflightResponseSchema,
   knomosisSubmitResponseSchema,
+  type LedgerAccountRequest,
+  type LedgerAccountResponse,
+  ledgerAccountResponseSchema,
   type WalletLinkResponse,
   type WalletListResponse,
   type WalletNonceResponse,
@@ -116,6 +119,14 @@ export async function fetchDeploymentManifest(
 }
 
 // --- Signed actions (WS-L.3.1/3.2) ------------------------------------------
+
+/** The ledger account of one of the caller's linked wallets, and its next nonce. */
+export async function lookupLedgerAccount(
+  input: LedgerAccountRequest,
+): Promise<LedgerAccountResponse> {
+  const response = await client.v1.knomosis.accounts.lookup.$post({ json: input });
+  return parseResponse(response, ledgerAccountResponseSchema);
+}
 
 export async function preflightKnomosisAction(
   input: KnomosisPreflightRequest,

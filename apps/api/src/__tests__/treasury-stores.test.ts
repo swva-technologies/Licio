@@ -33,12 +33,14 @@ const ROOM = '77777777-7777-4777-8777-777777777777';
 const USER = '88888888-8888-4888-8888-888888888888';
 const NOW = () => new Date().toISOString();
 
+let ledgerRooms = 0;
+
 function treasuryOf(over: Partial<TreasuryRecord> = {}): TreasuryRecord {
   return {
     treasuryId: randomUUID(),
     roomId: ROOM,
     deploymentId: randomUUID(),
-    treasuryAddress: `0x${randomUUID().replaceAll('-', '')}${'0'.repeat(8)}`.toLowerCase(),
+    ledgerRoom: String(ledgerRooms++),
     acceptedAssets: ['USDC'],
     balanceSnapshot: null,
     balancesReconciledAt: null,
@@ -84,16 +86,20 @@ function intentOf(over: Partial<PaymentIntentRecord> = {}): PaymentIntentRecord 
 }
 
 describe('in-memory WS-M stores (the Drizzle contract, no I/O)', () => {
-  it('treasury: one per room, one per address, column-scoped updates', async () => {
+  it('treasury: one per room, one per ledger room, column-scoped updates', async () => {
     const store = new InMemoryTreasuryStore();
     const record = treasuryOf();
     expect(await store.insert(record)).not.toBeNull();
     expect(await store.insert(treasuryOf())).toBeNull(); // same room
     expect(
       await store.insert(
-        treasuryOf({ roomId: randomUUID(), treasuryAddress: record.treasuryAddress }),
+        treasuryOf({
+          roomId: randomUUID(),
+          deploymentId: record.deploymentId,
+          ledgerRoom: record.ledgerRoom,
+        }),
       ),
-    ).toBeNull(); // same address
+    ).toBeNull(); // same ledger room
     expect(await store.setFreeze(record.treasuryId, 'frozen', 'why', false)).toBe(true);
     expect(await store.setFreeze(randomUUID(), 'frozen', null, false)).toBe(false);
     expect(await store.setReconciliation(record.treasuryId, 'synced', { USDC: '5' }, NOW())).toBe(

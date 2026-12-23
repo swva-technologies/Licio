@@ -20,6 +20,7 @@ import type { IdentityServices } from '../identity/services.js';
 import { runWsmTick, type WsmSchedulerTask } from '../treasury/scheduler.js';
 import {
   buildMembershipFactsPort,
+  buildRoomTreasuryPort,
   buildStewardElectionPort,
   buildTreasuryExecutorPort,
   createInMemoryTreasuryServices,
@@ -29,7 +30,7 @@ import {
   type TreasuryServices,
   treasuryServicesConfigured,
 } from '../treasury/services.js';
-import type { PaymentIntentRecord } from '../treasury/stores.js';
+import type { PaymentIntentRecord, TreasuryRecord, TreasuryStore } from '../treasury/stores.js';
 import { freshForumServices } from './forum-test-helpers.js';
 import { freshKnomosisServices, resetKnomosisFixture } from './knomosis-test-helpers.js';
 
@@ -175,7 +176,7 @@ describe('runWsmTick (WS-M sweeps)', () => {
       treasuryId: randomUUID(),
       roomId: ROOM,
       deploymentId: randomUUID(),
-      treasuryAddress: `0x${'a'.repeat(40)}`,
+      ledgerRoom: '7',
       acceptedAssets: ['USDC'],
       balanceSnapshot: { USDC: '0' },
       balancesReconciledAt: new Date().toISOString(),
@@ -330,7 +331,7 @@ describe('runWsmTick (WS-M sweeps)', () => {
         treasuryId,
         roomId: randomUUID(),
         deploymentId: randomUUID(),
-        treasuryAddress: `0x${String(index).repeat(40)}`,
+        ledgerRoom: String(index),
         acceptedAssets: ['USDC'],
         balanceSnapshot: null,
         balancesReconciledAt: null,
@@ -372,7 +373,7 @@ describe('runWsmTick (WS-M sweeps)', () => {
       treasuryId: randomUUID(),
       roomId: ROOM,
       deploymentId: randomUUID(),
-      treasuryAddress: `0x${'ab'.repeat(20)}`,
+      ledgerRoom: '7',
       acceptedAssets: ['USDC'],
       balanceSnapshot: null,
       balancesReconciledAt: null,
@@ -724,6 +725,22 @@ describe('buildMembershipFactsPort (WS-M.4.2c-2)', () => {
   });
 });
 
+describe('buildRoomTreasuryPort (LI.2)', () => {
+  it('names a room’s ledger account on the deployment that holds it, and nowhere else', async () => {
+    const [treasuryId, deploymentId] = [randomUUID(), randomUUID()];
+    const getByRoom = async (roomId: string) =>
+      roomId === ROOM ? ({ treasuryId, deploymentId, ledgerRoom: '7' } as TreasuryRecord) : null;
+    const port = buildRoomTreasuryPort({ treasuries: { getByRoom } as TreasuryStore });
+    // Account 2^63 + 7.
+    expect(await port.treasuryFor(ROOM, deploymentId)).toEqual({
+      treasuryId,
+      account: '9223372036854775815',
+    });
+    expect(await port.treasuryFor(ROOM, randomUUID())).toBeNull();
+    expect(await port.treasuryFor(randomUUID(), deploymentId)).toBeNull();
+  });
+});
+
 describe('buildTreasuryObligationsPort (WS-L.2.5b, W12)', () => {
   it('blocks unlinking the LAST wallet while a user: grant or intent is live', async () => {
     const services = await wsmServices();
@@ -754,7 +771,7 @@ describe('buildTreasuryObligationsPort (WS-L.2.5b, W12)', () => {
         treasuryId: randomUUID(),
         roomId: ROOM,
         deploymentId: randomUUID(),
-        treasuryAddress: `0x${'ab'.repeat(20)}`,
+        ledgerRoom: '7',
         acceptedAssets: ['USDC'],
         balanceSnapshot: null,
         balancesReconciledAt: null,

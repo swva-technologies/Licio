@@ -15,11 +15,12 @@
 // pure transition tables, so the wire and the domain can never drift.
 
 import { z } from 'zod';
+import { LEDGER_TREASURY_BASE } from '../knomosis/ledger-binding.js';
+import { uint64StringSchema } from '../knomosis/typed-data.js';
 import { isoTimestampSchema, uuidSchema } from './common.js';
 import {
   governanceTabResponseSchema,
   hash32Schema,
-  lowercaseAddressSchema,
   minorUnitAmountSchema,
   PROPOSAL_CHALLENGE_STATES,
   PROPOSAL_EXECUTION_STATES,
@@ -304,13 +305,17 @@ export const depositLimitsSchema = z
   .strict();
 export type DepositLimits = z.infer<typeof depositLimitsSchema>;
 
+/** A room number: below 2^63, because the account above it is its treasury. */
+const ledgerRoomSchema = uint64StringSchema.refine((room) => BigInt(room) < LEDGER_TREASURY_BASE, {
+  message: 'exceeds the ledger room ceiling (2^63-1)',
+});
+
 export const treasuryCreateRequestSchema = z
   .object({
     deployment_id: uuidSchema,
-    /** The provisioned on-chain treasury contract address (operator-supplied
-     *  until a factory contract ships; uniqueness + platform-disjointness are
-     *  enforced server-side, WS-M.2.1b). */
-    treasury_address: lowercaseAddressSchema,
+    /** The room's number on the ledger.  The caller must be that ledger
+     *  room's steward, and no two rooms share one (WS-M.2.1b). */
+    ledger_room: ledgerRoomSchema,
     accepted_assets: z.array(z.string().min(1).max(32)).min(1).max(16),
     deposit_limits: depositLimitsSchema,
   })
@@ -326,7 +331,8 @@ export const roomTreasurySchema = z
     treasury_id: uuidSchema,
     room_id: uuidSchema,
     deployment_id: uuidSchema,
-    treasury_address: lowercaseAddressSchema,
+    /** The ledger account that holds the room's money. */
+    treasury_account: uint64StringSchema,
     accepted_assets: z.array(z.string().min(1).max(32)).max(16),
     /** Balances from the LAST RECONCILED snapshot — never live (WS-M.2.2c). */
     balances: z.array(treasuryBalanceSchema).max(16),

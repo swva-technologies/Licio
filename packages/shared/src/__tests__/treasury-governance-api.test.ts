@@ -141,27 +141,18 @@ describe('treasury schemas (WS-M.2.1a/2.2a)', () => {
     period_seconds: 86_400,
   };
 
-  it('accepts a valid create request with a lowercase address', () => {
-    const request = {
-      deployment_id: UUID,
-      treasury_address: `0x${'ab'.repeat(20)}`,
-      accepted_assets: ['USDC'],
-      deposit_limits: limits,
-    };
-    expect(treasuryCreateRequestSchema.parse(request).treasury_address).toBe(
-      `0x${'ab'.repeat(20)}`,
-    );
-  });
-
-  it('rejects checksummed (non-lowercase) addresses', () => {
-    expect(
+  it('takes a ledger room number, below the treasury accounts (2^63)', () => {
+    const accepts = (ledger_room: string) =>
       treasuryCreateRequestSchema.safeParse({
         deployment_id: UUID,
-        treasury_address: `0x${'AB'.repeat(20)}`,
+        ledger_room,
         accepted_assets: ['USDC'],
         deposit_limits: limits,
-      }).success,
-    ).toBe(false);
+      }).success;
+    for (const room of ['0', '7', '9223372036854775807']) expect(accepts(room), room).toBe(true);
+    for (const room of ['9223372036854775808', '07', '-1', '']) {
+      expect(accepts(room), room).toBe(false);
+    }
   });
 
   it('rejects zero deposit limits (positive minor units required)', () => {
@@ -173,7 +164,7 @@ describe('treasury schemas (WS-M.2.1a/2.2a)', () => {
       treasury_id: UUID,
       room_id: UUID,
       deployment_id: UUID,
-      treasury_address: `0x${'cd'.repeat(20)}`,
+      treasury_account: '9223372036854775815',
       accepted_assets: ['USDC'],
       balances: [{ asset: 'USDC', amount: '123456' }],
       balances_reconciled_at: NOW,

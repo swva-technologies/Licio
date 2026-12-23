@@ -102,6 +102,7 @@ import { createTestWalletRoute } from './routes/test-wallet.js';
 import { buildWsmReadinessChecklistPort } from './treasury/readiness.js';
 import {
   buildMembershipFactsPort,
+  buildRoomTreasuryPort,
   buildStewardElectionPort,
   buildTreasuryExecutorPort,
   createInMemoryTreasuryServices,
@@ -411,6 +412,7 @@ const treasuryServices = createInMemoryTreasuryServices({
   ),
 });
 setTreasuryServices(treasuryServices);
+knomosisServices.roomTreasuries = buildRoomTreasuryPort(treasuryServices);
 knomosisServices.readinessChecklist = buildWsmReadinessChecklistPort(treasuryServices);
 
 await seedForumDemoData(forumServices, ingestionServices, identityServices.store);

@@ -21,8 +21,8 @@ import {
   InMemorySimTreasuryStore,
   InMemoryWalletActorMappingStore,
   type KnomosisActionRecordEntity,
-  selectGatewayBoundAction,
 } from '../knomosis/stores.js';
+import { storedAction } from './knomosis-test-helpers.js';
 
 const now = () => new Date().toISOString();
 
@@ -56,7 +56,7 @@ function action(over: Partial<KnomosisActionRecordEntity> = {}): KnomosisActionR
     actorUserId: 'u1',
     payloadHash: `0x${'11'.repeat(32)}`,
     typedDataHash: `0x${'22'.repeat(32)}`,
-    signedAction: { message: {}, signature: '0x' },
+    signedAction: storedAction(),
     submissionState: 'submitted',
     failureReason: null,
     indexedEventRef: null,
@@ -354,17 +354,15 @@ describe('InMemoryFinancialWalletStore', () => {
 });
 
 describe('InMemoryKnomosisActionStore', () => {
-  it('enforces idempotency, finds by typed-data hash, lists open-by-wallet', async () => {
+  it('enforces idempotency, lists open-by-wallet', async () => {
     const store = new InMemoryKnomosisActionStore();
-    const a = action({ actorUserId: 'u1', idempotencyKey: 'idem', typedDataHash: '0xhash' });
+    const a = action({ actorUserId: 'u1', idempotencyKey: 'idem' });
     await store.insert(a);
     await expect(
       store.insert(action({ actorUserId: 'u1', idempotencyKey: 'idem' })),
     ).rejects.toThrow();
     expect(await store.getByIdempotencyKey('u1', 'idem')).not.toBeNull();
     expect(await store.getByIdempotencyKey('u1', 'other')).toBeNull();
-    expect(await store.getByTypedDataHash('d1', '0xhash')).not.toBeNull();
-    expect(await store.getByTypedDataHash('d1', '0xnope')).toBeNull();
     // Open-by-wallet excludes terminal states.
     await store.insert(action({ actorWalletAccountId: 'w1', submissionState: 'accepted' }));
     await store.insert(action({ actorWalletAccountId: 'w1', submissionState: 'finalized' }));
@@ -392,42 +390,23 @@ describe('InMemoryKnomosisActionStore', () => {
     expect(ids.has('dC')).toBe(false);
   });
 
-  it('getByTypedDataHash resolves duplicates to the gateway-bound row, not the failed loser (F4)', async () => {
+  it('finds who spends a ledger nonce, a live action before a dead one', async () => {
     const store = new InMemoryKnomosisActionStore();
-    const hash = `0x${'ab'.repeat(32)}`;
-    // Duplicate preflight+submit: the loser FAILED (NONCE_REUSED), the winner
-    // forwarded (`submitted`).  They share (deployment, typedDataHash).
-    const loser = action({
-      deploymentId: 'd1',
-      typedDataHash: hash,
-      submissionState: 'failed',
-      createdAt: '2026-07-01T00:00:00.000Z',
-    });
-    const winner = action({
-      deploymentId: 'd1',
-      typedDataHash: hash,
-      submissionState: 'submitted',
-      createdAt: '2026-07-01T00:00:01.000Z',
-    });
-    // Insert loser FIRST so a naive "first match" would return it.
-    await store.insert(loser);
-    await store.insert(winner);
-    expect((await store.getByTypedDataHash('d1', hash))?.actionRecordId).toBe(
-      winner.actionRecordId,
-    );
-    // Deterministic regardless of input order.
-    expect(selectGatewayBoundAction([loser, winner])?.actionRecordId).toBe(winner.actionRecordId);
-    expect(selectGatewayBoundAction([winner, loser])?.actionRecordId).toBe(winner.actionRecordId);
-    // A `reserving` sibling ranks below `failed`, never chosen over a forwarded row.
-    const reserving = action({
-      deploymentId: 'd1',
-      typedDataHash: hash,
-      submissionState: 'reserving',
-    });
-    expect(selectGatewayBoundAction([reserving, winner])?.actionRecordId).toBe(
-      winner.actionRecordId,
-    );
-    expect(selectGatewayBoundAction([])).toBeNull();
+    const signedAction = storedAction();
+    const { signer, nonce } = signedAction.ledger.message;
+    const failed = action({ signedAction, submissionState: 'failed' });
+    const live = action({ signedAction, createdAt: '2026-01-01T00:00:00.000Z' });
+    await store.insert(failed);
+    await store.insert(live);
+    // One live action per nonce: the ledger takes only one of them.
+    await expect(store.insert(action({ signedAction }))).rejects.toThrow(/ledger_nonce_uq/);
+    const spenders = async (deploymentId: string, account = String(signer)) =>
+      (await store.listByLedgerNonce(deploymentId, account, String(nonce))).map(
+        (r) => r.actionRecordId,
+      );
+    expect(await spenders('d1')).toEqual([live.actionRecordId, failed.actionRecordId]);
+    expect(await spenders('d2')).toEqual([]);
+    expect(await spenders('d1', '999')).toEqual([]);
   });
 
   it('listAllReservingOlderThan spans deployments and excludes fresh rows (F5)', async () => {
@@ -584,7 +563,7 @@ describe('InMemoryGovernanceProposalStore + votes + signatures', () => {
       signatureType: 'eip712_ecdsa' as const,
       typedDataHash: '0xh',
       signatureRef: 'ref',
-      weightSnapshot: null,
+      weightSnapshot: '1',
       eligibilityReason: 'member',
       createdAt: now(),
     };

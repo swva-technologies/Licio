@@ -62,7 +62,7 @@ not as a substitute for audit (SPEC §17.2).
 
 Adopt Knomosis as the L2 payment/governance substrate, integrated
 through the four-layer model below, consumed exclusively via the
-`knomosis-gateway` HTTP/JSON+SSE service contract (v0.4, pinned in
+`knomosis-gateway` HTTP/JSON service contract (its version pinned in
 `apps/api/src/knomosis/pin.config.json`), under a **non-custodial
 connector** custody model (SPEC §17.10) and the K0–K5 staged rollout
 (SPEC §30.7).
@@ -85,11 +85,11 @@ connector** custody model (SPEC §17.10) and the K0–K5 staged rollout
   contract set has no formal twin to diff against.
 - **A narrow, consumable boundary.** The gateway contract gives Licio
   a synchronous verdict API (`POST /v1/actions`), eventual-consistent
-  standing reads tagged `X-Knomosis-Seq`, and a post-reorg event
-  stream with exact SSE resume — so Licio never tails L1 with its own
+  standing reads that name their log position, and a log of applied
+  actions with an exact cursor — so Licio never tails L1 with its own
   RPC, never decodes ABIs, and never holds indexer keys with write
   authority (`apps/api/src/knomosis/gateway.ts`; the `HttpKnomosisGateway`
-  treats unknown verdicts as typed `protocol_error`, fail closed).
+  never takes an unknown verdict for an accept).
 - **License fit.** GPL-3.0-or-later is compatible with
   AGPL-3.0-or-later (WS-L.1.1c); no proprietary partner SDK enters the
   dependency graph, preserving the dependency budget and the
@@ -264,11 +264,11 @@ never silently accepted.
 | A5 | Supported tokens match the accepted-assets policy | Deposits in unsupported assets lost or stuck | Memo enumeration; preflight caps step rejects off-list assets (WS-L.3.1a, `apps/api/src/knomosis/preflight.ts`) |
 | A6 | Per-action cost is compatible with §17.7 action budgets | Budget economics collapse; fee shocks in previews | Memo measurement → preview `estimated network fee` field (WS-L.2.6a); gateway `GET /v1/info` config echoes (`actionCost`, `freeTier`) monitored for drift |
 | A7 | Lean, Solidity, and Rust implementations agree on state transitions at the pinned commit | The formal guarantees underwriting this ADR are void | WS-L.1.1d cross-stack fixture CI gate at pinned toolchains; fail-closed on any mismatch or toolchain drift; required check for testnet promotion |
-| A8 | Gateway verdict semantics hold: synchronous verdict, `seq` null today, unknown verdict byte ⇒ 502 | Silent acceptance of undefined outcomes | `gateway.ts` zod verdict schema fails closed (`protocol_error` on unknown/malformed); exercised by the WS-L.3.1/3.2 suites over `FakeKnomosisGateway` + real-crypto fixtures (`apps/api/src/__tests__/knomosis-test-helpers.ts` — viem test accounts sign real EIP-712, nothing stubbed) |
-| A9 | The gateway event stream is already post-reorg and gap-signaling (`409 {oldestSeq}`) is reliable | Missed reverts/freezes ⇒ phantom balances | `ingest.ts` fail-closed tests (WS-L.3.3a): gap ⇒ reconciliation halt + critical divergence + `rebuildFromSnapshot` before cursor advance; unknown event type ⇒ `halted_unsupported_version`, never skipped |
-| A10 | Idempotency + anti-replay hold end to end: per-(user, deployment) nonce, single-use preflight token bound to the typed-data hash | Replayed or substituted signed actions | WS-L.3.2c tests: atomic nonce consumption before the gateway call, duplicate idempotency keys return the original result (`submission.ts`); token/hash binding in `preflight.ts` (anti-TOCTOU) |
-| A11 | Signature verification is correct for EOAs and contract wallets: EIP-712 domain separation, low-s enforcement, EIP-1271/EIP-6492 | Wallet-drainer/malleability/cross-chain replay | `signatures.ts` (viem-delegated, explicit low-s rejection) + the single shared typed-data registry (`packages/shared/src/knomosis/typed-data.ts`, tested in `packages/shared/src/__tests__/knomosis-typed-data.test.ts`); chainId + verifyingContract in the domain (WS-L.2.4c); WS-O.1.4 phishing/domain-separation suites |
-| A12 | Three-source reconciliation (product DB / receipts / gateway indexer) converges to zero-or-explained gaps at a common low-watermark seq | Undetected divergence ⇒ treasury expansion on false balances | `reconciliation.ts` WS-L.3.4 tests: low-watermark comparison, in-flight vs mismatch classification, critical divergence ⇒ un-silenceable alert + human freeze review; §28.3 expansion block on any unexplained gap |
+| A8 | Gateway verdict semantics hold: a synchronous verdict that only the log makes final | Silent acceptance of undefined outcomes | `gateway-schemas.ts` verdict schema fails closed; the `Knomosis Contract` CI job runs the client against the pinned commit's gateway; the WS-L.3.1/3.2 suites run over `FakeKnomosisGateway` + real-crypto fixtures (`apps/api/src/__tests__/knomosis-test-helpers.ts` — viem test accounts sign real EIP-712, nothing stubbed) |
+| A9 | The gateway's event log holds applied actions only, and its gap signal (`409 {oldestSeq}`) is reliable | Missed events ⇒ phantom balances | `ingest.ts` fail-closed tests (WS-L.3.3a): gap ⇒ reconciliation halt + critical divergence + `rebuildFromSnapshot` before cursor advance; an unreadable event ⇒ ingestion stops |
+| A10 | Idempotency + anti-replay hold end to end: the ledger account's nonce, single-use preflight token bound to the typed-data hash | Replayed or substituted signed actions | the kernel applies one action per nonce (`Runtime.nonce_never_reused`, Knomosis); WS-L.3.2c tests: one live action per signer and nonce, duplicate idempotency keys return the original result (`submission.ts`); token/hash binding in `preflight.ts` (anti-TOCTOU) |
+| A11 | Signature verification is correct: EIP-712 domain separation, low-s enforcement, keys only for ledger actions (EIP-1271 for the governance signatures Licio verifies) | Wallet-drainer/malleability/cross-ledger replay | `signatures.ts` (viem-delegated, explicit low-s rejection) + `packages/shared/src/knomosis/ledger-action.ts`, held to the corpus Lean emits; the ledger's id in the domain salt (WS-L.2.4c); WS-O.1.4 phishing/domain-separation suites |
+| A12 | Three-source reconciliation (product DB / receipts / ledger) converges to zero-or-explained gaps | Undetected divergence ⇒ treasury expansion on false balances | `reconciliation.ts` WS-L.3.4 tests: stale snapshots not judged, in-flight vs mismatch classification, critical divergence ⇒ un-silenceable alert + human freeze review; §28.3 expansion block on any unexplained gap |
 | A13 | Throughput is adequate for pilot-room proposal/treasury volume | Backlogged actions, `Busy`/429 churn | Memo measurement at K2/K3 load; K4 caps (limited rooms/jurisdictions/amounts) bound the blast radius until measured |
 | A14 | AGPL-3.0-or-later / GPL-3.0-or-later compatibility, including the Knomosis dependency subtree | Forced component removal at a critical time | WS-L.1.1c written analysis + SBOM cross-check of the Knomosis subtree via the WS-O.3.2c/d tooling |
 | A15 | Pinned deployment facts are what production actually runs | Signing against the wrong contract/chain | `pin.ts` fail-closed boot validation; sentinel values accepted only for `environment=local` (boot-time rule today; the CI mirror `scripts/check-knomosis-pins.ts` is a tracked pre-testnet gate); manifest endpoint (`GET /v1/knomosis/deployments/:id/manifest`, `apps/api/src/routes/knomosis.ts`) lets clients independently verify the domain they sign against |
@@ -313,11 +313,9 @@ social product at any stage.
   the external audits (WS-L.1.3a) are load-bearing in a way they would
   not be for a mature rollup. Accepted because the K4 caps bound
   exposure and the contingency path exists.
-- **Gateway contract immaturity.** The verdict carries no `seq` today
-  (gateway OQ-GW-6), so settlement is inferred from the event stream;
-  budget reads carry `isLowerBound` until gateway phase G6. Both are
-  handled fail-closed in `gateway.ts`/`ingest.ts` and tracked as
-  upstream residuals in `docs/planning/13-knomosis-and-wallets.md`.
+- **Gateway contract immaturity.** The contract still changes with every
+  Knomosis release, so Licio pins one version, refuses any other at run time,
+  and tests against that release's gateway in CI.
 - **Operational load.** Reconciliation, kill-switch drills, financial
   support, and the weekly K4 review board are standing costs the
   fiat-only alternative would not carry. Accepted; staffing is a

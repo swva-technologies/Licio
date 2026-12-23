@@ -40,14 +40,20 @@ import {
   DrizzleGovernanceProposalStore,
   DrizzleGovernanceSignatureStore,
   DrizzleKnomosisActionStore,
+  DrizzleKnomosisReceiptStore,
 } from '../knomosis/drizzle-knomosis-stores.js';
-import type { GovernanceAuditRecord, GovernanceProposalRecord } from '../knomosis/stores.js';
+import type {
+  GovernanceAuditRecord,
+  GovernanceProposalRecord,
+  KnomosisReceiptRecord,
+} from '../knomosis/stores.js';
 import { createDrizzleTreasuryStores } from '../treasury/drizzle-treasury-stores.js';
 import type {
   GovernanceProfileRecord,
   PaymentIntentRecord,
   TreasuryRecord,
 } from '../treasury/stores.js';
+import { storedAction } from './knomosis-test-helpers.js';
 
 const DB_URL = process.env['DATABASE_URL'];
 type Db = ReturnType<typeof createDbClient>;
@@ -103,12 +109,14 @@ function proposalOf(roomId: string, userId: string): GovernanceProposalRecord {
   };
 }
 
+let ledgerRooms = Date.now(); // unique across runs of a kept database
+
 function treasuryOf(roomId: string, deploymentId: string): TreasuryRecord {
   return {
     treasuryId: randomUUID(),
     roomId,
     deploymentId,
-    treasuryAddress: `0x${randomUUID().replaceAll('-', '')}${'0'.repeat(8)}`.toLowerCase(),
+    ledgerRoom: String(ledgerRooms++),
     acceptedAssets: ['USDC'],
     balanceSnapshot: null,
     balancesReconciledAt: null,
@@ -317,14 +325,14 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
 
   // --- Treasury ----------------------------------------------------------------
 
-  it('inserts the treasury once per room/address and column-scopes updates', async () => {
+  it('inserts the treasury once per room, one room per ledger room, and column-scopes updates', async () => {
     // One treasury per room (the fixture already inserted this room's).
     expect(await stores.treasuries.insert({ ...treasuryOf(roomId, deploymentId) })).toBeNull();
-    // The address is globally unique.
+    // A ledger room is attached once on its deployment.
     expect(
       await stores.treasuries.insert({
         ...treasuryOf(randomUUID(), deploymentId),
-        treasuryAddress: treasury.treasuryAddress,
+        ledgerRoom: treasury.ledgerRoom,
       }),
     ).toBeNull();
 
@@ -549,7 +557,7 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     await db.delete(users).where(eq(users.userId, owner));
   });
 
-  it('getByPaymentIntentId recovers a room-owned steward action, LIVE-only (W14 auto-attach)', async () => {
+  it('recovers a room-owned steward action by intent and by ledger nonce, and sums its receipts', async () => {
     const actions = new DrizzleKnomosisActionStore(db);
     const steward = await makeUser(db, 'wsm_stew_a');
     const inserted = await db
@@ -575,7 +583,7 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       actorUserId: steward,
       payloadHash: HEX32('1'),
       typedDataHash: `0x${randomUUID().replaceAll('-', '')}${'0'.repeat(32)}`,
-      signedAction: { message: { amount: '10', asset: 'USDC' }, signature: '0xsig' },
+      signedAction: storedAction({ amount: '10', asset: 'USDC' }),
       submissionState: state,
       failureReason: null,
       indexedEventRef: null,
@@ -597,6 +605,59 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect((await actions.getByPaymentIntentId(intentId))?.actionRecordId).toBe(
       live.actionRecordId,
     );
+
+    // A ledger event names a signer and a nonce: whoever spends it, live first.
+    const { signer, nonce } = live.signedAction.ledger.message;
+    const failed = { ...actionOf('failed'), signedAction: live.signedAction };
+    await actions.insert(failed);
+    const spenders = async (deployment: string, account = String(signer)) =>
+      (await actions.listByLedgerNonce(deployment, account, String(nonce))).map(
+        (record) => record.actionRecordId,
+      );
+    expect(await spenders(deploymentId)).toEqual([live.actionRecordId, failed.actionRecordId]);
+    expect(await spenders(deploymentId, '999')).toEqual([]);
+    expect(await spenders(randomUUID())).toEqual([]);
+    const rival = { ...actionOf('submitted'), paymentIntentId: null };
+    await expect(
+      actions.insert({ ...rival, signedAction: live.signedAction }),
+    ).rejects.toMatchObject({ cause: { constraint_name: 'knomosis_action_ledger_nonce_uq' } });
+
+    // Only what is public, final and has an amount counts towards a balance.
+    const receipts = new DrizzleKnomosisReceiptStore(db);
+    const receiptOf = (
+      actionRecordId: string,
+      amount: string | null,
+      over: Partial<KnomosisReceiptRecord> = {},
+    ): KnomosisReceiptRecord => ({
+      receiptId: randomUUID(),
+      actionRecordId,
+      kind: 'public',
+      payload: { room_id: roomId, action_type: 'grant_payout', asset: 'USDC', amount },
+      summaryPayloadHash: HEX32('3'),
+      ownerUserId: null,
+      finalState: 'finalized',
+      createdAt: NOW(),
+      updatedAt: NOW(),
+      ...over,
+    });
+    // Past 2^64, so a sum that went through a double would show.
+    await receipts.upsert(receiptOf(live.actionRecordId, '18446744073709551617'));
+    await receipts.upsert(receiptOf(dead.actionRecordId, '2'));
+    await receipts.upsert(receiptOf(failed.actionRecordId, '4', { finalState: 'reverted' }));
+    await receipts.upsert(
+      receiptOf(live.actionRecordId, '8', { kind: 'private', ownerUserId: steward }),
+    );
+    // An erased account's payout: over a receipt that is not final, never over one that is.
+    const unconfirmed = { finalState: 'unconfirmed' };
+    await receipts.recordUnconfirmed(receiptOf(dead.actionRecordId, '16', unconfirmed));
+    await receipts.recordUnconfirmed(receiptOf(failed.actionRecordId, '32', unconfirmed));
+    await receipts.recordUnconfirmed(receiptOf(randomUUID(), '64', unconfirmed));
+    const total = async (state: 'finalized' | 'unconfirmed') =>
+      (await receipts.sumMovements(state)).filter((sum) => sum.roomId === roomId);
+    const row = { roomId, actionType: 'grant_payout', asset: 'USDC' };
+    expect(await total('finalized')).toEqual([{ ...row, total: '18446744073709551619' }]);
+    expect(await total('unconfirmed')).toEqual([{ ...row, total: '96' }]);
+
     await db.delete(knomosisActionRecords).where(eq(knomosisActionRecords.roomId, roomId));
     await db.delete(walletAccounts).where(eq(walletAccounts.userId, steward));
     await db.delete(users).where(eq(users.userId, steward));

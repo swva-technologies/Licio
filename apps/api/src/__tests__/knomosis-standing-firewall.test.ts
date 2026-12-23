@@ -14,7 +14,6 @@ import { storeKnomosisConfigValue } from '../knomosis/config.js';
 import { activateKillSwitch } from '../knomosis/killswitch.js';
 import {
   composeStandingEtag,
-  ensureActorMapping,
   readBalances,
   readBudget,
   type StandingDeps,
@@ -27,9 +26,16 @@ import {
   resetKnomosisFixture,
   testAccount,
   testAccount2,
+  USDC,
 } from './knomosis-test-helpers.js';
 
 const DEPLOYMENT = LOCAL_DEPLOYMENT.deployment_id;
+
+/** The ledger accounts of the two test keys. */
+const ACTORS: Record<string, string> = {
+  [testAccount.address]: '100',
+  [testAccount2.address]: '101',
+};
 
 afterEach(() => resetKnomosisFixture());
 
@@ -42,7 +48,6 @@ function standingDeps(fixture: KnomosisFixture): StandingDeps {
     configStore: s.configStore,
     cryptoEnabled: () => s.config().cryptoEnabled,
     regionForUser: (userId) => s.regionResolver.regionForUser(userId),
-    now: s.now,
     log: s.log,
   };
 }
@@ -69,12 +74,12 @@ async function linkAndMap(
     unlinkFinalizeAfter: null,
     unlinkedAt: null,
   });
-  await ensureActorMapping(fixture.knomosis, {
+  await fixture.knomosis.actorMappings.put({
     walletAccountId,
     deploymentId: DEPLOYMENT,
-    actorLower: account.address.toLowerCase(),
+    actorId: ACTORS[account.address] ?? '',
+    createdAt: new Date().toISOString(),
   });
-  fixture.gateway.setBalance(account.address.toLowerCase(), 'USDC', '250');
   return walletAccountId;
 }
 
@@ -173,8 +178,8 @@ describe('WS-L.3.6a standing firewall — behavioural', () => {
     const { userId } = await seedUserWithSession(fixture.identity);
     const walletA = await linkAndMap(fixture, userId, testAccount);
     const walletB = await linkAndMap(fixture, userId, testAccount2);
-    fixture.gateway.setBalance(testAccount.address.toLowerCase(), 'USDC', '100');
-    fixture.gateway.setBalance(testAccount2.address.toLowerCase(), 'USDC', '900');
+    fixture.gateway.setBalance('100', USDC, '100');
+    fixture.gateway.setBalance('101', USDC, '900');
     const a = await readBalances(standingDeps(fixture), {
       userId,
       walletAccountId: walletA,
@@ -186,8 +191,8 @@ describe('WS-L.3.6a standing firewall — behavioural', () => {
       deploymentId: DEPLOYMENT,
     });
     if (a.ok && b.ok) {
-      expect(a.value['USDC']).toBe('100');
-      expect(b.value['USDC']).toBe('900');
+      expect(a.value.balances[USDC]).toBe('100');
+      expect(b.value.balances[USDC]).toBe('900');
     } else {
       throw new Error('reads failed');
     }
@@ -237,91 +242,35 @@ describe('WS-L.3.6a standing firewall — behavioural', () => {
     if (!result.ok) expect(result.code).toBe('crypto_disabled');
   });
 
-  it('reads budget (honest lower bound) and honours a conditional 304', async () => {
+  it('reads the budget the account has left', async () => {
     const fixture = await freshKnomosisServices();
     const { userId } = await seedUserWithSession(fixture.identity);
     const walletAccountId = await linkAndMap(fixture, userId);
-    const budget = await readBudget(standingDeps(fixture), {
-      userId,
-      walletAccountId,
-      deploymentId: DEPLOYMENT,
+    fixture.gateway.getBudget = async (actorId) => ({
+      kind: 'ok',
+      value: { actorId, remaining: '70', seq: '9' },
     });
-    expect(budget.ok).toBe(true);
-    if (budget.ok) expect(budget.value.isLowerBound).toBe(true);
-
-    // A conditional balances read whose ETag matches is `not_modified`.
-    const first = await readBalances(standingDeps(fixture), {
-      userId,
-      walletAccountId,
-      deploymentId: DEPLOYMENT,
-    });
-    if (first.ok) {
-      const conditional = await readBalances(standingDeps(fixture), {
+    expect(
+      await readBudget(standingDeps(fixture), {
         userId,
         walletAccountId,
         deploymentId: DEPLOYMENT,
-        etag: first.etag,
-      });
-      expect(conditional.ok).toBe(false);
-      if (!conditional.ok) expect(conditional.code).toBe('not_modified');
-    }
+      }),
+    ).toMatchObject({ ok: true, value: { remaining: '70' } });
   });
 
-  it('composeStandingEtag busts the cache when EITHER balances OR budget moves (R5-1)', () => {
-    const base = composeStandingEtag(
-      { etag: 'W/"bal-1"', knomosisSeq: '5' },
-      {
-        ok: true,
-        value: { amount: '10', isLowerBound: true },
-        knomosisSeq: '5',
-        etag: 'W/"bud-1"',
-      },
-    );
-    // Deterministic: identical inputs → identical validator.
-    expect(
-      composeStandingEtag(
-        { etag: 'W/"bal-1"', knomosisSeq: '5' },
-        {
-          ok: true,
-          value: { amount: '10', isLowerBound: true },
-          knomosisSeq: '5',
-          etag: 'W/"bud-1"',
-        },
-      ),
-    ).toBe(base);
-    // BUDGET moved but balances IDENTICAL ⇒ a DIFFERENT validator, so a client
-    // holding `base` is NOT served a stale 304 (the coherence bug this fixes).
-    expect(
-      composeStandingEtag(
-        { etag: 'W/"bal-1"', knomosisSeq: '5' },
-        {
-          ok: true,
-          value: { amount: '20', isLowerBound: true },
-          knomosisSeq: '6',
-          etag: 'W/"bud-2"',
-        },
-      ),
-    ).not.toBe(base);
-    // Balances moved but budget identical ⇒ also different.
-    expect(
-      composeStandingEtag(
-        { etag: 'W/"bal-2"', knomosisSeq: '6' },
-        {
-          ok: true,
-          value: { amount: '10', isLowerBound: true },
-          knomosisSeq: '5',
-          etag: 'W/"bud-1"',
-        },
-      ),
-    ).not.toBe(base);
-    // Unavailable budget is distinct from a present one; result is a weak validator.
-    expect(
-      composeStandingEtag(
-        { etag: 'W/"bal-1"', knomosisSeq: '5' },
-        { ok: false, code: 'standing_unavailable' },
-      ),
-    ).not.toBe(base);
+  it('composeStandingEtag is a weak validator that moves with either half (R5-1)', () => {
+    const body = { balances: { '2': '10' }, budget: { remaining: '70' }, knomosis_seq: '5' };
+    const base = composeStandingEtag(body);
     expect(base).toMatch(/^W\/"[A-Za-z0-9_-]+"$/);
+    expect(composeStandingEtag({ ...body })).toBe(base);
+    for (const moved of [
+      { ...body, balances: { '2': '11' } },
+      { ...body, budget: { remaining: '69' } },
+      { ...body, budget: null },
+    ]) {
+      expect(composeStandingEtag(moved)).not.toBe(base);
+    }
   });
 
   it('a wallet with no actor mapping cannot resolve standing', async () => {

@@ -24,19 +24,18 @@ come from the WS-L.1.1b-1 validation memo
 `apps/api/src/knomosis/pin.config.json` `validation_memo`); values marked
 provisional there are launch-blocking for testnet promotion.
 
-**Licio's consumption posture (gateway contract v0.4).** Licio never observes
+**Licio's consumption posture (gateway contract 0.14.22).** Licio never observes
 L1 directly and never holds user or bridge keys (§17.3.1; non-custodial
 connector is the MVP custody model, §17.10). The BFF consumes the
-`knomosis-gateway` HTTP/JSON + SSE surface
+`knomosis-gateway` HTTP/JSON surface
 (`apps/api/src/knomosis/gateway.ts`): synchronous kernel verdicts on
-`POST /v1/actions`, eventual-consistent standing reads tagged
-`X-Knomosis-Seq`, and an **already-post-reorg** event stream replayed by
-cursor. Confirmation depth and reorg handling are therefore **upstream**
+`POST /v1/actions`, reads that name the log position they reflect, and the
+ledger's **log of applied actions**, read by cursor. Confirmation depth and reorg handling are therefore **upstream**
 (Knomosis `l1-ingest` + kernel); Licio's contribution is a strictly
-**fail-closed consumption posture**: an unparseable or unknown verdict is a
-typed `protocol_error` (never an accept), a 409 `{oldestSeq}` event gap halts
-ingestion, an unknown event type halts reconciliation, and an absent gateway
-degrades every caller closed.
+**fail-closed consumption posture**: an unparseable or unknown verdict is
+never an accept, a 409 `{oldestSeq}` event gap halts ingestion and
+reconciliation, a gateway of another contract version is refused, and an
+absent gateway degrades every caller closed.
 
 **Exposure model.** Because Licio custodies nothing, a bridge compromise harms
 Licio users through three channels: (a) loss of user/treasury funds deposited
@@ -70,10 +69,10 @@ posture; impact is assessed against user funds plus Licio product integrity.
 
 | # | Vector | Likelihood | Impact | Knomosis mitigation | Licio mitigation |
 |---|--------|-----------|--------|--------------------|------------------|
-| V1 | Bridge fund theft (contract exploit, upgrade-key compromise) | Low | Critical — total loss of escrowed funds | Lean-mirrored Solidity; fault proofs; multisig + timelock on upgrades; external audit (§17.11 gate) | Contract allowlist in the pin (`pin.ts` `isContractAllowed`, enforced in `preflight.ts`); `treasury_execution` + `action_submission` kill switches (`killswitch.ts`); deposit caps + `canExpandTreasury` gate (`reconciliation.ts`); critical-divergence alert + treasury freeze review |
-| V2 | State-root manipulation (invalid root posted, proof suppressed) | Low | Critical — fraudulent withdrawals, corrupted balances | Proof-carrying kernel rejects unprovable transitions; fault-proof challenge; sequencer bond slashing | Three-source reconciliation at a common low-watermark (`reconciliation.ts` `reconcileDeployment`); halt-on-gap ingestion (`ingest.ts`); `canExpandTreasury` blocks growth while any mismatch is unresolved; five kill switches for containment |
+| V1 | Bridge fund theft (contract exploit, upgrade-key compromise) | Low | Critical — total loss of escrowed funds | Lean-mirrored Solidity; fault proofs; multisig + timelock on upgrades; external audit (§17.11 gate) | The ledger's id in every signature and the bridge address, from the pin alone (`pin.ts`); `treasury_execution` + `action_submission` kill switches (`killswitch.ts`); deposit caps + `canExpandTreasury` gate (`reconciliation.ts`); critical-divergence alert + treasury freeze review |
+| V2 | State-root manipulation (invalid root posted, proof suppressed) | Low | Critical — fraudulent withdrawals, corrupted balances | Proof-carrying kernel rejects unprovable transitions; fault-proof challenge; sequencer bond slashing | Three-source reconciliation (`reconciliation.ts` `reconcileDeployment`); halt-on-gap ingestion (`ingest.ts`); `canExpandTreasury` blocks growth while any mismatch is unresolved; five kill switches for containment |
 | V3 | Censorship (sequencer refuses actions; bridge-level deposit/withdrawal censorship) | Medium | Medium — denial of service, stranded exits; no direct fund loss | Forced-inclusion / escape-hatch path at the settlement layer (validation required per WS-L.1.1b-1); permissionless proposing after sequencer failure | Submission leaves the record `submitted` for idempotent re-submit, never silently dropped (`submission.ts`); reconciliation classifies persistent non-reflection as mismatch → alert; `wallet_connection`/`action_submission` switches stop new intake during an incident; §17.11: Knomosis never blocks non-wallet journeys |
-| V4 | Sequencer compromise (key theft; malicious ordering/insertion) | Medium | High — invalid or reordered actions until fault-proofed; MEV-style abuse | Kernel preconditions make an unauthorized transition unprovable; staking bond; fault-proof window catches invalid roots | Every action Licio submits is user-signed EIP-712 with domain separation, single-use nonce, and expiry (`signatures.ts`, `submission.ts`) — a compromised sequencer cannot mint Licio-side actions; event-stream state transitions validated against the §23.5 state machine (`submission.ts` `VALID_SUBMISSION_TRANSITIONS`); a Knomosis-side revert arrives as `knomosis.action.reverted` and flips the record + receipts (`ingest.ts`) |
+| V4 | Sequencer compromise (key theft; malicious ordering/insertion) | Medium | High — invalid or reordered actions until fault-proofed; MEV-style abuse | Kernel preconditions make an unauthorized transition unprovable; staking bond; fault-proof window catches invalid roots | Every action Licio submits is user-signed EIP-712 with domain separation and the account's own next nonce (`signatures.ts`, `submission.ts`) — a compromised sequencer cannot mint Licio-side actions; event-stream state transitions validated against the §23.5 state machine (`submission.ts` `VALID_SUBMISSION_TRANSITIONS`) |
 | V5 | Fault-proof gaming (challenge griefing, bond exhaustion, proof-window timing attacks) | Medium | High — delayed finality, wrongly finalized roots at the margin | Bonded challenges; proof replay from the formal kernel; window sized per measured data (WS-L.1.1b-1) | `challenged` and `frozen` are first-class states — actions in them are in-flight, never shown settled (`ingest.ts` `EVENT_STATE`, `reconciliation.ts` `IN_FLIGHT_STATES`); reversibility statements in the pin (`pin.config.json`) tell users an action is reversible until the challenge period ends; `finalized` requires the gateway's finalized event, never inferred |
 | V6 | Withdrawal-delay exploitation (finality misrepresentation, exit-race/mass-exit congestion, social engineering during the window) | Medium | Medium–High — double-spend-style UX deception; users act on unsettled funds | Withdrawal delay is a defense (the fault-proof window); measured duration per WS-L.1.1b-1 | Per-deployment `confirmation_depth` + per-action-type `reversibility` are pinned (`pin.ts` schema, served via the deployment manifest in `routes/knomosis.ts`) and must match the memo; `settled` ≠ `finalized` in every user surface; receipts update on reversal (`receipts.ts`, `ingest.ts`) |
 | V7 | Migration-path attack (malicious upgrade, law-pack swap, deployment substitution) | Low | Critical — funds or governance redirected to attacker contracts | Documented, reviewed migration requirement (§17.3.3); timelock + multisig on upgrades | The pin file is the single source of deployment truth: strict zod at boot, sentinel values rejected outside `environment=local`, bridge + verifying contract must be allowlisted (`pin.ts` `pinConfigSchema.superRefine`); any pin change requires a reviewed PR (`pin.config.json` `$comment`); an unknown `deployment_id` fails closed (`pinnedDeployment` → undefined → reject) |
@@ -84,10 +83,9 @@ The classic bridge catastrophe: a re-entrancy/logic bug in the escrow, or a
 compromised upgrade key, drains the L1 contract. Likelihood is low for an
 audited, formally mirrored contract but the impact is total, so Licio treats
 it as the design-basis incident. Licio cannot prevent the exploit; it can
-(1) refuse to route users to any non-pinned contract —
-`apps/api/src/knomosis/preflight.ts` runs `contract_allowlist` as a
-fail-closed pipeline step over `pin.ts` `isContractAllowed`, and the pin
-schema itself requires the bridge and verifying contract to be allowlisted;
+(1) refuse to route users to any other ledger — what a wallet signs names
+the pinned ledger in its domain (`ledgerSalt`, `pin.ts`), the gateway must
+report that same ledger id, and the bridge address comes from the pin alone;
 (2) stop the bleeding — the `treasury_execution` and `action_submission`
 switches engage globally in one operator action and take effect on the next
 request (no cache TTL, `killswitch.ts` `killSwitchDecision` reads the store
@@ -102,10 +100,10 @@ A malicious proposer posts a root that credits balances that never existed or
 erases withdrawals. Knomosis's proof-carrying kernel is the primary defense;
 Licio's job is to notice the product DB and the chain-derived view diverging.
 `reconciliation.ts` `reconcileDeployment` compares product-DB action state,
-Knomosis receipts, and the gateway indexer stream at a common low-watermark
-`X-Knomosis-Seq` (so mismatched snapshots cannot hide a gap), and
-`compareActorLedger` checks the finalized-deposit ledger against gateway
-balances per asset. Any critical divergence fires the un-silenceable
+Knomosis receipts, and the ledger event that applied each action, and compares
+the finalized deposits and payouts of each room with what its treasury account
+holds on the ledger, per asset (a snapshot older than the event cursor is not
+judged). Any critical divergence fires the un-silenceable
 `knomosis.reconcile.critical_divergence` alert and opens a treasury freeze
 *review* (human decides), and `canExpandTreasury` returns `allowed: false`
 while any mismatch is unresolved — a manipulated root cannot be leveraged
@@ -126,11 +124,9 @@ never blocks story submission, reading, ranking, or non-wallet journeys.
 ### V4 — sequencer compromise
 
 A stolen sequencer key cannot forge Licio user actions: every submitted
-action is EIP-712-signed by the user's wallet with pinned chain-id/verifying
-contract domain separation, low-s enforcement, a single-use per-(user,
-deployment) nonce consumed atomically before the gateway call, and a bounded
-expiry (`signatures.ts`, `submission.ts`, `config.ts`
-`actionExpirationMaxSeconds`). The residual sequencer power is ordering and
+action is EIP-712-signed by the user's wallet in a domain that names the
+ledger, with low-s enforcement and the account's own next nonce, which the
+kernel accepts once (`signatures.ts`, `submission.ts`). The residual sequencer power is ordering and
 inclusion abuse (V3) and invalid state (V2), both handled above. State
 transitions arriving from the event stream are constrained by the §23.5
 machine — an event sequence that implies an illegal transition (e.g.
@@ -159,9 +155,8 @@ z.number().int().min(0)`, reversibility required for every registered action
 type), sourced from the measured WS-L.1.1b-1 memo, and served to the client
 through the deployment manifest (`routes/knomosis.ts`). The transaction
 preview derives its reversibility statement from the same pin, so preview and
-truth cannot diverge. A post-window reversal that Knomosis itself signals
-arrives as `knomosis.action.reverted`; `ingest.ts` moves the record to
-`reverted`, refreshes both receipts, and notifies the actor.
+truth cannot diverge. An action is `finalized` only when the gateway reports
+that its admission stage is final; otherwise it stays `settled`.
 
 ### V7 — migration-path attack
 
@@ -196,7 +191,7 @@ Every mitigation cited above, with its concrete artifact:
   no-silent-disable principle for the switch mechanism itself.
 - **Pinned deployment facts** (`apps/api/src/knomosis/pin.ts` +
   `pin.config.json`): commit, chain, bridge + verifying contract addresses,
-  manifest/ABI hashes, contract allowlist, confirmation depth, reversibility
+  ledger id, manifest/ABI hashes, confirmation depth, reversibility
   wording. Strict zod, boot-time fail-closed, sentinel-local-only rule.
 - **Confirmation-depth configuration**: per-deployment
   `confirmation_depth` in the pin, sourced from the WS-L.1.1b-1 memo and
@@ -206,10 +201,10 @@ Every mitigation cited above, with its concrete artifact:
 - **Reconciliation halt on event gaps** (`apps/api/src/knomosis/ingest.ts`
   `ingestGatewayEvents`): a 409 `{oldestSeq}` gap appends a `critical`
   divergence, fires `knomosis.ingest.gap`, and the cursor never advances
-  until `rebuildFromSnapshot` re-anchors every consumer; an unknown event
-  type halts the deployment into `halted_unsupported_version`
-  (operator review), and `reconciliation.ts` refuses to run while that state
-  is unresolved — reconciliation never silently resumes.
+  until `rebuildFromSnapshot` has judged every in-flight action by its
+  account's nonce; `reconciliation.ts` refuses to run while the gap is
+  unresolved — reconciliation never silently resumes. An event Licio reads
+  that has another shape stops ingestion with an alert.
 - **Treasury expansion gate** (`apps/api/src/knomosis/reconciliation.ts`
   `canExpandTreasury`): §28.3 — expansion is allowed only when
   `listUnresolvedMismatches` is empty; the zero-or-explained-gap invariant is
@@ -221,9 +216,9 @@ Every mitigation cited above, with its concrete artifact:
   pages ops and opens the treasury freeze review (human decision, never an
   automatic freeze).
 - **Fail-closed gateway client** (`gateway.ts` `HttpKnomosisGateway`):
-  unknown verdict shape/bytes → `protocol_error`, never an optimistic
-  accept; missing `X-Knomosis-Seq` → unavailable; absent gateway → every
-  caller degrades closed.
+  an unknown verdict is never an optimistic accept; an unreadable answer →
+  unavailable; another contract version or ledger → refused; absent gateway →
+  every caller degrades closed.
 - **Crypto flag default-off** (`config.ts` `cryptoEnabled`): the single
   runtime source of truth; any config-store read or parse failure keeps the
   entire financial surface off.
@@ -238,15 +233,11 @@ Every mitigation cited above, with its concrete artifact:
 
 ## 5. Reorg handling — upstream, with a fail-closed consumer
 
-Under gateway contract v0.4, confirmation depth and reorg detection live in
-Knomosis `l1-ingest` + kernel; Licio receives only post-reorg events
-(`ingest.ts` stamps `reorgState: 'confirmed'` on gateway-sourced events, and
-`reconciliation.ts` excludes any `reorged` rows defensively). A reorg that
-flips an action's outcome reaches Licio as `knomosis.action.reverted`; the
-record transitions to `reverted`, both receipts update, and the actor is
-notified. Licio's posture on any upstream irregularity is fail-closed:
-gap → halt + rebuild; unknown event → halt; gateway unavailable → degrade
-closed. The direct-chain-observation reorg state machine (WS-L.3.3b,
+Confirmation depth and reorg detection live in
+Knomosis `l1-ingest` + kernel; Licio receives only applied actions
+(`ingest.ts` stamps `reorgState: 'confirmed'` on gateway-sourced events).
+Licio's posture on any upstream irregularity is fail-closed: gap → halt +
+rebuild; unreadable event → stop; gateway unavailable → degrade closed. The direct-chain-observation reorg state machine (WS-L.3.3b,
 planning §1279) remains specified for a future non-mediated deployment; the
 `reorg_state` column and `reorg_detected_at` fields exist in the event store
 for that path.
@@ -256,13 +247,12 @@ for that path.
 - **G1 — single point of trust in the gateway indexer.** Licio's third
   reconciliation source is gateway-mediated; a *fully* compromised gateway
   could serve internally consistent false state. Halt-on-gap and the
-  low-watermark rule detect omission and truncation, not coherent
+  watermark rule detect omission and truncation, not coherent
   fabrication. Requirement: an independent read path (second indexer or spot
   chain observation) before mature production.
-- **G2 — no chain receipt binding yet.** The gateway verdict carries
-  `seq: null` today (gateway OQ-GW-6, `gateway.ts`), so an accepted action
-  is bound to chain truth only via the later event stream, not at submit
-  time.
+- **G2 — acceptance is not settlement.** An accepted action is tied to the
+  ledger only once its log entry has been read; until then it is shown as
+  accepted, never as settled.
 - **G3 — no non-local deployment pinned.** `pin.config.json` currently pins
   only the sentinel `local` deployment; `confirmation_depth: 0` and the
   toolchain/fixture refs are sentinels. Testnet promotion is blocked until
@@ -270,11 +260,9 @@ for that path.
 - **G4 — no Licio-side fault-proof observation or challenge capability.**
   Licio depends entirely on upstream challengers (see V5; runtime
   observation is WS-L.1.2b scope).
-- **G5 — cross-stack fixture CI gate and pin CI script not yet landed.**
-  `pin.config.json` references `scripts/check-knomosis-pins.ts` and a
-  `fixture_corpus_ref`; the boot-time zod enforcement in `pin.ts` exists,
-  but the standalone CI gate and the Lean/Solidity/Rust fixture validation
-  (§25.6) do not yet.
+- **G5 — the contract test runs in demo mode only.** CI builds the gateway of
+  the pinned commit and compares the signing corpus, but no run against a
+  deployed stack exists yet (Knomosis plan unit LI.4).
 
 ## 7. Residual risks and acceptance criteria
 

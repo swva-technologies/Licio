@@ -20,8 +20,8 @@ configuration constants they imply.
 **Current state: NO live Knomosis deployment exists.** The only deployment
 pinned in `apps/api/src/knomosis/pin.config.json` is `environment = local` —
 the deterministic in-memory `FakeKnomosisGateway`
-(`apps/api/src/knomosis/gateway.ts`), scoped to the Knomosis L2 chain id
-`8357` (settling to its Sepolia L1, `l1_chain_id = 11155111`), with all-zero
+(`apps/api/src/knomosis/gateway.ts`), standing for a ledger that settles to
+Sepolia (`chain_id = 11155111`; the ledger itself has no chain id), with all-zero
 sentinel commit/manifest hashes. There is no chain, no L1 bridge, no
 fault-proof window, and no real asset behind it. Consequently:
 
@@ -110,9 +110,7 @@ the expected `accepted → settled` latency the status UI communicates.
 **Procedure.** Submit ≥50 test actions through the real path
 (`POST /v1/knomosis/actions/submit` → gateway `POST /v1/actions`,
 `apps/api/src/knomosis/submission.ts` + `gateway.ts`); measure wall-clock
-from submission to the `knomosis.action.accepted` event arriving on the
-gateway event stream (`apps/api/src/knomosis/ingest.ts`,
-`KNOWN_GATEWAY_EVENT_TYPES`). Repeat.
+from submission to the verdict that moves the record to `accepted`. Repeat.
 
 **Feeds.** The `submitted → accepted` leg of the §23.5 action state machine
 (`VALID_SUBMISSION_TRANSITIONS`, `apps/api/src/knomosis/submission.ts`) and
@@ -129,13 +127,12 @@ the alert threshold for stuck-in-`submitted` sweeps.
 | Agreed values | UNMEASURED — **launch-blocking for testnet promotion** |
 | Tolerance | runs agree within ±30% at p95 over ≥50 actions; `finalized` must strictly dominate the measured challenge window (§3.4) |
 
-**Procedure.** For the same ≥50 actions, measure time to
-`knomosis.action.settled` (L1 state-root inclusion at the gateway's emission
-depth) and `knomosis.action.finalized` (challenge window elapsed without
-successful dispute). Cross-check that the gateway's own emission depth for
-`settled` equals the pinned `confirmation_depth` — the v0.4 gateway contract
-delivers an **already-post-reorg** stream (`apps/api/src/knomosis/ingest.ts`
-header), so the depth the gateway applies is the depth Licio's UX claims.
+**Procedure.** For the same ≥50 actions, measure time to the action's entry in
+the gateway's event log (`settled`, `apps/api/src/knomosis/ingest.ts`) and to
+the L1 finality of the state root that covers it (challenge window elapsed
+without successful dispute). An entry counts as `finalized` only when the
+gateway's `/v1/info` reports `okAdmissionStage: Finalized`; check that the
+deployment reports a stage that its measured window supports.
 
 **Feeds.** The `settled → finalized` transitions and the terminality of
 `finalized` (`submission.ts`; `finalized`/`reverted`/`failed` are terminal),
@@ -207,13 +204,10 @@ decimals, not registry metadata.
 
 **Feeds.** The treasury accepted-assets list (SPEC §17.6, WS-M) and the
 `asset` field validation in the typed-data structs
-(`packages/shared/src/knomosis/typed-data.ts`). **Residual:**
-`pin.config.json` does not yet carry a per-deployment `supported_assets`
-allowlist (the pin currently allowlists *contracts* only,
-`contract_allowlist`); the testnet promotion PR must add the field, sourced
-from this row, alongside the schema extension in
-`pinnedDeploymentSchema` (`apps/api/src/knomosis/pin.ts`). Tracked here
-explicitly so it cannot be absorbed silently.
+(`packages/shared/src/knomosis/typed-data.ts`). `resources` in the pin is the
+per-deployment allowlist: an asset code without a resource number there does not
+exist on the ledger, and an action that names it is refused. The testnet
+promotion PR fills it from this row.
 
 ### 3.7 Per-action cost
 

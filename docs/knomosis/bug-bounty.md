@@ -29,9 +29,10 @@ reproduced and triaged against a concrete artifact.
 - SIWE (EIP-4361) nonce issue and link verification, unlink lifecycle,
   labels, risk state — `apps/api/src/knomosis/wallet.ts`,
   `apps/api/src/routes/wallet.ts`.
-- EIP-712 typed-data signing, EOA ECDSA `ecrecover`, EIP-1271 / EIP-6492
-  contract-wallet verification, low-s malleability enforcement —
-  `apps/api/src/knomosis/signatures.ts`.
+- EIP-712 typed-data signing, EOA ECDSA `ecrecover`, low-s malleability
+  enforcement, and EIP-1271 verification of governance signatures —
+  `apps/api/src/knomosis/signatures.ts`; the ledger action encoder —
+  `packages/shared/src/knomosis/ledger-action.ts`.
 - The canonical typed-data struct registry and the anti-replay quartet
   (`nonce`, `expiration`, `deploymentId`, `actor`) —
   `packages/shared/src/knomosis/typed-data.ts`.
@@ -51,7 +52,7 @@ reproduced and triaged against a concrete artifact.
 - Route surface (`/knomosis/actions/preflight`, `/submit`, `/{id}`,
   standing, receipts, kill-switch admin) — `apps/api/src/routes/knomosis.ts`.
 - Pinned-deployment loader (commit, ABIs, addresses, manifest hashes,
-  contract allowlist) — `apps/api/src/knomosis/pin.ts`, `pin.config.json`.
+  ledger id) — `apps/api/src/knomosis/pin.ts`, `pin.config.json`.
 
 ### 1.3 Treasury and governance
 
@@ -69,9 +70,9 @@ reproduced and triaged against a concrete artifact.
 ### 1.4 Indexer and reconciliation
 
 - Gateway event ingestion, idempotency over `(deployment, gateway_seq,
-  gateway_index)`, gap (`409 {oldestSeq}`) and unknown-event-type
+  gateway_index)`, gap (`409 {oldestSeq}`) and unreadable-event
   fail-closed handling — `apps/api/src/knomosis/ingest.ts`.
-- Three-source reconciliation, low-watermark comparison, divergence
+- Three-source reconciliation, treasury balance comparison, divergence
   classification, freeze-review trigger —
   `apps/api/src/knomosis/reconciliation.ts`.
 - Standing reads (ranking-firewalled) — `apps/api/src/knomosis/standing.ts`.
@@ -148,8 +149,9 @@ break of the signing/authorization chain. Examples:
 Serious integrity or authorization failures short of direct theft, or a
 defeat of a defense-in-depth control. Examples:
 
-- Same-chain nonce replay: reusing a consumed per-(user, deployment) nonce
-  (`submission.ts` `tryConsume` must be atomic and single-use).
+- Nonce replay: a second live action for one ledger account and nonce
+  (`submission.ts`), or a governance signature whose per-(user, deployment)
+  nonce was consumed (`treasury/proposals.ts`, `tryConsume`).
 - Bypassing or failing to honor an engaged kill switch, or defeating the
   fail-closed / two-person-deactivation logic
   (`apps/api/src/knomosis/killswitch.ts`).

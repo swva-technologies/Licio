@@ -164,17 +164,19 @@ export function buildGovernanceKillSwitchGuards(services: KnomosisServices): {
  * declares more than one active deployment for a single gateway URL — fail closed
  * rather than silently corrupt cross-deployment state.
  */
-export function assertSingleActiveGatewayDeployment(
-  deployments: readonly { deployment_id: string; status: string }[],
-): void {
+export function gatewayDeployment<T extends { deployment_id: string; status: string }>(
+  deployments: readonly T[],
+): T {
   const active = deployments.filter((d) => d.status === 'active');
-  if (active.length > 1) {
+  const [only] = active;
+  if (only === undefined || active.length > 1) {
     throw new Error(
       `KNOMOSIS_GATEWAY_URL binds ONE gateway, but the pin declares ${active.length} active deployments ` +
         `(${active.map((d) => d.deployment_id).join(', ')}); the HTTP gateway has no per-deployment routing — ` +
-        'refusing to start with a single gateway serving multiple deployments',
+        'refusing to start',
     );
   }
+  return only;
 }
 
 /**

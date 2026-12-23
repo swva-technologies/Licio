@@ -739,9 +739,8 @@ describe('mode transitions (WS-M.1.1b)', () => {
     // sibling comments reasoned about it as a live control ("must stop blocking
     // canExpandTreasury", "stays blocked forever on a …") — the whole
     // mismatch-RESOLUTION machinery existed to un-block a gate that never ran.
-    // A room's own `reconciliationState` does not cover this: `halted_event_gap`,
-    // `halted_unsupported_version`, orphan events and `compareActorLedger`
-    // divergences are deployment-level and never reach a room row.
+    // A room's own `reconciliationState` does not cover this: an event gap and a
+    // balance that disagrees with the ledger are deployment-level.
     const deps = buildDeps({ canExpandDeployment: async () => ({ allowed: false, blocking: 2 }) });
     await makeTestnetReady(deps);
     deps.compliance = { ...defaultCompliancePort, jurisdiction: async () => 'allowed' };

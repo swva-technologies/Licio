@@ -1,380 +1,363 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-L.3 — the `knomosis-gateway` transport seam (the gateway
-// contract, HTTP/JSON + SSE; its version is pinned in pin.config.json).  Licio's BFF is the gateway's
-// first consumer: `POST /v1/actions` returns a SYNCHRONOUS verdict (no chain
-// receipt; `seq` is null today), standing reads are eventual-consistent
-// snapshots tagged `X-Knomosis-Seq` + a weak ETag, and events replay by
-// cursor (`GET /v1/events?since=`) with a 409 `{oldestSeq}` gap signal that
-// the consumer must treat as FAIL-CLOSED (full rebuild, never a silent skip).
+// WS-L.3 / LI.2 — the client of `knomosis-gateway`, the HTTP face of the
+// Knomosis ledger.  Its contract is the OpenAPI document of the pinned
+// Knomosis release (`gateway_contract_version` in pin.config.json).
+//
+// `POST /v1/actions` takes a signed ledger action in the ledger's own binary
+// encoding and answers with a verdict; reads are snapshots that each name the
+// log position (`seq`) they reflect; events page by cursor, and a cursor older
+// than the retained window answers 409, which a consumer must treat as FAIL
+// CLOSED (a rebuild, never a silent skip).
 //
 // Three implementations of one interface:
-//  - `FakeKnomosisGateway` — deterministic in-memory kernel for dev + tests:
-//    real verdict/event/standing semantics (seq ordering, idempotency,
-//    window truncation) with no network.
-//  - `HttpKnomosisGateway` — fetch-based client with file-loaded bearer-token
-//    service auth; an UNKNOWN verdict or malformed body is a typed
-//    `protocol_error` (fail closed), never an accept.  It refuses to talk to
-//    a gateway whose `/v1/info` `contractVersion` differs from the pin.
+//  - `FakeKnomosisGateway` — a small in-memory ledger for dev and tests:
+//    accounts, nonces, balances and the ledger's own events, no network.
+//    The contract test runs the real gateway beside it.
+//  - `HttpKnomosisGateway` — the fetch client, with a file-loaded service
+//    token.  It speaks only to a gateway whose `/v1/info` reports the pinned
+//    contract and ledger, and an answer it cannot read is never an accept.
 //  - absent (gateway not configured) — every caller degrades closed.
 //
-// The gateway NEVER holds user keys and neither does this client: the signed
-// action is forwarded as opaque bytes; no signing happens server-side.
+// The gateway holds no user keys and neither does this client: the wallet
+// signed the action, and its bytes are forwarded as they are.
 
-import { z } from 'zod';
-
-// ---------------------------------------------------------------------------
-// Wire types
-// ---------------------------------------------------------------------------
-
-export interface GatewaySignedAction {
-  /** The EIP-712 message + signature exactly as the user's wallet produced. */
-  message: Record<string, string>;
-  signature: string;
-  actionType: string;
-  typedDataHash: string;
-}
-
-const gatewayVerdictSchema = z
-  .object({
-    accepted: z.boolean(),
-    verdict: z.enum(['Ok', 'NotAdmissible', 'InsufficientBudget']),
-    reason: z.string().max(500).optional(),
-    admissionStage: z.string().max(64).optional(),
-    /** Present but null today (gateway OQ-GW-6); never treated as a failure. */
-    seq: z.string().regex(/^\d+$/).nullable(),
-  })
-  .strict()
-  // FAIL CLOSED on an inconsistent verdict: `accepted` MUST agree with
-  // `verdict === 'Ok'`.  An `accepted: true` paired with `NotAdmissible` /
-  // `InsufficientBudget` (or an `accepted: false` with `Ok`) is a protocol
-  // violation — the parse fails and the caller maps it to `protocol_error`,
-  // never advancing the action off a contradictory `accepted` flag.
-  .refine((v) => v.accepted === (v.verdict === 'Ok'), {
-    message: 'inconsistent gateway verdict: `accepted` must match `verdict === "Ok"`',
-  });
-export type GatewayVerdict = z.infer<typeof gatewayVerdictSchema>;
+import { encodeLedgerSignedAction, type LedgerSignedAction } from '@licio/shared';
+import type { z } from 'zod';
+import {
+  gatewayAccountSchema,
+  gatewayBalanceListSchema,
+  gatewayBudgetSchema,
+  gatewayEventPageSchema,
+  type gatewayEventSchema,
+  gatewayGapSchema,
+  gatewayInfoSchema,
+  gatewayRoomSchema,
+  gatewayVerdictSchema,
+} from './gateway-schemas.js';
 
 export type GatewaySubmitResult =
-  | { kind: 'verdict'; verdict: GatewayVerdict }
+  | { kind: 'accepted' }
+  | { kind: 'declined'; reason: string }
   | { kind: 'unavailable'; detail: string }
-  /** Unknown verdict / malformed body / contract violation → FAIL CLOSED. */
+  /** The gateway is not the pinned one, or refused the request's form: the
+   *  action was not applied by this call. */
   | { kind: 'protocol_error'; detail: string };
 
-const gatewayEventSchema = z
-  .object({
-    seq: z.string().regex(/^\d+$/),
-    index: z.number().int().min(0),
-    type: z.string().min(1).max(128),
-    payload: z.record(z.string(), z.unknown()),
-  })
-  .strict();
 export type GatewayEvent = z.infer<typeof gatewayEventSchema>;
+export type GatewayAccount = z.infer<typeof gatewayAccountSchema>;
+export type GatewayBudget = z.infer<typeof gatewayBudgetSchema>;
+export type GatewayRoom = z.infer<typeof gatewayRoomSchema>;
 
 export type GatewayEventsResult =
-  | { kind: 'events'; events: GatewayEvent[]; latestSeq: string | null }
-  /** The cursor fell behind the retained window: an unknown range of possibly
-   *  balance/freeze/governance-affecting events was lost → rebuild required. */
+  | {
+      kind: 'events';
+      /** Whole log entries only: a page never ends inside one. */
+      events: GatewayEvent[];
+      /** Where the next page starts. */
+      nextCursor: string;
+      hasMore: boolean;
+      /** Whether what the ledger logs is final, or can still be undone. */
+      final: boolean;
+    }
+  /** The cursor fell behind the retained window: an unknown range of events
+   *  was lost, so a rebuild is required. */
   | { kind: 'gap'; oldestSeq: string }
   | { kind: 'unavailable'; detail: string };
 
-export interface GatewayStandingRead<T> {
-  kind: 'ok';
-  value: T;
-  /** The eventual-consistency cursor this snapshot reflects. */
-  knomosisSeq: string;
-  etag: string | null;
-}
-export type GatewayReadResult<T> =
-  GatewayStandingRead<T> | { kind: 'not_modified' } | { kind: 'unavailable'; detail: string };
+export type GatewayRead<T> =
+  { kind: 'ok'; value: T } | { kind: 'missing' } | { kind: 'unavailable'; detail: string };
 
-/** Balances: resource → decimal-string amount; absent cell reads "0". */
-export type GatewayBalances = Record<string, string>;
-export interface GatewayBudget {
-  amount: string;
-  /** Honest lower bound until the gateway's authoritative read path (G6). */
-  isLowerBound: boolean;
+/** An account's holdings by resource number; one it does not hold is absent. */
+export interface GatewayBalances {
+  balances: Record<string, string>;
+  seq: string;
 }
 
 export interface KnomosisGateway {
   submitAction(args: {
-    signedAction: GatewaySignedAction;
+    signedAction: LedgerSignedAction;
     idempotencyKey: string;
   }): Promise<GatewaySubmitResult>;
-  getBalances(actorId: string, etag?: string | null): Promise<GatewayReadResult<GatewayBalances>>;
-  getBudget(actorId: string, etag?: string | null): Promise<GatewayReadResult<GatewayBudget>>;
+  /** The account registered for an L1 address. */
+  getAccountByAddress(address: string): Promise<GatewayRead<GatewayAccount>>;
+  getAccount(actorId: string): Promise<GatewayRead<GatewayAccount>>;
+  getBalances(actorId: string): Promise<GatewayRead<GatewayBalances>>;
+  getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>>;
+  getRoom(room: string): Promise<GatewayRead<GatewayRoom>>;
   getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult>;
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic in-memory fake (dev + tests)
+// In-memory ledger (dev + tests)
 // ---------------------------------------------------------------------------
 
+interface FakeAccount {
+  readonly actorId: string;
+  readonly address: string;
+  nextNonce: bigint;
+}
+
+/** What the dev ledger gives an account it registers: resource 2 is the local
+ *  deployment's USDC (pin.config.json). */
+const DEV_GRANT: Readonly<Record<string, bigint>> = { '2': 10n ** 15n };
+
+const OFFLINE = { kind: 'unavailable', detail: 'gateway offline (simulated)' } as const;
+
 export class FakeKnomosisGateway implements KnomosisGateway {
+  readonly #accounts = new Map<string, FakeAccount>();
+  readonly #balances = new Map<string, bigint>();
+  readonly #stewards = new Map<string, string>();
+  readonly #enacted = new Set<string>();
+  readonly #verdicts = new Map<string, GatewaySubmitResult>();
+  readonly #events: GatewayEvent[] = [];
   #seq = 0n;
   #oldestRetainedSeq = 1n;
-  readonly #events: GatewayEvent[] = [];
-  readonly #balances = new Map<string, Map<string, bigint>>();
-  readonly #budgets = new Map<string, bigint>();
-  readonly #verdictByIdempotency = new Map<string, GatewayVerdict>();
-  /** typed-data hashes the next submit should decline (test control). */
-  readonly #declineHashes = new Set<string>();
-  /** Test override for the standing-snapshot seq (see `setStandingSeq`). */
-  #standingSeqOverride: bigint | null = null;
+  #declineNext: string | null = null;
+
   /** When true, every call reports `unavailable` (outage simulation). */
   offline = false;
+  /** When false, an address or room that is not there stays missing.  In dev
+   *  the first lookup registers and funds an account, because nobody bridges
+   *  money to an in-memory ledger, and a room nobody opened is the room of the
+   *  account registered last. */
+  createOnLookup = true;
+  /** Whether an entry of this ledger's log is final. */
+  final = true;
 
-  /** Test/dev control: make the kernel decline a specific action. */
-  decline(typedDataHash: string): void {
-    this.#declineHashes.add(typedDataHash);
+  // --- Controls -------------------------------------------------------------
+
+  /** Make the ledger decline the next action it sees. */
+  declineNext(reason: string): void {
+    this.#declineNext = reason;
   }
 
-  /** Test/dev control: drop retained events up to (and incl.) `seq`. */
+  /** Drop the retained events before `oldestRetainedSeq`. */
   truncateWindow(oldestRetainedSeq: string): void {
     this.#oldestRetainedSeq = BigInt(oldestRetainedSeq);
     const kept = this.#events.filter((e) => BigInt(e.seq) >= this.#oldestRetainedSeq);
-    this.#events.length = 0;
-    this.#events.push(...kept);
+    this.#events.splice(0, this.#events.length, ...kept);
   }
 
-  /** Test/dev control: emit a post-reorg revert event for an action. */
-  emitRevert(typedDataHash: string, actorId: string): void {
-    this.#push('knomosis.action.reverted', { typed_data_hash: typedDataHash, actor_id: actorId });
-  }
-
-  /** Test/dev control: emit an arbitrary event type (e.g. a future/unknown tag
-   *  to exercise the fail-closed ingest halt). */
-  emitRaw(type: string, payload: Record<string, unknown> = {}): void {
-    this.#push(type, payload);
-  }
-
-  /** Test/dev control: seed an actor balance directly. */
-  setBalance(actorId: string, resource: string, amount: string): void {
-    const cells = this.#balances.get(actorId) ?? new Map<string, bigint>();
-    cells.set(resource, BigInt(amount));
-    this.#balances.set(actorId, cells);
-  }
-
-  /** Test/dev control: pin the seq reported by the standing snapshots (getBalances/
-   *  getBudget) BELOW the event cursor, so a reconciliation watermark-mismatch (the
-   *  snapshot lagging the event stream) can be exercised.  `null` restores the
-   *  live event-counter seq. */
-  setStandingSeq(seq: string | null): void {
-    this.#standingSeqOverride = seq === null ? null : BigInt(seq);
-  }
-
-  #push(type: string, payload: Record<string, unknown>): GatewayEvent {
+  /** Append one log entry carrying these events; returns its `seq`. */
+  append(...events: readonly Pick<GatewayEvent, 'type' | 'payload'>[]): string {
     this.#seq += 1n;
-    const event: GatewayEvent = { seq: this.#seq.toString(), index: 0, type, payload };
-    this.#events.push(event);
-    return event;
+    const seq = this.#seq.toString();
+    events.forEach((event, index) => {
+      this.#events.push({ seq, index, ...event });
+    });
+    return seq;
+  }
+
+  openRoom(room: string, steward: string): void {
+    this.#stewards.set(room, steward);
+  }
+
+  setBalance(actorId: string, resource: string, amount: string): void {
+    this.append(this.#move(actorId, resource, BigInt(amount) - this.#held(actorId, resource)));
+  }
+
+  // --- The ledger -----------------------------------------------------------
+
+  #held(actorId: string, resource: string): bigint {
+    return this.#balances.get(`${actorId}/${resource}`) ?? 0n;
+  }
+
+  #move(actor: string, resource: string, delta: bigint): Pick<GatewayEvent, 'type' | 'payload'> {
+    const oldValue = this.#held(actor, resource);
+    const newValue = oldValue + delta;
+    this.#balances.set(`${actor}/${resource}`, newValue);
+    return {
+      type: 'balanceChanged',
+      payload: { resource, actor, oldValue: `${oldValue}`, newValue: `${newValue}` },
+    };
+  }
+
+  #account(actorId: string): FakeAccount | undefined {
+    return [...this.#accounts.values()].find((account) => account.actorId === actorId);
+  }
+
+  /** The kernel's check and step: null when the action was applied. */
+  #apply({ action, signer, nonce }: LedgerSignedAction): string | null {
+    const account = this.#account(signer.toString());
+    if (account === undefined) return 'unknown signer';
+    if (nonce !== account.nextNonce) return 'nonce mismatch';
+    if (action.kind !== 'transfer' && action.kind !== 'enactPayout') return 'unsupported action';
+    const resource = action.resource.toString();
+    let from = signer;
+    if (action.kind === 'enactPayout') {
+      from = (1n << 63n) | action.room;
+      const proposal = `${action.room}/${action.proposal}`;
+      if (this.#enacted.has(proposal)) return 'proposal already enacted';
+      if (this.#held(from.toString(), resource) < action.amount) return 'insufficient balance';
+      this.#enacted.add(proposal);
+    } else {
+      if (action.sender !== signer) return 'not the sender';
+      if (this.#held(from.toString(), resource) < action.amount) return 'insufficient balance';
+    }
+    account.nextNonce += 1n;
+    this.append(
+      this.#move(from.toString(), resource, -action.amount),
+      this.#move(action.recipient.toString(), resource, action.amount),
+      {
+        type: 'nonceAdvanced',
+        payload: {
+          actor: account.actorId,
+          oldNonce: nonce.toString(),
+          newNonce: account.nextNonce.toString(),
+        },
+      },
+    );
+    return null;
   }
 
   async submitAction(args: {
-    signedAction: GatewaySignedAction;
+    signedAction: LedgerSignedAction;
     idempotencyKey: string;
   }): Promise<GatewaySubmitResult> {
-    if (this.offline) return { kind: 'unavailable', detail: 'gateway offline (simulated)' };
-
-    const replay = this.#verdictByIdempotency.get(args.idempotencyKey);
-    if (replay) return { kind: 'verdict', verdict: structuredClone(replay) };
-
-    const { signedAction } = args;
-    if (this.#declineHashes.has(signedAction.typedDataHash)) {
-      const verdict: GatewayVerdict = {
-        accepted: false,
-        verdict: 'NotAdmissible',
-        reason: 'declined by kernel precondition (simulated)',
-        admissionStage: 'kernel',
-        seq: null,
-      };
-      this.#verdictByIdempotency.set(args.idempotencyKey, verdict);
-      return { kind: 'verdict', verdict: structuredClone(verdict) };
-    }
-
-    // Accepted: the post-reorg event stream carries the action through the
-    // §23.5 happy path (accepted → settled → finalized) at successive seqs.
-    const actorId = (signedAction.message['actor'] ?? 'unknown').toLowerCase();
-    const base = { typed_data_hash: signedAction.typedDataHash, actor_id: actorId };
-    this.#push('knomosis.action.accepted', base);
-    this.#push('knomosis.action.settled', base);
-    this.#push('knomosis.action.finalized', base);
-
-    // Standing effect for deposits/contributions: credit the actor's cell.
-    const amount = signedAction.message['amount'];
-    const asset = signedAction.message['asset'];
-    if (amount !== undefined && asset !== undefined && /^\d+$/.test(amount)) {
-      const cells = this.#balances.get(actorId) ?? new Map<string, bigint>();
-      cells.set(asset, (cells.get(asset) ?? 0n) + BigInt(amount));
-      this.#balances.set(actorId, cells);
-    }
-
-    const verdict: GatewayVerdict = {
-      accepted: true,
-      verdict: 'Ok',
-      admissionStage: 'kernel',
-      seq: null,
-    };
-    this.#verdictByIdempotency.set(args.idempotencyKey, verdict);
-    return { kind: 'verdict', verdict: structuredClone(verdict) };
+    if (this.offline) return OFFLINE;
+    const replay = this.#verdicts.get(args.idempotencyKey);
+    if (replay !== undefined) return replay;
+    const refused = this.#declineNext ?? this.#apply(args.signedAction);
+    this.#declineNext = null;
+    const result: GatewaySubmitResult =
+      refused === null ? { kind: 'accepted' } : { kind: 'declined', reason: refused };
+    this.#verdicts.set(args.idempotencyKey, result);
+    return result;
   }
 
-  async getBalances(
-    actorId: string,
-    etag?: string | null,
-  ): Promise<GatewayReadResult<GatewayBalances>> {
-    if (this.offline) return { kind: 'unavailable', detail: 'gateway offline (simulated)' };
-    const cells = this.#balances.get(actorId.toLowerCase()) ?? new Map<string, bigint>();
-    const value: GatewayBalances = {};
-    for (const [resource, amount] of cells) value[resource] = amount.toString();
-    const seq = (this.#standingSeqOverride ?? this.#seq).toString();
-    const currentEtag = `W/"bal-${actorId.toLowerCase()}-${seq}"`;
-    if (etag !== undefined && etag !== null && etag === currentEtag) {
-      return { kind: 'not_modified' };
+  async getAccountByAddress(address: string): Promise<GatewayRead<GatewayAccount>> {
+    if (this.offline) return OFFLINE;
+    const key = address.toLowerCase();
+    let account = this.#accounts.get(key);
+    if (account === undefined) {
+      if (!this.createOnLookup) return { kind: 'missing' };
+      const actorId = (this.#accounts.size + 100).toString();
+      account = { actorId, address: key, nextNonce: 0n };
+      this.#accounts.set(key, account);
+      this.append({ type: 'identityRegistered', payload: { actor: actorId } });
+      for (const [resource, amount] of Object.entries(DEV_GRANT)) {
+        this.setBalance(actorId, resource, amount.toString());
+      }
     }
-    return { kind: 'ok', value, knomosisSeq: seq, etag: currentEtag };
+    return this.#read(account);
   }
 
-  async getBudget(
-    actorId: string,
-    etag?: string | null,
-  ): Promise<GatewayReadResult<GatewayBudget>> {
-    if (this.offline) return { kind: 'unavailable', detail: 'gateway offline (simulated)' };
-    const amount = (this.#budgets.get(actorId.toLowerCase()) ?? 0n).toString();
-    const seq = (this.#standingSeqOverride ?? this.#seq).toString();
-    const currentEtag = `W/"bud-${actorId.toLowerCase()}-${seq}"`;
-    if (etag !== undefined && etag !== null && etag === currentEtag) {
-      return { kind: 'not_modified' };
-    }
+  #read(account: FakeAccount): GatewayRead<GatewayAccount> {
     return {
       kind: 'ok',
-      value: { amount, isLowerBound: true },
-      knomosisSeq: seq,
-      etag: currentEtag,
+      value: {
+        actorId: account.actorId,
+        signerAddress: account.address,
+        nextNonce: account.nextNonce.toString(),
+        seq: this.#seq.toString(),
+      },
+    };
+  }
+
+  async getAccount(actorId: string): Promise<GatewayRead<GatewayAccount>> {
+    if (this.offline) return OFFLINE;
+    const account = this.#account(actorId);
+    return account === undefined ? { kind: 'missing' } : this.#read(account);
+  }
+
+  async getBalances(actorId: string): Promise<GatewayRead<GatewayBalances>> {
+    if (this.offline) return OFFLINE;
+    const balances: Record<string, string> = {};
+    for (const [key, amount] of this.#balances) {
+      const [actor, resource] = key.split('/');
+      if (actor === actorId && resource !== undefined) balances[resource] = amount.toString();
+    }
+    return { kind: 'ok', value: { balances, seq: this.#seq.toString() } };
+  }
+
+  async getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>> {
+    if (this.offline) return OFFLINE;
+    return { kind: 'ok', value: { actorId, remaining: '1000000', seq: this.#seq.toString() } };
+  }
+
+  async getRoom(room: string): Promise<GatewayRead<GatewayRoom>> {
+    if (this.offline) return OFFLINE;
+    const steward =
+      this.#stewards.get(room) ??
+      (this.createOnLookup ? [...this.#accounts.values()].at(-1)?.actorId : undefined);
+    if (steward === undefined) return { kind: 'missing' };
+    this.#stewards.set(room, steward);
+    return {
+      kind: 'ok',
+      value: {
+        room,
+        steward,
+        treasury: ((1n << 63n) | BigInt(room)).toString(),
+        charter: { exitAddress: `0x${BigInt(room).toString(16).padStart(40, '0')}` },
+      },
     };
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {
-    if (this.offline) return { kind: 'unavailable', detail: 'gateway offline (simulated)' };
-    const since = sinceSeq === null ? 0n : BigInt(sinceSeq);
-    // A cursor strictly below the retained window minus one is a GAP: events
-    // in (since, oldestRetained) were dropped and cannot be replayed.
+    if (this.offline) return OFFLINE;
+    const since = BigInt(sinceSeq ?? '0');
+    // Events between the cursor and the window's start were dropped.
     if (since + 1n < this.#oldestRetainedSeq) {
       return { kind: 'gap', oldestSeq: this.#oldestRetainedSeq.toString() };
     }
-    const events = this.#events.filter((e) => BigInt(e.seq) > since).slice(0, limit);
+    const waiting = this.#events.filter((e) => BigInt(e.seq) > since);
+    // The page runs to the end of the log entry that reaches the limit.
+    const last = waiting[limit - 1]?.seq ?? waiting.at(-1)?.seq ?? since.toString();
+    const events = waiting.filter((e) => BigInt(e.seq) <= BigInt(last));
     return {
       kind: 'events',
-      events: events.map((e) => structuredClone(e)),
-      latestSeq: this.#seq === 0n ? null : this.#seq.toString(),
+      events: structuredClone(events),
+      nextCursor: last,
+      hasMore: events.length < waiting.length,
+      final: this.final,
     };
   }
 }
 
 // ---------------------------------------------------------------------------
-// HTTP client (service-facing; bearer-token auth; fail-closed parsing)
+// HTTP client (bearer-token auth; fail-closed parsing)
 // ---------------------------------------------------------------------------
 
 export interface HttpGatewayOptions {
   baseUrl: string;
   /** Service bearer token (file-loaded at boot; never logged). */
   bearerToken: string;
+  /** What `GET /v1/info` must report before anything else is asked: the pinned
+   *  contract version (`gateway_contract_version`) and ledger
+   *  (`ledger_deployment_id`).  A gateway in front of another ledger, or
+   *  serving another contract, is never spoken to as though it were ours. */
+  expected: { contractVersion: string; deploymentId: string };
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-  /**
-   * The gateway contract version this deployment is pinned to
-   * (`gateway_contract_version` in pin.config.json).  When set, every call
-   * first confirms that `GET /v1/info` reports exactly this `contractVersion`
-   * and FAILS CLOSED otherwise: a gateway serving another contract is never
-   * spoken to as though it served the pinned one.
-   */
-  expectedContractVersion?: string;
-  /** How long a confirmed contract version is trusted before re-checking. */
-  contractRecheckMs?: number;
+  /** How long a confirmed `/v1/info` is trusted before it is asked again. */
+  infoRecheckMs?: number;
 }
 
-/** `GET /v1/info`, read only for the fields this client pins. */
-const gatewayInfoSchema = z.object({ contractVersion: z.string().min(1).max(32) });
+type GatewayInfo = z.infer<typeof gatewayInfoSchema>;
+type Failure = { kind: 'unavailable' | 'mismatch'; detail: string };
 
-/** Outcome of the contract-version check: `null` = matches the pin. */
-type ContractCheck = null | { kind: 'unavailable' | 'mismatch'; detail: string };
+const describe = (error: unknown): string => (error instanceof Error ? error.message : 'unknown');
 
 export class HttpKnomosisGateway implements KnomosisGateway {
-  readonly #options: Required<Pick<HttpGatewayOptions, 'baseUrl' | 'bearerToken'>> & {
-    fetchImpl: typeof fetch;
-    timeoutMs: number;
-    expectedContractVersion: string | null;
-    contractRecheckMs: number;
-  };
-  /** When the pinned contract version was last confirmed (ms since epoch). */
-  #contractConfirmedAt: number | null = null;
+  readonly #options: Required<HttpGatewayOptions>;
+  #info: { value: GatewayInfo; confirmedAt: number } | null = null;
 
   constructor(options: HttpGatewayOptions) {
     this.#options = {
+      fetchImpl: fetch,
+      timeoutMs: 10_000,
+      infoRecheckMs: 60_000,
+      ...options,
       baseUrl: options.baseUrl.replace(/\/$/, ''),
-      bearerToken: options.bearerToken,
-      fetchImpl: options.fetchImpl ?? fetch,
-      timeoutMs: options.timeoutMs ?? 10_000,
-      expectedContractVersion: options.expectedContractVersion ?? null,
-      contractRecheckMs: options.contractRecheckMs ?? 60_000,
     };
-  }
-
-  /**
-   * Confirm the gateway serves the pinned contract (LI.5).  A match is
-   * cached for `contractRecheckMs`; an unreachable gateway or a mismatch is
-   * never cached, so the next call asks again.
-   */
-  async #checkContract(): Promise<ContractCheck> {
-    const expected = this.#options.expectedContractVersion;
-    if (expected === null) return null;
-    const confirmedAt = this.#contractConfirmedAt;
-    if (confirmedAt !== null && Date.now() - confirmedAt < this.#options.contractRecheckMs) {
-      return null;
-    }
-    const response = await this.#request('GET', '/v1/info');
-    if ('error' in response) return { kind: 'unavailable', detail: response.error };
-    if (response.status !== 200) {
-      return { kind: 'unavailable', detail: `gateway info status ${response.status}` };
-    }
-    // Read the body and parse it in two steps: a body that stalls past the
-    // timeout or a dropped connection is an outage (retryable), while a
-    // body that arrives but is not JSON is a contract mismatch.
-    let text: string;
-    try {
-      text = await response.text();
-    } catch (error) {
-      return {
-        kind: 'unavailable',
-        detail: `gateway info body unreadable: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-    let body: unknown;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      return { kind: 'mismatch', detail: 'unparseable gateway info body' };
-    }
-    const parsed = gatewayInfoSchema.safeParse(body);
-    if (!parsed.success) {
-      return { kind: 'mismatch', detail: 'gateway info carries no contractVersion' };
-    }
-    if (parsed.data.contractVersion !== expected) {
-      this.#contractConfirmedAt = null;
-      return {
-        kind: 'mismatch',
-        detail: `gateway serves contract ${parsed.data.contractVersion}, pinned ${expected}`,
-      };
-    }
-    this.#contractConfirmedAt = Date.now();
-    return null;
   }
 
   async #request(
     method: 'GET' | 'POST',
     path: string,
     init: { body?: unknown; headers?: Record<string, string> } = {},
-  ): Promise<Response | { error: string }> {
+  ): Promise<{ status: number; text: string } | { error: string }> {
     try {
       const response = await this.#options.fetchImpl(`${this.#options.baseUrl}${path}`, {
         method,
@@ -386,139 +369,155 @@ export class HttpKnomosisGateway implements KnomosisGateway {
         ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
         signal: AbortSignal.timeout(this.#options.timeoutMs),
       });
-      return response;
+      // Read inside the `try`: a body that stalls or is cut off is an outage.
+      return { status: response.status, text: await response.text() };
     } catch (error) {
-      return { error: error instanceof Error ? error.message : 'network error' };
+      return { error: describe(error) };
     }
   }
 
+  /** The body as `schema` reads it, or null when it is not that. */
+  #parse<T>(schema: z.ZodType<T>, text: string): T | null {
+    try {
+      return schema.safeParse(JSON.parse(text)).data ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Confirm the gateway serves the pinned contract in front of the pinned
+   * ledger (LI.5).  A match is remembered for `infoRecheckMs`; an outage or a
+   * mismatch never is, so the next call asks again.
+   */
+  async #confirm(): Promise<{ info: GatewayInfo } | { failure: Failure }> {
+    const known = this.#info;
+    if (known !== null && Date.now() - known.confirmedAt < this.#options.infoRecheckMs) {
+      return { info: known.value };
+    }
+    this.#info = null;
+    const unavailable = (detail: string) => ({
+      failure: { kind: 'unavailable' as const, detail: `gateway info: ${detail}` },
+    });
+    const mismatch = (detail: string) => ({ failure: { kind: 'mismatch' as const, detail } });
+    const response = await this.#request('GET', '/v1/info');
+    if ('error' in response) return unavailable(response.error);
+    if (response.status !== 200) return unavailable(`status ${response.status}`);
+    const info = this.#parse(gatewayInfoSchema, response.text);
+    if (info === null) return mismatch('gateway info is not the pinned contract’s');
+    const { contractVersion, deploymentId } = this.#options.expected;
+    if (info.contractVersion !== contractVersion) {
+      return mismatch(`gateway serves contract ${info.contractVersion}, pinned ${contractVersion}`);
+    }
+    if (info.deploymentId !== deploymentId) {
+      return mismatch(`gateway serves ledger ${info.deploymentId}, pinned ${deploymentId}`);
+    }
+    this.#info = { value: info, confirmedAt: Date.now() };
+    return { info };
+  }
+
   async submitAction(args: {
-    signedAction: GatewaySignedAction;
+    signedAction: LedgerSignedAction;
     idempotencyKey: string;
   }): Promise<GatewaySubmitResult> {
-    const contract = await this.#checkContract();
-    if (contract !== null) {
-      // A contract mismatch is a protocol error (never retried as an outage);
-      // an unreachable gateway is the ordinary `unavailable`.
-      return contract.kind === 'mismatch'
-        ? { kind: 'protocol_error', detail: contract.detail }
-        : { kind: 'unavailable', detail: contract.detail };
+    const confirmed = await this.#confirm();
+    if ('failure' in confirmed) {
+      // A mismatch is a protocol error, never retried as an outage.
+      const { kind, detail } = confirmed.failure;
+      return { kind: kind === 'mismatch' ? 'protocol_error' : 'unavailable', detail };
     }
     const response = await this.#request('POST', '/v1/actions', {
-      body: args.signedAction,
+      body: {
+        signedAction: Buffer.from(encodeLedgerSignedAction(args.signedAction)).toString('base64'),
+        encoding: 'cbe',
+      },
       headers: { 'idempotency-key': args.idempotencyKey },
     });
     if ('error' in response) return { kind: 'unavailable', detail: response.error };
     if (response.status === 200) {
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        return { kind: 'protocol_error', detail: 'unparseable verdict body' };
+      const verdict = this.#parse(gatewayVerdictSchema, response.text);
+      if (verdict?.verdict === 'Ok') return { kind: 'accepted' };
+      if (verdict?.verdict === 'NotAdmissible') {
+        return { kind: 'declined', reason: verdict.reason ?? 'not admissible' };
       }
-      const parsed = gatewayVerdictSchema.safeParse(body);
-      // An unknown verdict shape/byte is a PROTOCOL error — fail closed,
-      // never optimistically accepted (gateway contract: unknown verdict ⇒ 502).
-      if (!parsed.success) return { kind: 'protocol_error', detail: 'unknown verdict shape' };
-      return { kind: 'verdict', verdict: parsed.data };
+      if (verdict?.verdict === 'ParseError') {
+        return { kind: 'protocol_error', detail: 'the ledger could not read the action' };
+      }
+      // Busy, or an answer that cannot be read.  Either way the action may
+      // still apply, so it is asked for again under the same key.
+      return { kind: 'unavailable', detail: verdict?.verdict ?? 'unreadable verdict' };
     }
-    if (response.status === 400 || response.status === 413) {
-      return { kind: 'protocol_error', detail: `gateway rejected the frame (${response.status})` };
+    // The gateway read the request and refused its form: asking again with the
+    // same bytes cannot help.
+    if ([400, 413, 415, 422].includes(response.status)) {
+      return { kind: 'protocol_error', detail: `gateway refused the request (${response.status})` };
     }
     return { kind: 'unavailable', detail: `gateway status ${response.status}` };
   }
 
-  async #standingRead<T>(
-    path: string,
-    schema: z.ZodType<T>,
-    etag?: string | null,
-  ): Promise<GatewayReadResult<T>> {
-    const contract = await this.#checkContract();
-    if (contract !== null) return { kind: 'unavailable', detail: contract.detail };
-    const response = await this.#request('GET', path, {
-      headers: etag !== undefined && etag !== null ? { 'if-none-match': etag } : {},
-    });
+  async #read<T>(path: string, schema: z.ZodType<T>): Promise<GatewayRead<T>> {
+    const confirmed = await this.#confirm();
+    if ('failure' in confirmed) return { kind: 'unavailable', detail: confirmed.failure.detail };
+    const response = await this.#request('GET', path);
     if ('error' in response) return { kind: 'unavailable', detail: response.error };
-    if (response.status === 304) return { kind: 'not_modified' };
+    if (response.status === 404) return { kind: 'missing' };
     if (response.status !== 200) {
       return { kind: 'unavailable', detail: `gateway status ${response.status}` };
     }
-    const knomosisSeq = response.headers.get('x-knomosis-seq');
-    if (knomosisSeq === null || !/^\d+$/.test(knomosisSeq)) {
-      return { kind: 'unavailable', detail: 'missing X-Knomosis-Seq' };
-    }
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      return { kind: 'unavailable', detail: 'unparseable standing body' };
-    }
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) return { kind: 'unavailable', detail: 'invalid standing shape' };
+    const value = this.#parse(schema, response.text);
+    return value === null
+      ? { kind: 'unavailable', detail: 'unreadable gateway answer' }
+      : { kind: 'ok', value };
+  }
+
+  getAccountByAddress(address: string): Promise<GatewayRead<GatewayAccount>> {
+    return this.#read(`/v1/addresses/${encodeURIComponent(address)}`, gatewayAccountSchema);
+  }
+
+  getAccount(actorId: string): Promise<GatewayRead<GatewayAccount>> {
+    return this.#read(`/v1/actors/${encodeURIComponent(actorId)}`, gatewayAccountSchema);
+  }
+
+  async getBalances(actorId: string): Promise<GatewayRead<GatewayBalances>> {
+    const read = await this.#read(
+      `/v1/actors/${encodeURIComponent(actorId)}/balances`,
+      gatewayBalanceListSchema,
+    );
+    if (read.kind !== 'ok') return read;
+    const { balances, seq } = read.value;
     return {
       kind: 'ok',
-      value: parsed.data,
-      knomosisSeq,
-      etag: response.headers.get('etag'),
+      value: { balances: Object.fromEntries(balances.map((b) => [b.resource, b.amount])), seq },
     };
   }
 
-  async getBalances(
-    actorId: string,
-    etag?: string | null,
-  ): Promise<GatewayReadResult<GatewayBalances>> {
-    return this.#standingRead(
-      `/v1/actors/${encodeURIComponent(actorId)}/balances`,
-      z.record(z.string(), z.string().regex(/^\d+$/)),
-      etag,
-    );
+  getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>> {
+    return this.#read(`/v1/actors/${encodeURIComponent(actorId)}/budget`, gatewayBudgetSchema);
   }
 
-  async getBudget(
-    actorId: string,
-    etag?: string | null,
-  ): Promise<GatewayReadResult<GatewayBudget>> {
-    return this.#standingRead(
-      `/v1/actors/${encodeURIComponent(actorId)}/budget`,
-      z.object({ amount: z.string().regex(/^\d+$/), isLowerBound: z.boolean() }).strict(),
-      etag,
-    );
+  getRoom(room: string): Promise<GatewayRead<GatewayRoom>> {
+    return this.#read(`/v1/rooms/${encodeURIComponent(room)}`, gatewayRoomSchema);
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {
-    const contract = await this.#checkContract();
-    if (contract !== null) return { kind: 'unavailable', detail: contract.detail };
-    const since = sinceSeq === null ? '' : `since=${encodeURIComponent(sinceSeq)}&`;
-    const response = await this.#request('GET', `/v1/events?${since}limit=${limit}`);
+    const confirmed = await this.#confirm();
+    if ('failure' in confirmed) return { kind: 'unavailable', detail: confirmed.failure.detail };
+    const response = await this.#request(
+      'GET',
+      `/v1/events?since=${encodeURIComponent(sinceSeq ?? '0')}&limit=${limit}`,
+    );
     if ('error' in response) return { kind: 'unavailable', detail: response.error };
     if (response.status === 409) {
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        return { kind: 'unavailable', detail: 'unparseable 409 body' };
-      }
-      const parsed = z.object({ oldestSeq: z.string().regex(/^\d+$/) }).safeParse(body);
-      if (!parsed.success) return { kind: 'unavailable', detail: 'invalid 409 shape' };
-      return { kind: 'gap', oldestSeq: parsed.data.oldestSeq };
+      const gap = this.#parse(gatewayGapSchema, response.text);
+      return gap === null
+        ? { kind: 'unavailable', detail: 'unreadable gap answer' }
+        : { kind: 'gap', oldestSeq: gap.oldestSeq };
     }
     if (response.status !== 200) {
       return { kind: 'unavailable', detail: `gateway status ${response.status}` };
     }
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      return { kind: 'unavailable', detail: 'unparseable events body' };
-    }
-    const parsed = z
-      .object({
-        events: z.array(gatewayEventSchema).max(10_000),
-        latestSeq: z.string().regex(/^\d+$/).nullable(),
-      })
-      .strict()
-      .safeParse(body);
-    if (!parsed.success) return { kind: 'unavailable', detail: 'invalid events shape' };
-    return { kind: 'events', events: parsed.data.events, latestSeq: parsed.data.latestSeq };
+    const page = this.#parse(gatewayEventPageSchema, response.text);
+    if (page === null) return { kind: 'unavailable', detail: 'unreadable event page' };
+    return { kind: 'events', ...page, final: confirmed.info.okAdmissionStage === 'Finalized' };
   }
 }

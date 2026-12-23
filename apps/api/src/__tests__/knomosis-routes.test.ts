@@ -9,17 +9,23 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
+import { ledgerSalt } from '../knomosis/pin.js';
 import { createV1Routes } from '../routes/v1.js';
 import { resetTreasuryServicesForTests, setTreasuryServices } from '../treasury/services.js';
 import { seedUserWithSession } from './event-test-helpers.js';
 import {
+  depositMessage,
   freshKnomosisServices,
   type KnomosisFixture,
   LOCAL_DEPLOYMENT,
   resetKnomosisFixture,
+  signedLedgerAction,
   signedSiweLink,
-  signedTypedData,
+  storedAction,
+  TEST_TREASURY_ID,
   testAccount,
+  testAccount2,
+  USDC,
 } from './knomosis-test-helpers.js';
 
 function app() {
@@ -176,7 +182,7 @@ describe('wallet HTTP flow (WS-L.2)', () => {
 });
 
 describe('deployments + manifest (WS-L.1.1a-1)', () => {
-  it('lists active deployments and serves the manifest (domain-separation source)', async () => {
+  it('lists active deployments and serves the manifest (what a signature is bound to)', async () => {
     const fixture = await freshKnomosisServices();
     const { cookie } = await seedUserWithSession(fixture.identity);
     const list = await get('/knomosis/deployments', cookie);
@@ -187,13 +193,11 @@ describe('deployments + manifest (WS-L.1.1a-1)', () => {
 
     const manifest = await get(`/knomosis/deployments/${deploymentId}/manifest`, cookie);
     expect(manifest.status).toBe(200);
-    const manifestBody = (await manifest.json()) as {
-      verifying_contract_address: string;
-      contract_allowlist: string[];
-      chain_id: number;
-    };
-    expect(manifestBody.verifying_contract_address).toMatch(/^0x[0-9a-f]{40}$/);
-    expect(manifestBody.contract_allowlist).toContain(manifestBody.verifying_contract_address);
+    expect(await manifest.json()).toMatchObject({
+      verifying_contract_address: LOCAL_DEPLOYMENT.verifying_contract_address,
+      ledger_salt: ledgerSalt(LOCAL_DEPLOYMENT),
+      resources: LOCAL_DEPLOYMENT.resources,
+    });
   });
 
   it('deployments are 503 under the crypto flag off', async () => {
@@ -352,7 +356,7 @@ describe('additional fail-closed route branches', () => {
       actorUserId: userId,
       payloadHash: `0x${'11'.repeat(32)}`,
       typedDataHash: `0x${'11'.repeat(32)}`,
-      signedAction: { message: {}, signature: '0x' },
+      signedAction: storedAction(),
       submissionState: 'accepted',
       failureReason: null,
       indexedEventRef: null,
@@ -390,7 +394,7 @@ describe('additional fail-closed route branches', () => {
         actorUserId: userId,
         payloadHash: `0x${'11'.repeat(32)}`,
         typedDataHash: `0x${i.toString(16).padStart(64, '0')}`,
-        signedAction: { message: {}, signature: '0x' },
+        signedAction: storedAction(),
         submissionState: 'accepted',
         failureReason: null,
         indexedEventRef: null,
@@ -416,16 +420,15 @@ describe('additional fail-closed route branches', () => {
 describe('preflight → submit → status → standing → receipts over HTTP', () => {
   const ROOM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
-  function depositMessage(deploymentId: string): Record<string, string> {
+  /** A payout of the test grant to the caller's own ledger account. */
+  async function payoutMessage(fixture: KnomosisFixture): Promise<Record<string, string>> {
+    const { treasuryId: _, ...message } = await depositMessage(fixture.gateway, { roomId: ROOM });
     return {
-      roomId: ROOM,
-      treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      asset: 'USDC',
-      amount: '1000000',
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId,
+      ...message,
+      grantId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      ledgerProposal: '0',
+      recipient: testAccount.address,
+      recipientAccount: message['signer'] ?? '',
     };
   }
 
@@ -453,6 +456,35 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
     return walletAccountId;
   }
 
+  it('looks up the ledger account of the caller’s own wallet, and no other', async () => {
+    const fixture = await freshKnomosisServices();
+    const { userId, cookie } = await seedUserWithSession(fixture.identity, { handle: 'acct1' });
+    const other = await seedUserWithSession(fixture.identity, { handle: 'acct2' });
+    const body = {
+      wallet_account_id: await linkAndMapWallet(fixture, userId),
+      deployment_id: LOCAL_DEPLOYMENT.deployment_id,
+      address: testAccount.address,
+    };
+    const lookup = async (who: string, over: Partial<typeof body> = {}) => {
+      const res = await post('/knomosis/accounts/lookup', who, { ...body, ...over });
+      const answer = (await res.json()) as { error?: { code: string } };
+      return { status: res.status, ...answer, code: answer.error?.code };
+    };
+    const mismatch = { status: 404, code: 'wallet_mismatch' };
+    const unavailable = { status: 503, code: 'unavailable' };
+
+    expect(await lookup(cookie)).toMatchObject({ status: 200, signer: '100', nonce: '0' });
+    expect(await lookup(other.cookie)).toMatchObject(mismatch);
+    expect(await lookup(cookie, { address: testAccount2.address })).toMatchObject(mismatch);
+    expect(await lookup(cookie, { deployment_id: crypto.randomUUID() })).toMatchObject(unavailable);
+
+    fixture.gateway.offline = true;
+    expect(await lookup(cookie)).toMatchObject(unavailable);
+    fixture.gateway.offline = false;
+    fixture.gateway.getAccountByAddress = async () => ({ kind: 'missing' });
+    expect(await lookup(cookie)).toMatchObject({ status: 404, code: 'ledger_account_missing' });
+  });
+
   it('drives the full signed-action lifecycle over the BFF', async () => {
     const fixture = await freshKnomosisServices();
     fixture.knomosis.rooms = {
@@ -464,8 +496,8 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
     const { userId, cookie } = await seedUserWithSession(fixture.identity);
     const walletAccountId = await linkAndMapWallet(fixture, userId);
     const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-    const message = depositMessage(deploymentId);
-    const signature = await signedTypedData('treasury_deposit', message);
+    const message = await depositMessage(fixture.gateway, { roomId: ROOM });
+    const signature = await signedLedgerAction('treasury_deposit', message);
 
     const preflight = await post('/knomosis/actions/preflight', cookie, {
       action_type: 'treasury_deposit',
@@ -523,66 +555,13 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
     const standing = await get(`/knomosis/standing/${walletAccountId}/${deploymentId}`, cookie);
     expect(standing.status).toBe(200);
     const standingBody = (await standing.json()) as { balances: Record<string, string> };
-    expect(standingBody.balances['USDC']).toBe('1000000');
+    // The dev ledger's grant, less the deposit.
+    expect(standingBody.balances).toEqual({ [USDC]: '999999999000000' });
 
     // Private receipts are owner-scoped (empty until ingestion finalizes, but
     // the endpoint is reachable and returns a typed shape).
     const receipts = await get('/knomosis/receipts', cookie);
     expect(receipts.status).toBe(200);
-  });
-
-  it('a REPLAYED submit rebuilds a lost actor mapping (R10-5)', async () => {
-    const fixture = await freshKnomosisServices();
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const { userId, cookie } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkAndMapWallet(fixture, userId);
-    const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-    const message = depositMessage(deploymentId);
-    const signature = await signedTypedData('treasury_deposit', message);
-    const idem = crypto.randomUUID();
-    const preflight = await post('/knomosis/actions/preflight', cookie, {
-      action_type: 'treasury_deposit',
-      room_id: ROOM,
-      deployment_id: deploymentId,
-      wallet_account_id: walletAccountId,
-      typed_data_message: message,
-      signature,
-    });
-    const pf = (await preflight.json()) as { preflight_token?: string };
-    const submitBody = {
-      idempotency_key: idem,
-      action_type: 'treasury_deposit',
-      room_id: ROOM,
-      deployment_id: deploymentId,
-      wallet_account_id: walletAccountId,
-      typed_data_message: message,
-      signature,
-    };
-    const submit1 = await post('/knomosis/actions/submit', cookie, {
-      ...submitBody,
-      preflight_token: pf.preflight_token,
-    });
-    expect(submit1.status).toBe(202);
-    // The mapping is LOST (e.g. the original ensureActorMapping side effect failed
-    // or the process died before it ran).
-    await fixture.knomosis.actorMappings.clear();
-    const gone = await get(`/knomosis/standing/${walletAccountId}/${deploymentId}`, cookie);
-    expect(gone.status).not.toBe(200); // no_actor_mapping
-    // A retry with the SAME idempotency key REPLAYS and rebuilds the mapping from
-    // the stored (validated) signed action.  The idempotency replay short-circuits
-    // BEFORE the preflight token is consumed, so any schema-valid token stands in.
-    const submit2 = await post('/knomosis/actions/submit', cookie, {
-      ...submitBody,
-      preflight_token: 'replayed-token-stand-in',
-    });
-    expect(submit2.status).toBe(202);
-    const standing = await get(`/knomosis/standing/${walletAccountId}/${deploymentId}`, cookie);
-    expect(standing.status).toBe(200);
   });
 
   it('a retry REPLAYS even after a kill switch engages — gates are for NEW actions', async () => {
@@ -596,8 +575,8 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
     const { userId, cookie } = await seedUserWithSession(fixture.identity);
     const walletAccountId = await linkAndMapWallet(fixture, userId);
     const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-    const message = depositMessage(deploymentId);
-    const signature = await signedTypedData('treasury_deposit', message);
+    const message = await depositMessage(fixture.gateway, { roomId: ROOM });
+    const signature = await signedLedgerAction('treasury_deposit', message);
     const idem = crypto.randomUUID();
     const preflight = await post('/knomosis/actions/preflight', cookie, {
       action_type: 'treasury_deposit',
@@ -679,60 +658,6 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
     expect(res.status).toBe(404);
   });
 
-  it('a REPLAY of a FAILED (unvalidated) reservation does NOT rebuild the mapping (F8)', async () => {
-    const fixture = await freshKnomosisServices();
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const { userId, cookie } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkAndMapWallet(fixture, userId);
-    const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-    const message = depositMessage(deploymentId);
-    const idem = crypto.randomUUID();
-    // A stored action that FAILED a submit gate before forwarding — its `actor` is
-    // the caller's UNVERIFIED payload value (the reviewer's attack shape).
-    await fixture.knomosis.actions.insert({
-      actionRecordId: crypto.randomUUID(),
-      deploymentId,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      actorWalletAccountId: walletAccountId,
-      actorUserId: userId,
-      payloadHash: '0x',
-      typedDataHash: `0x${'cd'.repeat(32)}`,
-      signedAction: { message, signature: '0x' },
-      submissionState: 'failed',
-      failureReason: 'preflight token missing/expired/used',
-      indexedEventRef: null,
-      reconciliationState: 'pending',
-      idempotencyKey: idem,
-      paymentIntentId: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-    // Clear the mapping so we can detect whether the replay wrongly recreates it.
-    await fixture.knomosis.actorMappings.clear();
-    const signature = await signedTypedData('treasury_deposit', message);
-    const submit = await post('/knomosis/actions/submit', cookie, {
-      preflight_token: 'replayed-token-stand-in',
-      idempotency_key: idem,
-      action_type: 'treasury_deposit',
-      room_id: ROOM,
-      deployment_id: deploymentId,
-      wallet_account_id: walletAccountId,
-      typed_data_message: message,
-      signature,
-    });
-    // The replay returns the stored (failed) state, but the route must NOT rebuild
-    // an actor mapping from an unvalidated `failed` row — so standing stays unmapped.
-    expect(submit.status).toBe(202);
-    const standing = await get(`/knomosis/standing/${walletAccountId}/${deploymentId}`, cookie);
-    expect(standing.status).not.toBe(200);
-  });
-
   describe('a claimed payment_intent_id must BE this transfer (WS-N.2.2c)', () => {
     /** A treasury intent store the test drives directly. */
     function wireIntent(
@@ -775,8 +700,8 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       // the SAME target, not merely the same room/asset/amount.  (A deposit's
       // target IS its treasury — the payout classes name their own row.)
       targetType: 'treasury_deposit',
-      treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      targetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      treasuryId: TEST_TREASURY_ID,
+      targetId: TEST_TREASURY_ID,
       asset: 'USDC',
       amount: '1000000',
       executionState: 'quoted',
@@ -803,7 +728,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       const { userId, cookie } = await seedUserWithSession(fixture.identity);
       const walletAccountId = await linkAndMapWallet(fixture, userId);
       const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const message = depositMessage(deploymentId);
+      const message = await depositMessage(fixture.gateway, { roomId: ROOM });
       wireIntent(liveIntent({ userId, ...overrides }), null, treasuryDeploymentId);
       return await post('/knomosis/actions/preflight', cookie, {
         action_type: 'treasury_deposit',
@@ -812,7 +737,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         wallet_account_id: walletAccountId,
         payment_intent_id: intentId,
         typed_data_message: message,
-        signature: await signedTypedData('treasury_deposit', message),
+        signature: await signedLedgerAction('treasury_deposit', message),
       });
     }
 
@@ -887,17 +812,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       const { userId, cookie } = await seedUserWithSession(fixture.identity);
       const walletAccountId = await linkAndMapWallet(fixture, userId);
       const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const message: Record<string, string> = {
-        roomId: ROOM,
-        grantId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        recipient: testAccount.address,
-        asset: 'USDC',
-        amount: '1000000',
-        actor: testAccount.address,
-        nonce: '7',
-        expiration: String(Math.floor(Date.now() / 1000) + 600),
-        deploymentId,
-      };
+      const message = await payoutMessage(fixture);
       wireIntent(
         {
           paymentIntentId: INTENT,
@@ -905,7 +820,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
           roomId: ROOM,
           targetType: 'steward_compensation',
           targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-          treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          treasuryId: TEST_TREASURY_ID,
           asset: 'USDC',
           amount: '1000000',
           executionState: 'quoted',
@@ -921,7 +836,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         wallet_account_id: walletAccountId,
         payment_intent_id: INTENT,
         typed_data_message: message,
-        signature: await signedTypedData('grant_payout', message),
+        signature: await signedLedgerAction('grant_payout', message),
       });
       // Not `intent_mismatch`: the claim is honoured (the action may still fail
       // its own gates, but never on the intent pairing).
@@ -941,18 +856,8 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
       const recipientUserId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
       const grantId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-      const message: Record<string, string> = {
-        roomId: ROOM,
-        grantId,
-        recipient: testAccount.address,
-        asset: 'USDC',
-        amount: '1000000',
-        actor: testAccount.address,
-        nonce: '7',
-        expiration: String(Math.floor(Date.now() / 1000) + 600),
-        deploymentId,
-      };
-      const signature = await signedTypedData('grant_payout', message);
+      const message = await payoutMessage(fixture);
+      const signature = await signedLedgerAction('grant_payout', message);
       // The recipient wallet's address, hashed under the wireIntent masterSecret.
       const addressHashHex = hashFinancialWalletAddress(
         'test-secret',
@@ -980,7 +885,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         roomId: ROOM,
         targetType: 'steward_compensation',
         targetId: grantId,
-        treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        treasuryId: TEST_TREASURY_ID,
         asset: 'USDC',
         amount: '1000000',
         executionState: 'quoted',
@@ -1030,17 +935,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       // DIFFERENT recipient.  Without the pre-forward binding this passes the
       // intent claim (target/amount/asset match), the WS-L action forwards, and
       // only the later attach catches it — after the money moved.
-      const message: Record<string, string> = {
-        roomId: ROOM,
-        grantId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        recipient: testAccount.address, // the steward's own address
-        asset: 'USDC',
-        amount: '1000000',
-        actor: testAccount.address,
-        nonce: '7',
-        expiration: String(Math.floor(Date.now() / 1000) + 600),
-        deploymentId,
-      };
+      const message = await payoutMessage(fixture);
       wireIntent(
         {
           paymentIntentId: INTENT,
@@ -1048,7 +943,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
           roomId: ROOM,
           targetType: 'grant_payout',
           targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-          treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          treasuryId: TEST_TREASURY_ID,
           asset: 'USDC',
           amount: '1000000',
           executionState: 'quoted',
@@ -1064,7 +959,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         wallet_account_id: walletAccountId,
         payment_intent_id: INTENT,
         typed_data_message: message,
-        signature: await signedTypedData('grant_payout', message),
+        signature: await signedLedgerAction('grant_payout', message),
       });
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
@@ -1103,17 +998,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         const { userId, cookie } = await seedUserWithSession(fixture.identity);
         const walletAccountId = await linkAndMapWallet(fixture, userId);
         const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-        const message: Record<string, string> = {
-          roomId: ROOM,
-          grantId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-          recipient: testAccount.address,
-          asset: 'USDC',
-          amount: '1000000',
-          actor: testAccount.address,
-          nonce: '7',
-          expiration: String(Math.floor(Date.now() / 1000) + 600),
-          deploymentId,
-        };
+        const message = await payoutMessage(fixture);
         wireIntent(
           {
             paymentIntentId: INTENT,
@@ -1121,7 +1006,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
             roomId: ROOM,
             targetType: 'grant_payout',
             targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-            treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+            treasuryId: TEST_TREASURY_ID,
             asset: 'USDC',
             amount: '1000000',
             executionState: 'quoted',
@@ -1138,7 +1023,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
           wallet_account_id: walletAccountId,
           payment_intent_id: INTENT,
           typed_data_message: message,
-          signature: await signedTypedData('grant_payout', message),
+          signature: await signedLedgerAction('grant_payout', message),
         });
       }
       // A steward's claim is honoured (it may still fail a later gate, never on
@@ -1162,17 +1047,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       const { userId, cookie } = await seedUserWithSession(fixture.identity);
       const walletAccountId = await linkAndMapWallet(fixture, userId);
       const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const message: Record<string, string> = {
-        roomId: ROOM,
-        grantId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        recipient: testAccount.address,
-        asset: 'USDC',
-        amount: '1000000',
-        actor: testAccount.address,
-        nonce: '7',
-        expiration: String(Math.floor(Date.now() / 1000) + 600),
-        deploymentId,
-      };
+      const message = await payoutMessage(fixture);
       const key = crypto.randomUUID();
       // The steward ALREADY submitted this room-owned payout — the action is theirs.
       await fixture.knomosis.actions.insert({
@@ -1184,7 +1059,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         actorUserId: userId,
         payloadHash: `0x${'11'.repeat(32)}`,
         typedDataHash: `0x${'22'.repeat(32)}`,
-        signedAction: { message, signature: `0x${'a'.repeat(130)}` },
+        signedAction: storedAction(message),
         submissionState: 'submitted',
         failureReason: null,
         indexedEventRef: null,
@@ -1200,7 +1075,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         roomId: ROOM,
         targetType: 'grant_payout',
         targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        treasuryId: TEST_TREASURY_ID,
         asset: 'USDC',
         amount: '1000000',
         executionState: 'signed',
@@ -1236,17 +1111,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       const { userId, cookie } = await seedUserWithSession(fixture.identity);
       const walletAccountId = await linkAndMapWallet(fixture, userId);
       const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const message: Record<string, string> = {
-        roomId: ROOM,
-        grantId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        recipient: testAccount.address,
-        asset: 'USDC',
-        amount: '1000000',
-        actor: testAccount.address,
-        nonce: '7',
-        expiration: String(Math.floor(Date.now() / 1000) + 600),
-        deploymentId,
-      };
+      const message = await payoutMessage(fixture);
       const key = crypto.randomUUID();
       // Their submit reached the gateway and FAILED before the response landed —
       // a DEAD (`failed`) action the LIVE lookup skips.  The authz must still
@@ -1261,7 +1126,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         actorUserId: userId,
         payloadHash: `0x${'11'.repeat(32)}`,
         typedDataHash: `0x${'22'.repeat(32)}`,
-        signedAction: { message, signature: `0x${'a'.repeat(130)}` },
+        signedAction: storedAction(message),
         submissionState: 'failed',
         failureReason: 'GATEWAY_TIMEOUT',
         indexedEventRef: null,
@@ -1277,7 +1142,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         roomId: ROOM,
         targetType: 'grant_payout',
         targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        treasuryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        treasuryId: TEST_TREASURY_ID,
         asset: 'USDC',
         amount: '1000000',
         executionState: 'signed',
@@ -1321,7 +1186,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       };
       const { userId, cookie } = await seedUserWithSession(fixture.identity);
       const walletAccountId = await linkAndMapWallet(fixture, userId);
-      const message = depositMessage(LOCAL_DEPLOYMENT.deployment_id);
+      const message = await depositMessage(fixture.gateway, { roomId: ROOM });
       wireIntent(null);
       const res = await post('/knomosis/actions/preflight', cookie, {
         action_type: 'treasury_deposit',
@@ -1330,7 +1195,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         wallet_account_id: walletAccountId,
         payment_intent_id: INTENT,
         typed_data_message: message,
-        signature: await signedTypedData('treasury_deposit', message),
+        signature: await signedLedgerAction('treasury_deposit', message),
       });
       expect(res.status).toBe(400);
     });

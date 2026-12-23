@@ -32,7 +32,9 @@ const PAYMENT_INTENT_EDGES: Readonly<Record<PaymentIntentState, readonly Payment
   quoted: ['signed', 'abandoned'],
   signed: ['submitted', 'abandoned'],
   submitted: ['pending', 'failed'],
-  pending: ['confirmed', 'reverted'],
+  // A ledger action can still turn out never to have been applied: its nonce
+  // was spent on another one.
+  pending: ['confirmed', 'reverted', 'failed'],
   confirmed: ['finalized', 'reorged'],
   finalized: ['disputed'],
   reverted: ['created'],

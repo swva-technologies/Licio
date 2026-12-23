@@ -638,7 +638,7 @@ export function createTreasuryGovernanceRoutes() {
           const result = await createTreasury(services, {
             roomId,
             deploymentId: body.deployment_id,
-            treasuryAddress: body.treasury_address,
+            ledgerRoom: body.ledger_room,
             acceptedAssets: body.accepted_assets,
             depositLimits: {
               perUserPerPeriod: body.deposit_limits.per_user_per_period,
@@ -1102,7 +1102,7 @@ export function createTreasuryGovernanceRoutes() {
           if ('code' in result) return tgError(c, result);
           return c.json({
             signature_id: result.signature.signatureId,
-            weight_snapshot: result.signature.weightSnapshot ?? '0',
+            weight_snapshot: result.signature.weightSnapshot,
             eligibility_reason: result.signature.eligibilityReason,
             tally: result.tally,
           });

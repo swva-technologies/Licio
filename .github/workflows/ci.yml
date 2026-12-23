@@ -200,6 +200,46 @@ jobs:
           name: test-results
           path: test-results/
 
+  knomosis-contract:
+    # LI.3: the pinned Knomosis release itself, not our double of it.  The
+    # signing corpus must be that commit's, and Licio's client must understand
+    # that commit's gateway.
+    name: Knomosis Contract
+    runs-on: ubuntu-latest
+    env:
+      KNOMOSIS_GATEWAY_BIN: ${{ github.workspace }}/knomosis-gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: pin
+        run: echo "commit=$(jq -r .knomosis_commit apps/api/src/knomosis/pin.config.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swva-technologies/Knomosis
+          ref: ${{ steps.pin.outputs.commit }}
+          path: knomosis
+      - name: The signing corpus is the pinned commit's
+        run: >-
+          diff <(cat knomosis/solidity/test/CrossCheck/fixtures/signing_input.json; echo)
+          apps/api/src/__tests__/fixtures/knomosis-signing-input.json
+      - id: gateway
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: knomosis-gateway
+          key: knomosis-gateway-${{ runner.os }}-${{ steps.pin.outputs.commit }}
+      - name: Build the gateway
+        if: steps.gateway.outputs.cache-hit != 'true'
+        working-directory: knomosis/runtime
+        run: |
+          cargo build --locked -p knomosis-gateway
+          cp target/debug/knomosis-gateway "$KNOMOSIS_GATEWAY_BIN"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter api test knomosis-gateway-contract knomosis-ledger-action
+
   build-and-size:
     name: Build & Size Check
     runs-on: ubuntu-latest
