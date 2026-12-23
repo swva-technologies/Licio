@@ -7,23 +7,17 @@
 //  - intent expiry (WS-M.3.1b): timed pre-submission intents → abandoned;
 //  - intent reconciliation (WS-M.3.1b/d): action-record states → intent states,
 //    receipts attached at finality;
-//  - proposal settlement (WS-M.4.2d): deliberation/voting deadlines + the
-//    execution-window expiry, per governed room;
+//  - the voter lists (GL.7): the registrar writes every role that is due;
 //  - treasury reconciliation (WS-M.5.2a): the zero-or-explained three-source
 //    snapshot per treasury (divergence alerts + the §28.3 expansion block).
 
 import { mapBounded } from '../lib/concurrency.js';
-import {
-  abandonExpiredReorgs,
-  expireIntents,
-  reconcileGrantPayouts,
-  reconcileIntents,
-} from './intents.js';
-import { settleDueProposals } from './proposals.js';
+import { abandonExpiredReorgs, expireIntents, reconcileIntents } from './intents.js';
 import type { TreasuryServices } from './services.js';
 import { reconcileTreasury } from './treasury-reconciliation.js';
+import { syncVoters } from './voters.js';
 
-/** Rooms/treasuries swept in parallel per tick.  Bounded, not unbounded: the
+/** Treasuries swept in parallel per tick.  Bounded, not unbounded: the
  *  per-item work is a burst of independent queries against the shared pool, so
  *  a wide fan-out would starve the request path this tick shares a process
  *  with.  Same order of magnitude as the sibling sweeps
@@ -34,9 +28,8 @@ export type WsmSchedulerTask =
   | 'wsm_intent_expiry'
   | 'wsm_intent_reconcile'
   | 'wsm_intent_reorg_recovery'
-  | 'wsm_proposal_settle'
-  | 'wsm_treasury_reconcile'
-  | 'wsm_grant_payout_reconcile';
+  | 'wsm_voter_sync'
+  | 'wsm_treasury_reconcile';
 
 export async function runWsmTick(
   services: TreasuryServices,
@@ -67,44 +60,19 @@ export async function runWsmTick(
     onError(error, 'wsm_intent_reorg_recovery');
   }
   try {
-    // Every room with a governance profile is a candidate (production proposals
-    // require an adopted law-pack, which requires a profile).
-    const profiles = await services.profiles.listAll();
-    // ISOLATED PER ROOM — the poison-item philosophy the sibling knomosis tick
-    // already follows for deployments.  A single room whose settlement throws
-    // used to abort the loop, so every room ORDERED AFTER it went unsettled;
-    // the next tick restarts at the same failing room, which makes that
-    // starvation permanent rather than transient.  The enumeration itself stays
-    // under the outer try/catch: with no room list there is nothing to isolate.
-    for (const outcome of await mapBounded(profiles, WSM_SWEEP_CONCURRENCY, (profile) =>
-      settleDueProposals(services, profile.roomId),
-    )) {
-      if (!outcome.ok) onError(outcome.error, 'wsm_proposal_settle');
-    }
+    await syncVoters(services, (error) => onError(error, 'wsm_voter_sync'));
   } catch (error) {
-    onError(error, 'wsm_proposal_settle');
+    onError(error, 'wsm_voter_sync');
   }
   try {
     const treasuries = await services.treasuries.listAll();
-    // Same isolation for the reconciliation sweep: one treasury whose ledger
-    // walk throws must not leave every later treasury unreconciled — an
-    // unreconciled treasury blocks new spend proposals (`treasury_not_synced`),
-    // so a poison row would silently freeze fundraising for the tail of the list.
+    // ISOLATED PER TREASURY — the poison-item philosophy the sibling knomosis
+    // tick follows for deployments: one treasury whose ledger walk throws must
+    // not leave every later one unreconciled, on this tick and the next.
     for (const outcome of await mapBounded(treasuries, WSM_SWEEP_CONCURRENCY, (treasury) =>
       reconcileTreasury(services, treasury.treasuryId),
     )) {
       if (!outcome.ok) onError(outcome.error, 'wsm_treasury_reconcile');
-    }
-    // Grant payout re-projection, over the SAME treasury list and with the same
-    // per-treasury isolation.  The milestone route's inline projection is
-    // deliberately non-fatal, so this is where a swallowed failure lands — and it
-    // is the ONLY thing that reaches an all-rejected grant, which has no payment
-    // intent for `reconcileIntents` to find.  Until it existed, such a grant stayed
-    // unsettled for ever and kept blocking the recipient's last wallet unlink.
-    for (const outcome of await mapBounded(treasuries, WSM_SWEEP_CONCURRENCY, (treasury) =>
-      reconcileGrantPayouts(services, treasury.treasuryId),
-    )) {
-      if (!outcome.ok) onError(outcome.error, 'wsm_grant_payout_reconcile');
     }
   } catch (error) {
     onError(error, 'wsm_treasury_reconcile');

@@ -29,11 +29,13 @@ const EMBEDDING_REQUIRED_KEYS = [
 
 /** The WS-L knomosis-gateway transport is all-or-none: a URL with no token file
  *  (or vice versa) is a deployment typo that would silently leave the gateway
- *  null and degrade every submission/standing read closed, so reject it at
- *  startup rather than at first use. */
+ *  null and degrade every submission/standing read closed, and a gateway with no
+ *  registrar key would leave rooms with money whose voter list nobody can keep
+ *  (GL.7), so reject it at startup rather than at first use. */
 const KNOMOSIS_GATEWAY_REQUIRED_KEYS = [
   'KNOMOSIS_GATEWAY_URL',
   'KNOMOSIS_GATEWAY_TOKEN_FILE',
+  'KNOMOSIS_REGISTRAR_KEY_FILE',
 ] as const;
 
 /** The Gate-19 LCAP→IPFS public-block bridge is all-or-none: a gateway URL with
@@ -109,6 +111,9 @@ export const serverEnvSchema = z.object({
     .url({ message: 'KNOMOSIS_GATEWAY_URL must be a valid URL' })
     .optional(),
   KNOMOSIS_GATEWAY_TOKEN_FILE: z.string().min(1).optional(),
+  // The secp256k1 key (0x-prefixed hex) of Licio's registrar on the ledger: it
+  // signs who may vote in a room and nothing else.  FILE-loaded, like the token.
+  KNOMOSIS_REGISTRAR_KEY_FILE: z.string().min(1).optional(),
   // Web Push / VAPID (WS-C.2.4a). All optional: when unset, push is disabled and
   // the push endpoints report unconfigured rather than failing. The private key
   // lives ONLY here (server env), never in the client bundle (SPEC §6.8, §21.2).

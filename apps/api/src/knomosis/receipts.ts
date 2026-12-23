@@ -24,13 +24,12 @@
 // field.  Without the second check a stored or exported payload could have its
 // room, amount or state rewritten and still verify.
 
-import { canonicalJson, getTypedDataStruct } from '@licio/shared';
+import { canonicalJson, KNOMOSIS_SIGNED_ACTIONS } from '@licio/shared';
 import { pairSummaryToPayload } from './preflight.js';
-import {
-  type KnomosisActionRecordEntity,
-  type KnomosisReceiptRecord,
-  type KnomosisReceiptStore,
-  UNCONFIRMED_RECEIPT_STATE,
+import type {
+  KnomosisActionRecordEntity,
+  KnomosisReceiptRecord,
+  KnomosisReceiptStore,
 } from './stores.js';
 
 /** The COMPLETE public-receipt field allowlist (WS-L.3.4c). */
@@ -127,8 +126,7 @@ export interface ReceiptDeps {
  *  it, and falls back to a state-derived summary. */
 function receiptSummary(record: KnomosisActionRecordEntity, finalState: string): string {
   if (record.preflightSummary !== undefined) return record.preflightSummary;
-  const struct = getTypedDataStruct(record.actionType);
-  const name = struct?.actionName ?? record.actionType;
+  const name = KNOMOSIS_SIGNED_ACTIONS[record.actionType].actionName;
   return `${name} — ${finalState} (${record.typedDataHash.slice(0, 10)}…)`;
 }
 
@@ -157,19 +155,6 @@ function publicReceiptOf(
     createdAt: nowIso,
     updatedAt: nowIso,
   };
-}
-
-/** Before an account is erased: leave the ownerless public receipt of a payout
- *  the ledger has not confirmed, so that the money it takes from the treasury
- *  stays explained.  It holds the public fields alone. */
-export async function leaveUnconfirmedReceipt(
-  deps: ReceiptDeps,
-  record: KnomosisActionRecordEntity,
-): Promise<void> {
-  const nowIso = new Date(deps.now()).toISOString();
-  await deps.receipts.recordUnconfirmed(
-    publicReceiptOf(deps, record, UNCONFIRMED_RECEIPT_STATE, nowIso),
-  );
 }
 
 /** Produce/refresh BOTH receipts for an action's (new) stable state. */

@@ -28,7 +28,6 @@ import {
   reconcileDeployment,
 } from '../knomosis/reconciliation.js';
 import { getKnomosisServices, resetKnomosisServicesForTests } from '../knomosis/services.js';
-import { createContractTypedDataVerifier } from '../knomosis/signatures.js';
 import {
   InMemoryFinancialWalletStore,
   InMemoryGovernanceAuditStore,
@@ -852,24 +851,7 @@ describe('readiness + simulation additional branches', () => {
   });
 });
 
-describe('signature verifier factory + receipts', () => {
-  it('createContractTypedDataVerifier returns undefined with no RPCs, a fn otherwise', () => {
-    expect(createContractTypedDataVerifier({})).toBeUndefined();
-    const verifier = createContractTypedDataVerifier({ 1: 'http://rpc' });
-    expect(typeof verifier).toBe('function');
-  });
-
-  it('the contract verifier returns false for a chain with no endpoint', async () => {
-    const verifier = createContractTypedDataVerifier({ 1: 'http://rpc' });
-    const result = await verifier?.({
-      address: '0xabc',
-      typedDataHash: `0x${'00'.repeat(32)}`,
-      signature: '0x',
-      chainId: 999, // no endpoint
-    });
-    expect(result).toBe(false);
-  });
-
+describe('receipts', () => {
   it('the PUBLIC receipt payload carries exactly the §19.5 allowlist — no more', async () => {
     const fixture = await freshKnomosisServices();
     // A signed message deliberately carrying fields that must NEVER reach the
@@ -1482,7 +1464,6 @@ describe('in-memory store adapters + services getter', () => {
     const deps = {
       wallets: fixture.knomosis.wallets,
       actions: fixture.knomosis.actions,
-      proposalSignatures: fixture.knomosis.proposalSignatures,
       compliance: fixture.knomosis.compliance, // default unavailable ⇒ local text
       treasuryObligations: fixture.knomosis.treasuryObligations,
       ephemeral: fixture.knomosis.ephemeral,
@@ -1547,20 +1528,14 @@ describe('in-memory store adapters + services getter', () => {
     expect(alerts).not.toContain('knomosis.reconcile.critical_divergence');
   });
 
-  it('KnomosisMetrics counts and the nonce store reports usage', async () => {
-    const { KnomosisMetrics, InMemoryActionNonceStore } = await import('../knomosis/services.js');
+  it('KnomosisMetrics counts', async () => {
+    const { KnomosisMetrics } = await import('../knomosis/services.js');
     const metrics = new KnomosisMetrics();
     metrics.increment('a');
     metrics.increment('a', 2);
     expect(metrics.snapshot()['a']).toBe(3);
     metrics.clear();
     expect(metrics.snapshot()).toEqual({});
-
-    const nonces = new InMemoryActionNonceStore();
-    expect(await nonces.isUsed('u', 'd', '1')).toBe(false);
-    expect(await nonces.tryConsume('u', 'd', '1')).toBe(true);
-    expect(await nonces.isUsed('u', 'd', '1')).toBe(true);
-    expect(await nonces.tryConsume('u', 'd', '1')).toBe(false);
   });
 
   it('the lease-guarded scheduler runs when it owns the lease and stops cleanly', async () => {

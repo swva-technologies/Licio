@@ -45,11 +45,13 @@ import { engageKillSwitch } from '../ranking/killswitch.js';
 import { serveFeed } from '../ranking/service.js';
 import { registerRankingConsumers } from '../ranking/services.js';
 import { createV1Routes } from '../routes/v1.js';
+import { loadRegistrar } from '../treasury/registrar.js';
 import {
   createInMemoryTreasuryServices,
   resetTreasuryServicesForTests,
   setTreasuryServices,
 } from '../treasury/services.js';
+
 import { attentionEvent, seedUserWithSession } from './event-test-helpers.js';
 import { resetKnomosisFixture } from './knomosis-test-helpers.js';
 import {
@@ -462,11 +464,8 @@ describe('Test 4 — treasury balance does not change story rank (WS-I.3.1d)', (
       governanceStores: createInMemoryGovernanceStores(),
       membership: {
         memberFacts: async () => null,
-        eligibleMemberCount: async () => ({ count: 0, asOf: new Date(0).toISOString() }),
-        measureEligibleMembers: async () => ({ count: 0, asOf: new Date(0).toISOString() }),
       },
-      treasuryExecutor: { execute: async () => ({ accepted: false, code: null }) },
-      elections: { openElection: async () => false },
+      registrar: loadRegistrar({ NODE_ENV: 'test' }, knomosis.gateway),
     });
     setTreasuryServices(treasury);
 

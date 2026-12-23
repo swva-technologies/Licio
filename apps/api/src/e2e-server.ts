@@ -44,11 +44,7 @@ import {
   setForumServices,
 } from './forum/services.js';
 import { buildAuthorHistoryReader, createRoomAgentModerator } from './governance/forum-agent.js';
-import {
-  createGovernanceService,
-  getGovernanceService,
-  setGovernanceService,
-} from './governance/services.js';
+import { createGovernanceService, setGovernanceService } from './governance/services.js';
 import { createInMemoryGovernanceStores } from './governance/stores.js';
 import { accountRef } from './identity/crypto.js';
 import { installDataRightsHooks } from './identity/data-rights-hooks.js';
@@ -66,6 +62,7 @@ import {
 } from './invariants/services.js';
 import { storeKnomosisConfigValue } from './knomosis/config.js';
 import { exportFinancialWalletData, purgeFinancialWalletData } from './knomosis/data-rights.js';
+import { runningClock } from './knomosis/dev-ledger-rooms.js';
 import { FakeKnomosisGateway } from './knomosis/gateway.js';
 import { createInMemoryKnomosisServices, setKnomosisServices } from './knomosis/services.js';
 import {
@@ -100,14 +97,14 @@ import {
 import { createTestAuthRoute } from './routes/test-auth.js';
 import { createTestWalletRoute } from './routes/test-wallet.js';
 import { buildWsmReadinessChecklistPort } from './treasury/readiness.js';
+import { loadRegistrar } from './treasury/registrar.js';
 import {
-  buildMembershipFactsPort,
+  buildRoomLedgerPort,
   buildRoomTreasuryPort,
-  buildStewardElectionPort,
-  buildTreasuryExecutorPort,
   createInMemoryTreasuryServices,
   setTreasuryServices,
 } from './treasury/services.js';
+import { buildMembershipFactsPort } from './treasury/voters.js';
 
 const env = validateServerEnv(process.env);
 
@@ -329,7 +326,7 @@ const knomosisServices = createInMemoryKnomosisServices({
     domain: identityServices.config.siwe.domain,
     uri: identityServices.config.siwe.uri,
   },
-  gateway: new FakeKnomosisGateway(),
+  gateway: new FakeKnomosisGateway(runningClock()),
   log: (event, meta) => logger.info(meta, event),
 });
 knomosisServices.rooms = buildRoomGovernancePort(forumServices, identityServices);
@@ -387,32 +384,20 @@ identityServices.purgeCompliance = buildCompliancePurge(complianceServices, asyn
 
 // WS-U + WS-M: bind the governance service to EXPLICIT in-memory stores (so the
 // treasury container can share them) and wire the WS-M container exactly like
-// the production boot — real readiness evaluators, the shipped fail-closed
-// treasury executor, forced rotation elections.
+// the production boot — real readiness evaluators, a registrar with a key
+// of its own.
 const governanceStores = createInMemoryGovernanceStores();
-setGovernanceService(
-  createGovernanceService({
-    stores: governanceStores,
-    cryptoFlag: () => knomosisServices.config().cryptoEnabled,
-  }),
-);
+setGovernanceService(createGovernanceService({ stores: governanceStores }));
 knomosisServices.lawPacks = buildLawPackPort(governanceStores);
 const treasuryServices = createInMemoryTreasuryServices({
   knomosis: knomosisServices,
   governanceStores,
-  // No `db` in this harness: the electorate snapshot falls back to the in-memory fold,
-  // which the shared contract suite holds to the same answers as the statement.
   membership: buildMembershipFactsPort(forumServices, identityServices, knomosisServices),
-  treasuryExecutor: buildTreasuryExecutorPort(getGovernanceService()),
-  elections: buildStewardElectionPort(getGovernanceService(), (roomId) =>
-    // ONE measurement reporting the count AND its instant: the election records
-    // that instant as its open, and `castElectionVote` compares a voter's join
-    // against it.
-    forumServices.rooms.measureEligibleVoters(roomId),
-  ),
+  registrar: loadRegistrar(env, knomosisServices.gateway),
 });
 setTreasuryServices(treasuryServices);
 knomosisServices.roomTreasuries = buildRoomTreasuryPort(treasuryServices);
+knomosisServices.roomLedger = buildRoomLedgerPort(treasuryServices);
 knomosisServices.readinessChecklist = buildWsmReadinessChecklistPort(treasuryServices);
 
 await seedForumDemoData(forumServices, ingestionServices, identityServices.store);

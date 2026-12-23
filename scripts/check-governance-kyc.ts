@@ -57,8 +57,15 @@ const GUARD_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** POST routes tolerated WITHOUT the eligibility guard.  EVERY entry needs a
- *  written reason a reviewer can weigh; a stale entry fails the gate. */
-export const ALLOWLIST: ReadonlyArray<{ file: string; path: string; reason: string }> = [
+ *  written reason a reviewer can weigh; a stale entry fails the gate.  An entry
+ *  that names a `method` covers that method alone, for a path whose other
+ *  methods must keep the guard. */
+export const ALLOWLIST: ReadonlyArray<{
+  file: string;
+  method?: string;
+  path: string;
+  reason: string;
+}> = [
   {
     file: 'apps/api/src/routes/governance.ts',
     path: '/rooms/:roomId/governance/agent/freeze',
@@ -113,27 +120,11 @@ export const ALLOWLIST: ReadonlyArray<{ file: string; path: string; reason: stri
   },
   {
     file: 'apps/api/src/routes/treasury-governance.ts',
-    path: '/rooms/:roomId/treasury/grants/:grantId/review',
+    method: 'delete',
+    path: '/rooms/:roomId/governance/voter',
     reason:
-      'staff/steward operations on an ALREADY-APPROVED proposal — the approving votes were ' +
-      'KYC-gated; payouts ride the knomosis compliance rail',
-  },
-  {
-    file: 'apps/api/src/routes/treasury-governance.ts',
-    path: '/rooms/:roomId/treasury/grants/:grantId/milestones/:milestoneId',
-    reason: 'grant lifecycle operations on an approved proposal — same rationale as review',
-  },
-  {
-    file: 'apps/api/src/routes/treasury-governance.ts',
-    path: '/rooms/:roomId/treasury/grants/:grantId/clawback',
-    reason: 'platform-staff enforcement action — enforcement, not participation',
-  },
-  {
-    file: 'apps/api/src/routes/treasury-governance.ts',
-    path: '/rooms/:roomId/governance/delegations/:delegationId/revoke',
-    reason:
-      'WITHDRAWING delegated power (owner/staff) — a member whose KYC lapsed must still be able ' +
-      'to revoke power they delegated while verified',
+      'GIVING UP a place on the voter list — a member whose KYC lapsed must still be able to ' +
+      'leave it',
   },
   // --- rooms.ts: membership + content + lifecycle (NOT governance rule-making) --
   {
@@ -1275,7 +1266,10 @@ export function runGovernanceKycGate(
       }
       if (route.guarded) continue;
       const allowIndex = ALLOWLIST.findIndex(
-        (entry) => entry.file === file && entry.path === route.path,
+        (entry) =>
+          entry.file === file &&
+          entry.path === route.path &&
+          (entry.method === undefined || entry.method === route.method.toLowerCase()),
       );
       if (allowIndex >= 0) {
         usedAllowlist.add(allowIndex);

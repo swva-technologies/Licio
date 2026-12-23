@@ -3,21 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_GOVERNANCE_CONFIG, resolveGovernanceConfig } from '../governance/config.js';
 
 describe('resolveGovernanceConfig (fail-closed)', () => {
-  it('returns the reviewed defaults with no patch (crypto OFF)', () => {
+  it('returns the reviewed defaults with no patch', () => {
     expect(resolveGovernanceConfig()).toEqual(DEFAULT_GOVERNANCE_CONFIG);
-    expect(DEFAULT_GOVERNANCE_CONFIG.cryptoEnabled).toBe(false);
   });
 
   it('applies valid values', () => {
     expect(
       resolveGovernanceConfig({
-        cryptoEnabled: true,
         electionTermSeconds: 100,
         electionWindowSeconds: 50,
         agentInvocationsPerHour: 10,
       }),
     ).toEqual({
-      cryptoEnabled: true,
       electionTermSeconds: 100,
       electionWindowSeconds: 50,
       agentInvocationsPerHour: 10,
@@ -30,7 +27,6 @@ describe('resolveGovernanceConfig (fail-closed)', () => {
         electionTermSeconds: -1,
         electionWindowSeconds: 0,
         agentInvocationsPerHour: 1.5,
-        cryptoEnabled: 'nope' as never,
       }),
     ).toEqual(DEFAULT_GOVERNANCE_CONFIG);
   });

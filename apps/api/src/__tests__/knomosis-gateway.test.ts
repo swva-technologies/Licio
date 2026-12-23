@@ -15,7 +15,13 @@ import {
   type HttpGatewayOptions,
   HttpKnomosisGateway,
 } from '../knomosis/gateway.js';
-import { TEST_TREASURY_ACCOUNT, testAccount, testAccount2, USDC } from './knomosis-test-helpers.js';
+import {
+  passPayout,
+  TEST_TREASURY_ACCOUNT,
+  testAccount,
+  testAccount2,
+  USDC,
+} from './knomosis-test-helpers.js';
 
 const signed = (action: LedgerAction, nonce = 0n, signer = 100n): LedgerSignedAction => ({
   action,
@@ -79,22 +85,29 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     ['a nonce out of turn', signed(transfer(1n), 1n), 'nonce mismatch'],
     ['someone else’s money', signed(transfer(1n, { sender: 101n })), 'not the sender'],
     ['more than is held', signed(transfer(10n ** 18n)), 'insufficient balance'],
-    ['an empty treasury', signed(payout(1n)), 'insufficient balance'],
+    ['a payout in no room', signed(payout(1n)), 'no such room'],
     [
       'a kind it does not model',
-      signed({ kind: 'castVote', room: 7n, proposal: 0n, choice: 'approve' }),
+      signed({ kind: 'freezeResource', resource: 0n }),
       'unsupported action',
     ],
   ])('declines %s', async (_name, action, reason) => {
     expect(await send(await ledger(), action)).toEqual({ kind: 'declined', reason });
   });
 
-  it('pays a proposal out once', async () => {
+  it('pays a passed proposal out once, and only what was voted', async () => {
     const gw = await ledger();
+    const voted = { resource: USDC, recipient: '101', amount: '4' };
+    expect(passPayout(gw, '7', voted)).toBe('0');
+    const declined = (reason: string) => ({ kind: 'declined', reason });
+    expect(await send(gw, signed(payout(4n)))).toEqual(declined('insufficient balance'));
     await send(gw, signed(transfer(10n)));
+    expect(await send(gw, signed(payout(5n), 1n))).toEqual(
+      declined('another effect than was voted'),
+    );
     expect(await send(gw, signed(payout(4n), 1n))).toEqual({ kind: 'accepted' });
     expect(await held(gw, TEST_TREASURY_ACCOUNT)).toBe('6');
-    expect(await send(gw, signed(payout(4n), 2n))).toMatchObject({ kind: 'declined' });
+    expect(await send(gw, signed(payout(4n), 2n))).toEqual(declined('not enactable'));
   });
 
   it('answers a replayed key with the first verdict, applying nothing', async () => {
@@ -120,8 +133,9 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     expect(await gw.getRoom('7')).toEqual({ kind: 'missing' });
     gw.openRoom('7', '100');
     expect(await gw.getRoom('7')).toMatchObject({
-      value: { steward: '100', treasury: TEST_TREASURY_ACCOUNT },
+      value: { steward: '100', treasury: TEST_TREASURY_ACCOUNT, members: 0n },
     });
+    expect(await gw.getProposal('7', '0')).toEqual({ kind: 'missing' });
   });
 
   it('reports a GAP when the cursor falls behind the retained window', async () => {
@@ -141,6 +155,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
       gw.getBalances('100'),
       gw.getBudget('100'),
       gw.getRoom('7'),
+      gw.getProposal('7', '0'),
       gw.getEvents(null, 10),
     ]) {
       expect((await read).kind).toBe('unavailable');
@@ -212,7 +227,7 @@ describe('HttpKnomosisGateway', () => {
     expect((await submit(client(json(body, status)).gw)).kind).toBe(kind);
   });
 
-  it('reads accounts, balances, budgets and rooms', async () => {
+  it('reads accounts, balances, budgets, rooms and proposals', async () => {
     const account = { actorId: '4', signerAddress: null, nextNonce: '2', seq: '9' };
     const byAddress = client(json({ ...account, extra: 'ignored' }));
     expect(await byAddress.gw.getAccountByAddress('0xab')).toEqual({ kind: 'ok', value: account });
@@ -226,15 +241,43 @@ describe('HttpKnomosisGateway', () => {
     });
     const budget = client(json({ actorId: '4', remaining: '70', seq: '9' }));
     expect(await budget.gw.getBudget('4')).toMatchObject({ value: { remaining: '70' } });
+    const rule = { quorumBps: '0', thresholdBps: '5000', window: '2', delay: '1', grace: '9' };
+    const charter = {
+      charterHash: `0x${'00'.repeat(32)}`,
+      exitAddress: testAccount.address,
+      charterRule: rule,
+      payoutRule: rule,
+    };
     const room = client(
       json({
         room: '7',
         treasury: TEST_TREASURY_ACCOUNT,
+        registrar: '3',
         steward: '4',
-        charter: { exitAddress: testAccount.address },
+        members: '2',
+        charter,
       }),
     );
-    expect(await room.gw.getRoom('7')).toMatchObject({ value: { steward: '4' } });
+    expect(await room.gw.getRoom('7')).toMatchObject({ value: { steward: '4', members: 2n } });
+    const proposal = client(
+      json({
+        room: '7',
+        proposal: '0',
+        effect: { kind: 'charter', charter },
+        rule,
+        opened: '5',
+        turn: '6',
+        electorate: '2',
+        approve: '1',
+        reject: '0',
+        abstain: '0',
+        outcome: 'pending',
+      }),
+    );
+    expect(await proposal.gw.getProposal('7', '0')).toMatchObject({
+      value: { approve: 1n, turn: 6n, effect: { kind: 'charter' } },
+    });
+    expect(proposal.calls.at(-1)?.path).toBe('/v1/rooms/7/proposals/0');
   });
 
   it.each([

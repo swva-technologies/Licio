@@ -132,16 +132,9 @@ export function buildRegionResolver(identity: IdentityServices) {
 
 /** The WS-L.3.5d/e guards handed to the WS-U governance service. */
 export function buildGovernanceKillSwitchGuards(services: KnomosisServices): {
-  treasuryExecutionBlocked(roomId: string): Promise<boolean>;
   votingBlocked(roomId: string, voterUserId: string | null): Promise<boolean>;
 } {
   return {
-    treasuryExecutionBlocked: async (roomId) => {
-      const decision = await killSwitchDecision(services.configStore, 'treasury_execution', {
-        roomId,
-      });
-      return decision.engaged;
-    },
     votingBlocked: async (roomId, voterUserId) => {
       const region =
         voterUserId === null ? null : await services.regionResolver.regionForUser(voterUserId);

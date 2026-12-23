@@ -12,7 +12,6 @@ import type {
   LawPack,
   RatificationChoice,
   RatificationResult,
-  Verdict,
 } from '@licio/governance';
 import type { HubModelMetadata } from '@licio/shared';
 
@@ -182,40 +181,6 @@ export interface PendingRemoderationRecord {
   enqueuedAt: string;
   lastAttemptAt: string | null;
 }
-export interface TreasuryActionRecord {
-  actionId: string;
-  roomId: string;
-  category: string;
-  /** `number` (simulation units) or an exact decimal string (minor units) —
-   *  the kernel compares either with exact decimal math (no double rounding). */
-  amount: number | string;
-  asset: string | null;
-  /** The per-asset target allocation for an `investment_rebalance` (null for other
-   *  categories) — persisted so an accepted rebalance can be AUDITED / replayed to
-   *  prove which allocation satisfied the community-voted investment bands. */
-  targetAllocation: readonly { asset: string; fraction: number }[] | null;
-  accepted: boolean;
-  verdict: Verdict;
-  executedAt: string;
-}
-
-/**
- * Canonicalize a persisted treasury amount to its most faithful in-memory form:
- * a `number` when the decimal round-trips through IEEE-754 without loss (so the
- * pre-existing simulation-unit callers keep numbers), otherwise the exact decimal
- * string (so a minor-unit / uint256 amount is never silently rounded).  BOTH the
- * in-memory store and the Drizzle adapter (Postgres `numeric` always deserializes
- * to a string) apply this on READ, so the same stored value reads back identically
- * regardless of backend — the store-interface symmetry the house pattern requires.
- */
-export function canonicalTreasuryAmount(raw: number | string): number | string {
-  const text = typeof raw === 'number' ? String(raw) : raw;
-  const asNumber = Number(text);
-  // Faithful iff number → string reproduces the exact stored decimal; this rejects
-  // > 2^53 integers and precision-losing fractions, which stay exact strings.
-  return Number.isFinite(asNumber) && String(asNumber) === text ? asNumber : raw;
-}
-
 export interface SeatStore {
   get(roomId: string): Promise<StewardSeatRecord | null>;
   put(seat: StewardSeatRecord): Promise<StewardSeatRecord>;
@@ -317,12 +282,6 @@ export interface BindingStore {
 export interface AgentActionStore {
   append(action: AgentActionRecord): Promise<AgentActionRecord>;
   listByRoom(roomId: string, limit: number): Promise<AgentActionRecord[]>;
-  clear(): Promise<void>;
-}
-export interface TreasuryActionStore {
-  append(action: TreasuryActionRecord): Promise<TreasuryActionRecord>;
-  /** Executed (accepted) actions in a category, for kernel window/interval history. */
-  acceptedByRoom(roomId: string): Promise<TreasuryActionRecord[]>;
   clear(): Promise<void>;
 }
 export interface PendingRemoderationStore {
@@ -599,22 +558,6 @@ export class InMemoryAgentActionStore implements AgentActionStore {
   }
 }
 
-export class InMemoryTreasuryActionStore implements TreasuryActionStore {
-  private readonly actions: TreasuryActionRecord[] = [];
-  async append(action: TreasuryActionRecord) {
-    this.actions.push(action);
-    return action;
-  }
-  async acceptedByRoom(roomId: string) {
-    return this.actions
-      .filter((a) => a.roomId === roomId && a.accepted)
-      .map((a) => ({ ...a, amount: canonicalTreasuryAmount(a.amount) }));
-  }
-  async clear() {
-    this.actions.length = 0;
-  }
-}
-
 export class InMemoryPendingRemoderationStore implements PendingRemoderationStore {
   private readonly pending = new Map<string, PendingRemoderationRecord>();
   private key(roomId: string, subjectRef: string) {
@@ -667,7 +610,6 @@ export interface GovernanceStores {
   lawPacks: LawPackStore;
   bindings: BindingStore;
   agentActions: AgentActionStore;
-  treasuryActions: TreasuryActionStore;
   pendingRemoderation: PendingRemoderationStore;
 }
 
@@ -683,7 +625,6 @@ export function createInMemoryGovernanceStores(): GovernanceStores {
     lawPacks: new InMemoryLawPackStore(),
     bindings: new InMemoryBindingStore(),
     agentActions: new InMemoryAgentActionStore(),
-    treasuryActions: new InMemoryTreasuryActionStore(),
     pendingRemoderation: new InMemoryPendingRemoderationStore(),
   };
 }

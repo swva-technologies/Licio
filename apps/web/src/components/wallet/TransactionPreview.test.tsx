@@ -5,23 +5,12 @@
 // the primary button states the exact outcome, cancel is present, and the risk
 // label is announced.  Accessible (axe).
 
-import {
-  assembleTransactionPreview,
-  buildTypedDataPayload,
-  type KnomosisEip712Domain,
-  ledgerTypedDataFor,
-} from '@licio/shared';
+import { assembleTransactionPreview, ledgerTypedDataFor } from '@licio/shared';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { checkA11y } from '../../test/axe.js';
 import { TransactionPreviewCard } from './TransactionPreview.js';
 
-const DOMAIN: KnomosisEip712Domain = {
-  name: 'Licio',
-  version: '1',
-  chainId: 11155111,
-  verifyingContract: '0x0000000000000000000000000000000000000002',
-};
 const MESSAGE = {
   roomId: '11111111-1111-4111-8111-111111111111',
   treasuryId: '22222222-2222-4222-8222-222222222222',
@@ -32,11 +21,12 @@ const MESSAGE = {
   nonce: '7',
   deploymentId: '22222222-2222-4222-8222-222222222222',
 };
-const SIGNED = ledgerTypedDataFor('treasury_deposit', MESSAGE, {
+const BINDING = {
   resources: { USDC: '2' },
   treasuryAccount: '9223372036854775815',
   salt: `0x${'5a'.repeat(32)}`,
-});
+};
+const SIGNED = ledgerTypedDataFor('treasury_deposit', MESSAGE, BINDING);
 const CONTEXT = {
   roomName: 'Water Quality',
   estimatedFee: '~0.0001 ETH',
@@ -68,33 +58,33 @@ describe('TransactionPreviewCard', () => {
     expect(screen.getByText(/final once settled/i)).toBeInTheDocument();
   });
 
-  it('renders EVERY signed field — incl. proposal_sign.proposalId not in the summary (F2)', () => {
-    const PROPOSAL_MESSAGE = {
-      roomId: '11111111-1111-4111-8111-111111111111',
+  it('names the proposal and the ballot a vote signs, which no summary shows (F2)', () => {
+    const vote = {
+      roomId: MESSAGE.roomId,
       proposalId: '99999999-9999-4999-8999-999999999999',
-      purpose: 'vote',
-      choice: 'approve',
-      actor: '0x1111111111111111111111111111111111111111',
+      ledgerProposal: '12',
+      choice: 'reject',
+      actor: MESSAGE.actor,
+      signer: '4',
       nonce: '3',
-      expiration: '1799999999',
-      deploymentId: '22222222-2222-4222-8222-222222222222',
+      deploymentId: MESSAGE.deploymentId,
     };
-    const proposalPreview = assembleTransactionPreview(
-      'proposal_sign',
-      buildTypedDataPayload('proposal_sign', DOMAIN, PROPOSAL_MESSAGE),
-      PROPOSAL_MESSAGE,
-      {
-        ...CONTEXT,
-        displayAmount: null,
-      },
-    );
+    const signed = ledgerTypedDataFor('proposal_vote', vote, BINDING);
     render(
-      <TransactionPreviewCard preview={proposalPreview} onSign={vi.fn()} onCancel={vi.fn()} />,
+      <TransactionPreviewCard
+        preview={assembleTransactionPreview('proposal_vote', signed, vote, {
+          ...CONTEXT,
+          displayAmount: null,
+        })}
+        onSign={vi.fn()}
+        onCancel={vi.fn()}
+      />,
     );
-    // The proposalId is ONLY in signed_fields (the summary shows the contract) —
-    // the user must see the exact proposal they are signing before signing (F2).
-    expect(screen.getByText('99999999-9999-4999-8999-999999999999')).toBeInTheDocument();
     expect(screen.getByText(/exactly what you will sign/i)).toBeInTheDocument();
+    for (const value of Object.values(signed.message)) {
+      expect(screen.getAllByText(String(value)).length, String(value)).toBeGreaterThan(0);
+    }
+    expect(screen.getByRole('button', { name: /reject/i })).toBeInTheDocument();
   });
 
   it('primary button states the exact outcome (never a vague verb)', () => {

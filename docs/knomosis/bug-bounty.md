@@ -30,7 +30,7 @@ reproduced and triaged against a concrete artifact.
   labels, risk state — `apps/api/src/knomosis/wallet.ts`,
   `apps/api/src/routes/wallet.ts`.
 - EIP-712 typed-data signing, EOA ECDSA `ecrecover`, low-s malleability
-  enforcement, and EIP-1271 verification of governance signatures —
+  enforcement —
   `apps/api/src/knomosis/signatures.ts`; the ledger action encoder —
   `packages/shared/src/knomosis/ledger-action.ts`.
 - The canonical typed-data struct registry and the anti-replay quartet
@@ -136,12 +136,14 @@ break of the signing/authorization chain. Examples:
 - Forging or replaying a preflight token, or defeating the typed-data-hash
   binding so a submission executes a payload the user never previewed
   (`preflight.ts` / `submission.ts` anti-TOCTOU).
-- Bypassing EIP-712 / EIP-1271 signature verification, or a low-s
+- Bypassing EIP-712 signature verification, or a low-s
   malleability replay that `signatures.ts` should reject.
 - An XSS-to-wallet-drain chain (§25.6, §31.2): injection → malicious
   signature or silently mutated preview.
-- Executing a treasury action that exceeds a law-pack cap, changes an
-  interval, or spends off-category despite the proof-carrying kernel.
+- Moving a treasury's money without a passed payout, or getting a payout above
+  a law-pack cap past Licio's checks when its vote is opened through Licio.
+- Making the server's registrar key sign anything but `setRole`, or put an
+  account on a room's list of voters that did not ask or may not vote.
 - Forging a manifest/pin so Licio forwards to an attacker contract.
 
 ### 2.2 High — nonce replay, kill-switch bypass, isolation breach
@@ -150,8 +152,7 @@ Serious integrity or authorization failures short of direct theft, or a
 defeat of a defense-in-depth control. Examples:
 
 - Nonce replay: a second live action for one ledger account and nonce
-  (`submission.ts`), or a governance signature whose per-(user, deployment)
-  nonce was consumed (`treasury/proposals.ts`, `tryConsume`).
+  (`submission.ts`).
 - Bypassing or failing to honor an engaged kill switch, or defeating the
   fail-closed / two-person-deactivation logic
   (`apps/api/src/knomosis/killswitch.ts`).

@@ -10,12 +10,7 @@
 import { z } from 'zod';
 import { moneyAmountSchema, treasuryCategorySchema } from './law-pack.js';
 import { verdictRejectionCodeSchema } from './treasury.js';
-import {
-  ELIGIBILITY_REJECTION_CODES,
-  proposalTallyOutcomeSchema,
-  recordedVoteSchema,
-  voterFactsSchema,
-} from './voting.js';
+import { ELIGIBILITY_REJECTION_CODES, VOTE_OUTCOMES, voterFactsSchema } from './voting.js';
 
 const isoSchema = z.string().datetime();
 const labelSchema = z.string().min(1).max(200);
@@ -50,34 +45,27 @@ export const treasuryActionFixtureSchema = z.object({
 });
 export type TreasuryActionFixture = z.infer<typeof treasuryActionFixtureSchema>;
 
-/** A quorum/threshold scenario evaluated by the proposal tally. */
+/** A vote, by its counts, under the rule the ledger would hold it to. */
 export const proposalTallyFixtureSchema = z.object({
   kind: z.literal('proposal_tally'),
   label: labelSchema,
   /** The proposal type whose quorum/threshold rules apply. */
   proposalType: z.string().min(1).max(64),
-  votes: z.array(recordedVoteSchema).max(10_000),
-  /** The quorum basis population for an `eligible_voters` quorum.  IGNORED for a
-   *  `role_class` quorum: there the basis is the pack's multisig signer set, so
-   *  the validator derives the count from `multisig.signers` (mirroring the
-   *  runtime) and only signer ballots count toward quorum. */
-  eligibleCount: z.number().int().min(0),
+  voters: z.number().int().min(0),
+  approve: z.number().int().min(0),
+  reject: z.number().int().min(0),
+  abstain: z.number().int().min(0),
   deadlinePassed: z.boolean(),
-  expect: proposalTallyOutcomeSchema,
+  expect: z.enum(VOTE_OUTCOMES),
 });
-export type ProposalTallyFixture = z.infer<typeof proposalTallyFixtureSchema>;
 
 /** An eligibility scenario evaluated by the §17.5 gate. */
 export const eligibilityFixtureSchema = z.object({
   kind: z.literal('eligibility'),
   label: labelSchema,
   facts: voterFactsSchema,
-  treasuryControlling: z.boolean(),
-  recusalRequired: z.boolean(),
-  clustersAlreadyVoted: z.array(z.string().min(1).max(128)).max(64),
   expect: z.union([z.literal('eligible'), z.enum(ELIGIBILITY_REJECTION_CODES)]),
 });
-export type EligibilityFixture = z.infer<typeof eligibilityFixtureSchema>;
 
 export const lawPackFixtureSchema = z.discriminatedUnion('kind', [
   treasuryActionFixtureSchema,

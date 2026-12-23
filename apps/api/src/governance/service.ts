@@ -19,7 +19,6 @@ import {
   canonicalize,
   deriveCapabilityDescriptor,
   type ElectionRules,
-  evaluateTreasuryAction,
   type GovernancePolicyBundle,
   governancePolicyBundleSchema,
   hasCapability,
@@ -35,12 +34,8 @@ import {
   type RatificationChoice,
   scheduleProposalVote,
   summarizeProposal,
-  type TreasuryCategory,
-  type TreasuryHistoryEntry,
   tallyElection,
   tallyRatification,
-  treasuryActionSchema,
-  type Verdict,
   type VoteSchedule,
 } from '@licio/governance';
 import type { HubModelMetadata, HubModelRef } from '@licio/shared';
@@ -61,18 +56,11 @@ import type {
   GovernanceStores,
   ModelRecord,
   RatificationOutcome,
-  TreasuryActionRecord,
 } from './stores.js';
 
 export interface GovernanceServiceDeps {
   stores: GovernanceStores;
   config: GovernanceConfig;
-  /** LIVE crypto-flag reader (wired at boot to the shared knomosis runtime
-   *  config).  When present it OVERRIDES the boot-time `config.cryptoEnabled`
-   *  snapshot, so disabling the flag at runtime immediately stops treasury
-   *  execution rather than only affecting freshly-booted processes.  Absent ⇒
-   *  the static snapshot (the test/default behaviour). */
-  cryptoFlag?: () => boolean;
   now: () => Date;
   uuid: () => string;
   /** sha-256 hex over a canonical string (node:crypto in prod). */
@@ -81,7 +69,6 @@ export interface GovernanceServiceDeps {
    *  registry).  Guarding INSIDE the service covers every caller — user
    *  routes AND the bounded agent runtime — with one mechanism. */
   killSwitches?: {
-    treasuryExecutionBlocked(roomId: string): Promise<boolean>;
     votingBlocked(roomId: string, voterUserId: string | null): Promise<boolean>;
   };
   /** ADR-3 governed NL provider for the advisory facilitation surfaces (wired
@@ -304,12 +291,6 @@ export class GovernanceService {
     return this.deps.now().toISOString();
   }
 
-  /** The LIVE crypto flag: the wired runtime reader if present, else the
-   *  boot-time config snapshot (WS-L review fix — no stale treasury powers). */
-  private cryptoEnabled(): boolean {
-    return this.deps.cryptoFlag ? this.deps.cryptoFlag() : this.deps.config.cryptoEnabled;
-  }
-
   // --- Stage 1: seat + elections -------------------------------------------
 
   /** Bootstrap the seat to the room creator on room creation (idempotent). */
@@ -341,14 +322,10 @@ export class GovernanceService {
     return this.deps.stores.elections.get(electionId);
   }
 
-  /** Schedule an election when the term has elapsed and none is open (ADR-7).
-   *  `options.force` skips the term-elapsed check for a COMMUNITY-VOTED early
-   *  rotation (a WS-M `steward_rotation` proposal execution) — the one-open-
-   *  per-room guard still applies unconditionally. */
+  /** Schedule an election when the term has elapsed and none is open (ADR-7). */
   async scheduleElection(
     roomId: string,
     options: {
-      force?: boolean;
       /** MEASURES the electorate and reports the instant it measured at, together
        *  (`RoomStore.measureEligibleVoters`).  `opensAt` is then that instant, so
        *  the denominator and the cutoff `castVote` compares against describe one
@@ -361,7 +338,7 @@ export class GovernanceService {
     const seat = await this.deps.stores.seats.get(roomId);
     if (!seat) return err('no_seat', 'Room has no steward seat.');
     if (seat.currentElectionId) return err('election_open', 'An election is already open.');
-    if (!options.force && this.deps.now().getTime() < Date.parse(seat.termEnd)) {
+    if (this.deps.now().getTime() < Date.parse(seat.termEnd)) {
       return err('term_active', 'The current term has not elapsed.');
     }
     // FREEZE the turnout electorate here, after the authorization checks pass so
@@ -1832,99 +1809,6 @@ export class GovernanceService {
     return ok({ lawPackId });
   }
 
-  /**
-   * Submit a treasury action. The kernel proves law-pack compliance; the agent
-   * holds no keys (ADR-4). Fail-closed when crypto is disabled or the capability
-   * is not granted. The verdict (evidence or typed rejection) is logged.
-   */
-  async executeTreasuryAction(
-    roomId: string,
-    input: {
-      category: string;
-      /** `number` (simulation units) or an exact decimal string (minor units). */
-      amount: number | string;
-      asset: string | null;
-      coiDeclared: boolean;
-      proposedAt: string;
-      /** Required for an `investment_rebalance` in a room with a voted investment
-       *  policy — the per-asset target allocation the kernel checks against the
-       *  community-voted bands. */
-      targetAllocation?: readonly { asset: string; fraction: number }[] | null;
-      /** A PROPOSAL-pinned law-pack (WS-M.4.3b): the community-voted execution
-       *  path evaluates the kernel under the pack the spend was authorized
-       *  with, and needs no AI-agent binding — the vote is the authority.
-       *  Omitted/null ⇒ the autonomous-agent path (binding + capabilities). */
-      lawPack?: LawPack | null;
-    },
-  ): Promise<GovernanceResult<Verdict>> {
-    if (!this.cryptoEnabled()) return err('crypto_disabled', 'Crypto features are disabled.');
-    // WS-L.3.5d: the treasury-execution kill switch blocks NEW executions for
-    // every caller (routes + agent runtime); in-flight on-chain executions are
-    // upstream and unaffected.
-    if (this.deps.killSwitches && (await this.deps.killSwitches.treasuryExecutionBlocked(roomId))) {
-      return err('kill_switch_active', 'Treasury execution is temporarily paused.');
-    }
-    const action = treasuryActionSchema.safeParse({
-      actionId: this.deps.uuid(),
-      roomId,
-      category: input.category,
-      amount: input.amount,
-      asset: input.asset,
-      timestamp: this.iso(),
-      proposedAt: input.proposedAt,
-      coiDeclared: input.coiDeclared,
-      proposalRef: null,
-      targetAllocation: input.targetAllocation ?? null,
-    });
-    if (!action.success) return err('invalid_action', 'The treasury action is malformed.');
-    let lawPack: LawPack;
-    if (input.lawPack != null) {
-      // Proposal-driven execution: the pinned pack IS the rulebook, and the
-      // agent-capability gates do not apply (they scope what the room's AI
-      // may do autonomously, not what the members voted — WS-M's caller has
-      // already verified the vote, timelock, challenges, and reservation).
-      lawPack = input.lawPack;
-    } else {
-      const binding = await this.deps.stores.bindings.get(roomId);
-      if (binding === null || !binding.active)
-        return err('no_agent', 'No active agent for the room.');
-      if (!hasCapability(binding.capabilityDescriptor, 'gateway.submit_signed_action')) {
-        return err('no_capability', 'The agent lacks the gateway submission capability.');
-      }
-      // Per-category capability gate (in addition to the gateway cap above): the
-      // community must have granted the capability for THIS category of spend.
-      const categoryCap = TREASURY_ACTION_CAPABILITY[action.data.category];
-      if (!hasCapability(binding.capabilityDescriptor, categoryCap)) {
-        return err('no_capability', `The agent lacks the ${categoryCap} capability.`);
-      }
-      lawPack = await this.resolveLawPack(roomId, binding.lawPackId);
-    }
-    const history: TreasuryHistoryEntry[] = (
-      await this.deps.stores.treasuryActions.acceptedByRoom(roomId)
-    ).map((a) => ({
-      category: a.category as TreasuryHistoryEntry['category'],
-      amount: a.amount,
-      timestamp: a.executedAt,
-    }));
-    const verdict = evaluateTreasuryAction(action.data, lawPack.treasury, history, {
-      cryptoEnabled: this.cryptoEnabled(),
-      now: this.iso(),
-    });
-    const record: TreasuryActionRecord = {
-      actionId: action.data.actionId,
-      roomId,
-      category: input.category,
-      amount: input.amount,
-      asset: input.asset,
-      targetAllocation: action.data.targetAllocation,
-      accepted: verdict.accepted,
-      verdict,
-      executedAt: this.iso(),
-    };
-    await this.deps.stores.treasuryActions.append(record);
-    return ok(verdict);
-  }
-
   // --- helpers --------------------------------------------------------------
 
   /**
@@ -2118,26 +2002,6 @@ export class GovernanceService {
     return lawPack.election;
   }
 }
-
-/**
- * Maps a treasury action category to the per-category capability that authorizes
- * it — enforced in addition to the coarse `gateway.submit_signed_action` gate, so
- * a room that withholds (say) `treasury.grant` cannot have the agent execute a
- * grant even when a grant cap is configured (symmetric with moderation/lawmaking,
- * where each action is gated by its own granted capability).
- */
-const TREASURY_ACTION_CAPABILITY: Record<TreasuryCategory, Capability> = {
-  transparency_report: 'treasury.report',
-  member_distribution: 'treasury.distribute',
-  grant: 'treasury.grant',
-  bounty: 'treasury.grant',
-  investment_rebalance: 'treasury.invest',
-  // WS-M spend categories (proposal-driven disbursements, SPEC §17.6): routine
-  // operational costs are distributions; steward compensation is grant-class
-  // (COI-sensitive, independent-review-eligible).
-  operational: 'treasury.distribute',
-  steward_compensation: 'treasury.grant',
-};
 
 /**
  * Canonical, key-order-independent serialization for digesting a bundle — so two

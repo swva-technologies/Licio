@@ -14,57 +14,27 @@ import {
   assembleTransactionPreview,
   formatMinorUnits,
   KNOMOSIS_ASSET_DECIMALS,
-  type LedgerTypedData,
   ledgerTypedDataFor,
   parseHumanAmountToMinorUnits,
   type RoomTreasuryWire,
-  type TransactionPreview,
 } from '@licio/shared';
 import { useRef, useState } from 'react';
 import { useT } from '../../i18n/index.js';
 import { ApiClientError } from '../../lib/api.js';
-import { useKnomosisManifestQuery, useWalletsQuery } from '../../lib/queries.js';
 import {
   advancePaymentIntent,
   createPaymentIntent,
   fetchPaymentIntent,
 } from '../../lib/treasury-api.js';
-import {
-  lookupLedgerAccount,
-  preflightKnomosisAction,
-  submitKnomosisAction,
-} from '../../lib/wallet-api.js';
-import { discoverProviders, requestAccount, signTypedData } from '../../lib/wallet-signing.js';
+import { lookupLedgerAccount } from '../../lib/wallet-api.js';
 import { RiskDisclosures } from '../compliance/index.js';
-import { StepUpDialog, useStepUpGate } from '../security/StepUpDialog/index.js';
+import { StepUpDialog } from '../security/StepUpDialog/index.js';
 import { Button } from '../ui/Button/index.js';
 import { Input } from '../ui/Input/index.js';
 import { Select } from '../ui/Select/index.js';
 import { TransactionPreviewCard } from '../wallet/TransactionPreview.js';
-
-interface PendingSignature {
-  paymentIntentId: string;
-  /** The submit's client idempotency key (WS-L.3.2a): a fresh UUID per attempt,
-   *  STABLE across lost-response retries of this same signed submission (so they
-   *  replay the one action) and NEW when a fresh attempt assembles a new preview
-   *  (so a retried intent never dedups onto a prior attempt's terminal action).
-   *  It is the client's own key — the intent↔action link is `payment_intent_id`,
-   *  not this, so no server-derived key convention constrains it. */
-  submitKey: string;
-  /** What the server is told, and the ledger action the wallet signs for it. */
-  message: Record<string, string>;
-  payload: LedgerTypedData;
-  preview: TransactionPreview;
-  walletAccountId: string;
-  address: string;
-  /** Set once a WS-L preflight has succeeded for this attempt (WS-L.3.2a).  A
-   *  retry after a lost submit/attach response REPLAYS the submit with this
-   *  token + signature + the stable `submitKey`, rather than signing and
-   *  preflighting again: the first submit already holds the account's nonce, so
-   *  a second preflight would be refused before the idempotent submit-replay
-   *  could recover the action, stranding the intent in `signed`. */
-  signed?: { preflightToken: string; signature: string };
-}
+import { ActionDeclined, failureText, useSignedAction } from '../wallet/useSignedAction.js';
+import { useLedgerWallets } from './useRoomAction.js';
 
 export interface DepositFlowProps {
   roomId: string;
@@ -88,7 +58,9 @@ export function DepositFlow({
   const [busy, setBusy] = useState(false);
   /** WS-N.1.2d: the server requires disclosure acknowledgment first. */
   const [needsDisclosures, setNeedsDisclosures] = useState(false);
-  const [pending, setPending] = useState<PendingSignature | null>(null);
+  const signing = useSignedAction();
+  /** The intent the prepared action settles. */
+  const [intentId, setIntentId] = useState<string | null>(null);
   // ONE idempotency key per (asset, amount) attempt: a retry after a lost
   // create response must recover the SAME intent instead of minting a second
   // allowance-consuming one.  Editing the amount/asset starts a new attempt;
@@ -98,20 +70,24 @@ export function DepositFlow({
    *  has no `signed → signed` edge, and a resumed attempt (a disclosure
    *  published after the preview went up) would otherwise re-run it and 409. */
   const signedRef = useRef<string | null>(null);
-  const wallets = useWalletsQuery(true);
-  const manifest = useKnomosisManifestQuery(treasury.deployment_id);
-  const gate = useStepUpGate();
+  const { manifest, linked } = useLedgerWallets(treasury.deployment_id);
 
   const decimals = KNOMOSIS_ASSET_DECIMALS[asset];
   const paused = treasury.pause_flags['deposits'] === true;
-  const activeWallet = (wallets.data?.items ?? []).find(
-    (wallet) =>
-      wallet.unlink_state === 'active' &&
-      (manifest.data === undefined || wallet.chain_id === manifest.data.chain_id),
-  );
+
+  /** Leave this attempt behind.  Its intent may already be `signed` on the
+   *  server, and the lifecycle has no `signed → signed` edge, so a restart under
+   *  the SAME idempotency key would reuse it and 409 (`invalid_transition`),
+   *  stranding the user until expiry.  Without the key the next deposit mints a
+   *  FRESH intent; this one lapses on its signed TTL. */
+  function abandon(): void {
+    attemptRef.current = null;
+    signedRef.current = null;
+  }
 
   function fail(e: unknown, fallback: string): void {
-    setError(e instanceof ApiClientError ? e.message : fallback);
+    if (e instanceof ActionDeclined) abandon();
+    setError(failureText(e, fallback));
     setBusy(false);
   }
 
@@ -120,15 +96,8 @@ export function DepositFlow({
     setError(null);
     const minorUnits =
       decimals === undefined ? null : parseHumanAmountToMinorUnits(amount, decimals);
-    if (minorUnits === null || manifest.data === undefined || activeWallet === undefined) {
-      setError(
-        activeWallet === undefined
-          ? t(
-              'room.deposit.noWallet',
-              'Link a wallet on the right chain first (Profile → Security).',
-            )
-          : t('room.deposit.badAmount', 'Enter a valid amount for this asset.'),
-      );
+    if (minorUnits === null) {
+      setError(t('room.deposit.badAmount', 'Enter a valid amount for this asset.'));
       return;
     }
     setBusy(true);
@@ -136,16 +105,11 @@ export function DepositFlow({
       // The signature names the account's number on the ledger and its next
       // nonce, so the wallet comes first: without them there is nothing to sign,
       // and no intent worth holding an allowance for.
-      const [provider] = await discoverProviders();
-      const address = provider ? await requestAccount(provider.provider) : null;
-      if (address === null) {
-        setError(t('room.deposit.noProvider', 'No browser wallet is available.'));
-        setBusy(false);
-        return;
-      }
+      if (manifest === undefined) throw new Error('the ledger is not known yet');
+      const { address, walletId } = await signing.account(linked);
       const { signer, nonce } = await lookupLedgerAccount({
         deployment_id: treasury.deployment_id,
-        wallet_account_id: activeWallet.wallet_account_id,
+        wallet_account_id: walletId,
         address,
       });
       const attempt = attemptRef.current;
@@ -191,9 +155,9 @@ export function DepositFlow({
         deploymentId: treasury.deployment_id,
       };
       const payload = ledgerTypedDataFor('treasury_deposit', message, {
-        resources: manifest.data.resources,
+        resources: manifest.resources,
         treasuryAccount: treasury.treasury_account,
-        salt: manifest.data.ledger_salt,
+        salt: manifest.ledger_salt,
       });
       const quote = quoted?.quote as { estimated_fee?: unknown } | null | undefined;
       const estimatedFee =
@@ -210,19 +174,29 @@ export function DepositFlow({
         timelock: null,
         jurisdictionStatus: t('room.deposit.jurisdiction', 'Checked at preflight'),
         riskLabel: 'normal',
-        chainName: manifest.data.chain_name,
+        chainName: manifest.chain_name,
         relatedLink: null,
         supportContact: 'https://licio.app/help',
         displayAmount: decimals === undefined ? null : formatMinorUnits(minorUnits, decimals),
       });
-      setPending({
-        paymentIntentId: created.payment_intent_id,
-        submitKey: crypto.randomUUID(),
-        message,
+      setIntentId(created.payment_intent_id);
+      signing.prepare({
+        request: {
+          action_type: 'treasury_deposit',
+          room_id: roomId,
+          deployment_id: treasury.deployment_id,
+          wallet_account_id: walletId,
+          // This action SETTLES that intent — naming it makes both compliance
+          // legs one attempt, so a high-value deposit is reviewed once and a
+          // reviewer's release of the intent actually lets the deposit through
+          // (WS-N.2.2c).  Unnamed, the WS-L leg would open a second review no
+          // fraud-queue action could clear.
+          payment_intent_id: created.payment_intent_id,
+          typed_data_message: message,
+        },
+        address,
         payload,
         preview,
-        walletAccountId: activeWallet.wallet_account_id,
-        address,
       });
       setBusy(false);
     } catch (e) {
@@ -238,115 +212,51 @@ export function DepositFlow({
     }
   }
 
+  /**
+   * `quoted → signed`, ONCE.  The intent state machine has no `signed →
+   * signed` edge (`signed: ['submitted','abandoned']`), so re-running this
+   * on a resumed attempt 409s `invalid_transition` before the submit can
+   * happen — and this path IS resumable: a disclosure published after the
+   * preview sends the user to the acknowledgment panel and back.  The
+   * client is the only party that knows it already advanced, so it
+   * remembers.
+   */
+  async function markSigned(paymentIntentId: string): Promise<void> {
+    if (signedRef.current === paymentIntentId) return;
+    try {
+      await advancePaymentIntent(roomId, paymentIntentId, 'signed');
+    } catch (e) {
+      // The advance may have LANDED on a prior attempt whose response was
+      // lost, so `signedRef` never got set; re-running it here 409s
+      // `invalid_transition` (no signed→signed edge) and would strand a
+      // deposit that is actually ready to submit until cancel/expiry.  If a
+      // fetch confirms the intent is ALREADY `signed`, the prior advance took
+      // — continue to the submit.  Any other cause (or state) rethrows.
+      if (!(e instanceof ApiClientError && e.code === 'invalid_transition')) throw e;
+      const current = await fetchPaymentIntent(roomId, paymentIntentId);
+      if (current.execution_state !== 'signed') throw e;
+    }
+    signedRef.current = paymentIntentId;
+  }
+
   /** Steps 4–6: sign → WS-L preflight/submit → attach to the intent. */
   async function signAndSubmit(): Promise<void> {
-    if (pending === null) return;
+    if (intentId === null) return;
     setError(null);
     setBusy(true);
     try {
-      // A RETRY after a submit that may already have reached the server replays
-      // that submit (see `signed`): once a preflight has succeeded, its token and
-      // the signature are kept, and used again on re-entry.
-      let signed = pending.signed;
-      if (signed === undefined) {
-        const [provider] = await discoverProviders();
-        if (provider === undefined) {
-          setError(t('room.deposit.noProvider', 'No browser wallet is available.'));
-          setBusy(false);
-          return;
-        }
-        const signature = await signTypedData({
-          provider: provider.provider,
-          address: pending.address,
-          payload: pending.payload,
-        });
-        if (signature === null) {
-          setError(t('room.deposit.rejected', 'The wallet did not sign the deposit.'));
-          setBusy(false);
-          return;
-        }
-        const preflight = await preflightKnomosisAction({
-          action_type: 'treasury_deposit',
-          room_id: roomId,
-          deployment_id: treasury.deployment_id,
-          wallet_account_id: pending.walletAccountId,
-          // This action SETTLES that intent — naming it makes both compliance
-          // legs one attempt, so a high-value deposit is reviewed once and a
-          // reviewer's release of the intent actually lets the deposit through
-          // (WS-N.2.2c).  Unnamed, the WS-L leg would open a second review no
-          // fraud-queue action could clear.
-          payment_intent_id: pending.paymentIntentId,
-          typed_data_message: pending.message,
-          signature,
-        });
-        if (preflight.result === 'fail') {
-          setError(preflight.human_message);
-          setBusy(false);
-          return;
-        }
-        const kept = { preflightToken: preflight.preflight_token, signature };
-        signed = kept;
-        // Unless it was cancelled meanwhile.
-        setPending((current) => (current === null ? null : { ...current, signed: kept }));
-      }
-      // `quoted → signed`, ONCE.  The intent state machine has no `signed →
-      // signed` edge (`signed: ['submitted','abandoned']`), so re-running this
-      // on a resumed attempt 409s `invalid_transition` before the submit can
-      // happen — and this path IS resumable: a disclosure published after the
-      // preview sends the user to the acknowledgment panel and back.  The
-      // client is the only party that knows it already advanced, so it
-      // remembers.
-      if (signedRef.current !== pending.paymentIntentId) {
-        try {
-          await advancePaymentIntent(roomId, pending.paymentIntentId, 'signed');
-        } catch (e) {
-          // The advance may have LANDED on a prior attempt whose response was
-          // lost, so `signedRef` never got set; re-running it here 409s
-          // `invalid_transition` (no signed→signed edge) and would strand a
-          // deposit that is actually ready to submit until cancel/expiry.  If a
-          // fetch confirms the intent is ALREADY `signed`, the prior advance took
-          // — continue to the submit.  Any other cause (or state) rethrows.
-          if (!(e instanceof ApiClientError && e.code === 'invalid_transition')) throw e;
-          const current = await fetchPaymentIntent(roomId, pending.paymentIntentId);
-          if (current.execution_state !== 'signed') throw e;
-        }
-        signedRef.current = pending.paymentIntentId;
-      }
-      // Submission needs fresh step-up; the gate opens the dialog + retries.
-      // Capture into a const so the closure sees the narrowed non-null value.
-      const { preflightToken, signature } = signed;
-      const submitted = await gate.guard(() =>
-        submitKnomosisAction({
-          preflight_token: preflightToken,
-          // The attempt's own key (see `submitKey`): a lost attach response
-          // replays THIS submission and recovers the existing action_record_id
-          // instead of stranding the intent in `signed`.
-          idempotency_key: pending.submitKey,
-          action_type: 'treasury_deposit',
-          room_id: roomId,
-          deployment_id: treasury.deployment_id,
-          wallet_account_id: pending.walletAccountId,
-          payment_intent_id: pending.paymentIntentId,
-          typed_data_message: pending.message,
-          signature,
-        }),
-      );
-      await advancePaymentIntent(
-        roomId,
-        pending.paymentIntentId,
-        'signed',
-        submitted.action_record_id,
-      );
-      onIntentCreated(pending.paymentIntentId);
+      const actionRecordId = await signing.send(() => markSigned(intentId));
+      await advancePaymentIntent(roomId, intentId, 'signed', actionRecordId);
+      onIntentCreated(intentId);
       attemptRef.current = null; // the attempt completed — the next deposit is new
       signedRef.current = null;
-      setPending(null);
+      signing.cancel();
       setAmount('');
       setBusy(false);
     } catch (e) {
       // WS-N.1.2d again — the gate is re-checked at the WS-L preflight AND at
       // submit (a token outlives a disclosure bump), so it can land HERE, after
-      // the preview is up.  `pending` is kept: acknowledging returns to this
+      // the preview is up.  The preview is kept: acknowledging returns to this
       // preview and the signature is retried, rather than stranding a signed
       // intent behind an error message with no way forward.
       if (e instanceof ApiClientError && e.code === 'disclosure_ack_required') {
@@ -361,9 +271,9 @@ export function DepositFlow({
   if (needsDisclosures) {
     // WS-N.1.2d: read + acknowledge the region's current risk disclosures, then
     // return to whatever was in flight (the next attempt passes the server
-    // gate).  This is checked BEFORE the pending preview: a disclosure
+    // gate).  This is checked BEFORE the preview: a disclosure
     // published after the preview went up gates the signing path too, and a
-    // panel rendered only in the no-pending branch would be unreachable exactly
+    // panel rendered only in the no-preview branch would be unreachable exactly
     // when it is needed.
     return (
       <div className="flex flex-col gap-3">
@@ -375,25 +285,16 @@ export function DepositFlow({
     );
   }
 
-  if (pending !== null) {
+  if (signing.preview !== null) {
     return (
       <div className="flex flex-col gap-2">
         <TransactionPreviewCard
-          preview={pending.preview}
+          preview={signing.preview}
           onSign={() => void signAndSubmit()}
           onCancel={() => {
-            setPending(null);
+            signing.cancel();
             setError(null);
-            // Canceling ABANDONS this attempt.  The intent may already be
-            // `signed` on the server (the `quoted → signed` advance succeeded but
-            // submit/attach did not), and the lifecycle has no `signed → signed`
-            // edge — so restarting under the SAME idempotency key would reuse that
-            // signed intent and 409 (`invalid_transition`) when `signAndSubmit`
-            // re-advances it, stranding the user until expiry.  Rotate the attempt
-            // key (clear `attemptRef`) so the next deposit mints a FRESH intent;
-            // the abandoned one lapses on its signed TTL.
-            attemptRef.current = null;
-            signedRef.current = null;
+            abandon();
           }}
           signing={busy}
         />
@@ -402,7 +303,7 @@ export function DepositFlow({
             {error}
           </p>
         ) : null}
-        <StepUpDialog {...gate.dialog} />
+        <StepUpDialog {...signing.dialog} />
       </div>
     );
   }

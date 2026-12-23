@@ -70,7 +70,6 @@ const TREASURY = {
   freeze_reason: null,
   pause_flags: { deposits: false, proposals: false, executions: false },
   reconciliation_state: 'synced' as const,
-  reserved_by_category: {},
   created_at: '2026-06-01T00:00:00.000Z',
 };
 
@@ -405,7 +404,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
     enterAmount('1');
     fireEvent.click(screen.getByRole('button', { name: /review deposit/i }));
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
-    expect(screen.getByText(/link a wallet/i)).toBeInTheDocument();
+    expect(screen.getByText(/linked wallet/i)).toBeInTheDocument();
     expect(mockCreateIntent).not.toHaveBeenCalled();
   });
 
@@ -465,6 +464,40 @@ describe('DepositFlow (WS-M.3.1)', () => {
     );
     expect(bodies[0]?.idempotency_key).toBeDefined();
     expect(bodies[1]?.idempotency_key).not.toBe(bodies[0]?.idempotency_key);
+  });
+
+  it('leaves a deposit the ledger declined behind, with its reason', async () => {
+    const onIntentCreated = vi.fn();
+    mockCreateIntent.mockResolvedValue({
+      payment_intent_id: '55555555-5555-4555-8555-555555555555',
+      existing: false,
+    });
+    mockAdvance.mockResolvedValue({ execution_state: 'ok' });
+    mockSign.mockResolvedValue(SIGNATURE);
+    mockPreflightAction.mockResolvedValue({ result: 'pass', preflight_token: 'token-1' });
+    mockSubmitAction.mockResolvedValue({
+      action_record_id: '66666666-6666-4666-8666-666666666666',
+      submission_state: 'failed',
+      reason_code: 'INSUFFICIENT_BALANCE',
+      human_message: 'The account does not hold that much.',
+    });
+    render(
+      <DepositFlow
+        roomId={TREASURY.room_id}
+        treasury={TREASURY}
+        onIntentCreated={onIntentCreated}
+      />,
+    );
+    enterAmount('2');
+    const review = () => fireEvent.click(screen.getByRole('button', { name: /review deposit/i }));
+    review();
+    fireEvent.click(await screen.findByRole('button', { name: /contribute 2 USDC/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('does not hold that much');
+    expect(onIntentCreated).not.toHaveBeenCalled();
+    review();
+    await waitFor(() => expect(mockCreateIntent).toHaveBeenCalledTimes(2));
+    const keys = mockCreateIntent.mock.calls.map(([, body]) => body.idempotency_key);
+    expect(new Set(keys).size).toBe(2);
   });
 
   it('canceling a SIGNED intent rotates the attempt key so a restart mints a fresh one (thread-X)', async () => {

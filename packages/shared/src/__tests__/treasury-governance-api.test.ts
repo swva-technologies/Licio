@@ -9,22 +9,21 @@ import {
   accountingExportResponseSchema,
   charterCreateRequestSchema,
   charterSectionsSchema,
-  delegationCreateRequestSchema,
   depositLimitsSchema,
-  grantCreateRequestSchema,
   PAYMENT_INTENT_STATES,
   paymentIntentCreateRequestSchema,
   paymentIntentSchema,
   productionProposalCreateSchema,
   proposalChallengeRequestSchema,
-  proposalSignRequestSchema,
   readinessAttestationRequestSchema,
+  roomActionDraftRequestSchema,
   roomGovernanceProfileSchema,
   roomTreasurySchema,
   treasuryCreateRequestSchema,
   treasuryFreezeRequestSchema,
   treasuryPauseRequestSchema,
   treasuryReconciliationSnapshotSchema,
+  voterRegisterRequestSchema,
 } from '../schemas/treasury-governance-api.js';
 
 const UUID = '4c2f8a94-1a5b-4c1e-9f7d-2b6a8c0e1d23';
@@ -173,7 +172,6 @@ describe('treasury schemas (WS-M.2.1a/2.2a)', () => {
       freeze_reason: null,
       pause_flags: { deposits: false, proposals: false, executions: false },
       reconciliation_state: 'synced' as const,
-      reserved_by_category: { grant: '1000' },
       created_at: NOW,
     };
     expect(roomTreasurySchema.parse(treasury)).toEqual(treasury);
@@ -210,7 +208,7 @@ describe('payment-intent wire (WS-M.3.1a-c)', () => {
       payment_intent_id: UUID,
       user_id: UUID,
       room_id: UUID,
-      target_type: 'grant_payout' as const,
+      target_type: 'treasury_deposit' as const,
       target_id: UUID,
       asset: 'USDC',
       amount: '250000',
@@ -236,9 +234,9 @@ describe('production proposal wire (WS-M.4.1a/b)', () => {
     category: 'grant',
     requested_amount: '100000',
     asset: 'USDC',
-    recipient_ref: 'user:abc',
+    recipient_ref: `0x${'ab'.repeat(20)}`,
     conflict_disclosures: 'None: no relationship with the recipient.',
-    risk_assessment: 'Low: capped, milestone-gated.',
+    risk_assessment: 'Low: capped.',
     requested_action: { kind: 'grant' },
     expected_deliverable: 'A published translation.',
     idempotency_key: UUID,
@@ -254,19 +252,35 @@ describe('production proposal wire (WS-M.4.1a/b)', () => {
     ).toBe(false);
   });
 
-  it('sign requests carry typed data + a real signature shape', () => {
-    const sign = {
-      purpose: 'vote' as const,
-      choice: 'approve' as const,
+  it('pays wallets, and nothing that is only a name', () => {
+    expect(
+      productionProposalCreateSchema.safeParse({ ...create, recipient_ref: 'user:abc' }).success,
+    ).toBe(false);
+  });
+
+  it('drafts the actions of a room, not deposits', () => {
+    const draft = {
+      action_type: 'proposal_vote',
       deployment_id: UUID,
-      wallet_account_id: UUID,
-      typed_data_message: { roomId: UUID, nonce: '1' },
-      signature: `0x${'a'.repeat(130)}`,
+      actor: `0x${'ab'.repeat(20)}`,
+      proposal_id: UUID,
+      choice: 'approve',
+      exit_address: null,
     };
-    expect(proposalSignRequestSchema.parse(sign).purpose).toBe('vote');
-    expect(proposalSignRequestSchema.safeParse({ ...sign, signature: 'not-hex' }).success).toBe(
-      false,
-    );
+    expect(roomActionDraftRequestSchema.safeParse(draft).success).toBe(true);
+    for (const change of [{ action_type: 'treasury_deposit' }, { choice: 'maybe' }]) {
+      expect(roomActionDraftRequestSchema.safeParse({ ...draft, ...change }).success).toBe(false);
+    }
+  });
+
+  it('puts nobody on the public list who was not told that it is public', () => {
+    const request = { wallet_account_id: UUID, actor: `0x${'ab'.repeat(20)}` };
+    expect(
+      voterRegisterRequestSchema.safeParse({ ...request, accepts_public_record: true }).success,
+    ).toBe(true);
+    expect(
+      voterRegisterRequestSchema.safeParse({ ...request, accepts_public_record: false }).success,
+    ).toBe(false);
   });
 
   it('challenges require a substantive description', () => {
@@ -280,33 +294,7 @@ describe('production proposal wire (WS-M.4.1a/b)', () => {
   });
 });
 
-describe('grants + delegation + freeze wire', () => {
-  it('grant creation requires at least one milestone', () => {
-    expect(
-      grantCreateRequestSchema.safeParse({
-        proposal_id: UUID,
-        recipient_ref: 'user:abc',
-        purpose: 'Translation work',
-        milestones: [],
-      }).success,
-    ).toBe(false);
-  });
-
-  it('delegation scope is either all or one proposal type', () => {
-    expect(
-      delegationCreateRequestSchema.parse({ delegate_user_id: UUID, scope: { all: true } }).scope,
-    ).toEqual({ all: true });
-    expect(
-      delegationCreateRequestSchema.parse({
-        delegate_user_id: UUID,
-        scope: { proposal_type: 'capped_grant' },
-      }).scope,
-    ).toEqual({ proposal_type: 'capped_grant' });
-    expect(
-      delegationCreateRequestSchema.safeParse({ delegate_user_id: UUID, scope: {} }).success,
-    ).toBe(false);
-  });
-
+describe('freeze + pause + attestation wire', () => {
   it('freeze requests carry scope + source + reason', () => {
     const freeze = {
       action: 'freeze' as const,

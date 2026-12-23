@@ -44,12 +44,10 @@ const deploymentSchema = z
       z.string().regex(/^(0|[1-9]\d{0,19})$/),
     ),
     l1_bridge_address: lowercaseAddress,
-    verifying_contract_address: lowercaseAddress,
     runtime_endpoint_ref: z.string().min(1).max(128),
     contract_manifest_hash: hash32,
     abi_manifest_hash: hash32,
     pinned_knomosis_commit: commitHash,
-    eip712_domain_version: z.string().min(1).max(16),
     confirmation_depth: z.number().int().min(0),
     reversibility: z.record(z.enum(KNOMOSIS_SIGNED_ACTION_TYPES), z.string().min(1).max(500)),
     status: z.enum(['provisioning', 'active', 'frozen', 'retired']),
@@ -60,7 +58,6 @@ const pinSchema = z
   .object({
     $comment: z.string().min(1),
     version: z.number().int().min(1),
-    typed_data_registry_version: z.string().min(1).max(16),
     validation_memo: z.string().min(1).max(256),
     /** The Knomosis release whose gateway contract this build speaks: equal to
      *  the gateway's `/v1/info` `contractVersion` (checked per call). */

@@ -4,7 +4,6 @@
 // admission → bounded moderation → kernel-backed treasury → floor freeze) over
 // deterministic in-memory stores with an injected clock + uuid counter.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resolveGovernanceConfig } from '../governance/config.js';
 import type { ModerationProposer } from '../governance/moderation-proposer.js';
 import type { GovernanceService } from '../governance/service.js';
 import { createGovernanceService } from '../governance/services.js';
@@ -22,13 +21,12 @@ interface Harness {
   now: () => number;
 }
 
-function makeService(cryptoEnabled = false, proposer?: ModerationProposer): Harness {
+function makeService(proposer?: ModerationProposer): Harness {
   let t = START;
   let n = 0;
   const stores = createInMemoryGovernanceStores();
   const svc = createGovernanceService({
     stores,
-    config: resolveGovernanceConfig({ cryptoEnabled }),
     now: () => new Date(t),
     uuid: () => `id-${++n}`,
     // Omitted ⇒ createGovernanceService's deterministic default proposer.
@@ -431,7 +429,7 @@ describe('GovernanceService — Stage 2 model admission', () => {
     expect((await h.stores.models.get(goodId))?.status).toBe('eligible');
 
     // Over-moderation: a model that REMOVES even the benign fixture ⇒ rejected.
-    const over = makeService(false, fixedProposer('remove'));
+    const over = makeService(fixedProposer('remove'));
     await over.svc.bootstrapSeat('r', 'steward');
     const nuke = await over.svc.proposeModel('r', 'steward', goodBundle(), 'p', true);
     const nukeId = nuke.ok ? nuke.value.modelId : '';
@@ -439,7 +437,7 @@ describe('GovernanceService — Stage 2 model admission', () => {
     expect((await over.stores.models.get(nukeId))?.status).toBe('rejected');
 
     // Under-moderation: a model that ALLOWS even clearly-violating spam ⇒ rejected.
-    const under = makeService(false, fixedProposer('allow'));
+    const under = makeService(fixedProposer('allow'));
     await under.svc.bootstrapSeat('r', 'steward');
     const empty = await under.svc.proposeModel('r', 'steward', goodBundle(), 'p', true);
     const emptyId = empty.ok ? empty.value.modelId : '';
@@ -497,97 +495,5 @@ describe('GovernanceService — Stage 3 bounded moderation agent', () => {
     await h.svc.freezeAgent('r');
     const dec = await h.svc.moderate('r', spamCtx, 'c');
     expect(dec.ok && dec.value).toBeNull();
-  });
-});
-
-describe('GovernanceService — Stage 5 kernel-backed treasury', () => {
-  it('is fail-closed when crypto is disabled', async () => {
-    const h = makeService(false);
-    await h.svc.bootstrapSeat('r', 's');
-    const tr = await h.svc.executeTreasuryAction('r', {
-      category: 'transparency_report',
-      amount: 0,
-      asset: null,
-      coiDeclared: false,
-      proposedAt: '2026-06-19T00:00:00.000Z',
-    });
-    expect(tr.ok).toBe(false);
-  });
-
-  it('reads the crypto flag LIVE — a runtime disable stops execution (WS-L review fix)', async () => {
-    let live = true;
-    const svc = createGovernanceService({
-      stores: createInMemoryGovernanceStores(),
-      // Boot config says ENABLED, but the live getter is the source of truth.
-      config: resolveGovernanceConfig({ cryptoEnabled: true }),
-      cryptoFlag: () => live,
-      now: () => new Date(START),
-      uuid: () => crypto.randomUUID(),
-    });
-    await svc.bootstrapSeat('r', 's');
-    // An operator disables the shared crypto flag at runtime.
-    live = false;
-    const tr = await svc.executeTreasuryAction('r', {
-      category: 'transparency_report',
-      amount: 0,
-      asset: null,
-      coiDeclared: false,
-      proposedAt: '2026-06-19T00:00:00.000Z',
-    });
-    expect(tr.ok).toBe(false);
-    if (!tr.ok) expect(tr.code).toBe('crypto_disabled');
-  });
-
-  it('executes a within-bounds action via the kernel when crypto is enabled', async () => {
-    const h = makeService(true);
-    await h.svc.bootstrapSeat('r', 's');
-    const lp = await h.svc.proposeLawPack('r', 's', {
-      lawPackId: 'x',
-      version: '1',
-      allowedProposalTypes: ['treasury'],
-      permittedCapabilities: ['gateway.submit_signed_action', 'treasury.report'],
-      treasury: {
-        caps: [
-          {
-            category: 'transparency_report',
-            perActionMax: 0,
-            perWindowMax: 0,
-            windowSeconds: 3600,
-          },
-        ],
-        minIntervalSeconds: 0,
-        timelockSeconds: 0,
-        materialThreshold: 1,
-        requireCoiFor: [],
-        investment: null,
-      },
-      election: {
-        weightModel: 'one_civic_account_one_vote',
-        minQuorum: 1,
-        minTurnout: 0,
-        termSeconds: 1,
-      },
-    });
-    const lawPackId = lp.ok ? lp.value.lawPackId : '';
-    const p = await h.svc.proposeModel(
-      'r',
-      's',
-      goodBundle({
-        requestedCapabilities: ['gateway.submit_signed_action', 'treasury.report'],
-      }),
-      'p',
-      true,
-    );
-    const modelId = p.ok ? p.value.modelId : '';
-    await h.svc.evaluateModel(modelId);
-    await h.svc.approveModel('r', modelId, null, lawPackId);
-    const tr = await h.svc.executeTreasuryAction('r', {
-      category: 'transparency_report',
-      amount: 0,
-      asset: null,
-      coiDeclared: false,
-      proposedAt: '2026-06-19T00:00:00.000Z',
-    });
-    expect(tr.ok && tr.value.accepted).toBe(true);
   });
 });

@@ -107,7 +107,7 @@ export const queryKeys = {
   // WS-M treasury + production governance.
   governanceProfile: (roomId: string) => ['room', roomId, 'governance-profile'] as const,
   treasuryTab: (roomId: string) => ['room', roomId, 'treasury-tab'] as const,
-  roomGrants: (roomId: string) => ['room', roomId, 'grants'] as const,
+  voterRegistration: (roomId: string) => ['room', roomId, 'voter'] as const,
   paymentIntent: (roomId: string, intentId: string) =>
     ['room', roomId, 'payment-intent', intentId] as const,
   auditChainVerification: (roomId: string) => ['room', roomId, 'audit-chain'] as const,

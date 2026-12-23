@@ -16,20 +16,15 @@ export const targetAllocationSchema = z.object({
 export type TargetAllocationInput = z.infer<typeof targetAllocationSchema>;
 
 export const treasuryActionSchema = z.object({
-  actionId: z.string().min(1).max(128),
-  roomId: z.string().min(1).max(128),
   category: treasuryCategorySchema,
   // Number branch rejects NaN/±Infinity; string branch is an exact decimal for
   // minor-unit (uint256-scale) amounts.  The kernel re-guards validity with exact
   // decimal math so the proof-carrying contract holds for any direct caller.
   amount: moneyAmountSchema,
   asset: z.string().min(1).max(32).nullable(),
-  /** When the action would execute (ISO-8601). */
-  timestamp: z.string().datetime(),
   /** When the action was first proposed (ISO-8601) — drives the timelock check. */
   proposedAt: z.string().datetime(),
   coiDeclared: z.boolean(),
-  proposalRef: z.string().min(1).max(128).nullable(),
   /** For `investment_rebalance`: the proposed per-asset target allocation the
    *  kernel checks against the law-pack investment bands. `null` when the action
    *  is not a rebalance (or none is supplied — the kernel then fails closed if the
