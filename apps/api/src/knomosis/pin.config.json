@@ -4,7 +4,7 @@
   "typed_data_registry_version": "3",
   "validation_memo": "docs/knomosis/finality-validation-memo.md",
   "gateway_contract_version": "0.14.22",
-  "knomosis_commit": "970690f200000000000000000000000000000000",
+  "knomosis_commit": "9016fcdddd003da088272e183c3dfa8f78f33231",
   "toolchains": {
     "lean": "sentinel-local-only",
     "solidity": "sentinel-local-only",
