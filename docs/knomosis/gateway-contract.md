@@ -3,16 +3,15 @@
 | | |
 |---|---|
 | Status | reviewed draft |
-| Date | 2026-07-06 |
-| Task | WS-L.3 intro (`docs/planning/13-knomosis-and-wallets.md`, "Gateway transport contract") |
-| Contract pin | `gateway_contract_version: "0.14.7"` in `apps/api/src/knomosis/pin.config.json`, validated at boot by `apps/api/src/knomosis/pin.ts` (fail-closed strict zod; sentinel pins permitted only for `environment=local`).  The value is the Knomosis release version, which is also the OpenAPI document's `info.version` and the `contractVersion` the gateway reports on `GET /v1/info`; `HttpKnomosisGateway` checks it before talking to the gateway (re-checked every 60 s) and fails closed on a mismatch |
-| Upstream artifact | Knomosis project `docs/planning/gateway_integration_plan.md`; authoritative OpenAPI 3.1 at `docs/api/gateway.openapi.yaml` (Knomosis repo) |
+| Date | 2026-12-23 |
+| Task | WS-L.3 intro (`docs/planning/13-knomosis-and-wallets.md`, "Gateway transport contract"); Knomosis plan units LI.1 to LI.3 |
+| Contract pin | `gateway_contract_version` and `knomosis_commit` in `apps/api/src/knomosis/pin.config.json`, validated at boot by `apps/api/src/knomosis/pin.ts` (fail-closed strict zod). The version is the Knomosis release, which is also the OpenAPI document's `info.version` and the `contractVersion` of `GET /v1/info` |
+| Upstream artifact | the OpenAPI 3.1 document `docs/api/gateway.openapi.yaml` of that Knomosis commit |
 
-This document records the `knomosis-gateway` HTTP/JSON + SSE contract **as
-Licio consumes it** — not the gateway's own documentation. Where the gateway
-plan and Licio's doctrine disagree (pay-to-rank, below), Licio's reading is
-normative for this repository. Every clause is mapped to the implementing
-file so drift between this document and the code is auditable.
+This document records the `knomosis-gateway` HTTP contract **as Licio
+consumes it**, not the gateway's own documentation.  Where the gateway plan
+and Licio's doctrine disagree (pay-to-rank, §8), Licio's reading is normative
+for this repository.
 
 Relevant specification anchors: SPEC §17 (Knomosis integration and hard
 boundaries), §19.5 (on-chain privacy), §22.2 (bounded-context entities),
@@ -21,301 +20,186 @@ gateway security), §30.7 (K2 testnet-gateway phase).
 
 ## 1. Two endpoint families
 
-The boundary has two distinct API surfaces that must never be conflated:
-
 - **Web-facing (`/v1/knomosis/*`, browser → Licio BFF).** Session-cookie +
   CSRF authenticated, zod-validated routes in
-  `apps/api/src/routes/knomosis.ts` (deployments, manifest, preflight,
-  submit, action status, standing, receipts, kill-switch admin) and the
-  wallet-link surface in `apps/api/src/routes/wallet.ts`. Everything except
-  the admin surface requires the fail-closed runtime crypto flag
-  (`apps/api/src/knomosis/config.ts`, `cryptoEnabled` default `false`); when
-  the flag is off these routes return 503, and submission additionally
-  honours the action-submission kill switch
+  `apps/api/src/routes/knomosis.ts` (deployments, manifest, ledger account
+  lookup, preflight, submit, action status, standing, receipts, kill-switch
+  admin) and the wallet-link surface in `apps/api/src/routes/wallet.ts`.
+  Everything except the admin surface requires the fail-closed runtime crypto
+  flag (`apps/api/src/knomosis/config.ts`, `cryptoEnabled` default `false`);
+  submission also honours the action-submission kill switch
   (`apps/api/src/knomosis/killswitch.ts`).
-- **Service-facing (gateway `/v1/*`, Licio BFF → gateway,
-  server-to-server).** Consumed exclusively through the `KnomosisGateway`
-  interface in `apps/api/src/knomosis/gateway.ts`. The browser never talks
-  to the gateway; no gateway URL, token, or actor identifier reaches the
-  client bundle.
+- **Service-facing (gateway `/v1/*`, Licio BFF → gateway).** Consumed only
+  through the `KnomosisGateway` interface in
+  `apps/api/src/knomosis/gateway.ts`.  The browser never talks to the
+  gateway; no gateway URL or token reaches the client bundle.
 
-Gateway endpoints Licio consumes (additive-only within v1):
-
-| Gateway endpoint | Purpose | Licio consumer |
+| Gateway endpoint | Purpose | Consumer |
 |---|---|---|
-| `POST /v1/actions` | submit a signed action → synchronous verdict | `HttpKnomosisGateway.submitAction` (`gateway.ts`), driven by `apps/api/src/knomosis/submission.ts` |
-| `GET /v1/actors/{actorId}/balances[/{resource}]` | eventual-consistent balances | `HttpKnomosisGateway.getBalances` → `apps/api/src/knomosis/standing.ts` |
-| `GET /v1/actors/{actorId}/budget` | budget lower bound | `HttpKnomosisGateway.getBudget` → `standing.ts` |
-| `GET /v1/events?since=` | cursor backfill of the post-reorg event stream | `HttpKnomosisGateway.getEvents` → `apps/api/src/knomosis/ingest.ts` |
-| `GET /v1/events/stream` | live SSE | contract pinned; not yet consumed server-side (residual R4) |
-| `GET /v1/info`, `/healthz`, `/readyz` | deployment/config echoes, liveness | contract pinned; consumption is a tracked residual (R5) |
+| `GET /v1/info` | which contract and which ledger this is | every call, through `HttpKnomosisGateway` (§2) |
+| `POST /v1/actions` | submit a signed action, answered with a verdict | `submission.ts` |
+| `GET /v1/addresses/{address}`, `GET /v1/actors/{actorId}` | an account: its id, its key's address, its next nonce | the account lookup route, preflight, lost verdicts, the rebuild after a gap |
+| `GET /v1/actors/{actorId}/balances`, `…/budget` | what an account holds; its action budget | `standing.ts`, `preflight.ts`, `reconciliation.ts` |
+| `GET /v1/rooms/{room}` | a ledger room, its steward and its treasury account | attaching a room treasury (`treasury/treasury.ts`) |
+| `GET /v1/events?since=&limit=` | the ledger's log, by cursor | `ingest.ts` |
 
-Three implementations of the one interface exist: `HttpKnomosisGateway`
-(production, bearer-token auth, fail-closed parsing), `FakeKnomosisGateway`
-(deterministic in-memory kernel for dev/tests with real seq/idempotency/gap
-semantics), and *absent* — when no gateway is configured,
-`services.gateway()` returns `null` and **every** consumer degrades closed
-(`apps/api/src/knomosis/services.ts`; `submitAction` returns 503
-`GATEWAY_UNAVAILABLE` before consuming any preflight token or nonce).
+Three implementations of the interface exist: `HttpKnomosisGateway`
+(production), `FakeKnomosisGateway` (a small in-memory ledger for dev and
+tests), and *absent*: with no gateway configured `services.gateway()` returns
+`null` and every consumer degrades closed.
 
-## 2. Synchronous verdict, not a chain receipt
+## 2. The pinned contract is checked twice
 
-`POST /v1/actions` returns `{ accepted, verdict, reason?, admissionStage,
-seq }` synchronously. The kernel's admission decision is the response body,
-not an eventual receipt.
+- **At run time.**  Before any call, `HttpKnomosisGateway` reads
+  `/v1/info` and compares `contractVersion` and `deploymentId` with the pin.  A
+  match is trusted for 60 s; a mismatch or an outage is never remembered.  On a
+  mismatch an action is refused (`protocol_error`) and a read is
+  `unavailable`.
+- **In CI.**  The `Knomosis Contract` job checks out `knomosis_commit`,
+  compares the vendored signing corpus with that commit's, builds that
+  commit's gateway, and runs `knomosis-gateway-contract.test.ts` against it in
+  demo mode.  Every schema in `gateway-schemas.ts` reads a real answer there.
 
-- **`200` with `accepted:false` is a normal outcome** (`NotAdmissible`,
-  `InsufficientBudget`), not a transport error — client libraries must not
-  error-retry a kernel decline. `submission.ts` (`forwardToGateway`) maps a
-  declined verdict to the terminal `failed` state with reason code
-  `POLICY_CONFLICT` and a human message; it is never retried.
-- **An unknown verdict fails closed.** The wire schema
-  (`gatewayVerdictSchema` in `gateway.ts`) is `.strict()` over the closed
-  enum `Ok | NotAdmissible | InsufficientBudget`; any unknown verdict
-  byte/shape or unparseable body is a typed `protocol_error`, and
-  `forwardToGateway` transitions the record to `failed` ("the action was
-  not executed") — never an optimistic accept. This mirrors the gateway's
-  own rule that an unknown kernel verdict byte is a `502`.
-- **Transport statuses:** `400`/`413` (gateway rejected the frame) are
-  `protocol_error` (fail closed); every other non-200 (`429`, `503`+
-  `Retry-After`, `502/504`, auth failures) is `unavailable` — the record
-  stays `submitted` and the lease-guarded scheduler
-  (`apps/api/src/knomosis/scheduler.ts`, `resubmitPendingActions` in
-  `submission.ts`) re-submits idempotently.
-- **Acceptance is provisional.** `accepted:true` advances the §23.5 state
-  machine (`VALID_SUBMISSION_TRANSITIONS` in `submission.ts`) only to
-  `accepted`; `settled`/`finalized`/`reverted` arrive later from the event
-  stream (§4).
+Moving the pin is one change: the two fields, and the corpus if it moved.
 
-## 3. Null seq today; confirmation happens via events
+## 3. What a wallet signs, and what is sent
 
-The verdict's `seq` field is present but **`null`** today (gateway open
-question OQ-GW-6; a populated host-side seq is a measured future).
-Accordingly:
+The wallet signs the **ledger's own action** as EIP-712 typed data whose
+fields are the action's (`ledgerTypedData` in
+`packages/shared/src/knomosis/ledger-action.ts`): the domain is the name
+`Knomosis`, version `1` and a salt that names the ledger; there is no chain id
+for the user to add.  Which ledger action each Licio action is, is decided in
+one function, `ledgerActionFor` (`packages/shared/src/knomosis/ledger-binding.ts`),
+which the browser uses to build the prompt and the server uses to rebuild it
+from the same message before it checks the signature.  The mapping itself is
+Knomosis `docs/planning/licio_action_mapping.md`.
 
-- `gatewayVerdictSchema` types `seq` as `nullable()` and no code path treats
-  a null seq as a failure (`gateway.ts`).
-- Licio never blocks on a post-submit seq. An action is confirmed by the
-  event stream: `ingest.ts` matches events to action records by
-  `typed_data_hash` and drives `accepted → settled → finalized` (or
-  `reverted`/`challenged`/`frozen`), writing receipts
-  (`apps/api/src/knomosis/receipts.ts`) and notifying the actor on the
-  stable states.
-- Standing convergence is observed via the `X-Knomosis-Seq` header
-  advancing on subsequent reads (§4), not via the verdict.
+| Licio action | Ledger action |
+|---|---|
+| `treasury_deposit`, `bounty_contribution` | `transfer` to the room's treasury account, `2^63 + room` |
+| `grant_payout` | `enact` of a passed payout proposal |
+| `proposal_sign`, `charter_update`, `steward_rotation` | none yet (Knomosis plan unit GL.7): Licio's own typed data, never forwarded |
 
-When OQ-GW-6 lands a populated seq, the schema already admits the decimal
-string form; adopting it is an additive change (residual R1).
+`POST /v1/actions` carries the signed action in the ledger's binary encoding
+(`encodeLedgerSignedAction`), base64 under `encoding: "cbe"`.  The encoder is
+held to the corpus Lean emits, byte for byte (`knomosis-ledger-action.test.ts`).
 
-## 4. Eventual-consistent reads
+A signature must be a 65-byte ECDSA signature: a contract wallet's (EIP-1271)
+is refused before submission, because the ledger verifies keys only.
 
-Balances, budget, and pool reads are **indexer snapshots**, not host reads:
+## 4. The verdict
 
-- Every 200 carries `X-Knomosis-Seq` (the cursor the snapshot reflects) and
-  a **weak ETag**. `HttpKnomosisGateway.#standingRead` (`gateway.ts`)
-  rejects a response missing a well-formed `X-Knomosis-Seq` as
-  `unavailable` (a snapshot with no cursor is unusable for reconciliation),
-  sends `If-None-Match` on conditional reads, and surfaces `304` as a typed
-  `not_modified`.
-- **Budget is an honest lower bound** until the gateway's authoritative
-  host read path ships (gateway phase G6): `isLowerBound:true` is carried
-  through the typed `GatewayBudget` and surfaced to the client as
-  `is_lower_bound` in `GET /v1/knomosis/standing/:walletId/:deploymentId`
-  (`routes/knomosis.ts`) so the UI can label it. Nothing in Licio treats a
-  lower-bound budget as exact (residual R2 tracks G6 adoption).
-- **Wire conventions:** amounts and ids are decimal strings (validated
-  `/^\d+$/` in `gateway.ts`; exact-decimal arithmetic via
-  `decSum`/`decCompare` from `@licio/governance` in `reconciliation.ts` —
-  no floats anywhere in the money path); opaque bytes are `0x`-hex; an
-  absent balance cell reads `"0"` (`compareActorLedger` in
-  `reconciliation.ts` applies exactly this default).
-- `standing.ts` resolves standing **per selected linked wallet** with
-  ownership verified (`wallet.userId !== userId` is indistinguishable from
-  absence — no cross-user oracle), gates on the crypto flag and the
-  wallet-connection kill switch first, and degrades a gateway failure to
-  `standing_unavailable` — never open.
+- **`Ok`** advances the record to `accepted`.  It is provisional: only the
+  log settles an action (§5).
+- **`NotAdmissible`** is a normal answer, not a transport error.  The record
+  becomes `failed` with reason code `POLICY_CONFLICT`.
+- **`ParseError`**, and the statuses `400`, `413`, `415` and `422`, mean the
+  ledger or the gateway could not read the request: `protocol_error`, and the
+  record becomes `failed`.
+- **`Busy`**, an answer that cannot be read, and every other status leave the
+  record `submitted`: the action may have applied.  The scheduler forwards the
+  same bytes again under the same `Idempotency-Key` (the record's id).
+- An `accepted` that disagrees with its `verdict` is unreadable, never an
+  accept.
 
-## 5. Event stream: exact SSE resume and the 409 gap rule
+**A refusal after a lost verdict is not final by itself.**  The ledger
+refuses a spent nonce, so a refused retry can mean that the first attempt was
+applied.  `lostVerdictFromLedger` (`submission.ts`) asks the ledger: while the
+account's next nonce is still the action's, nothing was applied; once it is
+spent, the log up to that reading decides.
 
-The contract's event plane has two access paths with one semantics:
+## 5. The log settles actions
 
-- **SSE (`GET /v1/events/stream`).** Event ids are composite
-  `"<seq>.<index>"`; a reconnecting consumer replays `Last-Event-ID`, so a
-  mid-seq-group disconnect neither loses nor duplicates. The stream emits
-  heartbeats and the steer events `error{behind,oldestSeq}`,
-  `error{lag_exceeded}`, `error{server_shutdown}`; on steer the consumer
-  backfills via the cursor endpoint and reconnects.
-- **Cursor backfill (`GET /v1/events?since=&limit=`).** Returns the ordered
-  window after the cursor, or **`409 {oldestSeq}`** when the cursor has
-  fallen behind the gateway's retained window.
+`ingest.ts` reads `/v1/events` on the 60 s scheduler tick, one page of whole
+log entries at a time.  A `nonceAdvanced` event names the account and the
+nonce an entry spent, and that pair finds the action: the ledger applies one
+action per nonce, and `knomosis_action_ledger_nonce_uq` holds one live action
+per nonce in Licio.  The entry must also show the action's money moving, since
+the signer may have spent the nonce on something Licio never saw; then the
+action has `failed`.  An applied action becomes `finalized` when `/v1/info`
+reports `okAdmissionStage: Finalized`, and `settled` otherwise.
 
-Licio's server-side consumer today is the **cursor path on the 60 s
-scheduler tick** (`scheduler.ts` → `ingestGatewayEvents` in `ingest.ts`);
-the SSE client is residual R4. The safety properties do not depend on which
-path is used, because ingestion is idempotent over the per-source unique
-key `(deployment_id, gateway_seq, gateway_index)` — a partial unique index
-in `packages/db/src/schema/knomosis-gateway.ts`
-(`on_chain_event_gateway_key_idx`, migration 0059) mirrored by the
-in-memory store (`apps/api/src/knomosis/stores.ts`) — so cursor overlap or
-SSE replay can never double-apply an event.
+Events that name none of Licio's actions are passed over, whatever their
+type.  An event of a type Licio reads that does not have the shape the
+contract gives it stops ingestion where it is, with an alert.
 
-**The 409 gap rule is fail-closed rebuild, never a skip.** A `409
-{oldestSeq}` means an unknown range of possibly balance-, freeze-, or
-governance-affecting events was irrecoverably dropped. `gateway.ts` types
-it as `{ kind: 'gap', oldestSeq }` (a malformed 409 body degrades to
-`unavailable`, still closed); `ingest.ts` then:
+**The 409 gap rule is a fail-closed rebuild, never a skip.**  A `409
+{oldestSeq}` means an unknown range of events is lost.  `ingest.ts` records a
+critical `halted_event_gap`, raises `knomosis.ingest.gap`, and stops.
+Reconciliation of that deployment stops with it.  `rebuildFromSnapshot` then
+judges every in-flight action by its account's next nonce: one whose nonce is
+unspent goes on; one whose nonce is spent is `frozen`, because it may have been
+applied in the lost range.
 
-1. appends a **critical** `event_window_gap` reconciliation divergence
-   (`ReconciliationStore.append`) recording the cursor and `oldestSeq`;
-2. fires the un-silenceable `knomosis.ingest.gap` alert;
-3. **halts** — the cursor is never advanced past a gap;
-4. requires `rebuildFromSnapshot` (`ingest.ts`) to re-anchor every
-   consumer: all non-terminal action records are re-marked
-   `reconciliationState: 'pending'` so the reconciliation engine re-reads
-   standing at the current `X-Knomosis-Seq`, and the rebuild is written to
-   the append-only audit log before ingestion may resume.
+Taking an entry in is idempotent over `(deployment_id, gateway_seq,
+gateway_index)`, and the cursor moves only past a whole entry.
 
-**Unknown event types also halt.** The gateway forwards unknown kernel
-event tags as `type:"unknown"`-style passthrough; Licio's known set is the
-closed `KNOWN_GATEWAY_EVENT_TYPES` list in `ingest.ts`
-(`knomosis.action.{accepted,settled,finalized,reverted,challenged,frozen}`). Any other type
-affecting a tracked deployment appends a critical
-`halted_unsupported_version` divergence, alerts, and halts that
-deployment's ingestion **and** reconciliation (`reconcileDeployment` in
-`reconciliation.ts` refuses to run while one is unresolved) until the
-schema is updated and an operator clears the halt — a possibly material
-event is never silently ignored.
+## 6. Reads
 
-## 6. Service auth and the no-key-custody boundary
+- Every read names the log position it reflects (`seq`).  Amounts and ids are
+  decimal strings; there are no floats in the money path.
+- Balances are keyed by the ledger's resource number.  `resources` in the pin
+  maps an asset code to its number, and an asset without one does not exist on
+  the ledger.  An absent balance is zero.
+- `404` is `missing` (no such account or room), which is different from
+  `unavailable` (an outage, or an answer that cannot be read).
+- `standing.ts` resolves standing per selected linked wallet with ownership
+  verified, gates on the crypto flag and the wallet-connection kill switch
+  first, and degrades a gateway failure to `standing_unavailable`, never open.
 
-- **Bearer-token service auth.** BFF→gateway requests carry a bearer token
-  loaded **from a file at boot** (`KNOMOSIS_GATEWAY_TOKEN_FILE` read via
-  `readFileSync` in `apps/api/src/index.ts`; an unreadable token file logs
-  and disables the gateway — degrade closed, never a half-configured
-  client). The token is held in the `HttpKnomosisGateway` private field and
-  never logged. This is *service* authentication only; it authorizes no
-  user action. mTLS (TLS 1.3) is the contract's hardened option and is a
-  tracked residual (R6). `/healthz`/`/readyz` are auth-exempt upstream.
-- **No key custody anywhere in the path.** The gateway never holds user
-  keys or constructs signatures, and neither does the BFF: the user signs
-  the EIP-712 payload client-side, `submission.ts` recomputes the
-  typed-data digest (`computeTypedDataDigest` in
-  `apps/api/src/knomosis/signatures.ts`) purely to verify it equals the
-  preflight-bound hash (anti-substitution), and forwards
-  `{message, signature}` as opaque bytes — the gateway frames them without
-  decoding. No server-side user signing exists (SPEC §17.3.1, §25.6).
-- **Layered idempotency, never nonce-only.** The web-facing submit carries
-  a client-generated `idempotency_key` unique per submitting account
-  (`knomosisSubmitRequestSchema` in
-  `packages/shared/src/schemas/knomosis-api.ts`;
-  `knomosis_action_idem_idx` on `(actor_user_id, idempotency_key)`);
-  duplicates return the original result without re-processing. The
-  **gateway-facing** `Idempotency-Key` is the `actionRecordId`
-  (`forwardToGateway` in `submission.ts`) — derived from the record
-  identity, never the nonce alone, because the anti-replay nonce is scoped
-  per `(user, deployment)` (`NonceConsumerPort.tryConsume`, consumed
-  atomically *before* the gateway call) and a nonce-only key would collide
-  across actors/deployments. Outage retries reuse the same key, so a
-  double-execution is impossible; the kernel's per-actor nonce gate is the
-  independent upstream safeguard.
+**Reconciliation** (`reconciliation.ts`; SPEC §17.6, §28.3) compares three
+sources: Licio's action records, the receipts written for them, and the
+ledger (the event that settled each action, and what each room's treasury
+account holds).  A treasury may hold more than Licio knows of, because anyone
+can pay into it; only a shortfall is a divergence.  A snapshot older than the
+event cursor is not judged.  Any unexplained divergence blocks treasury
+expansion (`canExpandTreasury`), and a critical one raises an un-silenceable
+alert and asks a human for a treasury freeze review.
 
-## 7. The L1-agnostic boundary
+## 7. Service auth, custody and the L1 boundary
 
-Chain pinning, confirmation depth, reorg handling, and L1 ingestion live
-**upstream** in Knomosis (`l1-ingest` → `knomosis-host` → indexer); the
-gateway only reads the indexer and writes the host. Consequences in this
-repository:
-
-- Licio consumes a **post-reorg** event stream: `ingest.ts` stores gateway
-  events with `reorgState: 'confirmed'` and `blockNumber/txHash/logIndex`
-  null — there is no chain tailing, no reorg detector, and no
-  confirmation-depth loop in Licio for gateway-sourced events. A
-  Knomosis-side revert reaches Licio *as an event*
-  (`knomosis.action.reverted`), moving the action to `reverted` and
-  refreshing its receipts.
-- Licio's problem is therefore **eventual consistency**, handled with the
-  contract's primitives: `X-Knomosis-Seq` monotonicity, the idempotent
-  ingest key, exact resume, and the gap rule above.
-- Three-source reconciliation (`reconcileDeployment` in
-  `reconciliation.ts`; SPEC §17.6, §30.7 K2) compares (1) product-DB action
-  records and the deposit ledger they imply, (2) Knomosis receipts, and
-  (3) the gateway's indexer views — the third source is **mediated by the
-  gateway**, not direct chain observation — evaluated at a common
-  low-watermark seq so mismatched per-entity snapshots cannot hide or
-  falsely report a gap. In-flight states
-  (`submitted/accepted/challenged/frozen`) are in-flight, not mismatches;
-  a critical divergence (`classifyDivergence` against the configured
-  `divergenceCriticalThresholdMinorUnits`, `config.ts`) fires an
-  un-silenceable alert and opens a treasury freeze **review** (a human
-  decides), and any unexplained divergence blocks treasury expansion
-  (`canExpandTreasury`, the §28.3 gate).
-- The pinned per-deployment `confirmation_depth` and reversibility wording
-  remain in `pin.config.json` (`pin.ts` schema) because the *product*
-  still owes users accurate reversibility statements (WS-L.2.6a) even
-  though depth enforcement is upstream.
+- **Bearer-token service auth.** The token is loaded from a file at boot
+  (`KNOMOSIS_GATEWAY_TOKEN_FILE`; an unreadable file disables the gateway) and
+  never logged.  It authorizes no user action.  mTLS is residual R2.
+- **No key custody.** Neither the gateway nor the BFF holds user keys or
+  constructs signatures.
+- **Replay.** The ledger's nonce is what makes a replay harmless.  On top of
+  it, the web-facing submit carries an `idempotency_key` unique per account
+  (`knomosis_action_idem_idx`), and a preflight token is single use and bound
+  to the exact typed-data hash.
+- **L1 stays upstream.** Chain pinning, confirmation depth and reorg handling
+  live in Knomosis (`l1-ingest` → `knomosis-host` → indexer).  Licio reads a
+  log of applied actions and tails no chain.  `confirmation_depth` and the
+  reversibility wording stay in the pin because the product owes its users an
+  accurate statement (WS-L.2.6a).
 
 ## 8. No pay-to-rank: absolute divergence from the gateway plan
 
 The Knomosis gateway plan frames its first slice as "pay-to-rank … an
-additive, crypto-gated ranking signal." **Licio does not adopt that
-framing, and this divergence is intentional and doctrine-level** (SPEC
-§17.1 boundary 1; WS-M invariant 4; to be reconciled with the Knomosis
-project — Licio's invariant prevails).
+additive, crypto-gated ranking signal." **Licio does not adopt that framing,
+and this divergence is intentional and doctrine-level** (SPEC §17.1 boundary
+1; WS-M invariant 4).
 
-Standing read through the gateway is consumed **only inside the `knomosis`
-bounded context** (governance weight resolution, treasury views, action
-eligibility). No balance, budget, pool, deposit, or stake value may reach
-any ranking, search, notification, trend, or recommendation feature, and a
-user without holdings keeps full social participation. Enforcement is
-structural, not behavioral:
+Standing is consumed **only inside the `knomosis` bounded context**
+(governance weight, treasury views, action eligibility).  No balance, budget,
+deposit or stake value may reach any ranking, search, notification, trend or
+recommendation feature, and a user without holdings keeps full social
+participation.  Enforcement is structural:
 
-- `apps/api/src/knomosis/standing.ts` is the single standing-read client;
-  its only production importers are `routes/knomosis.ts` (governance/
-  treasury surfaces) and the simulation module — verified by import scan;
-  no `ranking/`, `events/`, `ingestion/`, or `forum/` module imports it.
-- `packages/ranking/src/denylist.ts` (WS-I.2.1b) rejects any attempt to
-  register a financial field as a ranking feature at the feature-store
-  write boundary; the ten `check:neutrality` tests run as a named CI step
-  on every PR.
-- `packages/db/src/isolation.ts` (WS-D.3.2) proves by BFS over the FK graph
-  that the wallet/`knomosis`-context tables (extended for the WS-L
-  gateway tables in `packages/db/src/schema/knomosis-gateway.ts`) share no
-  join path with ranking tables.
-- Address-bearing identifiers (the wallet→actor mapping,
-  `ensureActorMapping` in `standing.ts`) live only in the `knomosis`
-  bounded context (SPEC §22.2, §19.5).
-- Residual R3: `standing.ts` and `routes/knomosis.ts` reference a *static
-  import-graph test* asserting no ranking/feed/search/notification module
-  imports the standing client; that test must land with the WS-L test
-  phase before this line item is closed.
+- `knomosis-standing-firewall.test.ts` walks the import graph: no ranking,
+  feed, search, notification or forum module reaches `standing.ts`.
+- `packages/ranking/src/denylist.ts` (WS-I.2.1b) rejects a financial field at
+  the feature-store write boundary; `check:neutrality` runs as a named CI step.
+- `packages/db/src/isolation.ts` (WS-D.3.2) proves over the foreign-key graph
+  that the wallet and `knomosis` tables share no join path with ranking tables.
+- The wallet → ledger account mapping lives only in the `knomosis` context
+  (SPEC §22.2, §19.5).
 
-## 9. Contract clause → implementation map
-
-| Contract clause | Implementing artifact |
-|---|---|
-| v0.4 pin, deployment facts, allowlist | `apps/api/src/knomosis/pin.ts` + `pin.config.json` (strict zod at import; sentinel = local-only) |
-| Two endpoint families | `apps/api/src/routes/knomosis.ts`, `routes/wallet.ts` (web) vs `apps/api/src/knomosis/gateway.ts` (service) |
-| Synchronous verdict; 200 `accepted:false` is not an error | `gateway.ts` (`gatewayVerdictSchema`), `submission.ts` (`forwardToGateway`) |
-| Unknown verdict ⇒ fail closed | `gateway.ts` `protocol_error` → `submission.ts` terminal `failed`, never accepted |
-| Null `seq` today; confirm via events | `gateway.ts` (`seq: nullable`), `ingest.ts` (event-driven §23.5 transitions), `receipts.ts` |
-| Eventual-consistent reads: `X-Knomosis-Seq`, weak ETag, `isLowerBound` | `gateway.ts` (`#standingRead`), `standing.ts`, standing route in `routes/knomosis.ts` |
-| Exact resume; no loss/duplication on overlap | idempotent ingest key `(deployment, gateway_seq, gateway_index)`: `ingest.ts`, `stores.ts`, `packages/db/src/schema/knomosis-gateway.ts` |
-| 409 `{oldestSeq}` gap ⇒ fail-closed rebuild | `gateway.ts` (`kind:'gap'`), `ingest.ts` (halt + critical divergence + `rebuildFromSnapshot`) |
-| Unknown event type ⇒ halt, not skip | `ingest.ts` (`KNOWN_GATEWAY_EVENT_TYPES`, `halted_unsupported_version`), `reconciliation.ts` (halted deployments stay halted) |
-| Service bearer auth, file-loaded, no custody | `apps/api/src/index.ts` (token file), `gateway.ts` (header), `submission.ts` (opaque signed bytes; no server-side signing) |
-| Idempotency never nonce-only | `submission.ts` (record-identity gateway key; atomic `(user, deployment, nonce)` consumption) |
-| L1-agnostic; post-reorg stream; gateway-mediated third source | `ingest.ts` (`reorgState:'confirmed'`), `reconciliation.ts` (low-watermark three-source compare, §28.3 gate) |
-| No pay-to-rank (divergence from gateway plan) | `standing.ts` doctrine block, `packages/ranking/src/denylist.ts`, `packages/db/src/isolation.ts`, `check:neutrality` CI step |
-| Dark launch behind the crypto flag | `config.ts` (`cryptoEnabled` default false, fail-closed loader), route gating in `routes/knomosis.ts` |
-
-## 10. Tracked residuals
+## 9. Tracked residuals
 
 | # | Item | Closure target |
 |---|---|---|
-| R1 | Adopt the populated post-submit `seq` when gateway OQ-GW-6 lands (schema already admits it) | WS-L.3.2 follow-up; contract re-pin |
-| R2 | Switch budget reads off `isLowerBound` once the gateway's authoritative host read path (G6) ships | WS-L.3.6 follow-up |
-| R3 | Land the static import-graph test asserting no ranking/feed/search/notification module imports `knomosis/standing.ts` (referenced by the code; not yet in `apps/api/src/__tests__/`) | WS-L test phase (plan phase 4) |
-| R4 | Server-side SSE (`/v1/events/stream`) client with `Last-Event-ID` resume; cursor polling on the 60 s tick is the current consumer (safety-equivalent via the idempotent ingest key) | WS-L.3.3 follow-up (gateway G3) |
-| R5 | Consume `GET /v1/info` config echoes (`freeTier`, `actionCost`, `epochLengthBlocks`, `gasPoolActor`, protocol versions) for deployment-drift observability | WS-L.3 hardening |
-| R6 | mTLS (TLS 1.3) service auth as the hardened alternative to the bearer token | WS-O / gateway G4 hardening |
-| R7 | Wire `compareActorLedger` (exported in `reconciliation.ts`) into the periodic treasury-ledger sweep and its tests | WS-L.3.4 follow-up (plan phase 4) |
+| R1 | A client for the live stream (`/v1/events/stream`); the 60 s cursor read is equally safe, only slower | WS-L.3.3 follow-up |
+| R2 | mTLS (TLS 1.3) service auth as the hardened alternative to the bearer token | WS-O |
+| R3 | The three governance actions as ledger actions | Knomosis plan unit GL.7 |
+| R4 | A second contract run against the Sepolia stack, once its manifest replaces the local pin | Knomosis plan unit LI.4 |

@@ -105,17 +105,16 @@ provenance record, not a conveyance of GPL code.
 ### 4.2 Runtime topology: separate processes over a versioned HTTP contract
 
 Licio's BFF talks to the Knomosis runtime exclusively through the
-`knomosis-gateway` contract v0.4 (HTTP/JSON + SSE), implemented in
+`knomosis-gateway` contract (HTTP/JSON), implemented in
 `apps/api/src/knomosis/gateway.ts`:
 
-- `HttpKnomosisGateway` (`gateway.ts` line ~258) is a `fetch`-based client
+- `HttpKnomosisGateway` is a `fetch`-based client
   against `env.KNOMOSIS_GATEWAY_URL` with file-loaded bearer-token service
   auth, wired in `apps/api/src/index.ts` (the `setServicesGateway(...,
   new HttpKnomosisGateway({ baseUrl: env.KNOMOSIS_GATEWAY_URL, ... }))`
   branch). The gateway process is a separately deployed program.
 - All exchange happens over sockets in wire formats validated by
-  Licio-authored zod schemas (`gatewayVerdictSchema`, `gatewayEventSchema`,
-  the standing-read envelope in the same file).
+  Licio-authored zod schemas (`apps/api/src/knomosis/gateway-schemas.ts`).
 
 Under the FSF's own criteria (GPL FAQ, "mere aggregation" /
 `MereAggregation`: two programs communicating "at arm's length" through
@@ -137,8 +136,8 @@ Knomosis sources:
   simulation, readiness, kill switch, signature verification
   (`signatures.ts` implements EIP-712/EIP-1271/ECDSA — public Ethereum
   standards), stores and Drizzle adapters.
-- `packages/shared/src/knomosis/` (`typed-data.ts`, `preview.ts`,
-  `index.ts`) and `packages/shared/src/schemas/{wallet-api,knomosis-api}.ts`
+- `packages/shared/src/knomosis/` (`typed-data.ts`, `ledger-action.ts`,
+  `ledger-binding.ts`, `preview.ts`, `index.ts`) and `packages/shared/src/schemas/{wallet-api,knomosis-api}.ts`
   — typed-data construction and wire contracts.
 - `packages/db/src/schema/knomosis-gateway.ts` + migration 0059, and the
   `packages/db/src/isolation.ts` wallet↔ranking isolation guard.

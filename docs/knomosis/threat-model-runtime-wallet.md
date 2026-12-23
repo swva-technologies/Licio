@@ -14,7 +14,7 @@ This document threat-models two surfaces of the Licio–Knomosis integration:
 
 1. **The Knomosis Rust runtime layer** (SPEC §17.2: host adapter, L1 event
    ingestion, storage/indexing, fault-proof observation, networking) *as Licio
-   consumes it*. Under the pinned gateway contract v0.4
+   consumes it*. Under the pinned gateway contract
    (`apps/api/src/knomosis/pin.config.json`, `gateway_contract_version`), Licio
    never speaks to the runtime directly: every interaction is mediated by the
    `knomosis-gateway` HTTP/JSON seam (`apps/api/src/knomosis/gateway.ts`).
@@ -37,17 +37,17 @@ This document threat-models two surfaces of the Licio–Knomosis integration:
 ```
 user wallet (keys; never Licio's)          ← boundary A: signing
    │  eth_signTypedData_v4 / SIWE
-browser (PWA; builds payload from the shared registry)
+browser (PWA; builds the payload with the shared code)
    │  session cookie + CSRF + step-up      ← boundary B: BFF authn/authz
-apps/api  (preflight → submit; verifies signatures, consumes nonces)
-   │  bearer-token HTTP/JSON, gateway contract v0.4   ← boundary C: gateway
+apps/api  (preflight → submit; verifies signatures and nonces)
+   │  bearer-token HTTP/JSON, pinned contract         ← boundary C: gateway
 knomosis-gateway → Rust runtime → Solidity settlement → L1
 ```
 
 Standing assumptions (verified in code, not assumed):
 
-- **No custody anywhere.** The gateway client forwards the signed action as
-  opaque bytes; no signing key exists server-side (`gateway.ts` header
+- **No custody anywhere.** The gateway client forwards the action the
+  wallet signed; no signing key exists server-side (`gateway.ts` header
   contract; the no-custody sweep test in
   `packages/shared/src/__tests__/knomosis-typed-data.test.ts` asserts no
   wallet/knomosis wire schema carries key or seed material).
@@ -56,8 +56,8 @@ Standing assumptions (verified in code, not assumed):
   (`packages/db/src/isolation.ts`, BFS over the FK/view graph, fail-closed
   classification), so a compromise of this surface cannot become a covert
   ranking input.
-- **Pinned deployment facts.** Commit, chain id, verifying contract, contract
-  allowlist, ABI/manifest hashes, and toolchain versions (Lean/Solidity/Rust)
+- **Pinned deployment facts.** Commit, chain id, ledger id, resource
+  numbers, contract addresses, ABI/manifest hashes, and toolchain versions (Lean/Solidity/Rust)
   load from `pin.config.json` through a strict zod schema that throws at boot;
   sentinel values are permitted only for `environment=local`
   (`apps/api/src/knomosis/pin.ts`).
@@ -80,18 +80,15 @@ accepted actions).
 
 Mitigations (containment — Licio treats the runtime as untrusted input):
 
-- Every gateway response is parsed against strict zod schemas; an unknown
-  verdict or malformed body is a typed `protocol_error` that **fails the
-  action closed**, never an optimistic accept (`gateway.ts`
-  `gatewayVerdictSchema` `.strict()`; `submission.ts` `forwardToGateway`
-  transitions to `failed` on `protocol_error`).
-- An **unknown event type** halts ingestion into
-  `halted_unsupported_version` rather than being skipped
-  (`apps/api/src/knomosis/ingest.ts`, `KNOWN_GATEWAY_EVENT_TYPES` fail-closed
-  set); a corrupted runtime emitting garbage stops the pipeline instead of
-  poisoning product state.
-- Three-source reconciliation (product DB vs. receipts vs. gateway indexer
-  views) detects divergence up to a common low-watermark seq; a critical
+- Every gateway response is parsed against zod schemas
+  (`gateway-schemas.ts`); an unknown verdict or malformed body is **never an
+  accept**: the record stays `submitted` until the ledger itself answers, and
+  a refused request is recorded `failed` (`submission.ts` `forwardToGateway`).
+- An event Licio reads that has **another shape** stops ingestion
+  (`apps/api/src/knomosis/ingest.ts`, `readEntries`); a corrupted runtime
+  emitting garbage stops the pipeline instead of poisoning product state.
+- Three-source reconciliation (product DB vs. receipts vs. the ledger)
+  detects divergence, down to money missing from a treasury; a critical
   divergence fires an un-silenceable alert and opens a treasury freeze review
   (`apps/api/src/knomosis/reconciliation.ts`).
 - Toolchain pins (`pin.config.json` `toolchains.rust` et al.) are validated
@@ -130,10 +127,10 @@ Mitigations:
 - A cursor **gap** (409 `{oldestSeq}`) is treated as loss of an unknown range
   of possibly balance-affecting events: reconciliation halts, a critical
   divergence is recorded, and the cursor advances only after
-  `rebuildFromSnapshot` re-anchors every consumer (`ingest.ts`).
-- Events bind to actions by `typed_data_hash`, not by guessable ids
-  (`ingest.ts` `actionForEvent`), so a fabricated event cannot attach to an
-  arbitrary record without the exact digest.
+  `rebuildFromSnapshot` has judged every in-flight action (`ingest.ts`).
+- An event settles an action only when it spent the action's signer and nonce
+  and its entry moved the action's exact money (`ingest.ts` `appliedIn`), so an
+  entry for something else can never settle it.
 
 ### 2.3 Signature forgery
 
@@ -150,9 +147,11 @@ Mitigations:
 - Verification is delegated to viem, never home-grown: the digest is
   `keccak256(0x1901 ‖ domainSeparator ‖ hashStruct)` via `hashTypedData`,
   EOAs verify via `recoverAddress` (`signatures.ts`
-  `verifyActionSignature`). A recover mismatch or throw falls through and
-  ultimately returns `signature_invalid`.
-- Contract wallets/multisigs verify through the injected EIP-1271/EIP-6492
+  `ledgerSignatureFailure`, `verifyActionSignature`). A mismatch or a throw is
+  `signature_invalid`.
+- The ledger verifies keys only, so a contract wallet's signature on a ledger
+  action is refused. On the governance signatures Licio itself verifies,
+  contract wallets/multisigs go through the injected EIP-1271/EIP-6492
   seam (`createContractTypedDataVerifier` → viem `verifyHash` over read-only
   `eth_call`); a chain with no RPC endpoint, or **any RPC error, verifies as
   FALSE** — fail closed, never a throw, never an assumption
@@ -180,18 +179,17 @@ the gateway.
 
 Mitigations — see §3 for the full lifecycle:
 
-- Preflight checks `nonces.isUsed(userId, deploymentId, nonce)` and rejects
-  with `NONCE_REUSED` (`preflight.ts` step 3) — an early, advisory check.
-- Submission consumes the nonce **atomically before the gateway call**
-  (`submission.ts`: `nonces.tryConsume(...)` gates the record insert and
-  forward). The production adapter is an `INSERT ... ON CONFLICT DO NOTHING
-  RETURNING` against the composite primary key
-  `(user_id, deployment_id, nonce)` — exactly one of two racing submissions
-  wins (`apps/api/src/knomosis/drizzle-knomosis-stores.ts`
-  `DrizzleActionNonceStore.tryConsume`;
-  `packages/db/src/schema/knomosis-gateway.ts` `knomosisActionNonces`).
-- Gateway retries after an outage reuse the **same** idempotency key (the
-  `actionRecordId`), so re-forwarding a `submitted` record cannot
+- Preflight asks the ledger for the account's next nonce and rejects any other
+  with `NONCE_REUSED` (`preflight.ts` `ledgerObjection`).
+- The kernel applies one action per nonce, and Licio reserves at most one live
+  action per (deployment, signer, nonce): the partial unique index
+  `knomosis_action_ledger_nonce_uq`
+  (`packages/db/src/schema/knomosis-gateway.ts`) lets exactly one of two racing
+  submissions win.
+- A governance signature that Licio itself verifies consumes a per-(user,
+  deployment) nonce atomically (`treasury/proposals.ts`, `tryConsume`).
+- Gateway retries after an outage send the **same bytes** under the same
+  idempotency key (the `actionRecordId`), so re-forwarding a `submitted` record cannot
   double-execute (`submission.ts` `forwardToGateway`, `resubmitPendingActions`).
 - Duplicate client idempotency keys return the original result without
   re-processing (`submission.ts` `getByIdempotencyKey` short-circuit).
@@ -207,29 +205,24 @@ the gateway-side dual).
 
 Mitigations — the domain-separator validation requirements:
 
-- The EIP-712 domain is **built server-side from the pinned deployment**,
-  never taken from the client: `buildEip712Domain` reads
-  `eip712_domain_version`, `chain_id`, and `verifying_contract_address` from
-  `pin.ts` (`preflight.ts`). A signature over any other domain produces a
-  different digest and fails verification.
-- Every struct carries the binding quartet `actor`/`nonce`/`expiration`/
-  `deploymentId` (`typed-data.ts` `bindingFields`), and preflight
-  cross-checks `message.roomId === input.roomId` and
-  `message.deploymentId === input.deploymentId` (`preflight.ts` step 3), so a
-  signature cannot be re-targeted at a different room or deployment even
-  where two deployments share a chain.
-- The verifying contract must be on the deployment's config-managed
-  allowlist — fail closed (`preflight.ts` step 9, `isContractAllowed` in
-  `pin.ts`; SPEC §25.6 contract allowlists).
+- The domain is **built server-side from the pinned deployment**, never taken
+  from the client. A ledger action's domain names the ledger: its salt is the
+  hash of the ledger's id (`ledgerSalt`, `pin.ts`). A governance signature's
+  domain has the pinned chain id and verifying contract (`buildEip712Domain`,
+  `preflight.ts`). A signature over any other domain has a different digest.
+- The server rebuilds the ledger action from the message and the room's own
+  treasury account (`buildLedgerPayload`, `preflight.ts`) and refuses a message
+  that names another room, treasury or deployment, so a signature cannot be
+  re-targeted.
 - SIWE linkage binds to Licio's canonical origin: `domain` and `uri` must
   equal the configured canonical host/origin, and the chain must be on the
   active-deployment allowlist (`identity/siwe.ts` `validateSiweFields`;
   `routes/wallet.ts` derives `chainAllowlist` from active pinned
   deployments). A SIWE message signed for a look-alike domain never validates.
-- Expiration is bounded both ways: not passed and not more than
+- A governance signature's expiration is bounded both ways: not passed and not more than
   `actionExpirationMaxSeconds` (default 900 s) in the future
-  (`preflight.ts`; `config.ts`), capping the window in which a harvested
-  signature is usable at all.
+  (`treasury/proposals.ts`; `config.ts`). A ledger action has no expiry yet:
+  a harvested one is usable until its nonce is spent (residual R5).
 
 ### 2.6 Blind signing
 
@@ -243,14 +236,17 @@ Mitigations:
 
 - **Single definition.** The typed-data registry
   (`packages/shared/src/knomosis/typed-data.ts`) is the one shared
-  client/server definition: the client builds the `eth_signTypedData_v4`
-  payload from it and the server validates against it, so the user cannot
-  sign one struct while the server validates another (registry header
+  client/server definition of a message, and `ledgerActionFor`
+  (`ledger-binding.ts`) the one mapping from it to the ledger's action: the
+  client builds the `eth_signTypedData_v4` payload with them and the server
+  rebuilds it with them, so the user cannot sign one thing while the server
+  validates another. The wallet itself shows the ledger action's real fields
+  (kind, recipient, amount, account and nonce), not a hash (registry header
   contract; `KNOMOSIS_TYPED_DATA_REGISTRY_VERSION` pinned alongside the
   deployment in `pin.config.json`).
 - **Preview derived from the signed message.** `assembleTransactionPreview`
-  (`packages/shared/src/knomosis/preview.ts`) reads amount, recipient, nonce,
-  and expiration from the message object itself and discloses every signed
+  (`packages/shared/src/knomosis/preview.ts`) reads amount, recipient and nonce
+  from the message object itself and discloses every signed
   field with its registry label (`signed_fields`), so the preview
   structurally cannot diverge from the payload (tested by field equality in
   `knomosis-typed-data.test.ts`). Primary button labels state the exact
@@ -335,12 +331,9 @@ Mitigations:
 - Unlink cannot be used to destroy evidence mid-incident: open obligations
   block unlink and a cooling-off window precedes finalization (`wallet.ts`
   `requestUnlink`, `finalizeElapsedUnlinks`).
-- **Residual R4:** owner-set rotation inside the multisig is invisible to
-  Licio between preflight and on-chain execution; EIP-1271 re-verification at
-  execution time is the kernel's/contract's job, and detection of a
-  post-acceptance flip arrives via the event stream (`reverted`/`frozen` in
-  `ingest.ts`). Accepted for testnet; re-examine at the K4 capped-production
-  gate (§30.7).
+- A multisig cannot sign a ledger action (keys only, §2.3); its governance
+  signatures are checked when they are given, so an owner-set rotation
+  afterwards does not undo a counted vote. Accepted (residual R4).
 
 ### 2.9 Malleable-signature replay
 
@@ -387,38 +380,26 @@ stage (generation → storage → validation → expiry/retirement).
 - **Expiry:** `siweNonceTtlMs` (default 5 min, zod-bounded 10 s–1 h,
   `config.ts`); the store evicts on TTL.
 
-### 3.2 Action nonce (EIP-712 anti-replay)
+### 3.2 Action nonces
 
-- **Generation:** client-chosen canonical `uint256` decimal string
-  (`typed-data.ts` `uint256StringSchema`). Client choice is safe because the
-  uniqueness domain is `(user_id, deployment_id, nonce)` — a user can only
-  collide with *their own* past nonce (a self-DoS that fails loudly with
-  `NONCE_REUSED`); no cross-user interference is possible.
-- **Storage:** consumed nonces are durable rows in
-  `knomosis.knomosis_action_nonce` with the composite primary key
-  `(user_id, deployment_id, nonce)` (`packages/db/src/schema/
-  knomosis-gateway.ts`, migration 0059); the in-memory dev adapter mirrors
-  the same semantics (`services.ts` `InMemoryActionNonceStore`).
-- **Validation:** two-phase. Preflight runs the advisory `isUsed` read
-  (`preflight.ts` step 3, `NONCE_REUSED`) so the user learns early;
-  submission runs the authoritative **atomic** `tryConsume` — the
-  conflict-ignoring insert — *before* the gateway call (`submission.ts`),
-  closing the preflight→submit TOCTOU window. Gaps are allowed; reuse is not.
-- **Expiry:** consumed nonces never expire and are never deleted (`clear()`
-  exists for tests only) — deletion would re-open replay. Growth is bounded
-  by authenticated, step-up-gated, rate-limited submission volume.
-  **Residual R5:** an archival/partitioning policy for the nonce table
-  belongs in the WS-L data-retention pass; until then unbounded-but-slow
-  growth is accepted.
-- **Companion bound:** the signature `expiration` field (≤ 15 min ahead,
-  `preflight.ts`) means even an *unconsumed* signed payload dies quickly;
-  the nonce guarantees at-most-once, the expiration guarantees
-  not-much-later.
+- **A ledger action** uses its ledger account's own next nonce. The client
+  reads it (`POST /v1/knomosis/accounts/lookup`), the wallet signs it, preflight checks
+  it against the ledger again, and the kernel accepts it once. Licio stores no
+  list of used nonces for these; `knomosis_action_ledger_nonce_uq` holds one
+  live action per nonce.
+- **A governance signature** that Licio itself verifies carries a
+  client-chosen `uint256` nonce. Its uniqueness domain is `(user_id,
+  deployment_id, nonce)`, so a user can only collide with *their own* past
+  nonce. Consumption is an atomic conflict-ignoring insert into
+  `knomosis.knomosis_action_nonce` before the signature is counted
+  (`treasury/proposals.ts`); rows are deleted only with the account, because
+  deleting them earlier would re-open replay. The signed `expiration` (≤ 15 min
+  ahead) bounds how long an unused signature lives.
 
 ### 3.3 Preflight token (pass artifact)
 
 - **Generation:** 24 random bytes (`node:crypto randomBytes`) minted only
-  after all nine preflight steps pass (`preflight.ts`).
+  after all seven preflight steps pass (`preflight.ts`).
 - **Storage:** `EphemeralStore` under `knomosis:preflight:{token}`, carrying
   the full binding: user, action type, room, deployment, wallet account, and
   the **exact typed-data hash** (`PreflightTokenBinding`).
@@ -429,9 +410,8 @@ stage (generation → storage → validation → expiry/retirement).
   substituted payload (anti-TOCTOU).
 - **Expiry:** `preflightTokenTtlMs` (default 5 min, `config.ts`).
 - **Threat note:** the token authorizes nothing by itself — submission still
-  independently consumes the action nonce and re-derives the digest, so a
-  stolen token without the victim's session, signature, and unconsumed nonce
-  is inert.
+  verifies the signature and re-derives the digest, so a stolen token without
+  the victim's session and signature is inert.
 
 ## 4. Summary table
 
@@ -440,10 +420,10 @@ stage (generation → storage → validation → expiry/retirement).
 | Runtime memory corruption | low | high | `gateway.ts` fail-closed parsing; `reconciliation.ts`; R1 |
 | Event replay | med | med | `ingest.ts` idempotent key + `submission.ts` state machine |
 | Signature forgery | low | high | `signatures.ts` viem verify + EIP-1271 fail-closed seam |
-| Nonce reuse | med | high | `submission.ts` atomic `tryConsume`; composite PK |
-| Domain-separator mismatch | med | high | `preflight.ts` pinned domain; `typed-data.ts` binding quartet |
+| Nonce reuse | med | high | the ledger's nonce; `knomosis_action_ledger_nonce_uq` |
+| Domain-separator mismatch | med | high | `pin.ts` `ledgerSalt`; `preflight.ts` `buildLedgerPayload` |
 | Blind signing | med | high | `preview.ts` derivation; §23.5 pairing |
-| Drainer phishing via typed data | med | high | registry fail-closed + SIWE canonical binding + step-up; R2/R3 |
+| Drainer phishing via typed data | med | high | registry fail-closed + SIWE canonical binding + step-up; R3 |
 | Multisig key compromise | low–med | high | role/caps/risk gates; kill switches; R4 |
 | Malleable-signature replay | med | low–med | `classifyEcdsaSignature` low-s; nonce keying |
 
@@ -452,10 +432,9 @@ stage (generation → storage → validation → expiry/retirement).
 | Id | Residual | Acceptance / closure target |
 |---|---|---|
 | R1 | Runtime-internal memory safety unaudited by Licio | WS-L.1.3a external audit before mainnet funds (§17.11) |
-| R2 | Client signing UI not yet wired to the shared registry | WS-L.2.1/2.2; must consume `buildTypedDataPayload` + `assembleTransactionPreview` exclusively |
 | R3 | Drainer phishing simulations not yet run | WS-O.1.4; required before the K4 real-funds pilot (§25.6) |
-| R4 | No EIP-1271 re-verification between acceptance and execution | Kernel/contract responsibility; detected via `reverted`/`frozen` events; re-examine at K4 |
-| R5 | Consumed-nonce table grows unboundedly | WS-L retention pass; growth bounded by rate limits + step-up |
+| R4 | A contract wallet's governance signature is checked once, when it is given | Accepted for testnet; re-examine at K4 |
+| R5 | A ledger action has no expiry; a harvested signature is usable until its nonce is spent | Knomosis plan unit SQ.8b |
 
 ## 6. Verification mapping
 

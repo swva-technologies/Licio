@@ -60,7 +60,8 @@ from signed payload), SIWE link hijack, address-privacy leakage.
 
 | File | What the auditor verifies |
 |---|---|
-| `packages/shared/src/knomosis/typed-data.ts` | The single canonical EIP-712 struct registry (client builds and server validates the same definition); the uniform `nonce`/`expiration`/`deploymentId`/`actor` quartet; domain `chainId` + `verifyingContract` binding |
+| `packages/shared/src/knomosis/typed-data.ts` | The single canonical EIP-712 struct registry (client builds and server validates the same definition); the `nonce`/`expiration`/`deploymentId`/`actor` quartet and the domain `chainId` + `verifyingContract` binding of the signatures Licio verifies |
+| `packages/shared/src/knomosis/ledger-action.ts` + `ledger-binding.ts` | What a wallet signs for a ledger action: the typed data and binary encoding equal the ledger's (held to the corpus Lean emits), and the one mapping from a Licio message to a ledger action |
 | `packages/shared/src/knomosis/preview.ts` | Preview derived from the exact message object to be signed (anti-bait-and-switch); no countdown/scarcity/hidden-fee renderable field |
 | `apps/api/src/knomosis/signatures.ts` | viem `hashTypedData`/`recoverTypedDataAddress`; explicit low-s enforcement (malleability-twin rejection before recovery); EIP-1271/6492 contract-wallet verification via the injected on-chain verifier; EOA-first ordering |
 | `apps/api/src/identity/siwe.ts` | EIP-4361 verification (domain, chain ID, address, expiration, nonce per §23.5); `hashFinancialWalletAddress` — the financial-domain HMAC distinct from the auth-wallet domain (no cross-context address correlation) |
@@ -87,12 +88,12 @@ kill-switch/flag bypass, compliance-seam fail-open, verdict spoofing.
 
 | File | What the auditor verifies |
 |---|---|
-| `apps/api/src/knomosis/preflight.ts` | The ordered short-circuit pipeline (action_type → governance_mode → signature → role_permission → caps → policy_conflict → sanctions → fraud_risk → contract_allowlist); the single-use TTL'd preflight token binding the exact typed-data hash (anti-TOCTOU); summary↔payload hash pairing (§23.5); fail-closed on unknown action/deployment/jurisdiction/unavailable screening/un-allowlisted contract |
-| `apps/api/src/knomosis/submission.ts` | Preflight-token consumption + recomputed-hash equality (no payload substitution); idempotency-key replay returning the original result; atomic per-(user, deployment) nonce consumption before the gateway call; the §23.5 state machine (submitted/accepted/settled/finalized/challenged/reverted/frozen/failed); protocol error fails closed, outage leaves `submitted` for idempotent re-submit |
-| `apps/api/src/knomosis/gateway.ts` | Gateway contract client (refuses a gateway serving another `contractVersion` than the pin): unknown verdict / malformed body = typed `protocol_error` (never an accept); file-loaded bearer service auth; the `FakeKnomosisGateway` semantics used by tests; absent gateway degrades closed |
+| `apps/api/src/knomosis/preflight.ts` | The ordered short-circuit pipeline (action_type → governance_mode → signature → role_permission → caps → sanctions → fraud_risk); the single-use TTL'd preflight token binding the exact typed-data hash (anti-TOCTOU); summary↔payload hash pairing (§23.5); the ledger's account, key and next nonce for the signer; fail-closed on unknown action/deployment/jurisdiction/unavailable screening/unreadable ledger |
+| `apps/api/src/knomosis/submission.ts` | Preflight-token consumption + recomputed-hash equality (no payload substitution); idempotency-key replay returning the original result; one live action per ledger signer and nonce (`knomosis_action_ledger_nonce_uq`); the §23.5 state machine (submitted/accepted/settled/finalized/challenged/reverted/frozen/failed); protocol error fails closed, outage leaves `submitted` for re-submission of the same bytes, and a refusal after a lost verdict is settled from the ledger |
+| `apps/api/src/knomosis/gateway.ts` | Gateway contract client (refuses a gateway serving another `contractVersion` or ledger than the pin): an unknown verdict or malformed body is never an accept; file-loaded bearer service auth; the `FakeKnomosisGateway` semantics used by tests; absent gateway degrades closed |
 | `apps/api/src/knomosis/ports.ts` | Fail-closed WS-N seams (sanctions/fraud/jurisdiction default `unavailable`/`unknown` ⇒ real-funds rejection); §19.1 self-declared-region resolution (no network address); structurally attention-free request shapes |
 | `apps/api/src/knomosis/killswitch.ts` | Scope precedence (global > region > room), unreadable registry = all engaged globally, immutable audit entries, two-person deactivation |
-| `apps/api/src/knomosis/pin.ts` + `pin.config.json` | Boot-time fail-closed pin validation; sentinel values allowed only for `environment = local`; the production contract allowlist consumed by preflight |
+| `apps/api/src/knomosis/pin.ts` + `pin.config.json` | Boot-time fail-closed pin validation; sentinel values allowed only for `environment = local`; the ledger id and resource numbers that every signature is built from |
 | `apps/api/src/routes/knomosis.ts` | Route guards; submit honors the `action_submission` kill switch while preflight stays readable (WS-L.3.5c); kill-switch admin surface (steward + MFA, two-person) |
 | `apps/api/src/knomosis/standing.ts` | Ranking-firewalled standing reads (per verified linked wallet only; degrades to "unavailable", never open; no ranking/search/notification import path) |
 | `apps/api/src/knomosis/scheduler.ts` | Idempotency of the `resubmit` task under lease loss/duplication |
@@ -104,7 +105,7 @@ in-memory harness for race-condition reproduction.
 
 ## Area 3 — contract and L2 interactions
 
-Under gateway contract v0.4 Licio does not tail L1 directly: the L1 bridge,
+Licio does not tail L1 directly: the L1 bridge,
 state-root submission, deposit/withdrawal, dispute/fault-proof, and sequencer
 staking surfaces live in the pinned Knomosis deployment, mediated by the
 gateway. This area is therefore split:
@@ -115,35 +116,34 @@ gateway. This area is therefore split:
    (threat model WS-L.1.2a), and Lean→Solidity/Rust mirroring fidelity
    (WS-L.1.1d cross-stack fixtures). Firms need the Knomosis repository at
    the commit recorded in `pin.config.json` (`toolchains`,
-   `fixture_corpus_ref` fields) and the deployment manifest.
+   `knomosis_commit` fields) and the deployment manifest.
 2. **Licio-side deployment-trust audit** — the artifacts that make the pin
    trustworthy and non-bypassable:
 
 | File | What the auditor verifies |
 |---|---|
-| `apps/api/src/knomosis/pin.ts` | Strict zod validation at import time; boot fails on a malformed pin; commit/manifest-hash/allowlist/confirmation-depth/reversibility fields are the only deployment-fact source |
-| `apps/api/src/knomosis/pin.config.json` | The pinned facts themselves (chain_id, l1_bridge_address, contract allowlist, gateway contract version, typed-data registry version) match the audited deployment |
+| `apps/api/src/knomosis/pin.ts` | Strict zod validation at import time; boot fails on a malformed pin; commit/manifest-hash/ledger-id/resource/confirmation-depth/reversibility fields are the only deployment-fact source |
+| `apps/api/src/knomosis/pin.config.json` | The pinned facts themselves (chain_id, l1_bridge_address, ledger_deployment_id, resources, gateway contract version, typed-data registry version) match the audited deployment |
 | `apps/api/src/knomosis/wiring.ts` | The pin→`knomosis_deployment` config-sync is the only writer of deployment rows |
 | `packages/db/src/schema/knomosis-gateway.ts` | `KnomosisDeployment` persistence (§22.2) |
 
-Tracked residual: `scripts/check-knomosis-pins.ts` (the CI gate referenced by
-`pin.ts` that enforces the no-sentinel-outside-local rule) must exist and run
-in CI before audit fieldwork starts; the §17.11 gate also requires the
-Lean/Solidity/Rust cross-stack fixture validation in CI (WS-L.1.1d). Both are
-audit-start preconditions, not post-audit items.
+CI enforces the no-sentinel-outside-local rule (`pnpm check:knomosis-pins`) and
+holds the client to the pinned commit's signing corpus and gateway (the
+`Knomosis Contract` job, WS-L.1.1d); the Lean/Solidity/Rust equivalence itself
+is validated in the Knomosis repository's own CI.
 
 ## Area 4 — event indexer and ingest
 
-Properties to attack: event loss or duplication across resume, reorg-flip
-handling, gap-signal suppression (silent skip past a 409), unknown-event-type
-swallowing, cursor manipulation, phantom-state injection through the
+Properties to attack: event loss or duplication across resume, gap-signal
+suppression (silent skip past a 409), a nonce spent on another action taken for
+this one, cursor manipulation, phantom-state injection through the
 event stream, receipt divergence from actual state.
 
 | File | What the auditor verifies |
 |---|---|
-| `apps/api/src/knomosis/ingest.ts` | Idempotent ingestion over the (deployment, gateway_seq, gateway_index) key; a 409 `{oldestSeq}` gap halts reconciliation, records a critical divergence, and advances the cursor only after `rebuildFromSnapshot` re-anchors; an unknown event type halts into `halted_unsupported_version` (never silently ignored); reverts arrive as events and drive the state machine to `reverted` |
+| `apps/api/src/knomosis/ingest.ts` | Idempotent ingestion over the (deployment, gateway_seq, gateway_index) key; a 409 `{oldestSeq}` gap halts reconciliation, records a critical divergence, and advances the cursor only after `rebuildFromSnapshot` has judged every in-flight action; an entry settles an action only when it spent the action's nonce AND moved its money; an unreadable event stops ingestion |
 | `apps/api/src/knomosis/gateway.ts` | Cursor replay semantics (`GET /v1/events?since=`), window truncation, the fail-closed gap contract |
-| `apps/api/src/knomosis/receipts.ts` | Public receipt payload restricted to the explicit `PUBLIC_RECEIPT_FIELDS` allowlist (no civic identity, no address, no §19.5 field); private owner-scoped receipt; both update when a reorg flips the outcome; summary↔payload hash pairing |
+| `apps/api/src/knomosis/receipts.ts` | Public receipt payload restricted to the explicit `PUBLIC_RECEIPT_FIELDS` allowlist (no civic identity, no address, no §19.5 field); private owner-scoped receipt; summary↔payload hash pairing |
 | `apps/api/src/knomosis/stores.ts` + `apps/api/src/knomosis/drizzle-knomosis-stores.ts` | `OnChainEventStore` semantics; gateway cursors and amounts as decimal strings/bigint end-to-end |
 | `apps/api/src/knomosis/scheduler.ts` | `event_ingest` task idempotency under lease churn |
 
@@ -187,9 +187,9 @@ alert suppression, treasury expansion despite an unexplained gap.
 
 | File | What the auditor verifies |
 |---|---|
-| `apps/api/src/knomosis/reconciliation.ts` | Three-source comparison (product DB, Knomosis receipts, gateway indexer views) reconciled only up to a common low-watermark `X-Knomosis-Seq`; in-flight submissions classified as in-flight, not mismatches; informational/warning/critical classes; critical fires an un-silenceable alert and opens a human treasury-freeze review; any unexplained divergence blocks treasury expansion (§28.3) |
-| `apps/api/src/knomosis/stores.ts` (`ReconciliationStore`, `WalletActorMappingStore`) + `apps/api/src/knomosis/drizzle-knomosis-stores.ts` | Divergence persistence and the actor mapping used for the deposit ledger |
-| `apps/api/src/knomosis/ingest.ts` | The halt interplay: a gap or unsupported version stops reconciliation for the deployment until re-anchored |
+| `apps/api/src/knomosis/reconciliation.ts` | Three-source comparison (product DB, Knomosis receipts, the ledger's event and each room's treasury balance), never against a snapshot older than the event cursor; in-flight submissions classified as in-flight, not mismatches; warning/critical classes; critical fires an un-silenceable alert and opens a human treasury-freeze review; any unexplained divergence blocks treasury expansion (§28.3) |
+| `apps/api/src/knomosis/stores.ts` (`ReconciliationStore`, `WalletActorMappingStore`) + `apps/api/src/knomosis/drizzle-knomosis-stores.ts` | Divergence persistence and the wallet → ledger account mapping used by the standing views |
+| `apps/api/src/knomosis/ingest.ts` | The halt interplay: a gap stops reconciliation for the deployment until it is rebuilt |
 | `apps/api/src/knomosis/scheduler.ts` | Periodic `reconcile` task; safety independent of the lease |
 
 The completeness requirement from threat model WS-L.1.2d (no missed
@@ -259,7 +259,7 @@ on any of:
 4. **Typed-data or gateway contract version bump** —
    `KNOMOSIS_TYPED_DATA_REGISTRY_VERSION`
    (`packages/shared/src/knomosis/typed-data.ts`) or the pinned
-   `gateway_contract_version` (currently 0.14.7, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
+   `gateway_contract_version` (currently 0.14.22, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
    or how verdicts are interpreted.
 5. **Custody model change** — leaving the non-custodial connector model
    (§17.10) re-opens the full scope.

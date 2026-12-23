@@ -17,15 +17,15 @@ that implements it or is listed as tracked residual debt in the final section.
 
 ## 1. System model and trust boundaries
 
-Under the pinned gateway contract v0.4 (`apps/api/src/knomosis/pin.config.json`,
+Under the pinned gateway contract (`apps/api/src/knomosis/pin.config.json`,
 validated fail-closed at import by `apps/api/src/knomosis/pin.ts`):
 
 - **Licio custodies nothing and signs nothing.** Signed EIP-712 actions are
-  produced by the user's wallet and forwarded as opaque bytes
+  produced by the user's wallet and forwarded as signed
   (`apps/api/src/knomosis/gateway.ts` — "the gateway NEVER holds user keys and
   neither does this client").
-- **Licio does not tail L1.** It consumes the gateway's already-decoded,
-  already-post-reorg event stream by cursor (`apps/api/src/knomosis/ingest.ts`).
+- **Licio does not tail L1.** It reads the ledger's log of applied actions
+  by cursor (`apps/api/src/knomosis/ingest.ts`).
 - **Execution authority lives upstream** in the Knomosis contracts
   (multisig + timelock, SPEC §17.6). The in-process WS-U kernel
   (`packages/governance/src/kernel.ts`) is the proof-carrying admission gate
@@ -60,17 +60,17 @@ Mitigations, layered in request order:
 
 1. **Ordered preflight pipeline** (`apps/api/src/knomosis/preflight.ts`,
    WS-L.3.1a–c): action_type → governance_mode → signature →
-   role_permission → caps → policy_conflict → sanctions → fraud_risk →
-   contract_allowlist, each fail-closed with a typed reason code. Payouts,
-   charter updates, and rotations are steward-gated (`stewardOnly`, step 4);
+   role_permission → caps → sanctions → fraud_risk, each fail-closed with a
+   typed reason code. Payouts are steward-gated (`stewardOnly`, step 4);
    the signer must be the caller's own active linked wallet (financial-domain
    HMAC match against `wallet.addressHashHex`, step 3), and the signed message
-   must name the exact room and deployment (`roomId`/`deploymentId` equality,
-   step 3).
+   must name the exact room, treasury and deployment (`buildLedgerPayload`,
+   step 3). The ledger itself pays out only what a passed proposal enacted
+   (`Runtime.treasury_outflow_requires_enactment`, Knomosis).
 2. **Anti-TOCTOU token binding.** A preflight pass mints a single-use, TTL'd
    token binding the exact typed-data hash; submission recomputes the hash
    from the submitted payload and rejects any substitution
-   (`apps/api/src/knomosis/submission.ts`, `computeTypedDataDigest` comparison,
+   (`apps/api/src/knomosis/submission.ts`, `buildLedgerPayload` comparison,
    WS-L.3.2a).
 3. **Kernel proof-carrying admission** (`packages/governance/src/kernel.ts`
    `evaluateTreasuryAction`): an action is accepted iff it carries
@@ -212,15 +212,14 @@ accounting failure, cross-room theft path).*
   ownership-verified* linked wallet through the
   `(wallet_account_id, deployment_id)` actor mapping
   (`apps/api/src/knomosis/standing.ts`, `wallet_actor_mapping` in migration
-  0059) — never a bare address — and the per-actor ledger comparison
-  (`compareActorLedger` in `reconciliation.ts`) reconciles each actor's
-  finalized deposits against the gateway's snapshot in exact decimals.
+  0059) — never a bare address — and reconciliation compares each room's own
+  treasury account (`reconcileTreasuries` in `reconciliation.ts`), never a
+  member's holdings.
 - **Platform-operating-fund commingling.** The MVP custody posture is the
   non-custodial connector (SPEC §17.10): Licio holds no user or room assets at
   all, so platform/treasury commingling is structurally impossible until a
-  custody-model change, which is gated behind WS-N legal review. Real per-room
-  treasury *contract* separation is upstream Knomosis scope (SPEC §17.6;
-  WS-M.2.x) — residual R3.
+  custody-model change, which is gated behind WS-N legal review. Each room's
+  treasury is its own ledger account, `2^63 + room`, which no key signs for.
 
 Maps to: WS-M.2.x, WS-N (custody gates).
 
@@ -229,12 +228,10 @@ Maps to: WS-M.2.x, WS-N (custody gates).
 *Likelihood: low (L2 + gateway mediation). Impact: critical (spent funds
 resurrected or duplicated).*
 
-- **Post-reorg stream by contract.** Under gateway contract v0.4 Licio
-  consumes an already-post-reorg event stream; gateway-source events are
-  stored `reorgState: 'confirmed'` (`ingest.ts`), and a Knomosis-side revert
-  reaches Licio *as an event*: the action transitions to `reverted` and both
-  receipts update (`writeReceipts` re-runs on `reverted`, WS-L.3.4c/3.3b —
-  `apps/api/src/knomosis/receipts.ts`).
+- **A log of applied actions.** Licio reads the ledger's log, not L1;
+  gateway-source events are stored `reorgState: 'confirmed'` (`ingest.ts`).
+  An action is `finalized` only when the gateway reports a final admission
+  stage.
 - **Confirmation-depth requirement.** Every pinned deployment declares its
   `confirmation_depth` (`pinnedDeploymentSchema` in `pin.ts`), and per-action
   reversibility statements are mandatory for every registered action type
@@ -248,9 +245,6 @@ resurrected or duplicated).*
   events the `(deployment_id, gateway_seq, gateway_index)` key (migration
   0059, `on_chain_event_chain_key_idx` / `on_chain_event_gateway_key_idx`), so
   a replayed or re-mined event row cannot double-apply (see §2.6).
-- **Reorged rows excluded from truth.** Reconciliation ignores events with
-  `reorgState === 'reorged'` when computing the per-hash latest state
-  (`reconcileDeployment` in `reconciliation.ts`).
 - **Residual reliance.** Licio depends on the gateway's upstream l1-ingest for
   reorg detection itself; a gateway that mis-handles a deep reorg surfaces on
   Licio's side only as reconciliation divergence (which then blocks treasury
@@ -271,28 +265,24 @@ is a critical failure mode").*
   (`apps/api/src/knomosis/stores.ts`, `gateway:{deployment}:{seq}:{index}`),
   and the Postgres adapter uses `onConflictDoNothing` against the migration-
   0059 partial unique indexes (`drizzle-knomosis-stores.ts` `ingest`). Cursor
-  overlap and SSE resume are therefore no-ops (`if (!inserted) continue;` in
-  `ingest.ts`) — no double-applied state transition, no double-counted
+  overlap is therefore a no-op — no double-applied state transition, no double-counted
   deposit.
 - **Gap ⇒ halt, never skip.** A 409 `{oldestSeq}` gap (cursor behind the
   retained window) records a *critical* divergence, fires an alert, and halts
   with the cursor unmoved; it can only clear through `rebuildFromSnapshot`,
-  which re-marks every non-terminal action `pending` for re-reconciliation
+  which freezes every in-flight action whose nonce was spent in the lost range
   before the cursor may advance (`ingest.ts`). An unknown range of
   possibly-material events is treated as loss, not as silence.
-- **Unknown event type ⇒ halt.** An event type outside
-  `KNOWN_GATEWAY_EVENT_TYPES` halts the deployment into
-  `halted_unsupported_version` for operator review — a schema-version skew
-  cannot silently drop a freeze or revert event, and `reconcileDeployment`
-  refuses to run while that state is unresolved.
-- **Three-source reconciliation at a common low-watermark.** Product-DB state,
-  Knomosis receipts, and the gateway's indexed views are compared only up to
-  the shared `X-Knomosis-Seq` watermark so mismatched per-entity snapshots
-  cannot fake or mask divergence; in-flight states are classified `in_flight`,
-  never mismatches (`decideActionReconciliation`, exported pure for exhaustive
-  unit testing).
+- **Unreadable event ⇒ stop.** An event Licio reads that does not have the
+  contract's shape stops ingestion with an alert, and a gateway of another
+  contract version is refused before any event is read.
+- **Three-source reconciliation.** Product-DB state, Knomosis receipts, and the
+  ledger (each action's event, each treasury's balance) are compared; a balance
+  older than the event cursor is not judged, so it cannot fake or mask a
+  divergence. In-flight states are classified `in_flight`, never mismatches
+  (`decideActionReconciliation`, exported pure for exhaustive unit testing).
 - **Divergence severity and escalation.** `classifyDivergence` grades
-  informational (within the confirmation window) / warning / critical by an
+  warning / critical by an
   exact-decimal magnitude against the configured threshold
   (`divergenceCriticalThresholdMinorUnits`); critical fires the un-silenceable
   alert and opens the treasury freeze REVIEW — the freeze itself is a human
@@ -355,8 +345,8 @@ high (breaks payload↔summary and pin integrity).*
 
 - **Typed-data hash binding.** The submission endpoint recomputes the EIP-712
   digest from the submitted payload and requires equality with the
-  preflight-bound hash (`submission.ts`); events bind to actions by
-  `typed_data_hash`, and DB CHECKs pin the hash format
+  preflight-bound hash (`submission.ts`); events bind to actions by signer
+  and nonce, and DB CHECKs pin the hash format
   (`knomosis_action_hashes_chk`, migration 0059). Forging a commitment means
   producing a keccak-256 second preimage.
 - **Summary↔payload pairing (§23.5).** The human-readable summary is paired to
@@ -366,11 +356,10 @@ high (breaks payload↔summary and pin integrity).*
   swapped summary over an unchanged payload (the classic "sign what you don't
   see" trick) is detectable offline.
 - **Pinned deployment facts.** `pin.config.json` is the single source of truth
-  for commit, contract/ABI manifest hashes, addresses, and the allowlist;
+  for commit, contract/ABI manifest hashes, addresses, and the ledger's id;
   `pin.ts` validates it with a strict zod schema at import (boot fails on a
   malformed pin), forbids sentinel (all-zero) commit/hash values outside
-  `environment=local`, and requires the bridge and verifying contract to be
-  allowlisted. `syncPinnedDeployments` (`wiring.ts`) is the *only* writer of
+  `environment=local`. `syncPinnedDeployments` (`wiring.ts`) is the *only* writer of
   the `knomosis_deployment` rows — there is no user-facing mutation path, and
   the rows carry their own hash-format CHECKs (migration 0059).
 - **Canonical digesting for governance artifacts.** Bundle digests use
