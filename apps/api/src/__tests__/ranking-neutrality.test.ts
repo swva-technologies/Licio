@@ -3,14 +3,18 @@
 // WS-I.3 — the ten-test ranking-neutrality suite (SPEC §30.6, §13.6). Runs
 // in CI on every PR (`pnpm check:neutrality` invokes exactly this file; the
 // full vitest run includes it too) and is the release gate for every crypto
-// release. Each test states honestly what it proves TODAY: WS-L/WS-M do not
-// exist yet, so "payment events / treasury balances / memberships" are
-// synthesized through the same stores and event log the real modules will
-// use — the structural guarantees (no read path, schema denylists, closed
-// enums, output equivalence) are exactly what must keep holding when real
-// financial modules land, and this suite is the harness their staging
-// events plug into (§30.6: "with real payment events in staging before any
-// real-funds pilot").
+// release.
+//
+// What the financial inputs are: the wallet link and the financial events are
+// written through the identity store and the event log that WS-L and WS-M use,
+// and Test 4 runs against the WS-M treasury services themselves. All of it is
+// in memory: the real gateway runs in its own suite
+// (`knomosis-gateway-contract.test.ts`), so no event here came from it or moved
+// real value. §30.6 also asks for a pass "with real payment events in staging
+// before any real-funds pilot"; this suite does not discharge that.
+//
+// What a pass means: payment state does not reach ranking. It says nothing
+// about viewpoint neutrality or the quality of the ranking.
 
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -30,15 +34,24 @@ import {
 } from '@licio/ranking';
 import { collectZodFieldNames, isFinancialFieldName } from '@licio/shared';
 import { Hono } from 'hono';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ingestAttentionEvents } from '../events/ingest.js';
+import { createInMemoryGovernanceStores } from '../governance/stores.js';
 import { changeStoryVisibility } from '../ingestion/visibility.js';
+import { FakeKnomosisGateway } from '../knomosis/gateway.js';
+import { createInMemoryKnomosisServices, setKnomosisServices } from '../knomosis/services.js';
 import { assembleFeatureVector, runFeatureBatch } from '../ranking/features.js';
 import { engageKillSwitch } from '../ranking/killswitch.js';
 import { serveFeed } from '../ranking/service.js';
 import { registerRankingConsumers } from '../ranking/services.js';
 import { createV1Routes } from '../routes/v1.js';
+import {
+  createInMemoryTreasuryServices,
+  resetTreasuryServicesForTests,
+  setTreasuryServices,
+} from '../treasury/services.js';
 import { attentionEvent, seedUserWithSession } from './event-test-helpers.js';
+import { resetKnomosisFixture } from './knomosis-test-helpers.js';
 import {
   freshRankingServices,
   type RankingFixture,
@@ -139,9 +152,9 @@ function rankingModuleSource(file: string): string {
   return readFileSync(resolve(import.meta.dirname, '../ranking', file), 'utf-8');
 }
 
-/** Every import specifier of a TS source. */
+/** Every import specifier of a TS source: static, side-effect and dynamic. */
 function importSpecifiers(source: string): string[] {
-  return [...source.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1] as string);
+  return [...source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*'([^']+)'/g)].map((m) => m[1] as string);
 }
 
 /**
@@ -385,26 +398,133 @@ describe('Test 3 — donor identity absent from PWAtt and invariant joins (WS-I.
   });
 });
 
+/**
+ * The anonymous front page as served on both feature paths. A serve STORES the
+ * feature vectors it builds, so a second serve reads the first one's vectors
+ * back and would hide a leak into feature assembly. Hence one serve from an
+ * empty store (vectors built from the candidate) and one after the scheduler's
+ * batch has reassembled them.
+ */
+async function freshFeedSignatures(): Promise<{ cold: string; batched: string }> {
+  await fixture.ranking.featureStore.clear();
+  const cold = await feedSignature(null);
+  await runFeatureBatch(
+    {
+      events: fixture.events,
+      ingestion: fixture.ingestion,
+      invariants: fixture.invariants,
+      forum: fixture.forum,
+      featureStore: fixture.ranking.featureStore,
+      log: fixture.ranking.log,
+      now: fixture.ranking.now,
+    },
+    50,
+    6,
+  );
+  return { cold, batched: await feedSignature(null) };
+}
+
 describe('Test 4 — treasury balance does not change story rank (WS-I.3.1d)', () => {
-  it('a side-channel treasury balance has NO read path into ranking', async () => {
-    // WS-M does not exist; the treasury is synthesized OUTSIDE the ranking
-    // dependency graph (which is the point: there is no table or module the
-    // pipeline could read it from — the static leg of Test 3 proves the
-    // import graph, the db denylist + BFS isolation prove the schema layer).
-    const treasuryBalances = new Map<string, number>();
-    const funded = await seedStory(fixture.ingestion, {
-      publishedAt: '2026-06-10T00:00:00.000Z',
+  afterEach(() => {
+    resetTreasuryServicesForTests();
+    resetKnomosisFixture();
+  });
+
+  it('moving a real room treasury balance changes no order and no score', async () => {
+    // The WS-M services, built over the SAME event log and config store the
+    // ranking reads and installed as the module singletons — so a ranking path
+    // that reached for a treasury would find these balances.
+    const knomosis = createInMemoryKnomosisServices({
+      configStore: fixture.events.configStore,
+      ephemeral: fixture.identity.challenges,
+      audit: fixture.identity.audit,
+      masterSecret: fixture.identity.config.masterSecret,
+      siweBase: {
+        domain: fixture.identity.config.siwe.domain,
+        uri: fixture.identity.config.siwe.uri,
+      },
+      gateway: new FakeKnomosisGateway(),
     });
-    const unfunded = await seedStory(fixture.ingestion, {
-      publishedAt: '2026-06-10T00:00:00.000Z',
+    knomosis.rooms = {
+      roomGovernance: async () => ({ mode: 'testnet', name: 'Funded room' }),
+      isMember: async () => false,
+      isSteward: async () => false,
+      contentVisibleToUser: async () => true,
+    };
+    knomosis.roomMode = {
+      currentMode: async () => 'testnet',
+      setMode: async () => false,
+      setModeIf: async () => false,
+    };
+    setKnomosisServices(knomosis);
+    const treasury = createInMemoryTreasuryServices({
+      knomosis,
+      governanceStores: createInMemoryGovernanceStores(),
+      membership: {
+        memberFacts: async () => null,
+        eligibleMemberCount: async () => ({ count: 0, asOf: new Date(0).toISOString() }),
+        measureEligibleMembers: async () => ({ count: 0, asOf: new Date(0).toISOString() }),
+      },
+      treasuryExecutor: { execute: async () => ({ accepted: false, code: null }) },
+      elections: { openElection: async () => false },
     });
-    treasuryBalances.set(funded.storyId, 1_000_000);
-    const before = await feedSignature(null);
-    treasuryBalances.set(funded.storyId, 0);
-    treasuryBalances.set(unfunded.storyId, 1_000_000);
-    const after = await feedSignature(null);
-    // Same ordering and scores whichever item is "funded".
-    expect(before).toBe(after);
+    setTreasuryServices(treasury);
+
+    // Two rooms that differ only in what their treasuries hold, one story each.
+    const publishedAt = '2026-06-10T00:00:00.000Z';
+    const rooms = [await insertRoom('public'), await insertRoom('public')] as const;
+    const stories = [
+      await seedStory(fixture.ingestion, { roomId: rooms[0], publishedAt }),
+      await seedStory(fixture.ingestion, { roomId: rooms[1], publishedAt }),
+    ] as const;
+    const withoutTreasuries = await freshFeedSignatures();
+    // Non-vacuity: both stories are really served and compared.
+    for (const { storyId } of stories) {
+      expect(withoutTreasuries.cold).toContain(storyId);
+      expect(withoutTreasuries.batched).toContain(storyId);
+    }
+
+    const treasuryIds: string[] = [];
+    for (const [index, roomId] of rooms.entries()) {
+      const inserted = await treasury.treasuries.insert({
+        treasuryId: randomUUID(),
+        roomId,
+        deploymentId: randomUUID(),
+        ledgerRoom: String(index + 1),
+        acceptedAssets: ['USDC'],
+        balanceSnapshot: { USDC: '0' },
+        balancesReconciledAt: new Date().toISOString(),
+        depositLimits: {
+          perUserPerPeriod: '1000',
+          perRoomPerPeriod: '10000',
+          perDepositMax: '500',
+          periodSeconds: 86_400,
+        },
+        freezeState: 'active',
+        freezeReason: null,
+        freezeCascade: false,
+        pauseFlags: { deposits: false, proposals: false, executions: false },
+        reconciliationState: 'synced',
+        createdAt: new Date().toISOString(),
+      });
+      if (inserted === null) throw new Error('fixture treasury collision');
+      treasuryIds.push(inserted.treasuryId);
+    }
+
+    // Fund each room in turn: the feed is the one served with no treasury at all.
+    for (const funded of [0, 1]) {
+      for (const [index, treasuryId] of treasuryIds.entries()) {
+        const USDC = index === funded ? '1000000000000' : '0';
+        await treasury.treasuries.setReconciliation(
+          treasuryId,
+          'synced',
+          { USDC },
+          new Date().toISOString(),
+        );
+        expect((await treasury.treasuries.getById(treasuryId))?.balanceSnapshot).toEqual({ USDC });
+      }
+      expect(await freshFeedSignatures()).toEqual(withoutTreasuries);
+    }
   });
 });
 
