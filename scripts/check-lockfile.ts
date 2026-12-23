@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const LOCKFILE_PATH = resolve(ROOT, 'pnpm-lock.yaml');
+const WORKSPACE_PATH = resolve(ROOT, 'pnpm-workspace.yaml');
+const PIN_TABLE_PATH = resolve(ROOT, 'CLAUDE.md');
 
 const ALLOWED_HOSTS = new Set(['registry.npmjs.org']);
 
@@ -206,6 +208,78 @@ export function countPackagesSection(content: string): { entries: number; integr
   return { entries, integrity };
 }
 
+/** `name → range` for every entry of the workspace file's `overrides:` block. */
+export function readOverrides(workspaceYaml: string): Map<string, string> {
+  const overrides = new Map<string, string>();
+  let inside = false;
+  for (const raw of workspaceYaml.split('\n')) {
+    const line = withoutComment(raw);
+    if (/^\S/.test(line)) {
+      inside = line.startsWith('overrides:');
+      continue;
+    }
+    if (!inside) continue;
+    const entry = /^\s+(['"]?)([^'"\s]+)\1:\s*(['"]?)(.+?)\3\s*$/.exec(line);
+    if (entry?.[2] !== undefined && entry[4] !== undefined) overrides.set(entry[2], entry[4]);
+  }
+  return overrides;
+}
+
+/**
+ * `name → range` for every row of the "Pinned dependencies" table.
+ *
+ * A row may name several packages that share the one range written last
+ * (`seroval` + `seroval-plugins ^1.6.12`).  Rows marked `(EXACT)` pin a peer
+ * in a workspace `package.json` rather than an override, so they are skipped.
+ */
+export function readPinTable(markdown: string): Map<string, string> {
+  const pins = new Map<string, string>();
+  let inside = false;
+  for (const line of markdown.split('\n')) {
+    if (line.startsWith('| Pin |')) {
+      inside = true;
+      continue;
+    }
+    if (!inside) continue;
+    if (!line.startsWith('|')) break;
+    const cell = line.split('|')[1] ?? '';
+    if (cell.includes('(EXACT)')) continue;
+    const tokens = [...cell.matchAll(/`([^`]+)`/g)].map((match) => (match[1] ?? '').split(' '));
+    const range = tokens.at(-1)?.[1];
+    for (const [name, own] of tokens) {
+      if (name !== undefined) pins.set(name, own ?? range ?? '');
+    }
+  }
+  return pins;
+}
+
+/**
+ * Every disagreement between the overrides and the table that justifies them.
+ *
+ * An override with no row is a pin nobody can tell when to drop; a row with no
+ * override documents a protection that is not in force.
+ */
+export function pinTableDrift(
+  overrides: ReadonlyMap<string, string>,
+  table: ReadonlyMap<string, string>,
+): string[] {
+  const drift: string[] = [];
+  for (const [name, range] of overrides) {
+    const documented = table.get(name);
+    if (documented === undefined) {
+      drift.push(`Override ${name} ${range} has no row in the CLAUDE.md pin table`);
+    } else if (documented !== range) {
+      drift.push(`Override ${name} is ${range} but the CLAUDE.md pin table says ${documented}`);
+    }
+  }
+  for (const name of table.keys()) {
+    if (!overrides.has(name)) {
+      drift.push(`The CLAUDE.md pin table lists ${name}, which pnpm-workspace.yaml does not pin`);
+    }
+  }
+  return drift;
+}
+
 function check(): void {
   const content = readFileSync(LOCKFILE_PATH, 'utf-8');
   const errors: string[] = [];
@@ -251,6 +325,13 @@ function check(): void {
         'every resolved package must carry one',
     );
   }
+
+  errors.push(
+    ...pinTableDrift(
+      readOverrides(readFileSync(WORKSPACE_PATH, 'utf-8')),
+      readPinTable(readFileSync(PIN_TABLE_PATH, 'utf-8')),
+    ),
+  );
 
   if (errors.length > 0) {
     console.error('Lockfile validation FAILED:');
