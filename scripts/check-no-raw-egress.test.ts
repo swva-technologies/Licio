@@ -31,6 +31,37 @@ describe('findEgressIssues', () => {
     expect(issues[0]).toContain('createContribution');
   });
 
+  // A module edge has many spellings.  Every one that hands over the whole
+  // module is refused, whichever `lib/` module it names.
+  it.each([
+    ['a namespace import', "import * as api from '../lib/api.js';", 'namespace import'],
+    ['a default import', "import api from '../lib/api.js';", 'default import'],
+    ['a side-effect import', "import '../lib/telemetry.js';", 'side-effect import'],
+    ['a star re-export', "export * from '../lib/api.js';", 'star re-export'],
+    ['a namespace re-export', "export * as api from '../lib/api.js';", 'namespace re-export'],
+    ['a require import', "import api = require('../lib/api.js');", 'require() import'],
+    ['a dynamic import', "const m = await import('../../lib/wallet-api.js');", 'dynamic import'],
+    ['a template specifier', 'const m = await import(`../lib/api.js`);', 'dynamic import'],
+    ['a named re-export', "export { submitStory } from '../lib/api.js';", '"submitStory"'],
+    [
+      'a renamed import',
+      "import { submitStory as uploadAttentionAggregates } from '../lib/api.js';",
+      '"submitStory"',
+    ],
+  ])('flags %s of the BFF client', (_name, content, form) => {
+    expect(findEgressIssues('leak.ts', content)).toEqual([expect.stringContaining(form)]);
+  });
+
+  it.each([
+    ['a type-only import', "import type { Api } from '../lib/api.js';"],
+    ['an inline type import', "import { type Api } from '../lib/api.js';"],
+    ['a type-only re-export', "export type { Api } from '../lib/api.js';"],
+    ['an edge to another directory', "import * as buckets from './buckets.js';"],
+    ['a computed specifier', 'const m = await import(name);'],
+  ])('permits %s', (_name, content) => {
+    expect(findEgressIssues('ok.ts', content)).toEqual([]);
+  });
+
   it('ignores forbidden constructs that only appear in comments', () => {
     const content = '// never call fetch() directly here\nconst x = 1;';
     expect(findEgressIssues('c.ts', content)).toEqual([]);

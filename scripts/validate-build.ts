@@ -12,13 +12,8 @@ const INDEX_HTML = resolve(DIST_DIR, 'index.html');
 // event attribute.
 const EVENT_HANDLER_ATTR = /^on[a-z]+$/;
 
-function validate(): void {
-  if (!existsSync(INDEX_HTML)) {
-    console.error(`ERROR: ${INDEX_HTML} does not exist. Build first.`);
-    process.exit(1);
-  }
-
-  const html = readFileSync(INDEX_HTML, 'utf-8');
+/** Every inline script, style, handler or dangerous link in a built document. */
+export function findInlineCode(html: string): string[] {
   const root = parse(html);
   const errors: string[] = [];
 
@@ -62,6 +57,16 @@ function validate(): void {
     }
   }
 
+  return errors;
+}
+
+function validate(): void {
+  if (!existsSync(INDEX_HTML)) {
+    console.error(`ERROR: ${INDEX_HTML} does not exist. Build first.`);
+    process.exit(1);
+  }
+
+  const errors = findInlineCode(readFileSync(INDEX_HTML, 'utf-8'));
   if (errors.length > 0) {
     console.error('Build validation FAILED:');
     for (const error of errors) {
@@ -75,4 +80,7 @@ function validate(): void {
   );
 }
 
-validate();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  validate();
+}

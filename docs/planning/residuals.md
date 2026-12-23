@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 8 | 9 | 13 | 32 |
+| open | 2 | 6 | 9 | 12 | 29 |
 | partial | 0 | 0 | 4 | 4 | 8 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 13 | 39 | 40 | 92 |
+| closed | 0 | 15 | 39 | 41 | 95 |
 
 ## Open
 
@@ -17,8 +17,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 |---|---|---|---|---|
 | DEC-001 | critical | AT | Attention is self-reported and the cost of a Sybil account is near zero. *Bounded by AM, AT and AB.3. Until then no text may say the ranking resists Sybils.* | `apps/api/src/events/ingest.ts` |
 | DEC-002 | critical | XP.5 | The core hypothesis has never been evaluated against a baseline. *The absence was established by search in the audit.* | `docs/planning/23-remediation-plan.md` |
-| JUL-022 | high | SG.2 | `**/index.ts` is an unexplained blanket that removes five entire WS-H invariant implementations — including the anti-gaming detectors — from coverage. *Braid, pathsig, MERI, Reeb, CID and tropical kernels live in `index.ts` files.* | `vitest.config.ts` |
-| JUL-023 | high | SG.2 | `scripts/**` — 15,067 lines of CI static-gate logic with 24 test files — is absent from coverage.include, so the enforcement layer for the project's ABSOLUTE invariants is never measured. *The include list ends without `scripts/**`.* | `vitest.config.ts` |
 | JUL-041 | high | PF.2 | Feed serving path issues one query per candidate story across four retrievers (~1500 sequential round-trips per /v1/feed request). *Room reads are memoised per serve. The per-story reads remain.* | `apps/api/src/ranking/retrievers.ts` |
 | JUL-043 | high | PF.4 | /v1/threads directory scan: three uncached queries per scanned thread, up to 15,000 per page request. *Three reads per scanned thread, one thread at a time, up to 25 batches of 200.* | `apps/api/src/routes/forum.ts` |
 | DEC-004 | high | AT.4 | Privacy is coarsening only: the server holds identified, per-story aggregates | `packages/shared/src/schemas/attention.ts` |
@@ -34,7 +32,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-010 | medium | CR.1 | Ingest is not atomic: an event row can exist with no aggregate row | `apps/api/src/events/ingest.ts` |
 | DEC-011 | medium | OB.2 | Migrations cannot be regenerated from the schema | `CLAUDE.md` |
 | DEC-012 | medium | GV.6 | No identity-verification or compliance provider is configured, so governance eligibility has no real check | `CLAUDE.md` |
-| JUL-025 | low | SG.2 | `apps/api/src/knomosis/redis-stores.ts` is the one gated infrastructure adapter left in the denominator, and no test — unit or gated — ever loads it. *No test loads the adapter, and it is not on the exclusion list.* | `apps/api/src/knomosis/redis-stores.ts` |
 | JUL-058 | low | TB.7 | CLAUDE.md's stated test counts are stale to the point of inversion: the "with live Postgres/Redis" figure is now lower than the measured bare-run figure. *Counts are still typed by hand.* | `CLAUDE.md` |
 | JUL-105 | low | SG | Exports used only inside their own file, reported by the internal-exports survey. *Run the survey for the count. Not a gate.* | `package.json` |
 | JUL-106 | low | SG | Unchanged barrel re-exports, reported by the barrel survey, need a decision per barrel | `package.json` |
@@ -77,6 +74,8 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-004 | high | CR.7 | WS-M proposal quorum denominator is recomputed at settle | `packages/db/drizzle/meta/_journal.json` |
 | JUL-007 | high | CR.2 | WebAuthn `requireUserVerification: true` cannot fail — every test fixture hard-codes the UV flag | `apps/api/src/identity/__tests__/webauthn-user-verification.test.ts` |
 | JUL-016 | high | SG.7 | The three WS-S launch-gate real-WebRTC specs are never executed by any CI job. *Runs on every pull request, which is stronger than the scheduled job SG.7 asks for.* | `.github/workflows/ci.yml` |
+| JUL-022 | high | SG.2 | `**/index.ts` is an unexplained blanket that removes five entire WS-H invariant implementations — including the anti-gaming detectors — from coverage. *Closed by pull request 228. Barrels are measured too, since they have no statements to miss.* | `vitest.config.ts` |
+| JUL-023 | high | SG.2 | `scripts/**` — 15,067 lines of CI static-gate logic with 24 test files — is absent from coverage.include, so the enforcement layer for the project's ABSOLUTE invariants is never measured. *Closed by pull request 228. Two local-model operator tools are left out by name.* | `vitest.config.ts`, `scripts/gate-trees.test.ts` |
 | JUL-026 | high | CR.6 | WS-L §28.3 treasury-expansion gate `canExpandTreasury` has zero production call sites — five sibling comments reason about it as if it were live | `apps/api/src/treasury/readiness.ts`, `apps/api/src/__tests__/treasury-governance-foundation.test.ts` |
 | JUL-033 | high | SG.3 | Two spellings of the applause denylist: `check:no-applause` misses every snake_case wire field the `check-lcap-schema-egress` list catches | `scripts/check-no-applause.ts`, `scripts/check-lcap-schema-egress.ts` |
 | JUL-034 | high | SG.3 | Five hand-rolled `stripComments` beside the parser-based SSOT — the private-p2p gate copy reports the WRONG source line | `scripts/private-p2p-gates.ts` |
@@ -129,6 +128,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-015 | low | CR.2 | SIWE `notBefore` in the future is never tested — only the `issuedAt` skew branch is | `apps/api/src/identity/__tests__/siwe.test.ts` |
 | JUL-020 | low | CR.8 | comments.bff.spec.ts is the designated WS-T comment-flow E2E and never posts a comment | `apps/web/e2e/comments.bff.spec.ts` |
 | JUL-024 | low | SG.2 | Every workspace-local vitest.config.ts omits the coverage block, so `pnpm --filter <ws> test --coverage` prints a number and always exits 0. *A workspace-local coverage run is refused and names the command that gates, so no second bar exists.* | `vitest.shared.ts` |
+| JUL-025 | low | SG.2 | `apps/api/src/knomosis/redis-stores.ts` is the one gated infrastructure adapter left in the denominator, and no test — unit or gated — ever loads it. *Closed by pull request 228, with a suite that runs against a live Redis.* | `apps/api/src/__tests__/knomosis-redis-stores.integration.test.ts` |
 | JUL-029 | low | CR.6 | `pwatt/shadow.ts` claims `rankFrontPageV0` is the WS-I safe fallback's ordering, but the served fallback uses `chronologicalOrder` and the shadow boundary never runs on any request path | `apps/api/src/pwatt/shadow.ts` |
 | JUL-030 | low | CR.6 | The WS-K §24.5 governance-advisory pipeline (`governance-ai.ts`, 247 lines) is reachable from no route — its dependency builder `buildGovernanceAiDeps` is the only wiring builder with no production caller | `apps/api/src/treasury/services.ts` |
 | JUL-031 | low | CR.6 | WS-K thread summaries can be reported but never generated: `generateThreadSummary` has no production caller while `reportSummary` from the same module is routed | `apps/api/src/ai-governance/scheduler.ts` |

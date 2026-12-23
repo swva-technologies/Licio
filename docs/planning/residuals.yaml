@@ -253,29 +253,28 @@ entries:
   - id: JUL-022
     source: 2026-07-28 deep audit
     severity: high
-    status: open
+    status: closed
     owner: SG.2
     title: "`**/index.ts` is an unexplained blanket that removes five entire WS-H invariant implementations — including the anti-gaming detectors — from coverage"
     location: vitest.config.ts:33
     evidence:
       - path: vitest.config.ts
-        contains: "'**/index.ts',"
-    note: Braid, pathsig, MERI, Reeb, CID and tropical kernels live in `index.ts` files.
+        contains: No blanket for `index.ts`.
+    note: Closed by pull request 228. Barrels are measured too, since they have no statements to miss.
 
   - id: JUL-023
     source: 2026-07-28 deep audit
     severity: high
-    status: open
+    status: closed
     owner: SG.2
     title: "`scripts/**` — 15,067 lines of CI static-gate logic with 24 test files — is absent from coverage.include, so the enforcement layer for the project's ABSOLUTE invariants is never measured"
     location: vitest.config.ts:15
     evidence:
       - path: vitest.config.ts
-        contains: |-
-          'apps/web/src/**/*.tsx',
-                ],
-                exclude
-    note: The include list ends without `scripts/**`.
+        contains: "'scripts/**/*.ts',"
+      - path: scripts/gate-trees.test.ts
+        contains: rejects a forbidden edge declared in either dependency block
+    note: Closed by pull request 228. Two local-model operator tools are left out by name.
 
   - id: JUL-024
     source: 2026-07-28 deep audit
@@ -292,14 +291,14 @@ entries:
   - id: JUL-025
     source: 2026-07-28 deep audit
     severity: low
-    status: open
+    status: closed
     owner: SG.2
     title: "`apps/api/src/knomosis/redis-stores.ts` is the one gated infrastructure adapter left in the denominator, and no test — unit or gated — ever loads it"
     location: vitest.config.ts:54
     evidence:
-      - path: apps/api/src/knomosis/redis-stores.ts
-        contains: export class RedisWalletAbuseLimiter
-    note: No test loads the adapter, and it is not on the exclusion list.
+      - path: apps/api/src/__tests__/knomosis-redis-stores.integration.test.ts
+        contains: shares one budget between instances, and keeps each key separate
+    note: Closed by pull request 228, with a suite that runs against a live Redis.
 
   - id: JUL-026
     source: 2026-07-28 deep audit

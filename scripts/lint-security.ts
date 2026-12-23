@@ -13,20 +13,20 @@ import {
 const ROOT = resolve(import.meta.dirname, '..');
 
 const SOURCE_DIRS = [
-  resolve(ROOT, 'apps/web/src'),
-  resolve(ROOT, 'apps/api/src'),
-  resolve(ROOT, 'packages/shared/src'),
-  resolve(ROOT, 'packages/db/src'),
-  resolve(ROOT, 'packages/invariants/src'),
+  'apps/web/src',
+  'apps/api/src',
+  'packages/shared/src',
+  'packages/db/src',
+  'packages/invariants/src',
   // The remaining workspaces are browser- and server-shipped too, so the same
   // dangerous-sink ban applies (a stray eval/innerHTML in ranking, governance,
   // or a P2P/crypto package must fail CI exactly as it would in web/api).
-  resolve(ROOT, 'packages/ranking/src'),
-  resolve(ROOT, 'packages/ai-governance/src'),
-  resolve(ROOT, 'packages/governance/src'),
-  resolve(ROOT, 'packages/lcap/src'),
-  resolve(ROOT, 'packages/lcap-p2p/src'),
-  resolve(ROOT, 'packages/private-p2p/src'),
+  'packages/ranking/src',
+  'packages/ai-governance/src',
+  'packages/governance/src',
+  'packages/lcap/src',
+  'packages/lcap-p2p/src',
+  'packages/private-p2p/src',
 ];
 
 // A `javascript:` URL is string CONTENT — no receiver, no call chain — so a
@@ -61,15 +61,16 @@ function collectSourceFiles(dir: string): string[] {
   return results;
 }
 
-function lint(): void {
+/** Every blocked DOM/script sink in the scanned trees under `root`. */
+export function findSecurityIssues(root: string): string[] {
   const errors: string[] = [];
 
   const scanned: Array<{ relative: string; source: string }> = [];
   for (const dir of SOURCE_DIRS) {
-    for (const filePath of collectSourceFiles(dir)) {
+    for (const filePath of collectSourceFiles(resolve(root, dir))) {
       if (ALLOWLIST_PATHS.some((p) => p.test(filePath))) continue;
       scanned.push({
-        relative: filePath.replace(ROOT, ''),
+        relative: filePath.replace(root, ''),
         source: readFileSync(filePath, 'utf-8'),
       });
     }
@@ -82,43 +83,37 @@ function lint(): void {
   const codeSinks = findDynamicCodeSinksIn(sources, SOURCE_CODE_SINKS);
   const jsUrls = findJavascriptUrlsIn(sources);
   const forbiddenRefs = findForbiddenGlobalReferencesIn(sources);
-  {
-    const relative = '';
-    const source = '';
-    // FOUR scans, because the sink classes need different machinery — and
-    // because two DIFFERENT questions are being asked.
-    //
-    //   Is it MENTIONED?  For `eval` and `Function`, which this project
-    //   references zero times, the reference itself is the violation.  That
-    //   question is BOUNDED: every way of laundering one into a call — a
-    //   container, a prototype, a proxy, an iterator, a borrowed method — still
-    //   has to name it somewhere.  Asking instead whether it is invoked is not
-    //   bounded, and six review rounds of `Map` seeds, `Object.create`,
-    //   `Proxy.revocable` and `Function.prototype.call.call` were that list
-    //   restarting one level up from the spelling regexes: the standard
-    //   library, restated by hand.
-    //
-    //   Is it USED THAT WAY?  `setTimeout` is legitimate 55 times over and
-    //   forbidden only with a string; `innerHTML` is forbidden only as an
-    //   assignment target.  Those need the value analysis, and its job is now
-    //   the small one it can actually finish.
-    //
-    // Neither is a defence against an author determined to evade it —
-    // `globalThis[atob(…)]` defeats any static reading.  The CSP is: no
-    // `'unsafe-eval'`, `require-trusted-types-for 'script'`, enforced by the
-    // browser and asserted on the BUILT artifact by `check:csp-parity`.
-    //   • TEXTUAL sinks (`javascript:`) — string CONTENT with no receiver
-    //     and no call chain, so a whole-text regex over both lexings of the
-    //     ambiguous `/` is the right tool. Whole-text, not per line, because
-    //     a match may span a newline.
-    //   • MEMBER DOM sinks (`innerHTML =`, `document.write(…)`) — tokenised,
-    //     so the computed spellings reach the same finding the dotted ones do.
-    //   • DYNAMIC-CODE sinks — tokenised and walked, so every spelling of
-    //     "reference, member accesses, call" is covered structurally rather
-    //     than enumerated, and comments cannot produce a finding.
-    void relative;
-    void source;
-  }
+  // FOUR scans, because the sink classes need different machinery — and
+  // because two DIFFERENT questions are being asked.
+  //
+  //   Is it MENTIONED?  For `eval` and `Function`, which this project
+  //   references zero times, the reference itself is the violation.  That
+  //   question is BOUNDED: every way of laundering one into a call — a
+  //   container, a prototype, a proxy, an iterator, a borrowed method — still
+  //   has to name it somewhere.  Asking instead whether it is invoked is not
+  //   bounded, and six review rounds of `Map` seeds, `Object.create`,
+  //   `Proxy.revocable` and `Function.prototype.call.call` were that list
+  //   restarting one level up from the spelling regexes: the standard
+  //   library, restated by hand.
+  //
+  //   Is it USED THAT WAY?  `setTimeout` is legitimate 55 times over and
+  //   forbidden only with a string; `innerHTML` is forbidden only as an
+  //   assignment target.  Those need the value analysis, and its job is now
+  //   the small one it can actually finish.
+  //
+  // Neither is a defence against an author determined to evade it —
+  // `globalThis[atob(…)]` defeats any static reading.  The CSP is: no
+  // `'unsafe-eval'`, `require-trusted-types-for 'script'`, enforced by the
+  // browser and asserted on the BUILT artifact by `check:csp-parity`.
+  //   • TEXTUAL sinks (`javascript:`) — string CONTENT with no receiver
+  //     and no call chain, so a whole-text regex over both lexings of the
+  //     ambiguous `/` is the right tool. Whole-text, not per line, because
+  //     a match may span a newline.
+  //   • MEMBER DOM sinks (`innerHTML =`, `document.write(…)`) — tokenised,
+  //     so the computed spellings reach the same finding the dotted ones do.
+  //   • DYNAMIC-CODE sinks — tokenised and walked, so every spelling of
+  //     "reference, member accesses, call" is covered structurally rather
+  //     than enumerated, and comments cannot produce a finding.
 
   for (const entry of scanned) {
     for (const { label, line } of [
@@ -131,6 +126,11 @@ function lint(): void {
     }
   }
 
+  return errors;
+}
+
+function lint(): void {
+  const errors = findSecurityIssues(ROOT);
   if (errors.length > 0) {
     console.error('Security lint FAILED:');
     for (const error of errors) {
@@ -142,4 +142,7 @@ function lint(): void {
   console.log('Security lint passed: no blocked DOM/script patterns found.');
 }
 
-lint();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  lint();
+}

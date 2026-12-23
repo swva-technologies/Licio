@@ -899,7 +899,9 @@ looks normal while computing no coverage at all).  Measure it with the gated
 services up: the WS-D/E/F/G/H/I/U + WS-R integration suites carry a large
 share of the branch coverage, and branches clear the bar by a thin margin
 (measured 80.5%) WITH them — half a point, so treat a coverage drop in review
-as a real signal rather than noise.
+as a real signal rather than noise.  The gate scripts and
+package `index.ts` files are measured too, so a new gate needs tests; what is
+left out is listed in `vitest.config.ts`.
 
 **E2E.**  Playwright over Chromium/Firefox/WebKit with axe-core assertions.
 `playwright.config.ts` is the frontend-only suite against the static

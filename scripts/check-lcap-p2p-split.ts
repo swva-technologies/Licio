@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { blankCommentsIn, blankSourceComments } from './gate-comments.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const WEB_SRC = resolve(ROOT, 'apps/web/src');
+const WEB_SRC = 'apps/web/src';
 const SPECIFIER = '@licio/lcap-p2p';
 
 /**
@@ -73,7 +73,8 @@ function collect(dir: string): string[] {
   return out;
 }
 
-function main(): void {
+/** Every static edge onto the plane from the web sources under `root`. */
+export function findStaticEdges(root: string): string[] {
   const errors: string[] = [];
   // ONE compiler host for the whole tree.  Calling the single-source helper per
   // file spun up a TypeScript host for each of ~720 files under apps/web/src,
@@ -82,13 +83,18 @@ function main(): void {
   // always accepted a batch; the per-file convenience wrapper was simply the
   // easiest thing to reach for, and a gate slow enough to be killed is a gate
   // that stops being run.
-  const files = collect(WEB_SRC);
+  const files = collect(resolve(root, WEB_SRC));
   const blanked = blankCommentsIn(
-    files.map((file) => ({ path: file.replace(ROOT, ''), content: readFileSync(file, 'utf-8') })),
+    files.map((file) => ({ path: file.replace(root, ''), content: readFileSync(file, 'utf-8') })),
   );
   for (const [filename, content] of blanked) {
     errors.push(...scanBlanked(filename, content));
   }
+  return errors;
+}
+
+function main(): void {
+  const errors = findStaticEdges(ROOT);
   if (errors.length > 0) {
     console.error('check:lcap-p2p-split FAILED — @licio/lcap-p2p must be dynamically imported:');
     for (const error of errors) console.error(`  - ${error}`);

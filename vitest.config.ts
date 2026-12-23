@@ -25,12 +25,15 @@ export default defineConfig({
         'apps/api/src/**/*.ts',
         'apps/web/src/**/*.ts',
         'apps/web/src/**/*.tsx',
+        'scripts/**/*.ts',
       ],
+      // No blanket for `index.ts`.  A pure barrel has no statements, so measuring
+      // one costs nothing, while the blanket hid ten files that hold real code,
+      // most of the invariant kernels among them.
       exclude: [
         '**/__tests__/**',
         '**/*.test.ts',
         '**/*.test.tsx',
-        '**/index.ts',
         'apps/web/src/main.tsx',
         // The route SHELLS only: `createFileRoute` wrappers plus `beforeLoad`/
         // `validateSearch` wiring, ~580 lines of declaration.  The real page
@@ -64,7 +67,7 @@ export default defineConfig({
         // E2E server is run by Playwright, not vitest, and the demo seed/data are
         // development fixtures. Their CORRECTNESS is covered (the BFF E2E harness;
         // the forum-coverage demo-seed test), but their branch profile is not
-        // product logic — same precedent as `**/index.ts` + the adapters above.
+        // product logic — same precedent as the adapters above.
         'apps/api/src/e2e-server.ts',
         'apps/api/src/lib/demo-seed.ts',
         'apps/api/src/lib/demo-data.ts',
@@ -78,6 +81,11 @@ export default defineConfig({
         // WS-L test-only fixture signer (mounted ONLY by the e2e-server; driven
         // by Playwright, never a unit test) — same precedent as test-auth.ts.
         'apps/api/src/routes/test-wallet.ts',
+        // Operator tools that provision and race a live model runtime.  They
+        // gate nothing, and without a GPU host there is nothing to run them on.
+        // Every other file in `scripts/` is measured.
+        'scripts/setup-local-llm.ts',
+        'scripts/bench-local-llm.ts',
       ],
       thresholds: {
         lines: 80,
