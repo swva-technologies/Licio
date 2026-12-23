@@ -13,16 +13,20 @@ CREATE UNIQUE INDEX "room_treasury_ledger_room_uq" ON "knomosis"."room_treasury"
 CREATE UNIQUE INDEX "knomosis_action_ledger_nonce_uq" ON "knomosis"."knomosis_action_record" ("deployment_id",("signed_action" #>> '{ledger,message,signer}'),("signed_action" #>> '{ledger,message,nonce}')) WHERE "submission_state" NOT IN ('failed', 'reverted');--> statement-breakpoint
 
 -- 3. A ledger event of a type Licio does not track is not an error, so nothing
---    halts on one: the state that said so goes from both enums.
+--    halts on one: the state that said so goes from both enums.  An action it
+--    stopped is reconciled again.  A recorded halt stays on record as a
+--    mismatch, closed by a match: the ingest cursor stands before the event, so
+--    it is read again, and an open mismatch would bar the treasuries for ever.
 ALTER TYPE "knomosis"."knomosis_reconciliation_state" RENAME TO "knomosis_reconciliation_state_old";--> statement-breakpoint
 CREATE TYPE "knomosis"."knomosis_reconciliation_state" AS ENUM('pending', 'matched', 'mismatch');--> statement-breakpoint
 ALTER TABLE "knomosis"."knomosis_action_record" ALTER COLUMN "reconciliation_state" DROP DEFAULT;--> statement-breakpoint
-ALTER TABLE "knomosis"."knomosis_action_record" ALTER COLUMN "reconciliation_state" TYPE "knomosis"."knomosis_reconciliation_state" USING "reconciliation_state"::text::"knomosis"."knomosis_reconciliation_state";--> statement-breakpoint
+ALTER TABLE "knomosis"."knomosis_action_record" ALTER COLUMN "reconciliation_state" TYPE "knomosis"."knomosis_reconciliation_state" USING (CASE "reconciliation_state"::text WHEN 'halted_unsupported_version' THEN 'pending' ELSE "reconciliation_state"::text END)::"knomosis"."knomosis_reconciliation_state";--> statement-breakpoint
 ALTER TABLE "knomosis"."knomosis_action_record" ALTER COLUMN "reconciliation_state" SET DEFAULT 'pending';--> statement-breakpoint
 DROP TYPE "knomosis"."knomosis_reconciliation_state_old";--> statement-breakpoint
+INSERT INTO "knomosis"."knomosis_reconciliation_result" ("deployment_id", "entity_type", "entity_ref", "outcome", "details", "low_watermark_seq") SELECT DISTINCT ON ("deployment_id", "entity_type", "entity_ref") "deployment_id", "entity_type", "entity_ref", 'match'::"knomosis"."knomosis_reconciliation_outcome", '{"kind": "unsupported_version_halt_retired"}'::jsonb, "low_watermark_seq" FROM "knomosis"."knomosis_reconciliation_result" WHERE "outcome" = 'halted_unsupported_version' ORDER BY "deployment_id", "entity_type", "entity_ref", "seq" DESC;--> statement-breakpoint
 ALTER TYPE "knomosis"."knomosis_reconciliation_outcome" RENAME TO "knomosis_reconciliation_outcome_old";--> statement-breakpoint
 CREATE TYPE "knomosis"."knomosis_reconciliation_outcome" AS ENUM('match', 'mismatch', 'halted_event_gap');--> statement-breakpoint
-ALTER TABLE "knomosis"."knomosis_reconciliation_result" ALTER COLUMN "outcome" TYPE "knomosis"."knomosis_reconciliation_outcome" USING "outcome"::text::"knomosis"."knomosis_reconciliation_outcome";--> statement-breakpoint
+ALTER TABLE "knomosis"."knomosis_reconciliation_result" ALTER COLUMN "outcome" TYPE "knomosis"."knomosis_reconciliation_outcome" USING (CASE "outcome"::text WHEN 'halted_unsupported_version' THEN 'mismatch' ELSE "outcome"::text END)::"knomosis"."knomosis_reconciliation_outcome";--> statement-breakpoint
 DROP TYPE "knomosis"."knomosis_reconciliation_outcome_old";--> statement-breakpoint
 
 -- 4. Every governance signature now passes the eligibility and weight gate, so
