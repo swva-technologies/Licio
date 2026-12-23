@@ -663,6 +663,19 @@ export async function submitAction(
     );
   }
 
+  // The check above ran before this opening was on record, so two payouts opened
+  // at the same moment could each have passed it alone.  Both are on record by
+  // now, so of any two at least one sees the other here.
+  if (actionType === 'payout_proposal') {
+    const crowded = await roomActionObjection(
+      deps.roomLedger,
+      actionType,
+      roomScope(input),
+      message,
+    );
+    if (crowded !== null) return failReserved(409, crowded.code, crowded.message, crowded.message);
+  }
+
   await deps.audit.append({
     actorUserId: input.userId,
     eventType: 'knomosis_action_submit',

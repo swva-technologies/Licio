@@ -22,9 +22,10 @@ votes on a room's AI model stay in Licio, because no money depends on them.
 | Question | Decision | Why |
 |---|---|---|
 | Which rooms | Rooms in `testnet`, `capped_production` and `mature_production` | They are the ones with a treasury.  A simulated room has no ledger room |
-| Vote weight | One member, one vote.  A law pack for real assets may name no other weight model, except the N-of-M rule, which is a ledger room whose members are the signers | Already decided for the ledger (GL.0): a weight would have to be proved at the moment of voting |
+| Vote weight | One member, one vote.  A law pack for real assets may name no other weight model | Already decided for the ledger (GL.0): a weight would have to be proved at the moment of voting |
+| N of M signers | Not offered.  This note first made it a ledger room whose members are the signers | The ledger's quorum counts abstentions: in a 2-of-3 room one approval and two abstentions pass.  It needs a minimum number of approvals in the ledger's voting rule |
 | Weighted and delegated ballots | Deleted: the weight resolver's other models, delegations, the frozen electorate, the tally and the settlement sweep of real-asset proposals | Only real-asset proposals use them, and the ledger replaces every one |
-| Who is a voter | A member who asks to be one.  Licio checks the law pack's rules (time in the room, contributions, identity, wallet age), and its registrar account writes the role | The list of voters is on L1 for good, so nobody may be put on it without asking.  The quorum counts registered voters |
+| Who is a voter | A member who asks to be one.  Licio checks its own bar for governance (verified identity, no compliance hold, no high-risk wallet) and the law pack's rules (time in the room, contributions, identity, wallet age), and its registrar account writes the role | The list of voters is on L1 for good, so nobody may be put on it without asking.  The quorum counts registered voters |
 | Losing the role | When the member leaves the room, unlinks the wallet or no longer meets the rules, the registrar removes it | The role is what the ledger checks |
 | Conflict of interest | The proposer's and the recipient's conflicts are shown beside the proposal and Licio offers them no ballot.  A ballot they send past Licio still counts, and is marked | The ledger cannot refuse one voter on one proposal.  Taking the role away would shut them out of every other open vote |
 | Milestones | Each milestone of a grant is a proposal of its own, opened when the work is handed in | A passed payout has to be enacted within its grace period, so a vote today cannot pay for work months from now.  A grant with one milestone still takes one vote |
@@ -58,8 +59,9 @@ votes on a room's AI model stay in Licio, because no money depends on them.
    current turn, never stored as a verdict.  The row keeps the ledger's proposal
    number and Licio's own context.
 5. **Payouts.**  The kernel check in Licio that reserves money for a passed
-   proposal goes.  Caps are checked when a proposal is opened, and the ledger
-   checks the balance when it is enacted.
+   proposal goes.  Caps are checked when a proposal is opened, counting every payout that is
+   voted on or on its way to the ledger, and the ledger checks the balance when
+   it is enacted.
 6. **The page.**  Before the first registration and before each ballot it says
    that the vote is public for good.
 

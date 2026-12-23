@@ -544,6 +544,11 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       live.actionRecordId,
     );
 
+    const unsettled = async (type: 'grant_payout' | 'payout_proposal') =>
+      (await actions.listUnsettledByRoom(roomId, type)).map((record) => record.actionRecordId);
+    expect(await unsettled('grant_payout')).toEqual([live.actionRecordId]);
+    expect(await unsettled('payout_proposal')).toEqual([]);
+
     // A ledger event names a signer and a nonce: whoever spends it, live first.
     const { signer, nonce } = live.signedAction.ledger.message;
     const failed = { ...actionOf('failed'), signedAction: live.signedAction };
@@ -792,6 +797,38 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
 
     expect((await audit.chainHead(roomId))?.integrityHash).toBe(HEX32('f'));
     expect(await audit.listChainedByRoom(roomId)).toHaveLength(2);
+  });
+
+  it('marks an enactment with its audit entry, past a lost race for the chain, or not at all', async () => {
+    const { proposalId } = await proposals.insert(proposalOf(roomId, userId));
+    proposalIds.push(proposalId);
+    const { transact } = createDrizzleTreasuryStores(db);
+    const entry = (prevHash: string, integrityHash: string): GovernanceAuditRecord => ({
+      entryId: randomUUID(),
+      roomId,
+      actionType: 'proposal_executed',
+      actorUserId: null,
+      actionDetails: {},
+      simulationMode: false,
+      createdAt: NOW(),
+      prevHash,
+      integrityHash,
+    });
+    const enact = (fail: boolean) =>
+      transact(async (unit) => {
+        expect(await unit.proposals.markEnacted(proposalId, NOW())).toBe(true);
+        // Taken already; the transaction goes on to the head there is now.
+        expect(await unit.governanceAudit.appendChained(entry(HEX32('d'), HEX32('1')))).toBeNull();
+        const head = await unit.governanceAudit.chainHead(roomId);
+        await unit.governanceAudit.appendChained(entry(head?.integrityHash ?? '', HEX32('2')));
+        if (fail) throw new Error('lost');
+      });
+    await expect(enact(true)).rejects.toThrow('lost');
+    expect((await proposals.getById(proposalId))?.executionState).toBe('not_executed');
+    expect((await audit.chainHead(roomId))?.integrityHash).toBe(HEX32('f'));
+    await enact(false);
+    expect((await proposals.getById(proposalId))?.executionState).toBe('executed');
+    expect((await audit.chainHead(roomId))?.integrityHash).toBe(HEX32('2'));
   });
 
   // --- Non-null mapping arms + scoped-type delegations -------------------------

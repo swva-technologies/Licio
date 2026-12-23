@@ -140,24 +140,6 @@ export function validateLawPackBundle(pack: LawPack): LawPackProblem[] {
         });
       }
     }
-    if (pack.weightModel === 'multisig_steward' && pack.multisig === undefined) {
-      problems.push({
-        path: 'multisig',
-        problem: 'the multisig_steward model requires a multisig policy (signers + required)',
-      });
-    }
-    if (pack.weightModel === 'multisig_steward' && pack.multisig !== undefined) {
-      // N of M is a ledger room whose voters are the M signers.
-      const { required, signers } = pack.multisig;
-      for (const [type, rule] of Object.entries(quorum)) {
-        if (rule.minFraction * signers.length < required) {
-          problems.push({
-            path: `quorumRules.${type}`,
-            problem: `the quorum must be at least ${required} of the ${signers.length} signers`,
-          });
-        }
-      }
-    }
     if (pack.coiRequirements !== undefined) {
       for (const type of pack.coiRequirements.independentReviewFor) {
         if (!allowed.has(type)) {

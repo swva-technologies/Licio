@@ -5,12 +5,13 @@
 // The list is public for good, so nobody is on it who did not ask.  A member
 // asks with one wallet; the sweep then has Licio's registrar write the role, and
 // take it back when the member leaves, unlinks the wallet or no longer meets the
-// law pack's rules.  `wanted` is the member's wish and `member` the ledger's
+// platform's bar for governance or the law pack's rules.  `wanted` is the member's wish and `member` the ledger's
 // word, so a sweep that stops half-way goes on where it was.
 
 import { checkVoterEligibility } from '@licio/governance';
 import type { VoterRegistration } from '@licio/shared';
 import type { ForumServices } from '../forum/services.js';
+import type { GovernanceEligibilityDenial } from '../governance/eligibility.js';
 import type { IdentityServices } from '../identity/services.js';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
@@ -67,13 +68,26 @@ export interface VoterDeps extends LawPackDeps {
   rooms: RoomGovernancePort;
   membership: MembershipFactsPort;
   registrar: Registrar;
+  /** The platform's own bar for taking part in governance; null when met. */
+  governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
   gateway: () => KnomosisGateway | null;
   masterSecret: string;
   alert: (event: string, meta: Record<string, unknown>) => void;
 }
 
-/** Why the room's law pack does not admit this member as a voter, or null. */
+/** Why this member may not be a voter of the room, or null. */
 async function voterObjection(
+  deps: VoterDeps,
+  roomId: string,
+  userId: string,
+  wallet: Pick<FinancialWalletRecord, 'linkedAt'> | null,
+): Promise<string | null> {
+  const denial = await deps.governanceEligibility(userId);
+  return denial?.message ?? (await roomObjection(deps, roomId, userId, wallet));
+}
+
+/** Why the room's law pack does not admit this member as a voter, or null. */
+async function roomObjection(
   deps: VoterDeps,
   roomId: string,
   userId: string,
@@ -85,7 +99,6 @@ async function voterObjection(
   const facts = await deps.membership.memberFacts(roomId, userId);
   const decision = checkVoterEligibility(
     {
-      userId,
       membershipDays: facts?.membershipDays ?? null,
       contributionCount: facts?.contributionCount ?? null,
       verifiedIdentity: facts?.verifiedIdentity ?? false,
@@ -201,8 +214,13 @@ export async function syncVoters(deps: VoterDeps, onError: (error: unknown) => v
 
 async function admitted(deps: VoterDeps, row: RoomVoterRecord): Promise<boolean> {
   if (!row.wanted || row.userId === null) return false;
+  const denial = await deps.governanceEligibility(row.userId);
+  // Not knowing is no reason to write: a role that is taken away and given back
+  // has lost its vote on everything that was open.
+  if (denial?.code === 'eligibility_unavailable') throw new Error(denial.message);
+  if (denial !== null) return false;
   const wallet = await activeWallet(deps, row.walletAccountId, row.userId);
-  return wallet !== null && (await voterObjection(deps, row.roomId, row.userId, wallet)) === null;
+  return wallet !== null && (await roomObjection(deps, row.roomId, row.userId, wallet)) === null;
 }
 
 async function writeRole(deps: VoterDeps, row: RoomVoterRecord, member: boolean): Promise<void> {

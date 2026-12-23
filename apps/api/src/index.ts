@@ -224,6 +224,7 @@ import {
 } from './invariants/services.js';
 import { storeKnomosisConfigValue } from './knomosis/config.js';
 import { exportFinancialWalletData, purgeFinancialWalletData } from './knomosis/data-rights.js';
+import { runningClock } from './knomosis/dev-ledger-rooms.js';
 import { createDrizzleKnomosisStores } from './knomosis/drizzle-knomosis-stores.js';
 import { FakeKnomosisGateway, HttpKnomosisGateway } from './knomosis/gateway.js';
 import { KNOMOSIS_PIN } from './knomosis/pin.js';
@@ -1616,7 +1617,7 @@ if (env.KNOMOSIS_GATEWAY_URL !== undefined && env.KNOMOSIS_GATEWAY_TOKEN_FILE !=
     }),
   );
 } else if (env.NODE_ENV !== 'production') {
-  setServicesGateway(knomosisServices, new FakeKnomosisGateway());
+  setServicesGateway(knomosisServices, new FakeKnomosisGateway(runningClock()));
 }
 // DEV convenience (NEVER in production): a bare `pnpm dev` box has no admin surface
 // to flip the fail-closed WS-L runtime flags, so the wallet + governance surfaces

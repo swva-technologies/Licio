@@ -193,13 +193,16 @@ a non-`ordinary` mode) plus the room header:
    member asked also holds when the action is sent.
 5. **Caps before the vote, balance at the payout.** The law pack's caps and the
    treasury's balance are checked when a payout is proposed and when its vote is
-   opened.  After that the members have decided: only the steward's cancel stops
+   opened, and once more when the signed opening is on record, so that of two
+   payouts opened at the same moment at least one sees the other.  A payout on
+   its way to the ledger counts.  After that the members have decided: only the steward's cancel stops
    it, and the ledger refuses a payout the account cannot cover.  A freeze in
    Licio hides the enactment and does not reach the ledger.
 6. **Concurrency by construction.** CAS transitions (mode, intent states)
    + partial unique indexes (one wanted place per member on a room's list of
    voters, one proposal per ledger number, audit-chain parent/genesis
-   uniqueness) make every race a clean loser, not a double-spend.
+   uniqueness) make every race a clean loser, not a double-spend.  What the
+   ledger enacted is recorded with its audit entry in one transaction.
 7. **Hash-chained audit.** Every governance action appends to the per-room
    chain; `GET governance/audit-chain` recomputes the whole chain (tamper,
    deletion-gap, and fork evidence) on demand — member-visible.
@@ -295,3 +298,6 @@ a non-`ordinary` mode) plus the room header:
 4. **Real value.** A capped/mature deployment requires the WS-L residuals
    (external audit, cross-stack fixtures) to be closed first — those gates are
    owned by `docs/knomosis/README.md`.
+5. **N of M signers.** No law pack can ask for N approvals: the ledger's quorum
+   counts abstentions.  It needs a minimum of approvals in Knomosis's voting
+   rule (note 24, section 2).

@@ -20,6 +20,10 @@ import {
 } from '@licio/db';
 import type { PauseFlags, PaymentIntentState } from '@licio/shared';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import {
+  DrizzleGovernanceAuditStore,
+  DrizzleGovernanceProposalStore,
+} from '../knomosis/drizzle-knomosis-stores.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
 import type {
   ActionBudgetRecord,
@@ -41,6 +45,7 @@ import type {
   SnapshotStore,
   TreasuryRecord,
   TreasuryStore,
+  TreasuryTransact,
 } from './stores.js';
 import { TERMINAL_INTENT_STATES } from './stores.js';
 
@@ -1149,5 +1154,12 @@ export function createDrizzleTreasuryStores(db: Db) {
     challenges: new DrizzleChallengeStore(db),
     snapshots: new DrizzleSnapshotStore(db),
     attestations: new DrizzleAttestationStore(db),
+    transact: ((work) =>
+      db.transaction((tx) =>
+        work({
+          proposals: new DrizzleGovernanceProposalStore(tx),
+          governanceAudit: new DrizzleGovernanceAuditStore(tx),
+        }),
+      )) satisfies TreasuryTransact,
   };
 }

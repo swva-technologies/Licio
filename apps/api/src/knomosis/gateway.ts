@@ -134,7 +134,7 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   #declineNext: string | null = null;
 
   /** Its rooms, and its turn. */
-  readonly rooms = new DevLedgerRooms();
+  readonly rooms: DevLedgerRooms;
   /** When true, every call reports `unavailable` (outage simulation). */
   offline = false;
   /** When false, an address that is not there stays missing.  In dev the first
@@ -143,6 +143,12 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   createOnLookup = true;
   /** Whether an entry of this ledger's log is final. */
   final = true;
+
+  /** `clock`: the turns that pass by themselves; without one, time stands still
+   *  until `rooms.skip`. */
+  constructor(clock?: () => bigint) {
+    this.rooms = new DevLedgerRooms(clock);
+  }
 
   // --- Controls -------------------------------------------------------------
 

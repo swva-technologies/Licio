@@ -62,6 +62,7 @@ import {
 } from './invariants/services.js';
 import { storeKnomosisConfigValue } from './knomosis/config.js';
 import { exportFinancialWalletData, purgeFinancialWalletData } from './knomosis/data-rights.js';
+import { runningClock } from './knomosis/dev-ledger-rooms.js';
 import { FakeKnomosisGateway } from './knomosis/gateway.js';
 import { createInMemoryKnomosisServices, setKnomosisServices } from './knomosis/services.js';
 import {
@@ -325,7 +326,7 @@ const knomosisServices = createInMemoryKnomosisServices({
     domain: identityServices.config.siwe.domain,
     uri: identityServices.config.siwe.uri,
   },
-  gateway: new FakeKnomosisGateway(),
+  gateway: new FakeKnomosisGateway(runningClock()),
   log: (event, meta) => logger.info(meta, event),
 });
 knomosisServices.rooms = buildRoomGovernancePort(forumServices, identityServices);

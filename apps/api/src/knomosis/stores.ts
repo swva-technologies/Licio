@@ -25,6 +25,7 @@ import type {
   WalletAccountType,
   WalletRiskState,
 } from '@licio/shared';
+import type { InMemoryRollback } from '../lib/in-memory-rollback.js';
 import { UniqueViolationError } from '../lib/pg-errors.js';
 
 type Clock = () => number;
@@ -436,6 +437,12 @@ export interface KnomosisActionStore {
     },
   ): Promise<KnomosisActionRecordEntity | null>;
   listByRoom(roomId: string, limit: number): Promise<KnomosisActionRecordEntity[]>;
+  /** The room's actions of one type that are not settled, `reserving` ones
+   *  included: what may still reach the ledger. */
+  listUnsettledByRoom(
+    roomId: string,
+    actionType: KnomosisSignedActionType,
+  ): Promise<KnomosisActionRecordEntity[]>;
   /** Actions still eligible for reconciliation — `pending` (never reconciled) OR
    *  `mismatch` (re-checked each tick so a transient divergence can resolve to a
    *  superseding match), oldest first.  `matched` is terminal (WS-L.3.4b).
@@ -1178,6 +1185,20 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
       .map((r) => structuredClone(r));
   }
 
+  async listUnsettledByRoom(
+    roomId: string,
+    actionType: KnomosisSignedActionType,
+  ): Promise<KnomosisActionRecordEntity[]> {
+    return [...this.#rows.values()]
+      .filter(
+        (r) =>
+          r.roomId === roomId &&
+          r.actionType === actionType &&
+          !TERMINAL_SUBMISSION_STATES.has(r.submissionState),
+      )
+      .map((r) => structuredClone(r));
+  }
+
   async listUnreconciled(
     deploymentId: string,
     limit: number,
@@ -1384,8 +1405,17 @@ export class InMemoryWalletActorMappingStore implements WalletActorMappingStore 
   }
 }
 
-export class InMemoryGovernanceProposalStore implements GovernanceProposalStore {
+export class InMemoryGovernanceProposalStore implements GovernanceProposalStore, InMemoryRollback {
   readonly #rows = new Map<string, GovernanceProposalRecord>();
+
+  /** Copies the rows: this store edits them in place. */
+  beginRollback(): () => void {
+    const saved = structuredClone(this.#rows);
+    return () => {
+      this.#rows.clear();
+      for (const [key, row] of saved) this.#rows.set(key, row);
+    };
+  }
 
   async insert(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord> {
     if (
@@ -1687,8 +1717,15 @@ export class InMemorySimTreasuryStore implements SimTreasuryStore {
   }
 }
 
-export class InMemoryGovernanceAuditStore implements GovernanceAuditStore {
+export class InMemoryGovernanceAuditStore implements GovernanceAuditStore, InMemoryRollback {
   readonly #rows: GovernanceAuditRecord[] = [];
+
+  beginRollback(): () => void {
+    const { length } = this.#rows;
+    return () => {
+      this.#rows.length = length;
+    };
+  }
 
   async append(entry: GovernanceAuditRecord): Promise<GovernanceAuditRecord> {
     // Idempotent on `dedupeKey`: a second append with the same key is a no-op that

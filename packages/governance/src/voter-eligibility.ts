@@ -19,7 +19,7 @@ const NO_RULES: EligibilityRules = {
 /** Voters control the room's money, so a fact that cannot be verified refuses. */
 export function checkVoterEligibility(
   facts: VoterFacts,
-  pack: Pick<LawPack, 'eligibility' | 'weightModel' | 'multisig'>,
+  pack: Pick<LawPack, 'eligibility'>,
 ): EligibilityDecision {
   const refuse = (
     code: Extract<EligibilityDecision, { eligible: false }>['code'],
@@ -27,9 +27,6 @@ export function checkVoterEligibility(
   ): EligibilityDecision => ({ eligible: false, code, reason });
   const rules = pack.eligibility ?? NO_RULES;
   const { membershipDays, contributionCount, walletAgeDays } = facts;
-  if (pack.weightModel === 'multisig_steward' && !pack.multisig?.signers.includes(facts.userId)) {
-    return refuse('not_designated_signer', 'Only this room’s designated signers vote.');
-  }
   if (membershipDays === null || contributionCount === null) {
     return refuse(
       'facts_unavailable',

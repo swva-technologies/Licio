@@ -161,7 +161,6 @@ const corpus = (): LawPackFixtureCorpus =>
         kind: 'eligibility',
         label: 'a newly linked wallet waits',
         facts: {
-          userId: 'v1',
           membershipDays: 60,
           contributionCount: 10,
           verifiedIdentity: true,
@@ -175,17 +174,6 @@ const corpus = (): LawPackFixtureCorpus =>
 describe('validateLawPackBundle (WS-M.1.3c structural)', () => {
   it('accepts the full extended bundle', () => {
     expect(validateLawPackBundle(fullPack())).toEqual([]);
-  });
-
-  it('rejects duplicate multisig signers (W9 review)', () => {
-    const pack = fullPack();
-    // Execution counts DISTINCT approvals: [u1, u1] with required 2 could
-    // never execute any proposal.
-    const parsed = lawPackSchema.safeParse({
-      ...pack,
-      multisig: { signers: ['u1', 'u1'], required: 2 },
-    });
-    expect(parsed.success).toBe(false);
   });
 
   it('accepts a minimal shipped WS-U pack (no WS-M blocks)', () => {
@@ -300,24 +288,9 @@ describe('validateLawPackBundle (WS-M.1.3c structural)', () => {
     );
   });
 
-  it('requires a multisig policy under multisig_steward', () => {
-    const pack = { ...fullPack(), weightModel: 'multisig_steward' as const };
-    expect(validateLawPackBundle(pack)).toContainEqual(
-      expect.objectContaining({ path: 'multisig' }),
-    );
-  });
-
-  it('holds a multisig room to its N of M', () => {
-    const pack = (minFraction: number) => ({
-      ...fullPack(),
-      weightModel: 'multisig_steward' as const,
-      multisig: { signers: ['s1', 's2', 's3'], required: 2 },
-      quorumRules: { capped_grant: { minFraction }, charter_update: { minFraction: 1 } },
-    });
-    expect(validateLawPackBundle(pack(0.667))).toEqual([]);
-    expect(validateLawPackBundle(pack(0.5))).toContainEqual(
-      expect.objectContaining({ path: 'quorumRules.capped_grant' }),
-    );
+  it('has no N-of-M model: the ledger’s quorum counts abstentions', () => {
+    const pack = { ...fullPack(), weightModel: 'multisig_steward' };
+    expect(lawPackSchema.safeParse(pack).success).toBe(false);
   });
 
   it('rejects independent review for an unlisted proposal type', () => {

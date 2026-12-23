@@ -3,7 +3,7 @@
 // Every store a unit HANDS OUT must be a store the unit can UNDO.
 //
 // The in-memory units take their rollback set as `[...stores].filter(s =>
-// typeof s.beginRollback === 'function')`, which turns a missing guarantee into
+// 'beginRollback' in s)`, which turns a missing guarantee into
 // silence: a store that never declared `beginRollback` is simply absent from the
 // undo, `transact` still resolves, and every test over it passes while the
 // atomicity it advertises is not there. That is exactly what happened to WS-F —
@@ -24,6 +24,7 @@ import {
   setIdentityServices,
 } from '../identity/services.js';
 import { createInMemoryIngestionServices } from '../ingestion/services.js';
+import { freshRoomServices } from './treasury-test-helpers.js';
 
 const IDENTITY_CONFIG = {
   masterSecret: 'test-master-secret-at-least-32-characters-long',
@@ -127,5 +128,16 @@ describe('a unit can undo everything it hands out', () => {
       }),
     ).rejects.toThrow('the record failed');
     expect(await ingestion.takedowns.getById(takedownId)).toBeNull();
+  });
+
+  it('WS-M treasury — a room’s proposals and its audit chain', async () => {
+    const { treasury } = await freshRoomServices();
+    const missing: string[] = [];
+    await treasury.transact(async (tx) => {
+      for (const [name, store] of storeFields({ ...tx })) {
+        if (!undoable(store)) missing.push(name);
+      }
+    });
+    expect(missing).toEqual([]);
   });
 });

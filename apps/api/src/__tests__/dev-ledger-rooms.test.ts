@@ -5,7 +5,7 @@
 
 import type { LedgerAction } from '@licio/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DevLedgerRooms } from '../knomosis/dev-ledger-rooms.js';
+import { DevLedgerRooms, runningClock } from '../knomosis/dev-ledger-rooms.js';
 
 const REGISTRAR = '1';
 const STEWARD = '2';
@@ -54,10 +54,22 @@ beforeEach(() => {
   expect(act(ALICE, open)).toBeNull();
   expect(act(REGISTRAR, admit(ALICE))).toBeNull();
   expect(act(REGISTRAR, admit(BOB))).toBeNull();
-  rooms.turn += 1n;
+  rooms.skip(1n);
 });
 
 describe('DevLedgerRooms', () => {
+  it('runs on the clock when it is given one', () => {
+    let now = 1_000;
+    const ledger = new DevLedgerRooms(runningClock(() => now));
+    expect(ledger.turn).toBe(1n);
+    now += 359_999;
+    expect(ledger.turn).toBe(1n);
+    now += 1;
+    expect(ledger.turn).toBe(2n);
+    ledger.skip(3n);
+    expect(ledger.turn).toBe(5n);
+  });
+
   it('opens a room once, with rules that can pass', () => {
     expect(act(ALICE, open)).toBe('room exists');
     expect(act(ALICE, { ...open, room: 8n, payoutWindow: 0n })).toBe('invalid rule');
@@ -85,7 +97,7 @@ describe('DevLedgerRooms', () => {
     expect(act(ALICE, vote('approve'))).toBeNull();
     expect(act(ALICE, vote('reject'))).toBe('already voted');
     expect(rooms.proposal('7', '0')).toMatchObject({ electorate: 3n, approve: 1n, reject: 0n });
-    rooms.turn += 2n;
+    rooms.skip(2n);
     expect(act(BOB, vote('approve'))).toBe('the vote is over');
   });
 
@@ -94,7 +106,7 @@ describe('DevLedgerRooms', () => {
     act(ALICE, vote('approve'));
     const enact = { kind: 'enactPayout', ...id, ...pay } as const;
     expect(act('99', enact)).toBe('not enactable');
-    rooms.turn += 2n;
+    rooms.skip(2n);
     expect(act('99', { ...enact, amount: 6n })).toBe('another effect than was voted');
     expect(act('99', enact, false)).toBe('insufficient balance');
     expect(act('99', enact)).toEqual({
@@ -113,7 +125,7 @@ describe('DevLedgerRooms', () => {
       'officers cannot cancel their replacement',
     );
     act(ALICE, vote('approve'));
-    rooms.turn += 2n;
+    rooms.skip(2n);
     expect(act(ALICE, { kind: 'enactOfficers', ...id, ...officers })).toBeNull();
     expect(rooms.room('7')).toMatchObject({ registrar: '20', steward: '21' });
   });
@@ -125,7 +137,7 @@ describe('DevLedgerRooms', () => {
     );
     act(ALICE, { kind: 'proposeCharter', ...id, ...next });
     act(ALICE, vote('approve'));
-    rooms.turn += 2n;
+    rooms.skip(2n);
     expect(act(ALICE, { kind: 'enactCharter', ...id, ...next })).toBeNull();
     expect(rooms.room('7')?.charter).toMatchObject({
       charterHash: `0x${'01'.repeat(32)}`,

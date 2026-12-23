@@ -23,7 +23,7 @@ import { InMemorySlidingWindowStore } from '../events/ingest-limiter.js';
 import type { EventPipelineServices } from '../events/services.js';
 import type { AuditStore } from '../identity/audit.js';
 import { getIdentityServices } from '../identity/services.js';
-import type { InMemoryRollback } from '../lib/in-memory-rollback.js';
+import { rollbacksOf } from '../lib/in-memory-rollback.js';
 import { InMemoryUnitOfWork } from '../lib/in-memory-unit-of-work.js';
 import { type ClaimExtractor, HeuristicClaimExtractor } from './claims.js';
 import {
@@ -376,7 +376,7 @@ export function createInMemoryIngestionServices(
       },
     },
     () =>
-      [
+      rollbacksOf([
         services.sources,
         services.syndications,
         services.takedowns,
@@ -384,10 +384,7 @@ export function createInMemoryIngestionServices(
         services.embeddings,
         services.reviewQueue,
         getIdentityServices().audit,
-      ].filter(
-        (store): store is typeof store & InMemoryRollback =>
-          typeof (store as { beginRollback?: unknown }).beginRollback === 'function',
-      ),
+      ]),
   );
   const services: IngestionServices = {
     stories,

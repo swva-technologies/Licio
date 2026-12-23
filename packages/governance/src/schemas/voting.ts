@@ -6,7 +6,6 @@ import { z } from 'zod';
 
 /** What Licio knows about a member who asks to be a voter.  null = unknown. */
 export const voterFactsSchema = z.object({
-  userId: z.string().min(1).max(128),
   membershipDays: z.number().int().min(0).nullable(),
   contributionCount: z.number().int().min(0).nullable(),
   verifiedIdentity: z.boolean(),
@@ -16,7 +15,6 @@ export const voterFactsSchema = z.object({
 export type VoterFacts = z.infer<typeof voterFactsSchema>;
 
 export const ELIGIBILITY_REJECTION_CODES = [
-  'not_designated_signer',
   'membership_too_new',
   'insufficient_contributions',
   'identity_unverified',

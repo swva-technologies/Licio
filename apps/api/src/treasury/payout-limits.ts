@@ -16,7 +16,7 @@ import {
 } from '@licio/governance';
 import { ledgerTreasuryAccount } from '@licio/shared';
 import { pinnedDeployment } from '../knomosis/pin.js';
-import type { GovernanceProposalStore } from '../knomosis/stores.js';
+import type { GovernanceProposalStore, KnomosisActionStore } from '../knomosis/stores.js';
 import { mapBounded } from '../lib/concurrency.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import { PENDING_STATES, proposalStanding, type StandingDeps } from './proposal-standing.js';
@@ -24,6 +24,7 @@ import type { TreasuryRecord } from './stores.js';
 
 export interface PayoutLimitDeps extends StandingDeps {
   proposals: GovernanceProposalStore;
+  actions: KnomosisActionStore;
 }
 
 export interface PayoutRequest {
@@ -52,6 +53,13 @@ export async function payoutObjection(
     treasury.roomId,
     new Date(payout.payableAt - reach * 1000).toISOString(),
   );
+  // On their way to the ledger.  Read before the ledger is: one that lands in
+  // between is found there.
+  const opening = new Set(
+    (await deps.actions.listUnsettledByRoom(treasury.roomId, 'payout_proposal')).map(
+      (action) => action.signedAction.message['proposalId'],
+    ),
+  );
   const others = await mapBounded(
     rows.filter((row) => row.proposalId !== payout.proposalId),
     8,
@@ -65,7 +73,7 @@ export async function payoutObjection(
   for (const other of others) {
     if (!other.ok || other.value.state === 'unavailable') return ledgerAway();
     const { row, state } = other.value;
-    const pending = PENDING_STATES.has(state);
+    const pending = PENDING_STATES.has(state) || (state === 'ready' && opening.has(row.proposalId));
     if (!pending && state !== 'enacted') continue;
     const amount = row.requestedAmount ?? '0';
     history.push({

@@ -96,9 +96,9 @@ export type ElectionRules = z.infer<typeof electionRulesSchema>;
 // layer (`validateLawPackBundle`) requires them for real-asset governance.
 // ---------------------------------------------------------------------------
 
-/** Who votes in a room with real money.  The ledger gives each voter one vote:
- *  every member who qualifies, or only the signers a multisig policy names. */
-export const weightModelSchema = z.enum(['one_civic_account_one_vote', 'multisig_steward']);
+/** How votes weigh in a room with real money.  The ledger gives each voter one,
+ *  and its quorum counts abstentions, so no pack can ask for N approvals. */
+export const weightModelSchema = z.literal('one_civic_account_one_vote');
 
 const proposalTypeKeySchema = z.string().min(1).max(64);
 
@@ -177,24 +177,6 @@ export const actionBudgetRulesSchema = z.object({
 });
 export type ActionBudgetRules = z.infer<typeof actionBudgetRulesSchema>;
 
-/** Multisig-steward execution policy (§17.5 "several independent stewards"). */
-export const multisigPolicySchema = z
-  .object({
-    /** Opaque signer references (user ids); independence-checked by WS-M.1.2b. */
-    signers: z.array(z.string().min(1).max(128)).min(2).max(32),
-    /** Required signatures (n of m). */
-    required: z.number().int().min(2),
-  })
-  .refine((p) => new Set(p.signers).size === p.signers.length, {
-    // Execution counts DISTINCT signer approvals: `[u1, u1], required: 2`
-    // would publish a policy no proposal could ever satisfy.
-    message: 'multisig signers must be distinct',
-  })
-  .refine((p) => p.required <= p.signers.length, {
-    message: 'required signatures cannot exceed the signer count',
-  });
-export type MultisigPolicy = z.infer<typeof multisigPolicySchema>;
-
 export const lawPackSchema = z.object({
   lawPackId: z.string().min(1).max(128),
   version: z.string().min(1).max(64),
@@ -232,7 +214,6 @@ export const lawPackSchema = z.object({
   forkExitRules: forkExitRulesSchema.optional(),
   emergencyConstraints: emergencyConstraintsSchema.optional(),
   actionBudgetRules: actionBudgetRulesSchema.optional(),
-  multisig: multisigPolicySchema.optional(),
   /** Reference to the fixture corpus proving this pack's behavior (WS-M.1.3c). */
   testFixtureCorpusRef: z.string().min(1).max(256).optional(),
   /** SHA-256 hex of the canonical bundle EXCLUDING this field (WS-M.1.3a). */

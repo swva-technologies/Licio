@@ -4,7 +4,7 @@
 // `RoomAction.apply` (`LegalKernel/Governance/Action.lean`) does, with the same
 // refusals, so that a flow that works here is not refused by the real one.
 
-import { type LedgerVoteRule, ledgerVoteStanding } from '@licio/governance';
+import { LEDGER_TURN_SECONDS, type LedgerVoteRule, ledgerVoteStanding } from '@licio/governance';
 import {
   LEDGER_TREASURY_BASE,
   type LedgerAction,
@@ -51,10 +51,31 @@ const count = (p: Proposal, choice: LedgerVoteChoice): Proposal => ({
   [choice]: p[choice] + 1n,
 });
 
+/** The turns of a ledger that started now and runs on the clock. */
+export function runningClock(now: () => number = Date.now): () => bigint {
+  const start = now();
+  return () => BigInt(Math.floor((now() - start) / (LEDGER_TURN_SECONDS * 1000)));
+}
+
 export class DevLedgerRooms {
   readonly #rooms = new Map<string, Room>();
+  readonly #clock: () => bigint;
+  #skipped = 1n;
+
+  /** `clock`: the turns that have passed by themselves. */
+  constructor(clock: () => bigint = () => 0n) {
+    this.#clock = clock;
+  }
+
   /** The turn the ledger's next entry falls in. */
-  turn = 1n;
+  get turn(): bigint {
+    return this.#skipped + this.#clock();
+  }
+
+  /** Let turns pass at once. */
+  skip(turns: bigint): void {
+    this.#skipped += turns;
+  }
 
   /** Apply a room action: why it is refused, or the payment it makes, if any.
    *  `canPay` is asked before anything changes. */

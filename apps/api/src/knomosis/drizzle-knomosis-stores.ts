@@ -9,6 +9,7 @@
 import {
   comprehensionResults,
   type createDbClient,
+  type DbExecutor,
   governanceAuditLogs,
   governanceProposals,
   governanceProposalVotes,
@@ -23,6 +24,7 @@ import {
   walletAccounts,
   walletActorMappings,
 } from '@licio/db';
+import type { KnomosisSignedActionType } from '@licio/shared';
 import {
   and,
   asc,
@@ -695,6 +697,23 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
     return rows.map(mapAction);
   }
 
+  async listUnsettledByRoom(
+    roomId: string,
+    actionType: KnomosisSignedActionType,
+  ): Promise<KnomosisActionRecordEntity[]> {
+    const rows = await this.db
+      .select()
+      .from(knomosisActionRecords)
+      .where(
+        and(
+          eq(knomosisActionRecords.roomId, roomId),
+          eq(knomosisActionRecords.actionType, actionType),
+          notInArray(knomosisActionRecords.submissionState, [...TERMINAL_SUBMISSION_STATES]),
+        ),
+      );
+    return rows.map(mapAction);
+  }
+
   async listUnreconciled(
     deploymentId: string,
     limit: number,
@@ -1077,7 +1096,7 @@ function mapProposal(row: typeof governanceProposals.$inferSelect): GovernancePr
 }
 
 export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async insert(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord> {
     await this.db.insert(governanceProposals).values({
@@ -1612,7 +1631,7 @@ export class DrizzleSimTreasuryStore implements SimTreasuryStore {
 }
 
 export class DrizzleGovernanceAuditStore implements GovernanceAuditStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async append(entry: GovernanceAuditRecord): Promise<GovernanceAuditRecord> {
     // Idempotent on `dedupeKey`: the partial-null unique index means a duplicate key
@@ -1644,8 +1663,12 @@ export class DrizzleGovernanceAuditStore implements GovernanceAuditStore {
     if (entry.integrityHash === undefined || entry.integrityHash === null) {
       throw new Error('appendChained requires an integrityHash');
     }
-    try {
-      await this.db.insert(governanceAuditLogs).values({
+    // A conflict on the fork-proof chain indexes (migration 0082) means the
+    // writer must re-read the head and retry.  Skipped, not raised: an error
+    // would abort the transaction this may run in, and the retry with it.
+    const rows = await this.db
+      .insert(governanceAuditLogs)
+      .values({
         entryId: entry.entryId,
         roomId: entry.roomId,
         actionType: entry.actionType,
@@ -1659,16 +1682,10 @@ export class DrizzleGovernanceAuditStore implements GovernanceAuditStore {
         integrityHash: entry.integrityHash,
         proposalId: entry.proposalId ?? null,
         treasuryId: entry.treasuryId ?? null,
-      });
-      return entry;
-    } catch (error) {
-      // A unique violation on the fork-proof chain indexes (migration 0082)
-      // means the writer must re-read the head and retry; anything else
-      // rethrows.  (Drizzle buries the SQLSTATE on the cause chain — see
-      // `isUniqueViolation`.)
-      if (isUniqueViolation(error)) return null;
-      throw error;
-    }
+      })
+      .onConflictDoNothing()
+      .returning({ entryId: governanceAuditLogs.entryId });
+    return rows.length > 0 ? entry : null;
   }
 
   async chainHead(roomId: string): Promise<GovernanceAuditRecord | null> {

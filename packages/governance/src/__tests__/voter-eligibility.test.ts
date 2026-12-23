@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { checkVoterEligibility } from '../voter-eligibility.js';
 
 const facts = {
-  userId: 'u1',
   membershipDays: 30,
   contributionCount: 5,
   verifiedIdentity: true,
@@ -41,17 +40,6 @@ describe('checkVoterEligibility', () => {
     });
     expect(checkVoterEligibility({ ...facts, membershipDays: null }, {})).toMatchObject({
       code: 'facts_unavailable',
-    });
-  });
-
-  it('admits only the named signers of a multisig room', () => {
-    const multisig = {
-      weightModel: 'multisig_steward' as const,
-      multisig: { signers: ['u1', 'u2'], required: 2 },
-    };
-    expect(checkVoterEligibility(facts, multisig)).toMatchObject({ eligible: true });
-    expect(checkVoterEligibility({ ...facts, userId: 'u3' }, multisig)).toMatchObject({
-      code: 'not_designated_signer',
     });
   });
 });

@@ -27,6 +27,7 @@ import type {
   ProposalChallengeType,
   ReconciliationSnapshotResult,
 } from '@licio/shared';
+import type { GovernanceAuditStore, GovernanceProposalStore } from '../knomosis/stores.js';
 
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -222,6 +223,13 @@ export interface CharterStore {
   listByRoom(roomId: string): Promise<CharterVersionRecord[]>;
   clear(): Promise<void>;
 }
+
+/** The stores that change in one unit when the ledger enacts a proposal. */
+export interface TreasuryUnit {
+  proposals: GovernanceProposalStore;
+  governanceAudit: GovernanceAuditStore;
+}
+export type TreasuryTransact = <T>(work: (unit: TreasuryUnit) => Promise<T>) => Promise<T>;
 
 export interface TreasuryStore {
   getById(treasuryId: string): Promise<TreasuryRecord | null>;

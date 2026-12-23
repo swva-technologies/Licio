@@ -169,7 +169,6 @@ export function corpusFor(document: Record<string, unknown>): Record<string, unk
         kind: 'eligibility',
         label: 'a new wallet waits',
         facts: {
-          userId: 'v1',
           membershipDays: 60,
           contributionCount: 10,
           verifiedIdentity: true,
@@ -248,7 +247,7 @@ export async function freshRoomServices(
     stewards,
     pass: (ms: number) => {
       clock += ms;
-      gateway.rooms.turn += BigInt(Math.ceil(ms / 360_000));
+      gateway.rooms.skip(BigInt(Math.ceil(ms / 360_000)));
     },
   });
 }

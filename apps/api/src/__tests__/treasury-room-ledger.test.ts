@@ -12,7 +12,7 @@ import { setGovernanceFreeze } from '../treasury/profile.js';
 import { loadRegistrar } from '../treasury/registrar.js';
 import { createTreasury } from '../treasury/treasury.js';
 import { registerVoter, syncVoters, voterRegistration, withdrawVoter } from '../treasury/voters.js';
-import { LOCAL_DEPLOYMENT } from './knomosis-test-helpers.js';
+import { actionRecord, LOCAL_DEPLOYMENT } from './knomosis-test-helpers.js';
 import {
   accountOf,
   act,
@@ -165,7 +165,10 @@ describe('what a member may sign about a proposal', () => {
     const vote = (who: Person) =>
       draft(room, who, 'proposal_vote', { proposalId, choice: 'approve' });
     expect(await vote(STRANGER)).toMatchObject({ code: 'ROLE_INSUFFICIENT' });
-    room.treasury.governanceEligibility = async () => ({ message: 'Verify your identity.' });
+    room.treasury.governanceEligibility = async () => ({
+      code: 'kyc_required',
+      message: 'Verify your identity.',
+    });
     expect(await vote(VOTER)).toMatchObject({ message: 'Verify your identity.' });
     room.treasury.governanceEligibility = async () => null;
     room.mode.value = 'simulated';
@@ -290,6 +293,35 @@ describe('what a member may sign about a proposal', () => {
     expect(await draft(room, VOTER, 'payout_proposal', { proposalId })).toMatchObject({
       code: 'POLICY_CONFLICT',
     });
+  });
+});
+
+describe('payouts opened at the same moment', () => {
+  it('counts one that is on its way to the ledger against the caps', async () => {
+    const room = await openedRoom();
+    const [first, second, third] = [await propose(room), await propose(room), await propose(room)];
+    endDiscussion(room);
+    const open = (of: { proposalId: string }, who = VOTER) =>
+      draft(room, who, 'payout_proposal', { proposalId: of.proposalId });
+    // Each alone is within the day's 10000; the three together are not.
+    expect(await open(third)).toMatchObject({ ok: true });
+    const drafted = [await open(first), await open(second, STEWARD)];
+    const actions = drafted.map((opening) => {
+      if (!opening.ok) throw new Error(opening.message);
+      return actionRecord(opening.message, {
+        actionType: 'payout_proposal',
+        submissionState: 'reserving',
+      });
+    });
+    for (const action of actions) await room.knomosis.actions.insert(action);
+    expect(await open(third)).toMatchObject({ code: 'CAP_EXCEEDED' });
+    // Its own opening does not count against it.
+    expect(await open(first)).toMatchObject({ ok: true });
+    // One that never got there no longer counts.
+    for (const action of actions) {
+      await room.knomosis.actions.update({ ...action, submissionState: 'failed' });
+    }
+    expect(await open(third)).toMatchObject({ ok: true });
   });
 });
 
@@ -459,6 +491,30 @@ describe('what others do on the ledger', () => {
     await act(room, VOTER, 'payout_proposal', { proposalId: mine.proposalId });
   });
 
+  it('an enactment is on record with its audit entry, or not at all', async () => {
+    const room = await openedRoom();
+    const { proposalId } = await passedProposal(room);
+    const { governanceAudit } = room.knomosis;
+    const append = governanceAudit.appendChained.bind(governanceAudit);
+    governanceAudit.appendChained = async () => {
+      throw new Error('lost');
+    };
+    await expect(act(room, STEWARD, 'grant_payout', { proposalId })).rejects.toThrow('lost');
+    const executed = async () => {
+      const row = await room.treasury.proposals.getById(proposalId);
+      const log = await governanceAudit.listChainedByRoom(ROOM);
+      return [
+        row?.executionState === 'executed',
+        log.filter((entry) => entry.actionType === 'proposal_executed').length,
+      ];
+    };
+    expect(await executed()).toEqual([false, 0]);
+    governanceAudit.appendChained = append;
+    await deliver(room);
+    await deliver(room);
+    expect(await executed()).toEqual([true, 1]);
+  });
+
   it('is read again when the payee could not be looked up', async () => {
     const room = await openedRoom();
     await onLedger(room, VOTER, await payout(room, '6'));
@@ -568,6 +624,25 @@ describe('the list of voters', () => {
     await room.treasury.voters.withdrawUser(PROPOSER.userId);
     await sync(room);
     expect(await voters(room)).toBe(2n);
+  });
+
+  it('drops a voter below the platform’s own bar, and none while that is unknown', async () => {
+    const room = await openedRoom();
+    const deny = (code: 'compliance_hold' | 'eligibility_unavailable') => {
+      room.treasury.governanceEligibility = async (userId) =>
+        userId === VOTER.userId ? { code, message: 'Not now.' } : null;
+    };
+    deny('eligibility_unavailable');
+    expect(await sync(room)).toHaveLength(1);
+    expect(await voters(room)).toBe(3n);
+    deny('compliance_hold');
+    expect(await sync(room)).toEqual([]);
+    expect(await voters(room)).toBe(2n);
+    expect(await voterRegistration(room.treasury, ROOM, VOTER.userId)).toEqual({
+      state: 'registering',
+      ineligible_reason: 'Not now.',
+    });
+    expect(await register(room, VOTER)).toMatchObject({ code: 'voter_ineligible' });
   });
 
   it('goes on past a row that fails, and tries again', async () => {

@@ -19,6 +19,7 @@ import {
   type RoomActionType,
 } from '@licio/shared';
 import { z } from 'zod';
+import type { GovernanceEligibilityDenial } from '../governance/eligibility.js';
 import { gatewayProposalSchema } from '../knomosis/gateway-schemas.js';
 import { type PinnedDeployment, pinnedDeployment } from '../knomosis/pin.js';
 import type { RoomActionDraft, RoomLedgerPort } from '../knomosis/ports.js';
@@ -43,12 +44,14 @@ import {
   type ProposalDeps,
   payableAt,
 } from './proposals.js';
-import type { RoomVoterStore, TreasuryRecord } from './stores.js';
+import type { RoomVoterStore, TreasuryRecord, TreasuryTransact } from './stores.js';
 
 export interface RoomLedgerDeps extends ProposalDeps {
   voters: RoomVoterStore;
   /** The platform's own bar for taking part in governance; null when met. */
-  governanceEligibility: (userId: string) => Promise<{ message: string } | null>;
+  governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
+  /** Commit what the ledger did to a proposal with the record of it. */
+  transact: TreasuryTransact;
 }
 
 type DraftInput = Parameters<RoomLedgerPort['draft']>[0];
@@ -398,15 +401,19 @@ export async function applyRoomEvent(
     if (current?.kind !== 'ok') throw new Error('the ledger room could not be read');
     await adoptLedgerCharter(deps, treasury.roomId, current.value.charter.charterHash);
   }
-  if (!(await deps.proposals.markEnacted(row.proposalId, new Date(deps.now()).toISOString())))
-    return;
-  await appendChainedAudit(deps, {
-    roomId: treasury.roomId,
-    actionType: 'proposal_executed',
-    actorUserId: null,
-    details: { proposal_id: row.proposalId, effect: effect.kind },
-    proposalId: row.proposalId,
-    treasuryId: treasury.treasuryId,
+  await deps.transact(async ({ proposals, governanceAudit }) => {
+    if (!(await proposals.markEnacted(row.proposalId, new Date(deps.now()).toISOString()))) return;
+    await appendChainedAudit(
+      { ...deps, governanceAudit },
+      {
+        roomId: treasury.roomId,
+        actionType: 'proposal_executed',
+        actorUserId: null,
+        details: { proposal_id: row.proposalId, effect: effect.kind },
+        proposalId: row.proposalId,
+        treasuryId: treasury.treasuryId,
+      },
+    );
   });
 }
 

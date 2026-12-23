@@ -259,7 +259,7 @@ export function passPayout(
   };
   const registrar = rooms.room(room)?.registrar ?? '';
   act(registrar, { kind: 'setRole', room: ids.room, actor: BigInt(member), member: true });
-  rooms.turn += 1n;
+  rooms.skip(1n);
   act(member, {
     kind: 'proposePayout',
     ...ids,
@@ -271,6 +271,6 @@ export function passPayout(
   act(registrar, { kind: 'setRole', room: ids.room, actor: BigInt(member), member: false });
   const rule = rooms.proposal(room, `${ids.proposal}`)?.rule;
   if (rule === undefined) throw new Error('no proposal');
-  rooms.turn += rule.window + rule.delay;
+  rooms.skip(rule.window + rule.delay);
   return `${ids.proposal}`;
 }

@@ -521,6 +521,27 @@ describe('WS-L.3.2 submission + state machine', () => {
     expect(refusal(await submitAction(h.deps, input))).toBe('POLICY_CONFLICT');
   });
 
+  it('asks once more, with the action on record, before a payout’s vote is opened', async () => {
+    const h = await setup();
+    const { typedDataMessage: message } = await payout(h);
+    const input = await preflighted(h, {
+      ...(await payout(h)),
+      actionType: 'payout_proposal',
+      signature: await signedLedgerAction('payout_proposal', message),
+    });
+    const { actions } = h.fixture.knomosis;
+    const mine = () => actions.getByIdempotencyKey(h.userId, input.idempotencyKey);
+    h.fixture.knomosis.roomLedger = {
+      draft: async () =>
+        (await mine()) === null
+          ? { ok: true, message }
+          : { ok: false, code: 'CAP_EXCEEDED', message: 'Another one was opened just now.' },
+      onEvent: async () => {},
+    };
+    expect(refusal(await submitAction(h.deps, input))).toBe('CAP_EXCEEDED');
+    expect(await mine()).toMatchObject({ submissionState: 'failed' });
+  });
+
   it('a token serves one submission, for exactly what was preflighted', async () => {
     const h = await setup();
     const input = await preflighted(h, await deposit(h));
