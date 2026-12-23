@@ -64,6 +64,7 @@ describe('check:residuals', () => {
     const at = (path: string) =>
       problemsFor({ ...GOOD, evidence: [{ path, contains: 'anything' }] })[0];
     expect(at('gone.ts')).toContain('does not exist');
+    expect(at('.')).toContain('does not exist');
     expect(at('../outside.ts')).toContain('leaves the repository');
     expect(at('docs/planning/residuals.yaml')).toContain('register itself');
   });

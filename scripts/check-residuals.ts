@@ -4,9 +4,9 @@
 // plan and evidence that is still in the tree, and the Markdown register
 // matches the YAML.  `--write` regenerates the Markdown.  See `residuals.ts`.
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { loadRegister, REGISTER_PATH, RENDERED_PATH } from './residuals.js';
+import { loadRegister, REGISTER_PATH, RENDERED_PATH, readIfFile } from './residuals.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const target = resolve(ROOT, RENDERED_PATH);
@@ -16,7 +16,7 @@ const failures = [...problems];
 if (failures.length === 0) {
   if (process.argv.includes('--write')) {
     writeFileSync(target, rendered);
-  } else if (!existsSync(target) || readFileSync(target, 'utf8') !== rendered) {
+  } else if (readIfFile(target) !== rendered) {
     failures.push(`${RENDERED_PATH} is out of date; run \`pnpm check:residuals --write\``);
   }
 }

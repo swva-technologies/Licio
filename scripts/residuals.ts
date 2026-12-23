@@ -18,7 +18,7 @@
 // `docs/planning/residuals.md` is GENERATED from the YAML
 // (`pnpm check:residuals --write`), and the check fails when it has drifted.
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
@@ -75,6 +75,16 @@ export function ownersInPlan(plan: string): Set<string> {
   return owners;
 }
 
+/** The text of a file, or null when there is no readable file there.  One read,
+ *  not a check and then a read, so the answer describes a single moment. */
+export function readIfFile(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 function evidenceProblem(root: string, evidence: ResidualEntry['evidence'][number]): string | null {
   const absolute = resolve(root, evidence.path);
   const inside = relative(root, absolute);
@@ -84,10 +94,9 @@ function evidenceProblem(root: string, evidence: ResidualEntry['evidence'][numbe
   if (inside === REGISTER_PATH || inside === RENDERED_PATH) {
     return 'evidence may not cite the register itself';
   }
-  if (!existsSync(absolute) || !statSync(absolute).isFile()) {
-    return `evidence file does not exist: ${evidence.path}`;
-  }
-  return readFileSync(absolute, 'utf8').includes(evidence.contains)
+  const text = readIfFile(absolute);
+  if (text === null) return `evidence file does not exist: ${evidence.path}`;
+  return text.includes(evidence.contains)
     ? null
     : `evidence is no longer in ${evidence.path}: ${JSON.stringify(evidence.contains)}`;
 }
