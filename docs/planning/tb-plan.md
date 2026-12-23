@@ -14,7 +14,7 @@ The working document for workstream TB of [`23-remediation-plan.md`](23-remediat
 | TB.3 | Amend the implement-the-improvement rule in `CLAUDE.md` and `AGENTS.md`: a claim that depends on an external system which cannot yet honour it is recorded as debt with a closure condition. Record WS-L, WS-M and the ratification half of WS-U against Knomosis M4 and M5 | Byte-identical twin check passes |
 | TB.4 | Residual register as data: `docs/planning/residuals.yaml`, one entry per finding with id, severity, status, evidence and owner workstream. Re-triage all 100 entries of `audit-residuals-2026-07.md` against the code, and add this audit's 14 findings | A CI script fails on an entry with no status or evidence; the Markdown register is generated from the YAML |
 | TB.5 | `docs/TRUST_MODEL.md`: what the operator can see today (identified aggregates, event payloads with owner, the behaviour profile), what stops a Sybil today, what a room member trusts about the AI agent, and what Knomosis does and does not yet guarantee. Each line names the unit that changes it | Replaces the scattered threat notes in SPEC §19; reviewed by the external reader |
-| TB.6 | Freeze notice in `docs/planning/00-index.md`: WS-S, the courier, the treasury, and WS-O and WS-P as currently planned are frozen, each with its unfreeze condition | The index's open-task count reflects only unfrozen work |
+| TB.6 | Freeze notice in `docs/planning/00-index.md`: WS-S, the courier, and WS-O and WS-P as currently planned are frozen, each with its unfreeze condition | The index's open-task count reflects only unfrozen work |
 | TB.7 | `scripts/check-claims.ts`: derives test, route, migration and CI-job counts from the tree and fails when `CLAUDE.md` or the README disagree. Remove counts that cannot be derived | `pnpm check:claims` in CI |
 | TB.8 | Fix the stale `check:neutrality` header, the six stale rows of the key-dependencies table, and the session hook's missing `apt-get update` | A fresh container provisions Postgres and Redis and runs the gated suites |
 
@@ -23,7 +23,6 @@ The working document for workstream TB of [`23-remediation-plan.md`](23-remediat
 - **TB.0 tags the audited commit, not the tip of `main`.** `main` moved after the audit (0.10.6 to 0.10.8), so a tag on its tip would break the acceptance line. The tag goes on `3cb697b`.
 - **TB.5 has an acceptance half that cannot close yet.** The external reader has not been recruited. The document merges on the owner's review, and the external review stays open in this file until it happens. Nothing else waits for it.
 - **Status claims are checked against the current `main`, not the audited commit.** Where a later pull request has already fixed something the audit reported, the unit records it as closed with that evidence.
-- **The treasury is not frozen (2026-12-23).** The owner put room treasuries in the launch scope after TB.6 was written. TB.6 freezes WS-S, the courier, and WS-O and WS-P as currently planned, and leaves the treasury out of the notice.
 
 ## Order
 

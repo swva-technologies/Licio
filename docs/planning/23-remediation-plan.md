@@ -1,50 +1,54 @@
 # Licio remediation workstream plan
 
-**Written:** 2026-12-11, revised 2026-12-12, added to the repository 2026-12-23\
+**Written:** 2026-12-11, last revised 2026-12-23\
 **Audited commit:** `3cb697b502ed1f5453af18fe407c06f64fc370de` (version 0.10.5), which TB.0 tags `v0.10.5-audit`\
+**This copy:** the owner edits the plan in a document outside the repository, and this file follows it by pull request (decision 13)\
 **Relation to the other planning documents:** this plan orders the work from here to the public launch. `00-index.md` and the per-workstream documents (WS-0 to WS-U) remain the record of what was designed and built. The two-letter codes below (TB, SG, CR and so on) are this plan's workstreams and are separate from the `WS-` codes.
-
-> **Changed on 2026-12-23, revision to follow.** The owner decided that full AI-governed rooms at the first launch include the AI managing room treasuries. The treasury, the crypto flags and the Knomosis work it needs are therefore back in the launch scope, and the launch moves later. The text below was written before that decision. Where it calls the treasury or its room arm frozen, keeps the crypto flags off at launch, or places the Knomosis integration after the launch, this note wins until the revision lands. That affects decisions 4, 7 and 9, units TB.6 and GV.0, workstream KI, the milestone dates and the out-of-scope list. Private P2P rooms and the Android courier stay frozen.
 
 "The audit" below is the December 2026 audit of the commit above. File and line citations in this plan resolve against that commit and not against the current `main`.
 
 ## Summary
 
-This plan takes Licio from v0.10.5 to a public launch in the United States and the European Union, by way of an invite-only beta. It was revised on 2026-12-12 after the owner ruled that no paper will be written for now. The publication track is removed, and the offline studies that existed to support a paper are replaced by measurement inside the beta.
+This plan takes Licio from v0.10.5 to a public launch in the United States and the European Union, by way of an invite-only beta. On 2026-12-23 the owner put AI-managed room treasuries into the first launch, and decided that the AI may spend within a voted budget and may invest. That ties the launch to the Knomosis testnet and adds a last stage in which approved rooms hold real money.
 
-The plan has 19 workstreams in five phases and about 49 weeks of focused effort for one person with agents. Licio gets full time until the beta opens, at about week 14.5. After that it takes one third of the time beside Knomosis, which puts public-launch readiness near combined week 106. That date is arithmetic on estimates, and the section on sequencing says what moves it.
+The plan has 21 workstreams in six phases and about 60.5 weeks of focused effort for one person with agents: 57.5 to the public launch and 3 more for real money. The beta opens at about week 14.5 (early April 2027) and does not depend on Knomosis. The public launch lands near combined week 119 (April 2029), and real money near week 132 (July 2029). Those dates are arithmetic on estimates. Knomosis is running well ahead of its own, and the section on sequencing says what that does and does not change.
 
-The plan fixes five things, in this order:
+The plan fixes six things, in this order:
 
 1. **Truth.** The status table and the gates say what is true (Phase 0).
 2. **Operability.** The product is correct under concurrency, fast enough, deployed, observable and measurable, and a few hundred invited people use it (Phase 1).
 3. **Signal integrity and privacy.** An attention report cannot be forged in volume and cannot be linked to an account by the server (Phase 2).
 4. **Governance and assurance.** AI-governed rooms run on evaluated models with human escalation, and the ranking rule has proved properties tied to the shipped code (Phase 3).
 5. **The public bar.** Legal duties in both jurisdictions are met, outside parties have tested security, cryptography and accessibility, and a staged rollout has been rehearsed (Phase 4).
+6. **Real money.** A few approved rooms hold real funds under low caps, once Knomosis is audited and counsel has signed off (Phase 5).
 
 The premise that reading is a better signal than voting is still untested. It is now tested on beta traffic by the XP workstream, against a chronological arm, with the decision rule written before the data is read. If PWAtt does not earn its place by the end of Phase 3, the public launch falls back to chronological order with the MERI diversity constraint, and the launch does not slip.
 
-Private P2P rooms, the Android courier and the treasury stay frozen and outside the launch bar. The crypto flags stay off at launch. The plan lives in this file, which is the authority for it.
+Private P2P rooms and the Android courier stay frozen and outside the launch bar. Room treasuries and the crypto flags are inside it. They launch on test funds, and real money follows in approved rooms.
 
 ## Decisions and ground rules
 
-The owner took these decisions by card or in the thread on 2026-12-11 and 2026-12-12, and changed decision 13 on 2026-12-23. The plan is built on them. Decision 1 overrides the earlier "paper first, launch decided by data" choice.
+The owner took these decisions between 2026-12-11 and 2026-12-23, by card, in a thread or in the Knomosis plan. The plan is built on them. Choices still to be made are listed at the end.
 
 | # | Decision | Choice | Effect on the plan |
 | --- | --- | --- | --- |
 | 1 | Goal | A production-ready project; no paper for now (2026-12-12) | PU is removed. EV and IV are replaced by XP, which measures on beta traffic. FS becomes optional and post-launch |
 | 2 | Launch shape | Invite-only beta, then public | L1 is the beta opening. L4 is public-launch readiness |
 | 3 | Legal scope of the first public launch | United States and European Union together | LR covers both regimes and grows to about 4 weeks plus counsel's time |
-| 4 | AI-governed rooms | Full AI-governed rooms at the first launch | GV grows to about 7 weeks. GPU model lanes become production infrastructure. Read here as: piloted in beta rooms, required for the public launch |
-| 5 | Time | Licio first until the beta opens; one third of the time after that | Knomosis pauses for about 14.5 weeks, then takes two thirds |
+| 4 | AI-governed rooms | Full AI-governed rooms at the first launch | GV grows to about 7 weeks. GPU model lanes become production infrastructure. Read here as: piloted in beta rooms, required for the public launch. Treasuries are included (decision 14) |
+| 5 | Time | Licio first until the beta opens; one third of the time after that | Knomosis is planned to pause for about 14.5 weeks, then take two thirds. The share no longer moves the launch date, because the launch needs work from both projects |
 | 6 | Lean ranking model | Keep it, off the critical path | RM and DT sit in Phase 3 and gate the public launch, not the beta |
-| 7 | Governance on the ledger | Votes and charters stay off-ledger in Licio; only treasury effects go to Knomosis | Model ratification votes run off-ledger. Settles Knomosis LI.0 |
+| 7 | Governance on the ledger | On the ledger (2026-12-14, in the Knomosis plan). This reverses the earlier choice to keep votes and charters in Licio | Proposals, votes, charters, steward changes and payouts become Knomosis laws (its workstream GL). Read here as: rooms with a treasury vote on the ledger; rooms without one keep Licio's own votes. Where model ratification votes run is open (GV.0) |
 | 8 | Attention reports | Anonymous credentials, with per-item deduplication kept by a nullifier scheme | AT is built on a pseudonym per credential per item, not on plain rate-limited tokens |
-| 9 | Frozen surfaces | Private P2P rooms, Android courier and treasury are frozen and out of the launch bar | The room-treasury arm of AI governance stays frozen with them unless GV.0 reverses it |
+| 9 | Frozen surfaces | Private P2P rooms and the Android courier are frozen and out of the launch bar | The treasury left this list on 2026-12-23 (decision 14) |
 | 10 | SCOI, GWEI, PHI | Validated against a baseline or demoted by a deadline | The deadline is L3, on beta data (XP.4) |
 | 11 | Lean housekeeping | A `formal/` directory in Licio; Mathlib permitted; scores as integer basis points | Applies to RM and DT |
 | 12 | Burst non-monotonicity | Ruled on after AM.4 measures it | No change |
-| 13 | Where the plan lives | In the repository, under `docs/planning/` (2026-12-23; replaces the 2026-12-12 choice to keep it out for now) | This file is the plan. A change to it is a pull request |
+| 13 | Where the plan lives | In the repository under `docs/planning/`, as well as in the owner's document (2026-12-23) | Phase 0 is approved to start. This copy follows the document by pull request |
+| 14 | Room treasuries | Part of the first launch, managed by the room's AI (2026-12-23) | TM is new, SR and LR grow, and the crypto flags are on at launch where policy allows. The launch waits for the Knomosis testnet (M4) |
+| 15 | What the AI may do with money | Spend without a vote on each payment, within a voted budget, and invest (2026-12-23) | Knomosis needs new laws for a voted budget and for trades within voted limits: about 6 weeks, not yet in its plan. Payments above the budget still need a member vote |
+| 16 | Test funds or real money on launch day | Test funds first, real money after (2026-12-23) | The public launch needs Knomosis M4 and not M5. Phase 5 (LM) carries real money, in approved rooms with low caps, after the external audit and counsel's sign-off |
+| 17 | Counsel and hosting | One firm for both the US and the EU, engaged by the owner; a dedicated-server host in the EU (2026-12-23) | LR.0 and OB build on these. The hosting provider is chosen from priced options before OB starts |
 
 ### Ground rules for every workstream
 
@@ -59,7 +63,7 @@ The owner took these decisions by card or in the thread on 2026-12-11 and 2026-1
 
 ## Workstream map
 
-The 19 workstreams, with effort in focused weeks. Eighteen are on the road to the public launch. FS is optional and comes after it.
+The 21 workstreams, with effort in focused weeks. Nineteen are on the road to the public launch. LM is the real-money stage after it, and FS is optional.
 
 | ID | Workstream | Phase | Weeks | Needs | Done when |
 | --- | --- | --- | --- | --- | --- |
@@ -77,13 +81,15 @@ The 19 workstreams, with effort in focused weeks. Eighteen are on the road to th
 | GV | AI-governed rooms | 3 | 7 | OB, CR | Models are scored, injection-tested and running on production lanes; every agent action can be appealed to a human; the beta pilot passes |
 | DT | Differential testing | 3 | 2.5 | RM.1 | The TypeScript ranking code is tested against the Lean model on every pull request |
 | RM | Ranking model in Lean | 3 | 3.5 | AM | The influence bound and MERI optimality are proved and tied to the code |
-| LR | Legal readiness, US and EU | 0 to 4 | 4 | counsel | Terms, notices, duties and compliance policies are in place for both regions |
-| SR | Security and accessibility review | 4 | 2.5 | AT, GV | External penetration test, cryptographic review and accessibility audit done; no high finding open |
-| RL | Release and launch | 4 | 3 | OB, XP | SLOs hold under ten times beta load; rollback and restore are rehearsed; the go/no-go is signed |
-| KI | Knomosis integration | 4 and later | 1 now | Knomosis M5 for the rest | KI.0 to KI.3: the client is tested against the real gateway's mock mode |
+| LR | Legal readiness, US and EU | 0 to 4 | 5 | counsel | Terms, notices, duties and compliance policies are in place for both regions, room treasuries included |
+| SR | Security and accessibility review | 4 | 3 | AT, GV, TM | External penetration test, cryptographic review and accessibility audit done; no high finding open |
+| RL | Release and launch | 4 | 3 | OB, XP, TM | SLOs hold under ten times beta load; rollback and restore are rehearsed; the go/no-go is signed |
+| KI | Knomosis integration | 0 to 4 | 1 now | Knomosis M4 for the rest, whose effort its own plan counts | Licio governs and pays through the real gateway on the Knomosis testnet |
+| **TM** | Room treasuries | 4 | 7 | KI, GV, Knomosis M4 | A room's AI spends and invests test funds inside voted limits, and people can stop it |
+| **LM** | Live money | 5 | 3 | TM, LR, RL, Knomosis M5 | Approved rooms hold real funds under low caps, with every gate in SPEC §17.11 signed |
 | FS | Field study | after launch | not counted | launch | Optional |
 
-Critical path to the beta: TB and SG, then CR, PF and OB, then XP, AB and AM, with beta terms from counsel (LR.1). Critical path from the beta to the public launch: AT, then GV, then SR and RL, with LR running beside all of them because counsel works in calendar time. RM and DT gate the public launch and nothing else waits on them. The full Knomosis integration waits on Knomosis milestone M5 and is not needed for launch, because the crypto flags stay off.
+Critical path to the beta: TB and SG, then CR, PF and OB, then XP, AB and AM, with beta terms from counsel (LR.1). Critical path from the beta to the public launch: AT, then GV, then TM, then SR and RL, with LR running beside all of them because counsel works in calendar time. TM also waits on Knomosis milestone M4, its Sepolia testnet, with the governance laws and the new spending and investing laws in it. RM and DT gate the public launch and nothing else waits on them. Real money waits on Knomosis M5 and on a mainnet deployment, which the Knomosis plan leaves to the owner.
 
 ## Phase 0: truth and gates
 
@@ -101,7 +107,7 @@ Phase 0 changes no product behaviour. It makes the documents say what is true an
 | TB.3 | Amend the implement-the-improvement rule in `CLAUDE.md` and `AGENTS.md`: a claim that depends on an external system which cannot yet honour it is recorded as debt with a closure condition. Record WS-L, WS-M and the ratification half of WS-U against Knomosis M4 and M5 | Byte-identical twin check passes |
 | TB.4 | Residual register as data: `docs/planning/residuals.yaml`, one entry per finding with id, severity, status, evidence and owner workstream. Re-triage all 100 entries of `audit-residuals-2026-07.md` against the code, and add this audit's 14 findings | A CI script fails on an entry with no status or evidence; the Markdown register is generated from the YAML |
 | TB.5 | `docs/TRUST_MODEL.md`: what the operator can see today (identified aggregates, event payloads with owner, the behaviour profile), what stops a Sybil today, what a room member trusts about the AI agent, and what Knomosis does and does not yet guarantee. Each line names the unit that changes it | Replaces the scattered threat notes in SPEC §19; reviewed by the external reader |
-| TB.6 | Freeze notice in `docs/planning/00-index.md`: WS-S, the courier, the treasury, and WS-O and WS-P as currently planned are frozen, each with its unfreeze condition | The index's open-task count reflects only unfrozen work |
+| TB.6 | Freeze notice in `docs/planning/00-index.md`: WS-S, the courier, and WS-O and WS-P as currently planned are frozen, each with its unfreeze condition | The index's open-task count reflects only unfrozen work |
 | TB.7 | `scripts/check-claims.ts`: derives test, route, migration and CI-job counts from the tree and fails when `CLAUDE.md` or the README disagree. Remove counts that cannot be derived | `pnpm check:claims` in CI |
 | TB.8 | Fix the stale `check:neutrality` header, the six stale rows of the key-dependencies table, and the session hook's missing `apt-get update` | A fresh container provisions Postgres and Redis and runs the gated suites |
 
@@ -138,8 +144,8 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 | CR.3 | `/register` as an account-existence oracle: uniform response and timing for existing and new identifiers | A test compares the two responses byte for byte |
 | CR.4 | Draft encryption: assert IV uniqueness across encryptions; hostile-input tests for the UGC sanitiser's attribute and URI configuration | A fixed nonce or a `javascript:` attribute turns the suite red |
 | CR.5 | LCAP authorisation, the two open bugs: cross-room checkpoint elevation, and an edit accepted from any author | Fixed while frozen, because both are write-authority defects |
-| CR.6 | Unwired guarantees, under the implement-the-improvement rule: wire `canExpandTreasury` and `canExpandWsmTreasury` or record them as frozen debt; make the four unreachable moderation-console calls reachable; correct `pwatt/shadow.ts`'s claim about the served fallback | `check:dead-exports` stays green; each has a caller or a debt entry |
-| CR.7 | Governance correctness that survives the freeze: the `reputation_bounded` weight model that always resolves 0, and the grant that can never reach `paid` | Fixed or the model is removed from the selectable set |
+| CR.6 | Unwired guarantees, under the implement-the-improvement rule: wire `canExpandTreasury` and `canExpandWsmTreasury` or record them as debt owned by TM; make the four unreachable moderation-console calls reachable; correct `pwatt/shadow.ts`'s claim about the served fallback | `check:dead-exports` stays green; each has a caller or a debt entry |
+| CR.7 | Governance correctness that TM builds on: the `reputation_bounded` weight model that always resolves 0, and the grant that can never reach `paid` | Fixed or the model is removed from the selectable set |
 | CR.8 | End-to-end fidelity: the frontend Playwright suite asserts on product content and not loading skeletons; the comment-flow spec posts a comment; the not-found test asserts a not-found page | Accessibility gates cover rendered content |
 
 ### PF: serving performance
@@ -279,7 +285,7 @@ Phase 3 makes two things trustworthy enough for strangers: the models that gover
 
 | Unit | Work | Done when |
 | --- | --- | --- |
-| GV.0 | Scope ruling. What "full" means at launch: agent moderation, facilitated lawmaking, member proposals of a model and prompt, ratification votes, steward validation and overrule. Votes run off-ledger (decision 7). The room-treasury arm stays frozen (decision 9) unless the owner reverses it here. The note also names which feature flags gate the runtime, since `governanceEnabled` is off by default | Scope note approved by the owner |
+| GV.0 | Scope ruling. What "full" means at launch: agent moderation, facilitated lawmaking, member proposals of a model and prompt, ratification votes, steward validation and overrule. The room-treasury arm is in scope (decisions 14 and 15) and TM builds it. Rooms with a treasury vote on the ledger (decision 7). The note settles where model ratification votes run, because the agreed list of six ledger actions has no entry for them. The note also names which feature flags gate the runtime, since `governanceEnabled` is off by default | Scope note approved by the owner |
 | GV.1 | Benchmarks through `pnpm bench:llm`: the moderation model on public community-rule datasets, the adjudication model on a debate-outcome set, with published baselines beside them | Scores recorded in `docs/governance/`; a minimum score is fixed for ratifiable models |
 | GV.2 | Injection and manipulation suite. Direct and indirect prompt injection through posts, comments, room rules and proposals; brigaded evidence; more than one language. The pass threshold is fixed first | The suite runs in CI against the simulated lane and nightly against the real lanes |
 | GV.3 | Production model lanes. GPU hosting for the moderation and adjudication lanes, co-located so the loopback-only rule holds; a capacity plan; health probes; a service level per lane. A fallback to the deterministic path raises an alert and is counted | Both lanes serve the hosted environment; the fallback rate is on a dashboard |
@@ -324,7 +330,7 @@ The Knomosis audit found headline theorems that were definitional, vacuous or as
 
 ## Phase 4: public launch readiness
 
-Phase 4 is the bar between a beta among invited people and a service open to the public in two jurisdictions. It takes about 10 weeks of effort. LR starts in Phase 0 because counsel works in calendar time, and its legal statements below are a working list for counsel to confirm, not advice.
+Phase 4 is the bar between a beta among invited people and a service open to the public in two jurisdictions, with AI-managed room treasuries on test funds. It takes about 18.5 weeks of effort, 7 of them for treasuries. LR starts in Phase 0 because counsel works in calendar time, and its legal statements below are a working list for counsel to confirm, not advice.
 
 ### LR: legal readiness, United States and European Union
 
@@ -340,6 +346,7 @@ Phase 4 is the bar between a beta among invited people and a service open to the
 | LR.5 | Populate the WS-N compliance policies for the US and EU regions from counsel's output and test the region ladder against them | WS-N is no longer empty; the fail-closed default still holds for every other region |
 | LR.6 | Public terms, privacy policy and community rules, including the legal floor that GV.5 enforces | Published and versioned |
 | LR.7 | EU AI Act check on the moderation and adjudication agents: whether any transparency duty applies and how it is met | Counsel's note on file; any duty mapped to GV.8 |
+| LR.8 | Room treasuries, first on test funds and then with real money. Counsel's view, per jurisdiction, on custody and money transmission, on crypto-asset rules for the assets used, on an AI that spends and invests a group's money, on sanctions and tax, and on what risk disclosures members see. SPEC §27.4 forbids yield and lending without explicit approval, so the note also says what “invest” may mean | Counsel's note on file before TM.3 is built; the test-funds part is signed for L4 and the real-money part for L5 |
 
 ### SR: security and accessibility review
 
@@ -347,13 +354,13 @@ Phase 4 is the bar between a beta among invited people and a service open to the
 
 | Unit | Work | Done when |
 | --- | --- | --- |
-| SR.0 | One threat model for the unfrozen product, consolidating the per-workstream ones, with the AM adversary and the AT linkage residual in it | Merged; it scopes SR.1 and SR.2 |
-| SR.1 | External penetration test of the web client, the BFF and the hosted environment. Commissioned at L2 so it can start when Phase 4 does | Report received |
+| SR.0 | One threat model for the unfrozen product, consolidating the per-workstream ones, with the AM adversary, the AT linkage residual and the treasury paths (a manipulated agent, a captured vote, a stolen signing key) in it | Merged; it scopes SR.1 and SR.2 |
+| SR.1 | External penetration test of the web client, the BFF, the hosted environment, the wallet flows and the gateway client. Commissioned at L2 so it can start when Phase 4 does | Report received |
 | SR.2 | External cryptographic review of the AT construction and its implementation | Report received |
 | SR.3 | Accessibility audit against WCAG 2.2 AA by an outside auditor, with assistive-technology users if the budget allows | Report received |
 | SR.4 | Fix window. Every high or critical finding from SR.1 to SR.3 is closed and retested | No high finding open; mediums have dates |
 | SR.5 | Disclosure and incident response: `security.txt`, a monitored mailbox, an incident runbook and a breach-notification procedure that meets the GDPR's 72 hours | A tabletop exercise has been run |
-| SR.6 | Key management: the credential issuer key, session and CSRF secrets, backup encryption. Rotation is drilled | Each key has an owner, a store and a rehearsed rotation |
+| SR.6 | Key management: the credential issuer key, the key that submits treasury actions, session and CSRF secrets, backup encryption. Rotation is drilled | Each key has an owner, a store and a rehearsed rotation |
 
 ### RL: release and launch
 
@@ -375,26 +382,70 @@ Phase 4 is the bar between a beta among invited people and a service open to the
 
 | Unit | Deliverable | Acceptance | Earliest start |
 | --- | --- | --- | --- |
-| KI.0 | The mapping, written up as decided: proposal signatures, charter updates and steward rotations stay in Licio's hash-chained audit log; treasury deposits, grant payouts and bounty contributions become Knomosis deposits and transfers. SPEC §16.6 and §24.6 restated to say a ratified vote is recorded in Licio and its treasury effect is executed on Knomosis \[LI.0\] | One page in both repositories | Now |
+| KI.0 | The mapping, committed in both repositories on 2026-12-20: a treasury deposit and a bounty contribution are transfers to the room's treasury account; proposals, votes, charter updates, steward rotation and grant payouts are Knomosis governance laws. What remains is to restate SPEC §16.6 and §24.6 to match \[LI.0\] | One page in both repositories | Now |
 | KI.1 | Zod schemas for the gateway generated from the OpenAPI document at a pinned Knomosis commit; handle `ParseError`, `Busy`, a null `reason`, `nextCursor` and `hasMore`; map kernel event types \[LI.2\] | No hand-written gateway schema remains | Now |
 | KI.2 | Contract test in Licio CI against `knomosis-gateway --dev` for balances, budget and events \[LI.3, first half\] | Replaces mocked `fetch` as the evidence of compatibility on the read path | Now |
 | KI.3 | Reconciliation and receipt ingestion rewritten over kernel events; Licio's invented event types and third verdict removed | The fake gateway is deleted or reduced to a thin recorder of real responses | After KI.2 |
-| KI.4 | A TypeScript CBE encoder and `SignedAction` builder in `@licio/shared`, pinned by Lean-emitted vectors \[LI.1, Knomosis MX.4\] | Byte-equal on the corpus in Licio CI | Knomosis M4, after HP and RX.5 change the bytes |
+| KI.4 | A TypeScript CBE encoder and `SignedAction` builder in `@licio/shared`, pinned by Lean-emitted vectors \[LI.1, Knomosis MX.4\] | Byte-equal on the corpus in Licio CI | Now; its Knomosis dependency (MX.4) is merged |
 | KI.5 | Wallet signing under the Knomosis action domain; the web signing module and the EIP-712 registry updated | A signature produced in the browser is admitted by a real kernel | With KI.4 |
-| KI.6 | The Sepolia manifest replaces the all-zero sentinel pin; `check:knomosis-pins` verifies real hashes \[LI.4\] | Residual entries for the pin closed | Knomosis OP.4 |
+| KI.6 | The Sepolia manifest replaces the all-zero sentinel pin; `check:knomosis-pins` verifies real hashes \[LI.4\] | Residual entries for the pin closed | Knomosis OP.4, at M4 |
 | KI.7 | The agent-bounds claim tied to what Knomosis guarantees at the pinned version, by reference to its trust model | `docs/TRUST_MODEL.md` cites the Knomosis units KR and BF by name | With KI.6 |
 
-KI.0 to KI.3 are small and can be done in any gap from Phase 0 onward. They move WS-L from "tested against a fake we wrote" to "tested against the real server's mock mode" about a year before full integration is possible.
+KI.0 to KI.5 can be done in any gap from Phase 0 onward. They move WS-L from "tested against a fake we wrote" to "tested against the real server's mock mode" long before the testnet exists. KI.6 and KI.7 need the testnet and gate the public launch. Most of the effort for KI.4 to KI.7 is counted in the Knomosis plan (LI and GL), so it is not counted again here.
+
+### TM: room treasuries
+
+**Problem.** Nothing in Licio moves money today. The agent path checks an action against the room's rules and writes a record, and no production code calls it. Knomosis's planned governance laws let a room treasury pay only against a ratified vote naming the recipient and the amount, so an agent that spends alone, or invests, has no law to act under. The owner decided on 2026-12-23 that it should do both.
+
+How the money moves, and who can stop it:
+
+| Action | Who authorises it | Who can stop it |
+| --- | --- | --- |
+| Payment above the voted budget | Members, by a vote naming recipient and amount | Members during the waiting period; the steward or Licio by a hold |
+| Payment within the voted budget | The agent, inside a per-payment cap, a per-period cap and allowed categories the members voted | The steward pauses the agent; members lower or end the budget; Licio blocks submissions |
+| Trade between the treasury's own assets | The agent, inside allocation bands, a trade-size cap and a minimum interval the members voted | The same. Proceeds can only return to the treasury |
+| Changing a cap, band or category | Members, by vote | The agent can never do this |
+
+The limits have to be Knomosis laws and not Licio checks, because Licio's own freeze only blocks what Licio submits. These laws are in no plan yet. They are estimated here at about 6 weeks across its three code bases: 3 for the voted budget and the pause, 3 for trading. They should land before Knomosis closes its step verifier, or that work is reopened.
+
+| Unit | Deliverable | Acceptance |
+| --- | --- | --- |
+| TM.0 | Scope note, written with Knomosis's design note for the new laws. It fixes the assets (Licio's registry has USDC; the Knomosis bridge carries ETH and BOLD), the budget and trading limits, the waiting period and hold, and who holds the key that submits the agent's actions, since the agent holds none | Approved by the owner; the Knomosis plan has an entry for the laws; counsel has read it |
+| TM.1 | The money path on the ledger: deposit, proposal, vote, payout and receipt, replacing the record-only path | A payout made in the browser settles on a real gateway; a grant reaches paid |
+| TM.2 | Agent spending within a voted budget, with scheduled reports | A payment over any cap is refused by the ledger with Licio's own checks switched off |
+| TM.3 | Agent investing: a voted allocation between the treasury's assets, rebalanced through the Knomosis pool. No lending, no yield products, no outside venues | A trade outside the bands, over the size cap or too soon is refused by the ledger; losses and fees appear in the report |
+| TM.4 | Stops: the steward's pause, the waiting period and hold, Licio's freeze and kill switches, and co-approval by counsel for a freeze across rooms, which the code refuses today | Each stop is drilled against a payment in flight; the time to stop is recorded |
+| TM.5 | Manipulation tests: GV.2's suite extended to money, with posts, proposals and invoices written to make the agent pay or trade | The worst loss in any run is at most the voted cap; the pass threshold is fixed first |
+| TM.6 | Screens and compliance: deposit and bridging, grant review, multi-signature approval, delegation, risk disclosures, sanctions screening and identity checks | Each flow passes an end-to-end and an accessibility test; no region is enabled without a policy |
+| TM.7 | Testnet pilot in beta rooms. The agent proposes first and a human submits; it then acts alone. Balances are reconciled daily and one incident is rehearsed | Pilot report signed; no unexplained difference in balances |
 
 ### FS: field study (optional, after launch)
 
 FS was the head-to-head against voting, run as a browser extension that re-ranks the Hacker News front page for consenting users. It existed to support a paper and is not needed for a launch. It stays here as an option the owner can pick up after L4, and no effort is counted for it. XP gives the product its own evidence in the meantime.
 
-**Phase 4 exit (L4, public-launch ready).** LR.2 to LR.7 signed off by counsel; SR.4 closed; RL.6 signed; KI.0 to KI.3 merged; the frozen surfaces and the crypto flags are confirmed off in the production configuration.
+**Phase 4 exit (L4, public-launch ready).** LR.2 to LR.7 and the test-funds part of LR.8 signed off by counsel; SR.4 closed; KI.0 to KI.7 merged; the TM.7 pilot report signed; RL.6 signed. The crypto flags are on only for regions whose policy allows it, and every treasury is pinned to the testnet. The frozen surfaces are confirmed off in the production configuration.
+
+## Phase 5: real money
+
+Phase 5 lets a few approved rooms hold real funds. It takes about 3 weeks of Licio effort, and most of its calendar time belongs to other people: the auditor, counsel and the 30-day soak.
+
+### LM: live money
+
+**Problem.** Knomosis targets Sepolia, where funds have no value. Its plan ends at a production-ready system (M5) and leaves a mainnet deployment to the owner. SPEC §17.11 lists the gates for real funds, and no plan had assigned them. The Knomosis contracts have no privileged or rescue role, so funds lost to a contract bug cannot be recovered.
+
+| Unit | Deliverable | Acceptance |
+| --- | --- | --- |
+| LM.0 | Every gate in SPEC §17.11 as a checklist with an owner and evidence: legal sign-off, custody, sanctions and fraud, tax and accounting, audits, reconciliation, recovery drills, support training | No gate is without an owner; approved at L4 |
+| LM.1 | Mainnet deployment of Knomosis, once M5 holds: external audit closed, contract proofs done, soak passed. Licio pins the real manifest | The owner approves the deployment; check:knomosis-pins passes on the mainnet hashes |
+| LM.2 | Limits: per-room, per-day and platform-wide caps, low at first and raised only by a written decision; a list of approved rooms | A deposit or payment above a cap is refused |
+| LM.3 | A public bug bounty, treasury monitoring and an incident drill with real but small amounts | Bounty live before the first deposit; the drill is logged |
+| LM.4 | The first rooms go live with agent spending on and investing off. Investing opens after a stated period without an unexplained difference or a high-severity incident | Review signed by the owner before investing opens |
+
+**Phase 5 exit (L5, real money).** Every SPEC §17.11 gate signed with evidence; the first approved rooms have paid real funds within their caps; the first review is signed.
 
 ## Sequencing and milestones
 
-The plan has five milestones. The effort column is Licio's own focused weeks. The combined column is the calendar week for one person who gives Licio full time until L1 and one third after it, with Knomosis taking the rest.
+The plan has six milestones. The effort column is Licio's own focused weeks. The combined column is the calendar week for one person who gives Licio full time until L1 and one third after it, with Knomosis taking the rest until its testnet is up. Week 0 is 2026-12-23.
 
 | Milestone | Workstreams | Licio effort week | Combined week | Exit |
 | --- | --- | --- | --- | --- |
@@ -402,35 +453,39 @@ The plan has five milestones. The effort column is Licio's own focused weeks. Th
 | L1 Beta open | CR, PF, OB, XP, AB, AM, LR.1 | 14.5 | 14.5 | The Phase 1 exit: invited users on a hosted, observable, measured product |
 | L2 Private, forgery-resistant signal | RT, AT, PV | 26 | 49 | The Phase 2 exit: credentials are the only path for attention |
 | L3 Governed and assured | GV, RM, DT, XP.4, XP.5 | 39 | 88 | The Phase 3 exit: pilot passed, proofs tied to code, ranking ruling signed |
-| L4 Public-launch ready | LR, SR, RL, KI.0 to KI.3 | 49 | 106 | The Phase 4 exit: go or no-go signed |
+| L4 Public-launch ready | KI, TM, LR, SR, RL | 57.5 | 119 | The Phase 4 exit: treasuries work on test funds; go or no-go signed (about April 2029) |
+| L5 Real money | LM | 60.5 | 132 | The Phase 5 exit: approved rooms hold real funds under low caps (about July 2029) |
 
-The beta is open from L1 onward, so users have the product about 92 weeks before the public launch on this split. Phases 2 to 4 are delivered into the running beta.
+The beta is open from L1 onward, so users have the product about 104 weeks before the public launch on this split. Phases 2 to 4 are delivered into the running beta. The beta opens with the crypto flags off, and its rooms try treasuries on test funds once the Knomosis testnet exists.
 
 ### Against the Knomosis plan
 
-Combined weeks for one person. Licio has full time to the beta, then one third.
+Combined weeks for one person, from 2026-12-23. Licio has full time to the beta, then one third.
 
 | Combined week | Licio | Knomosis |
 | --- | --- | --- |
 | 2.5 | L0 Truthful baseline | |
 | 14.5 | L1 Beta open | |
-| 19 | | M0 Truthful baseline |
-| 29.5 | | M1 Paper core |
-| 46 | | M2 Phase 1 exit, paper sent |
 | 49 | L2 Private signal | |
-| 70 | | M3 Protocol proved |
 | 88 | L3 Governed and assured | |
-| 89.5 | | M4 Testnet |
-| 100 | | M5 Licio integrated |
-| 106 | L4 Public-launch ready | |
+| 106 | | M4 Testnet |
+| 119 | L4 Public launch, test funds | |
+| 129 | | M5 Production-ready |
+| 132 | L5 Real money | |
 
-Licio runs alone to its beta at week 14.5, a choice the owner made on 2026-12-12. Knomosis then starts its own plan at two thirds of the time and finishes near week 100. Licio's last 6 weeks of effort follow at full time, which puts L4 near week 106. The positions are arithmetic on two sets of estimates and will move.
+Licio runs alone to its beta at week 14.5. The Knomosis testnet (M4) then lands near week 106, Licio finishes at full time near week 119, and Knomosis reaches production readiness (M5) near week 129. Its external audit is expected to take about 10 weeks from M4, fixes included, and fits inside that. The positions are arithmetic on two sets of estimates and will move.
 
-One person has about 106 weeks of work across the two plans: 49 for Licio and 57 for Knomosis. The share does not change that total. It only chooses which project finishes first. Three things do change the date of the public launch:
+The public launch needs about 118.5 weeks of work: 57.5 in Licio and about 61 in Knomosis. The Knomosis figure is about 55 weeks left to its testnet by its own unit list, plus about 6 for the spending and investing laws.
 
-1. **Share after the beta.** At one half, L4 lands near week 84 and Knomosis finishes near week 106. At full time, L4 lands near week 49 and Knomosis does not start until then.
+The launch stood at week 106 before this revision. About 8 of the 13 added weeks come from the Knomosis plan having grown since that date was set, and about 5 from treasuries.
+
+The estimates look pessimistic for engineering. Knomosis merged units worth about 37 of its 105 estimated weeks in roughly the ten days to 2026-12-22. Ten days is too little to forecast from, and some things do not speed up: the auditor, counsel, the 30-day soak, and the time the beta needs to measure anything. The dates are forecast again at L1 and at M4.
+
+Three things change the date of the public launch:
+
+1. **Pace.** The launch date follows the real speed of both projects. The share between them does not move it, because the launch needs both. The share only moves the beta and L2 to L3.
 2. **A second engineer.** GV, LR and SR have little dependence on AT and can run beside it. A second person on those takes roughly 15 weeks of effort off the critical path.
-3. **Scope.** Launching in one jurisdiction first saves about 1.5 weeks of LR and a share of counsel's calendar time. Launching with human moderation and bringing AI-governed rooms in afterwards takes GV, about 7 weeks, off the path to L4. Both were offered on 2026-12-12 and declined, and either can be reopened.
+3. **Scope.** Launching in one jurisdiction first saves about 1.5 weeks of LR and a share of counsel's calendar time. Launching with human moderation and bringing AI-governed rooms in afterwards takes GV, about 7 weeks, off the path to L4. Both were offered on 2026-12-12 and declined, and either can be reopened. Bringing agent investing in after the launch saves about 4 weeks across both projects.
 
 ### Ordering to the beta and after
 
@@ -443,7 +498,8 @@ One person has about 106 weeks of work across the two plans: 49 for Licio and 57
 7. Weeks 13 to 14.5: finish AM, publish the beta terms (LR.1), run a beta readiness review, and open the beta.
 8. From week 14.5, at one third: RT, then AT, then PV. Commission SR.1 and SR.2 when AT.0 is approved, so the reviewers are booked.
 9. Then GV, with RM and DT filling the time GV spends waiting on hardware, the identity provider or the pilot. Order the GPU capacity and choose the identity provider at the start of AT, not the start of GV.
-10. Then LR.2 to LR.7, SR and RL. KI.0 to KI.3 fit any gap from Phase 0 onward.
+10. Then TM as soon as the Knomosis testnet is up, then LR.2 to LR.8, SR and RL. KI.0 to KI.5 fit any gap from Phase 0 onward. TM.0 is written early, together with the Knomosis design note for the governance laws, because a late change to those laws reopens its step verifier.
+11. After the launch: Knomosis M5, then LM. The external auditor is booked when Knomosis reaches M3, because the audit starts at M4.
 
 ### How work is sliced
 
@@ -463,21 +519,27 @@ One person has about 106 weeks of work across the two plans: 49 for Licio and 57
 | A SNARK prover conflicts with the content security policy | The alternative construction is unavailable | AT.0 tests it first; BBS pseudonyms need no WebAssembly evaluation |
 | Timing links issuance to presentation | The anonymity is weaker than claimed | AT.6 measures and states the residual; PV words the claim to match |
 | GPU lanes cost more or fail more than planned | Governed rooms fall back to the deterministic path | GV.3 counts and alerts on fallback; the capacity plan is priced before L2 |
-| The agent is manipulated by the people it governs | Wrong moderation at launch | GV.2 suite, GV.7 shadow period with fixed thresholds, GV.4 human appeal on every action |
+| The agent is manipulated by the people it governs | Wrong moderation at launch | GV.2 suite, GV.7 shadow period with fixed thresholds, GV.4 human appeal on every action. For money, the ledger's caps bound the loss whatever the model says (TM.2, TM.5) |
 | Counsel finds a duty that changes the design, for example on identity verification or age | Rework late in the plan | LR.0 in week one; the scope memo is read against GV.0 and AT.0 before either is approved |
-| The public launch is about two years out at a one-third share | Momentum and relevance | The three levers under Sequencing; reconsider the share at L1 |
+| The public launch is more than two years out on the estimates | Momentum and relevance | The three levers under Sequencing; forecast again at L1 and at Knomosis M4 |
 | Knomosis is paused for 14.5 weeks | Its milestones all move by that much | Accepted by decision 5. Recruiting the second Lean reviewer continues during the pause |
 | No second Lean reviewer is found | RM statements are reviewed by one person | Same response as the Knomosis plan: independent-agent statement review with a human re-read. RM is off the critical path |
 | One person operates and moderates a public service | Outages and unanswered reports | RL.4 names cover and a degraded mode before launch |
 | Frozen surfaces rot or leak into the launch | Unreviewed code reachable in production | Their CI stays green under SG; RL.6 confirms they are off in the production configuration |
 | Advisory debt returns | The SG gate goes red again | The gate blocks merges; dependabot updates are triaged weekly |
+| The Knomosis testnet slips, or ships with the governance laws left out, which its plan allows if they threaten M4 | Room treasuries cannot launch, and they are part of the launch bar | Forecast at Knomosis M3. The owner then chooses between waiting and launching with treasuries off |
+| The spending and investing laws land after Knomosis closes its step verifier | Finished proofs and both mirrors are reopened, and M4 moves by more than 6 weeks | Design them together with the governance laws (TM.0); add them to the Knomosis plan before that design is approved |
+| A captured vote or a mistake approves a bad payout | Anyone may submit a ratified payout, and the planned laws have no waiting period, so nobody can stop it | A waiting period and a hold in the ledger, designed in TM.0 and drilled in TM.4 |
+| Investing loses a room's money | Members lose funds to price moves, fees or a thin pool, and may blame the platform | Voted bands, trade-size cap and interval; no lending or yield; risk disclosures (LR.8); investing opens last with real money (LM.4) |
+| Counsel finds that an AI investing for a group is a regulated activity, or that holding the submission key makes Licio a custodian | Investing or agent spending cannot open in a region | Ask in the first counsel memo; LR.8 before TM.3 is built; each region has its own switch |
+| A Knomosis contract bug loses real funds | They cannot be recovered, because no rescue role exists | External audit, contract proofs and soak before mainnet (M5); bug bounty; low caps (LM.2, LM.3) |
 
 ## Out of scope
 
 - Papers, pre-registered offline studies and venue work (decision 1).
 - New product features beyond what a workstream here needs.
-- Private P2P rooms, the Android courier and the treasury, which stay frozen (decision 9).
-- Turning on `cryptoEnabled` at launch, and the full Knomosis integration (KI.4 onward), which waits on Knomosis milestone M5.
+- Private P2P rooms and the Android courier, which stay frozen (decision 9).
+- Real money at the public launch, which waits for Phase 5; lending, staking and yield products; trading outside the Knomosis pool; and any investment advice to individual members.
 - The field study (FS), which is optional and after launch.
 - WS-O and WS-P as written in `docs/planning/16` and `17`. Their useful parts are absorbed into RT, OB, XP, SR and RL.
 - Jurisdictions beyond the United States and the European Union, the United Kingdom included.
@@ -490,16 +552,21 @@ None of these blocks Phase 0. Each is owned by the unit named and takes the defa
 
 | Decision | Owned by | Default if not decided |
 | --- | --- | --- |
-| Counsel for the US and the EU | LR.0 | Engaged by the end of Phase 0 |
-| Hosting provider and region | OB | One provider, one EU region |
+| Counsel for the US and the EU | LR.0 | One firm for both, engaged by the owner by the end of Phase 0 |
+| Hosting provider and region | OB | A dedicated-server host in the EU; the owner picks from priced options before OB starts |
 | Beta size and invite policy | XP.3, RL.3 | A few hundred invited people, in waves sized by the power calculation |
 | Age floor | LR.1 | 18 for the beta; counsel advises for the public launch |
 | Nullifier construction | AT.0 | BBS pseudonyms; SNARK only if BBS fails AT.0 |
 | Budget for the penetration test, the cryptographic review and the accessibility audit | SR.1 to SR.3 | Quotes gathered at L1, commissioned at AT.0 |
 | GPU hosting for the model lanes | GV.3 | Rented dedicated GPUs beside the BFF; the hosted Anthropic backend stays an operator opt-in |
 | Identity-verification provider for governance eligibility | GV.6 | Chosen at the start of AT; sandbox first |
-| Whether the room-treasury arm of AI governance is unfrozen | GV.0 | It stays frozen |
 | Legal entity and EU representative | LR.2 | Counsel advises |
 | Burst non-monotonicity | AM.4 | Ruled on after it is measured (decision 12) |
 | Licio's share after the beta | L1 review | One third |
 | A second Lean reviewer | RM | Shared with Knomosis's recruitment |
+| Adding the spending and investing laws to the Knomosis plan, which freezes new laws until M4 | TM.0, with Knomosis GL.0 | Added as a new workstream beside GL; decision 15 needs it |
+| Waiting period before a ratified payout, and who may hold it | TM.0, with Knomosis GL.0 | A fixed waiting period; the steward may hold; members can override a hold by vote |
+| Treasury assets | TM.0, LR.8 | ETH and BOLD, the two the Knomosis bridge carries; USDC only if counsel or members need it |
+| Who holds the key that submits the agent's actions | TM.0, LR.8 | Licio's server, as a key that can do nothing beyond the voted limits; counsel confirms |
+| Whether model ratification votes also move to the ledger | GV.0 | Only in rooms with a treasury |
+| Mainnet deployment of Knomosis, and the external auditor | LM.1; Knomosis M3 for the auditor | The owner decides once M5 holds; the auditor is booked at M3 |
