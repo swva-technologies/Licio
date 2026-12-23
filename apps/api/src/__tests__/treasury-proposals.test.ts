@@ -424,6 +424,17 @@ describe('a proposal as its reader sees it', () => {
   });
 });
 
+it('is published with its audit entry, or not at all', async () => {
+  const room = await openedRoom();
+  const { governanceAudit } = room.knomosis;
+  governanceAudit.appendChained = async () => {
+    throw new Error('lost');
+  };
+  const before = await room.treasury.proposals.listByRoom(ROOM, 100);
+  await expect(propose(room)).rejects.toThrow('lost');
+  expect(await room.treasury.proposals.listByRoom(ROOM, 100)).toEqual(before);
+});
+
 describe('challenges (WS-M.4.3a)', () => {
   type Kind = Parameters<typeof fileChallenge>[1]['challengeType'];
   const file = (room: RoomFixture, proposalId: string, who = PROPOSER, kind: Kind = 'coi') =>

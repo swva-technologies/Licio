@@ -325,7 +325,24 @@ export async function createProductionProposal(
     ledgerEffect: plain(effect.effect),
   };
   try {
-    await deps.proposals.insert(record);
+    await deps.transact(async (unit) => {
+      await unit.proposals.insert(record);
+      await appendChainedAudit(
+        { ...deps, governanceAudit: unit.governanceAudit },
+        {
+          roomId: input.roomId,
+          actionType: 'proposal_published',
+          actorUserId: input.userId,
+          details: {
+            proposal_id: proposalId,
+            proposal_type: proposalType,
+            law_pack_version_id: active.record.lawPackId,
+            category,
+          },
+          proposalId,
+        },
+      );
+    });
   } catch (error) {
     // Two concurrent creates with the same idempotency key both passed the
     // read above; the primary key (the deterministic id IS the idempotency
@@ -349,18 +366,6 @@ export async function createProductionProposal(
     }
     throw error;
   }
-  await appendChainedAudit(deps, {
-    roomId: input.roomId,
-    actionType: 'proposal_published',
-    actorUserId: input.userId,
-    details: {
-      proposal_id: proposalId,
-      proposal_type: proposalType,
-      law_pack_version_id: active.record.lawPackId,
-      category,
-    },
-    proposalId,
-  });
   // §24.5 advisory pass, AFTER the audit entry and outside the success value.
   // A failure here must never unpublish a proposal that is already recorded —
   // advice is not a precondition of governance — so it is reported through
