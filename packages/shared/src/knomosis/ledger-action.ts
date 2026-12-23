@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The Knomosis ledger's canonical binary encoding (CBE) of an `Action` and of
-// the `SignedAction` that `POST /v1/actions` carries (Knomosis `docs/abi.md`).
+// A Knomosis ledger action: the EIP-712 typed data a wallet signs for it, and
+// the canonical binary encoding (CBE) of the `SignedAction` that
+// `POST /v1/actions` carries (Knomosis `docs/abi.md`).
 //
-// The byte authority is Lean (`LegalKernel/Encoding/{Action,SignedAction}.lean`).
-// This is a mirror, held to it by the corpus Lean emits: every row of
-// `__tests__/fixtures/knomosis-signing-input.json` must come out byte for byte.
+// The byte authority is Lean (`LegalKernel/Authority/TypedAction.lean` and
+// `LegalKernel/Encoding/SignedAction.lean`).  This is a mirror, held to it by
+// the corpus Lean emits: every row of
+// `apps/api/src/__tests__/fixtures/knomosis-signing-input.json` must come out byte for byte.
 //
 // One table drives everything: a kind's tag and its fields in wire order.  The
 // TypeScript type of an action is derived from the table, so an action that
@@ -24,10 +26,11 @@ const SIGNATURE_BYTES = 65;
 
 /**
  * How a field is written: `u64` a tagged 8-byte integer, `amount` a tagged
- * 32-byte integer, `bytes` a tagged, length-prefixed string, and `cbe` a value
- * that is already encoded and is copied as it stands.
+ * 32-byte integer, `bytes` a tagged, length-prefixed string, `address` such a
+ * string of 20 bytes, and `cbe` a value that is already encoded and is copied
+ * as it stands.
  */
-type LedgerFieldType = 'u64' | 'amount' | 'bytes' | 'cbe';
+type LedgerFieldType = 'u64' | 'amount' | 'bytes' | 'address' | 'cbe';
 
 interface LedgerActionLayout {
   readonly tag: number;
@@ -54,7 +57,7 @@ export const LEDGER_ACTION_LAYOUTS = {
   proportionalDilute: { tag: 7, fields: [resource, ['excluded', 'u64'], amount] },
   registerIdentity: { tag: 12, fields: [actor, ['key', 'bytes']] },
   deposit: { tag: 13, fields: [resource, recipient, amount, depositId] },
-  withdraw: { tag: 14, fields: [resource, ['sender', 'u64'], amount, ['recipientL1', 'bytes']] },
+  withdraw: { tag: 14, fields: [resource, ['sender', 'u64'], amount, ['recipientL1', 'address']] },
   declareLocalPolicy: { tag: 15, fields: [['policy', 'cbe']] },
   revokeLocalPolicy: { tag: 16, fields: [] },
   depositWithFee: {
@@ -131,8 +134,10 @@ function pushAction(out: number[], action: LedgerAction): void {
       if (type === 'amount') pushInteger(out, CBE_TAG_AMOUNT, value, 32);
       else pushInteger(out, CBE_TAG_UINT, value, 8);
     } else if (value !== undefined) {
-      if (type === 'bytes') pushBytes(out, value);
-      else out.push(...value);
+      if (type === 'cbe') out.push(...value);
+      else if (type === 'address' && value.length !== 20) {
+        throw new RangeError('an L1 address is 20 bytes');
+      } else pushBytes(out, value);
     } else throw new TypeError(`${action.kind} has no ${name}`);
   }
 }
@@ -148,4 +153,65 @@ export function encodeLedgerSignedAction(signed: LedgerSignedAction): Uint8Array
   pushInteger(out, CBE_TAG_UINT, signed.nonce, 8);
   pushBytes(out, signed.signature);
   return Uint8Array.from(out);
+}
+
+/** The EIP-712 type of each field type. */
+const EIP712_TYPES = {
+  u64: 'uint64',
+  amount: 'uint256',
+  bytes: 'bytes',
+  address: 'address',
+  cbe: 'bytes',
+} as const satisfies Record<LedgerFieldType, string>;
+
+/** What `eth_signTypedData_v4` takes, as plain JSON: integers are decimal
+ *  strings and bytes are hex. */
+export interface LedgerTypedData {
+  readonly domain: { readonly name: string; readonly version: string; readonly salt: string };
+  readonly primaryType: string;
+  readonly types: Readonly<Record<string, readonly { name: string; type: string }[]>>;
+  readonly message: Readonly<Record<string, string>>;
+}
+
+/**
+ * The typed data a wallet shows and signs for an action.  Each kind is its own
+ * EIP-712 type: the action's fields, then the signer and nonce.
+ *
+ * `salt` is the keccak-256 of the ledger's deployment id.  The caller supplies
+ * it, because this package has no keccak.
+ */
+export function ledgerTypedData(
+  action: LedgerAction,
+  signer: bigint,
+  nonce: bigint,
+  salt: string,
+): LedgerTypedData {
+  const { fields }: LedgerActionLayout = LEDGER_ACTION_LAYOUTS[action.kind];
+  const primaryType = action.kind.charAt(0).toUpperCase() + action.kind.slice(1);
+  const values = { ...action, signer, nonce } as unknown as Readonly<
+    Record<string, FieldValue<LedgerFieldType>>
+  >;
+  const members = [...fields, ['signer', 'u64'], ['nonce', 'u64']] as const;
+  const message: Record<string, string> = {};
+  for (const [name] of members) {
+    const value = values[name];
+    if (value === undefined) throw new TypeError(`${action.kind} has no ${name}`);
+    message[name] =
+      typeof value === 'bigint'
+        ? value.toString()
+        : `0x${Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  }
+  return {
+    domain: { name: 'Knomosis', version: '1', salt },
+    primaryType,
+    types: {
+      EIP712Domain: [
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'salt', type: 'bytes32' },
+      ],
+      [primaryType]: members.map(([name, type]) => ({ name, type: EIP712_TYPES[type] })),
+    },
+    message,
+  };
 }

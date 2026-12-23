@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The TypeScript mirror of the ledger's encoding against the corpus Lean emits
-// (Knomosis `solidity/test/CrossCheck/fixtures/signing_input.json`).  Each row gives the fields big-endian and packed; the expected
-// bytes are Lean's.
+// The TypeScript mirror of the ledger's action forms against the corpus Lean
+// emits (Knomosis `solidity/test/CrossCheck/fixtures/signing_input.json`).  Each
+// row gives the fields big-endian and packed; the expected bytes are Lean's.
 
-import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
+import { readFileSync } from 'node:fs';
 import {
   encodeLedgerSignedAction,
   LEDGER_ACTION_LAYOUTS,
   type LedgerAction,
   type LedgerActionKind,
-} from '../knomosis/ledger-action.js';
-import fixture from './fixtures/knomosis-signing-input.json?raw';
+  ledgerTypedData,
+} from '@licio/shared';
+import { hashTypedData, keccak256 } from 'viem';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+const fixture = readFileSync(
+  new URL('./fixtures/knomosis-signing-input.json', import.meta.url),
+  'utf8',
+);
 
 const hexSchema = z.string().regex(/^0x([0-9a-f]{2})*$/);
 const corpusSchema = z.object({
   header: z.object({
-    identifier: z.literal('knomosis-faultproof/signing-input/v2'),
+    identifier: z.literal('knomosis-faultproof/signing-input/v3'),
     count: z.number(),
   }),
   entries: z.array(
@@ -28,6 +35,9 @@ const corpusSchema = z.object({
       nonce: z.string(),
       fieldsHex: hexSchema,
       sigHex: hexSchema,
+      deploymentIdHex: hexSchema,
+      typeString: z.string(),
+      signingInputHex: hexSchema,
       signedActionHex: hexSchema,
     }),
   ),
@@ -52,7 +62,8 @@ function actionOf(tag: number, packed: Uint8Array): LedgerAction {
   const action: Record<string, unknown> = { kind };
   let at = 0;
   for (const [name, type] of LEDGER_ACTION_LAYOUTS[kind].fields) {
-    const width = type === 'u64' ? 8 : type === 'amount' ? 32 : packed.length - at;
+    const width =
+      type === 'u64' ? 8 : type === 'amount' ? 32 : type === 'address' ? 20 : packed.length - at;
     const slice = packed.slice(at, at + width);
     action[name] = type === 'u64' || type === 'amount' ? BigInt(hexOf(slice)) : slice;
     at += width;
@@ -88,6 +99,23 @@ describe('ledger action encoding (LI.1)', () => {
     expect(hexOf(encoded)).toBe(row.signedActionHex);
   });
 
+  it.each(corpus.entries)('$category, signer $signer, is signed as Lean signs it', (row) => {
+    const typed = ledgerTypedData(
+      actionOf(row.kind, bytesOf(row.fieldsHex)),
+      BigInt(row.signer),
+      BigInt(row.nonce),
+      keccak256(row.deploymentIdHex as `0x${string}`),
+    );
+    const members = typed.types[typed.primaryType] ?? [];
+    expect(
+      `${typed.primaryType}(${members.map(({ name, type }) => `${type} ${name}`).join(',')})`,
+    ).toBe(row.typeString);
+    // The row holds the 66 bytes a wallet hashes; viem does the same from the JSON.
+    expect(hashTypedData(typed as unknown as Parameters<typeof hashTypedData>[0])).toBe(
+      keccak256(row.signingInputHex as `0x${string}`),
+    );
+  });
+
   it('refuses a value outside its width instead of truncating it', () => {
     const encode = (over: object) =>
       encodeLedgerSignedAction({ action: transfer, signer: 1n, nonce: 0n, signature, ...over });
@@ -107,6 +135,23 @@ describe('ledger action encoding (LI.1)', () => {
         signature,
       }),
     ).toThrow('transfer has no amount');
+    expect(() => ledgerTypedData(short as unknown as LedgerAction, 1n, 0n, '0x')).toThrow(
+      'transfer has no amount',
+    );
+    expect(() =>
+      encodeLedgerSignedAction({
+        action: {
+          kind: 'withdraw',
+          resource: 0n,
+          sender: 1n,
+          amount: 1n,
+          recipientL1: new Uint8Array(19),
+        },
+        signer: 1n,
+        nonce: 0n,
+        signature,
+      }),
+    ).toThrow('an L1 address is 20 bytes');
     expect(() =>
       encodeLedgerSignedAction({
         action: transfer,
