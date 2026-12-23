@@ -739,7 +739,7 @@ Models & voting / Settings*):
 - **Models & voting** — the seed leaves a **second model ("v2") in OPEN
   ratification**, so the member voting UI is live on first boot. Sign in as any
   KYC-verified member (every seeded account qualifies — see the note below) and
-  **cast a ratification ballot** on it; the tally is a Knomosis-ratified vote,
+  **cast a ratification ballot** on it; the tally is a member vote,
   not applause (there is no like/score anywhere). This tab also carries the
   *Propose a model* form — a MEMBER power, so any joined member sees it; the
   picker can select revision-pinned huggingface.co models per governed role.

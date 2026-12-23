@@ -49,6 +49,19 @@ const entrySchema = z
     location: z.string().min(1).optional(),
     evidence: z.array(evidenceSchema).min(1),
     note: z.string().min(1).optional(),
+    /** A claim that waits for a system outside this repository (`CLAUDE.md`,
+     *  the implement-the-improvement rule). */
+    external: z
+      .strictObject({
+        system: z.string().min(1),
+        /** An event somebody can observe, not an intention. */
+        closes_when: z.string().trim().min(20),
+      })
+      .optional(),
+  })
+  .refine((entry) => entry.id.startsWith('EXT-') === (entry.external !== undefined), {
+    path: ['external'],
+    message: 'an EXT- entry, and no other, names its external system and what closes it',
   })
   .refine((entry) => !['partial', 'accepted'].includes(entry.status) || entry.note !== undefined, {
     path: ['note'],
@@ -142,7 +155,12 @@ const cell = (text: string): string => text.replaceAll('|', '\\|').replace(/\s*\
 
 function renderEntry(entry: ResidualEntry): string {
   const paths = [...new Set(entry.evidence.map(({ path }) => `\`${path}\``))].join(', ');
-  const title = entry.note === undefined ? entry.title : `${entry.title}. *${entry.note}*`;
+  const closes =
+    entry.external === undefined
+      ? ''
+      : ` **Waits for ${entry.external.system}.** Closes when: ${entry.external.closes_when}`;
+  const note = entry.note === undefined ? '' : `. *${entry.note}*`;
+  const title = `${entry.title}${note}${closes}`;
   return `| ${entry.id} | ${entry.severity} | ${entry.owner} | ${cell(title)} | ${paths} |`;
 }
 
@@ -153,7 +171,7 @@ export function renderRegister(entries: readonly ResidualEntry[]): string {
     '',
     `<!-- GENERATED from ${REGISTER_PATH} by \`pnpm check:residuals --write\`. Do not edit. -->`,
     '',
-    'Every known defect and piece of debt, with the plan unit that owns it and the files that show its state. The evidence is checked in CI: each entry in the YAML names a string its files must contain, so an entry cannot stay as it is once the code it cites changes. Owners are units of [the remediation plan](./23-remediation-plan.md).',
+    'Every known defect and piece of debt, with the plan unit that owns it and the files that show its state. The evidence is checked in CI: each entry in the YAML names a string its files must contain, so an entry cannot stay as it is once the code it cites changes. Owners are units of [the remediation plan](./23-remediation-plan.md). An `EXT-` entry is a claim that waits for a system outside this repository.',
     '',
     '| Status | Critical | High | Medium | Low | Total |',
     '|---|---|---|---|---|---|',
