@@ -27,7 +27,7 @@ export function createRoutes() {
   return new Hono().post('/things/:id/freeze', async (c) => {
     await services.transact(async (tx) => {
       await tx.store.updateThing(c.req.param('id'), { frozen: true });
-      await tx.audit({ eventType: 'thing_frozen' });
+      await tx.audit.append({ eventType: 'thing_frozen' });
     });
     return c.json({ ok: true });
   });
@@ -205,6 +205,36 @@ export function createRoutes() {
 }
 `;
     expect(runAuditedWriteGate(new Map([['things.ts', inline]]))).toHaveLength(1);
+  });
+
+  it('judges a route module that takes its services as a `resolve` parameter', () => {
+    const source = actThenAudit
+      .replace('createRoutes()', 'createRoutes(resolve: () => ThingServices)')
+      .replace('getThingServices()', 'resolve()');
+    expect(runAuditedWriteGate(new Map([['things.ts', source]]))).toEqual([
+      expect.stringContaining("handler '/things/:id/freeze'"),
+    ]);
+  });
+
+  it('does not ask a helper handed the SESSION store to join a transaction', () => {
+    const rotates = inUnit.replace(
+      'return c.json',
+      'await rotateSession(services.sessions, c.req.header("cookie"));\n    return c.json',
+    );
+    const helper = `export async function rotateSession(store, token) {
+      await store.rotate(token);
+    }`;
+    const imported = `import { rotateSession } from '../identity/sessions.js';\n${rotates}`;
+    const files = (source: string) =>
+      new Map([
+        ['things.ts', source],
+        ['../identity/sessions.ts', helper],
+      ]);
+    expect(runAuditedWriteGate(files(imported))).toEqual([]);
+    // The same helper handed a durable store is a finding, so it was read.
+    expect(
+      runAuditedWriteGate(files(imported.replace('services.sessions', 'services.store'))),
+    ).toHaveLength(1);
   });
 
   it('does not flag a READ, however unusual its verb’s neighbours', () => {
