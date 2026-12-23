@@ -10,6 +10,8 @@ import { z } from 'zod';
 
 /** A non-negative integer of any width, in decimal. */
 const integer = z.string().regex(/^[0-9]+$/);
+/** The same, as a number: what votes and turns are compared as. */
+const count = integer.transform((text) => BigInt(text));
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
 
 export const gatewayVerdictSchema = z
@@ -43,12 +45,49 @@ export const gatewayBudgetSchema = z.object({
   seq: integer,
 });
 
+const voteRule = z.object({
+  quorumBps: count,
+  thresholdBps: count,
+  window: count,
+  delay: count,
+  grace: count,
+});
+
+const charter = z.object({
+  charterHash: z.string().regex(/^0x[0-9a-f]{64}$/),
+  exitAddress: address,
+  charterRule: voteRule,
+  payoutRule: voteRule,
+});
+
 export const gatewayRoomSchema = z.object({
   room: integer,
   treasury: integer,
+  registrar: integer,
   steward: integer,
-  charter: z.object({ exitAddress: address }),
+  members: count,
+  charter,
 });
+export type GatewayRoom = z.infer<typeof gatewayRoomSchema>;
+
+export const gatewayProposalSchema = z.object({
+  room: integer,
+  proposal: integer,
+  effect: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('charter'), charter }),
+    z.object({ kind: z.literal('officers'), registrar: integer, steward: integer }),
+    z.object({ kind: z.literal('payout'), resource: integer, recipient: integer, amount: count }),
+  ]),
+  rule: voteRule,
+  opened: count,
+  turn: count,
+  electorate: count,
+  approve: count,
+  reject: count,
+  abstain: count,
+  outcome: z.enum(['pending', 'enacted', 'cancelled']),
+});
+export type GatewayProposal = z.infer<typeof gatewayProposalSchema>;
 
 export const gatewayEventSchema = z.object({
   seq: integer,

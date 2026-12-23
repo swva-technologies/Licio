@@ -5,33 +5,35 @@
 // freeze/pause, the EXTENDED readiness + full mode-transition machine, the
 // real-asset treasury + payment intents, and the accounting export.
 
+import { ledgerTreasuryAccount } from '@licio/shared';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createInMemoryAiGovernanceServices,
   setAiGovernanceServices,
 } from '../ai-governance/services.js';
-import { createInMemoryGovernanceStores } from '../governance/stores.js';
 import { buildSessionCookie, createSession } from '../identity/sessions.js';
 import { storeKnomosisConfigValue } from '../knomosis/config.js';
 import { createV1Routes } from '../routes/v1.js';
-import {
-  createInMemoryTreasuryServices,
-  resetTreasuryServicesForTests,
-  setTreasuryServices,
-  type TreasuryServices,
-} from '../treasury/services.js';
+import { resetTreasuryServicesForTests } from '../treasury/services.js';
+import { syncVoters } from '../treasury/voters.js';
 import { seedUserWithSession } from './event-test-helpers.js';
+import { LOCAL_DEPLOYMENT, resetKnomosisFixture } from './knomosis-test-helpers.js';
 import {
-  freshKnomosisServices,
-  type KnomosisFixture,
-  LOCAL_DEPLOYMENT,
-  linkLedgerSteward,
-  resetKnomosisFixture,
-  TEST_TREASURY_ACCOUNT,
-} from './knomosis-test-helpers.js';
-
-const ROOM = '77777777-7777-4777-8777-777777777777';
+  attachedTreasury,
+  endDiscussion,
+  freshRoomServices,
+  linkWallet,
+  openedRoom,
+  type Person,
+  person,
+  propose,
+  ROOM,
+  type RoomFixture,
+  readyRoom,
+  SECTIONS,
+  take,
+} from './treasury-test-helpers.js';
 
 function app() {
   return new Hono().route('/v1', createV1Routes());
@@ -45,19 +47,6 @@ async function req(method: string, path: string, cookie: string, body?: unknown)
     }),
   );
 }
-
-const SECTION =
-  'This section is written in plain language. It explains the rule simply. Everyone can read it.';
-const SECTIONS = {
-  purpose: SECTION,
-  decision_making: SECTION,
-  fund_management: SECTION,
-  member_rights: SECTION,
-  dispute_resolution: SECTION,
-  amendment_process: SECTION,
-  safety_override_acknowledgment: SECTION,
-  appeals_path: SECTION,
-};
 
 const LAW_PACK = {
   lawPackId: 'placeholder',
@@ -83,87 +72,44 @@ const LAW_PACK = {
   },
 };
 
-interface WsmFixture extends KnomosisFixture {
-  treasury: TreasuryServices;
-  mode: { value: string };
-}
-
-/** A fixture with a governed room (steward = the session user) + the WS-M
- *  container wired exactly like the boot. */
-async function wsmFixture(options: { steward?: boolean } = {}): Promise<WsmFixture> {
-  const fixture = await freshKnomosisServices();
-  const mode = { value: 'simulated' };
-  fixture.knomosis.rooms = {
-    roomGovernance: async () => ({ mode: mode.value as never, name: 'Governed Room' }),
+/** A room whose members are everybody, and whose stewards are too unless told not. */
+async function wsmFixture(options: { steward?: boolean } = {}): Promise<RoomFixture> {
+  const fixture = await freshRoomServices({ mode: 'simulated' });
+  const rooms = {
+    ...fixture.treasury.rooms,
     isMember: async () => true,
     isSteward: async () => options.steward !== false,
-    contentVisibleToUser: async () => true,
   };
-  fixture.knomosis.roomMode = {
-    currentMode: async () => mode.value as never,
-    setMode: async (_r, m) => {
-      mode.value = m;
-      return true;
-    },
-    setModeIf: async (_r, expected, next) => {
-      if (mode.value !== expected) return false;
-      mode.value = next;
-      return true;
-    },
-  };
-  const governanceStores = createInMemoryGovernanceStores();
-  const treasury = createInMemoryTreasuryServices({
-    knomosis: fixture.knomosis,
-    governanceStores,
-    membership: {
-      memberFacts: async () => ({
-        membershipDays: 60,
-        contributionCount: 10,
-        verifiedIdentity: true,
-      }),
-      eligibleMemberCount: async () => ({ count: 3, asOf: new Date(0).toISOString() }),
-      measureEligibleMembers: async () => ({ count: 3, asOf: new Date().toISOString() }),
-    },
-    treasuryExecutor: { execute: async () => ({ accepted: true, code: null }) },
-    elections: { openElection: async () => true },
-  });
-  setTreasuryServices(treasury);
-  return Object.assign(fixture, { treasury, mode });
+  fixture.knomosis.rooms = rooms;
+  fixture.treasury.rooms = rooms;
+  return fixture;
 }
 
-/** A minimal published production proposal row (the WSM lifecycle shape). */
-function proposalRow(proposalId: string, roomId: string) {
-  return {
-    proposalId,
-    roomId,
-    proposerUserId: crypto.randomUUID(),
-    proposalType: 'capped_grant' as const,
-    title: 'Fund the sprint',
-    plainLanguageSummary: 'Pay a contributor.',
-    requestedAmount: '500',
-    asset: 'USDC',
-    recipientRef: null,
-    conflictDisclosures: 'None.',
-    riskAssessment: 'Low.',
-    requestedAction: { kind: 'grant' },
-    expectedDeliverable: 'A deliverable.',
-    preflightState: 'passed' as const,
-    votingState: 'deliberation' as const,
-    challengeState: 'none' as const,
-    executionState: 'not_executed' as const,
-    simulationMode: false,
-    executableAfter: null,
-    createdAt: new Date().toISOString(),
-    executedAt: null,
-    executionClaimedAt: null,
-    lawPackVersionId: crypto.randomUUID(),
-    category: 'grant' as const,
-    deliberationEndsAt: new Date(Date.now() + 3_600_000).toISOString(),
-    votingEndsAt: new Date(Date.now() + 7_200_000).toISOString(),
-    challengeWindowEndsAt: null,
-    tallySnapshot: null,
-  };
+/** A signed-in member of the room, with a linked wallet of their own. */
+async function memberOf(room: RoomFixture): Promise<Person & { cookie: string }> {
+  const { userId, cookie } = await seedUserWithSession(room.identity);
+  const who = { ...person(6), userId };
+  room.members.add(userId);
+  await linkWallet(room.treasury, who);
+  return { ...who, cookie };
 }
+
+const LIMITS = {
+  perUserPerPeriod: '1000000',
+  perRoomPerPeriod: '10000000',
+  perDepositMax: '500000',
+  periodSeconds: 86_400,
+};
+
+const DEPOSIT_LIMITS = {
+  per_user_per_period: '1000000',
+  per_room_per_period: '10000000',
+  per_deposit_max: '500000',
+  period_seconds: 86_400,
+};
+
+const codeOf = async (res: Response): Promise<string> =>
+  ((await res.json()) as { error: { code: string } }).error.code;
 
 afterEach(() => {
   resetTreasuryServicesForTests();
@@ -309,49 +255,138 @@ describe('WS-M freeze + attestations', () => {
 });
 
 describe('WS-M treasury + payment intents', () => {
-  it('provisions the treasury, serves the dashboard, and creates idempotent intents', async () => {
-    const fixture = await wsmFixture();
-    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
-    await linkLedgerSteward(fixture.knomosis, userId);
-    const created = await req('POST', `/rooms/${ROOM}/treasury`, cookie, {
+  it('opens the room on the ledger, attaches it, and takes idempotent deposits', async () => {
+    const room = await readyRoom();
+    const steward = await memberOf(room);
+    room.stewards.add(steward.userId);
+    const drafted = await req('POST', `/rooms/${ROOM}/governance/actions/draft`, steward.cookie, {
+      action_type: 'room_open',
       deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      ledger_room: '7',
+      actor: steward.address,
+      proposal_id: null,
+      choice: null,
+      exit_address: `0x${'ee'.repeat(20)}`,
+    });
+    expect(drafted.status).toBe(200);
+    const { message } = (await drafted.json()) as { message: Record<string, string> };
+    await take(room, 'room_open', message);
+
+    const created = await req('POST', `/rooms/${ROOM}/treasury`, steward.cookie, {
+      deployment_id: LOCAL_DEPLOYMENT.deployment_id,
+      ledger_room: message['ledgerRoom'],
       accepted_assets: ['USDC'],
-      deposit_limits: {
-        per_user_per_period: '1000000',
-        per_room_per_period: '10000000',
-        per_deposit_max: '500000',
-        period_seconds: 86_400,
-      },
+      deposit_limits: DEPOSIT_LIMITS,
     });
     expect(created.status).toBe(201);
 
-    const dashboard = await req('GET', `/rooms/${ROOM}/treasury/dashboard`, cookie);
+    const dashboard = await req('GET', `/rooms/${ROOM}/treasury/dashboard`, steward.cookie);
     expect(dashboard.status).toBe(200);
-    const dashboardBody = (await dashboard.json()) as {
-      treasury: { treasury_account: string; reconciliation_state: string };
-    };
-    expect(dashboardBody.treasury.treasury_account).toBe(TEST_TREASURY_ACCOUNT);
-    expect(dashboardBody.treasury.reconciliation_state).toBe('pending');
+    expect(await dashboard.json()).toMatchObject({
+      treasury: {
+        treasury_account: ledgerTreasuryAccount(message['ledgerRoom'] ?? ''),
+        reconciliation_state: 'pending',
+      },
+    });
 
-    const key = crypto.randomUUID();
-    const intent = await req('POST', `/rooms/${ROOM}/treasury/payment-intents`, cookie, {
+    const deposit = {
       target_type: 'treasury_deposit',
       target_id: ROOM,
       asset: 'USDC',
       amount: '1000',
-      idempotency_key: key,
-    });
-    expect(intent.status).toBe(201);
-    const replay = await req('POST', `/rooms/${ROOM}/treasury/payment-intents`, cookie, {
-      target_type: 'treasury_deposit',
-      target_id: ROOM,
-      asset: 'USDC',
-      amount: '1000',
-      idempotency_key: key,
-    });
+      idempotency_key: crypto.randomUUID(),
+    };
+    const intents = (body: Record<string, unknown>) =>
+      req('POST', `/rooms/${ROOM}/treasury/payment-intents`, steward.cookie, body);
+    expect((await intents(deposit)).status).toBe(201);
+    const replay = await intents(deposit);
     expect(replay.status).toBe(200);
-    expect(((await replay.json()) as { existing: boolean }).existing).toBe(true);
+    expect(await replay.json()).toMatchObject({ existing: true });
+    // Only money paid IN has an intent.
+    expect((await intents({ ...deposit, target_type: 'grant_payout' })).status).toBe(400);
+  });
+
+  it('puts a member on the list of voters, lets them vote, and lets them leave', async () => {
+    const room = await openedRoom();
+    const member = await memberOf(room);
+    const voter = `/rooms/${ROOM}/governance/voter`;
+    const standing = async (res: Response) =>
+      ((await res.json()) as { registration: unknown }).registration;
+    expect(await standing(await req('GET', voter, member.cookie))).toEqual({
+      state: 'none',
+      ineligible_reason: null,
+    });
+
+    const { proposalId } = await propose(room);
+    endDiscussion(room);
+    const draft = (action_type: string, choice: string | null = null) =>
+      req('POST', `/rooms/${ROOM}/governance/actions/draft`, member.cookie, {
+        action_type,
+        deployment_id: LOCAL_DEPLOYMENT.deployment_id,
+        actor: member.address,
+        proposal_id: proposalId,
+        choice,
+        exit_address: null,
+      });
+    expect((await draft('payout_proposal')).status).toBe(409); // no voter yet
+
+    const ask = { wallet_account_id: member.walletAccountId, actor: member.address };
+    expect((await req('POST', voter, member.cookie, ask)).status).toBe(400); // not told it is public
+    const asked = await req('POST', voter, member.cookie, { ...ask, accepts_public_record: true });
+    expect(asked.status).toBe(202);
+    expect(await standing(asked)).toMatchObject({ state: 'registering' });
+    await syncVoters(room.treasury, (error) => {
+      throw error;
+    });
+    expect(await standing(await req('GET', voter, member.cookie))).toMatchObject({
+      state: 'registered',
+    });
+
+    room.pass(360_000);
+    for (const [action, choice] of [
+      ['payout_proposal', null],
+      ['proposal_vote', 'approve'],
+    ] as const) {
+      const drafted = await draft(action, choice);
+      expect(drafted.status).toBe(200);
+      const { message } = (await drafted.json()) as { message: Record<string, string> };
+      await take(room, action, message);
+    }
+    const detail = await req(
+      'GET',
+      `/rooms/${ROOM}/governance/proposals/${proposalId}`,
+      member.cookie,
+    );
+    expect(await detail.json()).toMatchObject({ proposal: { state: 'voting' } });
+
+    expect(await standing(await req('DELETE', voter, member.cookie))).toMatchObject({
+      state: 'leaving',
+    });
+  });
+
+  it('hides the list of voters from a stranger, and holds a draft to an adult', async () => {
+    const room = await openedRoom();
+    const stranger = await seedUserWithSession(room.identity);
+    const voter = `/rooms/${ROOM}/governance/voter`;
+    const ask = {
+      wallet_account_id: crypto.randomUUID(),
+      actor: person(7).address,
+      accepts_public_record: true,
+    };
+    expect((await req('GET', voter, stranger.cookie)).status).toBe(404);
+    expect((await req('POST', voter, stranger.cookie, ask)).status).toBe(404);
+
+    const member = await memberOf(room);
+    await room.identity.store.updateUser(member.userId, { ageBand: 'teen_16_17' });
+    expect(await codeOf(await req('POST', voter, member.cookie, ask))).toBe('adult_required');
+    const drafted = await req('POST', `/rooms/${ROOM}/governance/actions/draft`, member.cookie, {
+      action_type: 'proposal_vote',
+      deployment_id: LOCAL_DEPLOYMENT.deployment_id,
+      actor: member.address,
+      proposal_id: crypto.randomUUID(),
+      choice: 'approve',
+      exit_address: null,
+    });
+    expect(await codeOf(drafted)).toBe('adult_required');
   });
 
   it('governed rooms change charters via proposal, never the direct route (W10 review)', async () => {
@@ -366,113 +401,51 @@ describe('WS-M treasury + payment intents', () => {
     expect(body.error.code).toBe('proposal_required');
   });
 
-  it('production delegation carries the verified + adult gates (W11 review)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie, userId } = await seedUserWithSession(fixture.identity, { steward: true });
-    await fixture.identity.store.updateUser(userId, { ageBand: 'teen_16_17' });
-    const res = await req('POST', `/rooms/${ROOM}/governance/delegations`, cookie, {
-      delegate_user_id: crypto.randomUUID(),
-      scope: { all: true },
+  it('serves a real room’s proposals in their own shape, in the tab and one by one', async () => {
+    const room = await openedRoom({
+      pack: {
+        actionBudgetRules: {
+          costs: { proposal_submission: 5 },
+          refill: { periodSeconds: 86_400, units: 5, max: 10 },
+        },
+      },
     });
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe('adult_required');
-  });
-
-  it('the tab bundle serves ACTIVE production proposals in their own shape (review-body)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
-    // An ACTIVE production spend row (USDC): the sim projection's SIM-* asset
-    // contract would make the old single-shape tab response THROW.
-    const productionId = crypto.randomUUID();
-    await fixture.treasury.proposals.insert({
-      proposalId: productionId,
-      roomId: ROOM,
-      proposerUserId: crypto.randomUUID(),
-      proposalType: 'capped_grant',
-      title: 'Fund the sprint',
-      plainLanguageSummary: 'Pay a contributor.',
-      requestedAmount: '500',
-      asset: 'USDC',
-      recipientRef: null,
-      conflictDisclosures: 'None.',
-      riskAssessment: 'Low.',
-      requestedAction: { kind: 'grant' },
-      expectedDeliverable: 'A deliverable.',
-      preflightState: 'passed',
-      votingState: 'open',
-      challengeState: 'none',
-      executionState: 'not_executed',
-      simulationMode: false,
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-      lawPackVersionId: crypto.randomUUID(),
-      category: 'grant',
-      deliberationEndsAt: null,
-      votingEndsAt: new Date(Date.now() + 3_600_000).toISOString(),
-      challengeWindowEndsAt: null,
-      tallySnapshot: null,
-    });
-    // A leftover SIMULATED practice row must stay OFF the production list.
-    await fixture.treasury.proposals.insert({
+    const { cookie } = await memberOf(room);
+    const { proposalId, ...row } = await propose(room);
+    // A leftover SIMULATED practice row stays OFF the list.
+    await room.treasury.proposals.insert({
+      ...row,
       proposalId: crypto.randomUUID(),
-      roomId: ROOM,
-      proposerUserId: crypto.randomUUID(),
-      proposalType: 'capped_grant',
-      title: 'Practice round',
-      plainLanguageSummary: 'Simulated.',
-      requestedAmount: '10',
       asset: 'SIM-USD',
-      recipientRef: null,
-      conflictDisclosures: null,
-      riskAssessment: 'Low.',
-      requestedAction: {},
-      expectedDeliverable: 'None.',
-      preflightState: 'passed',
-      votingState: 'open',
-      challengeState: 'none',
-      executionState: 'not_executed',
       simulationMode: true,
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-      lawPackVersionId: null,
-      category: null,
-      deliberationEndsAt: null,
-      votingEndsAt: null,
-      challengeWindowEndsAt: null,
-      tallySnapshot: null,
+      ledgerNumber: null,
+      ledgerEffect: null,
     });
     const tab = await req('GET', `/rooms/${ROOM}/governance`, cookie);
     expect(tab.status).toBe(200);
-    const body = (await tab.json()) as {
-      active_proposals: unknown[];
-      active_production_proposals: { proposal_id: string; asset: string | null }[];
-    };
-    expect(body.active_proposals).toHaveLength(0);
-    expect(body.active_production_proposals).toHaveLength(1);
-    expect(body.active_production_proposals[0]?.proposal_id).toBe(productionId);
-    expect(body.active_production_proposals[0]?.asset).toBe('USDC');
-  });
-
-  it('production proposal execution is adult-gated (review-body)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie, userId } = await seedUserWithSession(fixture.identity, { steward: true });
-    await fixture.identity.store.updateUser(userId, { ageBand: 'teen_16_17' });
-    const res = await req(
-      'POST',
-      `/rooms/${ROOM}/governance/proposals/${crypto.randomUUID()}/execute`,
-      cookie,
-    );
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe('adult_required');
+    expect(await tab.json()).toMatchObject({
+      active_proposals: [],
+      active_production_proposals: [
+        { proposal_id: proposalId, asset: 'USDC', state: 'deliberating' },
+      ],
+    });
+    const list = await req('GET', `/rooms/${ROOM}/governance/proposals`, cookie);
+    expect(await list.json()).toMatchObject({
+      proposals: [{ proposal_id: proposalId }],
+      proposal_budget: { cost: 5, available_units: 10 },
+    });
+    const detail = await req('GET', `/rooms/${ROOM}/governance/proposals/${proposalId}`, cookie);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      proposal: {
+        proposal_id: proposalId,
+        state: 'deliberating',
+        vote: null,
+        opened_elsewhere: false,
+        viewer_conflicted: false,
+        law_pack_version_id: row.lawPackVersionId,
+      },
+    });
   });
 
   it('real-asset mode transitions are adult-gated (W12 review)', async () => {
@@ -483,36 +456,6 @@ describe('WS-M treasury + payment intents', () => {
       target_mode: 'testnet',
       reason: 'graduating',
     });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('adult_required');
-  });
-
-  it('grant review clearance is verified+adult gated (sweep)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie, userId } = await seedUserWithSession(fixture.identity, { steward: true });
-    await fixture.identity.store.updateUser(userId, { ageBand: 'teen_16_17' });
-    const res = await req(
-      'POST',
-      `/rooms/${ROOM}/treasury/grants/${crypto.randomUUID()}/review`,
-      cookie,
-      { review_state: 'cleared' },
-    );
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('adult_required');
-  });
-
-  it('grant milestone transitions are verified+adult gated (W12 review)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie, userId } = await seedUserWithSession(fixture.identity, { steward: true });
-    await fixture.identity.store.updateUser(userId, { ageBand: 'teen_16_17' });
-    const res = await req(
-      'POST',
-      `/rooms/${ROOM}/treasury/grants/${crypto.randomUUID()}/milestones/${crypto.randomUUID()}`,
-      cookie,
-      { state: 'accepted' },
-    );
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('adult_required');
   });
@@ -558,65 +501,18 @@ describe('WS-M treasury + payment intents', () => {
     expect(body.error.code).toBe('adult_required');
   });
 
-  it('the proposal DETAIL read returns the production shape in real-asset rooms (W7)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
-    const proposalId = crypto.randomUUID();
-    await fixture.treasury.proposals.insert({
-      proposalId,
-      roomId: ROOM,
-      proposerUserId: crypto.randomUUID(),
-      proposalType: 'capped_grant',
-      title: 'Fund the sprint',
-      plainLanguageSummary: 'Pay a contributor.',
-      requestedAmount: '500',
-      asset: 'USDC',
-      recipientRef: null,
-      conflictDisclosures: 'None.',
-      riskAssessment: 'Low.',
-      requestedAction: { kind: 'grant' },
-      expectedDeliverable: 'A deliverable.',
-      preflightState: 'passed',
-      votingState: 'deliberation',
-      challengeState: 'none',
-      executionState: 'not_executed',
-      simulationMode: false,
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-      lawPackVersionId: crypto.randomUUID(),
-      category: 'grant',
-      deliberationEndsAt: new Date(Date.now() + 3_600_000).toISOString(),
-      votingEndsAt: new Date(Date.now() + 7_200_000).toISOString(),
-      challengeWindowEndsAt: null,
-      tallySnapshot: null,
-    });
-    const detail = await req('GET', `/rooms/${ROOM}/governance/proposals/${proposalId}`, cookie);
-    expect(detail.status).toBe(200);
-    const body = (await detail.json()) as {
-      proposal: Record<string, unknown>;
-    };
-    // The PRODUCTION wire shape: lifecycle fields present, no sim vote block.
-    expect(body.proposal['preflight_state']).toBe('passed');
-    expect(body.proposal['law_pack_version_id']).toBeDefined();
-    expect(body.proposal['votes']).toBeUndefined();
-  });
-
   it('serves the §24.5 ADVISORIES attached to a proposal, and 404s a cross-room id', async () => {
     // The advisory pipeline produced concrete findings (proposer-is-recipient,
     // scam-associated language) that the production caller discarded: no store,
     // no route, no reader.  Advice nobody can open is not restraint, it is
     // absence — so this is the surface that makes "advisory" mean something.
-    const fixture = await wsmFixture();
-    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    const fixture = await openedRoom();
+    const { userId, cookie } = await memberOf(fixture);
+    fixture.stewards.add(userId);
     const ai = createInMemoryAiGovernanceServices(fixture.events, { now: () => Date.now() });
     setAiGovernanceServices(ai);
-    const proposalId = crypto.randomUUID();
-    await fixture.treasury.proposals.insert({
-      ...proposalRow(proposalId, ROOM),
-    });
+    const proposal = await propose(fixture);
+    const { proposalId } = proposal;
     await ai.governanceAdvisories.put({
       advisory_id: `gadv-${crypto.randomUUID()}`,
       proposal_ref: proposalId,
@@ -638,14 +534,8 @@ describe('WS-M treasury + payment intents', () => {
     // naming the proposer, or a scam-pattern hit on their wording, is decision
     // support for the room's decision-makers, not a disclosure to the
     // proposer's audience.
-    const member = await seedUserWithSession(fixture.identity, { steward: false });
-    fixture.knomosis.rooms = {
-      ...(fixture.knomosis.rooms as object),
-      isSteward: async () => false,
-      isMember: async () => true,
-      contentVisibleToUser: async () => true,
-      roomGovernance: async () => ({ mode: 'testnet' as never, name: 'Governed Room' }),
-    } as typeof fixture.knomosis.rooms;
+    const member = await seedUserWithSession(fixture.identity);
+    fixture.members.add(member.userId);
     expect(
       (
         await req(
@@ -665,9 +555,12 @@ describe('WS-M treasury + payment intents', () => {
 
     // A proposal id from another room is a 404, not a 403 — an outsider learns
     // nothing about which proposals exist elsewhere.
-    const otherRoom = crypto.randomUUID();
     const foreignId = crypto.randomUUID();
-    await fixture.treasury.proposals.insert({ ...proposalRow(foreignId, otherRoom) });
+    await fixture.treasury.proposals.insert({
+      ...proposal,
+      proposalId: foreignId,
+      roomId: crypto.randomUUID(),
+    });
     expect(
       (await req('GET', `/rooms/${ROOM}/governance/proposals/${foreignId}/advisories`, cookie))
         .status,
@@ -680,28 +573,7 @@ describe('WS-M treasury + payment intents', () => {
     const stranger = await seedUserWithSession(fixture.identity, { handle: 'intent_stranger' });
     // Provision via the container directly (the fixture's rooms port treats
     // everyone as a member but NOT a steward here).
-    const inserted = await fixture.treasury.treasuries.insert({
-      treasuryId: crypto.randomUUID(),
-      roomId: ROOM,
-      deploymentId: LOCAL_DEPLOYMENT.deployment_id,
-      ledgerRoom: '7',
-      acceptedAssets: ['USDC'],
-      balanceSnapshot: null,
-      balancesReconciledAt: null,
-      depositLimits: {
-        perUserPerPeriod: '1000000',
-        perRoomPerPeriod: '10000000',
-        perDepositMax: '500000',
-        periodSeconds: 86_400,
-      },
-      freezeState: 'active',
-      freezeReason: null,
-      freezeCascade: false,
-      pauseFlags: { deposits: false, proposals: false, executions: false },
-      reconciliationState: 'pending',
-      createdAt: new Date().toISOString(),
-    });
-    expect(inserted).not.toBeNull();
+    await attachedTreasury(fixture.treasury, { depositLimits: LIMITS });
     const created = await req('POST', `/rooms/${ROOM}/treasury/payment-intents`, owner.cookie, {
       target_type: 'treasury_deposit',
       target_id: ROOM,
@@ -741,27 +613,7 @@ describe('WS-M treasury + payment intents', () => {
   it('the ATTACH step bypasses the crypto gate; a mint step does not (bookkeeping vs. authorization)', async () => {
     const fixture = await wsmFixture();
     const owner = await seedUserWithSession(fixture.identity, { handle: 'attach_owner' });
-    await fixture.treasury.treasuries.insert({
-      treasuryId: crypto.randomUUID(),
-      roomId: ROOM,
-      deploymentId: LOCAL_DEPLOYMENT.deployment_id,
-      ledgerRoom: '7',
-      acceptedAssets: ['USDC'],
-      balanceSnapshot: null,
-      balancesReconciledAt: null,
-      depositLimits: {
-        perUserPerPeriod: '1000000',
-        perRoomPerPeriod: '10000000',
-        perDepositMax: '500000',
-        periodSeconds: 86_400,
-      },
-      freezeState: 'active',
-      freezeReason: null,
-      freezeCascade: false,
-      pauseFlags: { deposits: false, proposals: false, executions: false },
-      reconciliationState: 'pending',
-      createdAt: new Date().toISOString(),
-    });
+    await attachedTreasury(fixture.treasury, { depositLimits: LIMITS });
     const created = await req('POST', `/rooms/${ROOM}/treasury/payment-intents`, owner.cookie, {
       target_type: 'treasury_deposit',
       target_id: ROOM,
@@ -795,34 +647,6 @@ describe('WS-M treasury + payment intents', () => {
       { step: 'signed', action_record_id: crypto.randomUUID() },
     );
     expect(attach.status).not.toBe(503);
-  });
-
-  it('the public intent path is deposit-class only (PR #144 review)', async () => {
-    const fixture = await wsmFixture();
-    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
-    await linkLedgerSteward(fixture.knomosis, userId);
-    await req('POST', `/rooms/${ROOM}/treasury`, cookie, {
-      deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      ledger_room: '7',
-      accepted_assets: ['USDC'],
-      deposit_limits: {
-        per_user_per_period: '1000000',
-        per_room_per_period: '10000000',
-        per_deposit_max: '500000',
-        period_seconds: 86_400,
-      },
-    });
-    const payout = await req('POST', `/rooms/${ROOM}/treasury/payment-intents`, cookie, {
-      target_type: 'grant_payout',
-      target_id: ROOM,
-      asset: 'USDC',
-      amount: '1000',
-      idempotency_key: crypto.randomUUID(),
-    });
-    expect(payout.status).toBe(403);
-    expect(((await payout.json()) as { error: { code: string } }).error.code).toBe(
-      'target_not_allowed',
-    );
   });
 
   it('staff cannot bootstrap WS-M state for a room the gate refuses (W15)', async () => {
@@ -1194,24 +1018,9 @@ describe('WS-M treasury + payment intents', () => {
     expect(blocked.status).toBe(404);
   });
 
-  it('grant review clearance is a reviewer authority, not mere membership (W3)', async () => {
-    const fixture = await wsmFixture({ steward: false });
-    const member = await seedUserWithSession(fixture.identity, { handle: 'grant_member' });
-    const review = await req(
-      'POST',
-      `/rooms/${ROOM}/treasury/grants/${crypto.randomUUID()}/review`,
-      member.cookie,
-      { review_state: 'cleared' },
-    );
-    // A joined member without steward/platform authority never reaches the
-    // service (404-over-403, no reviewer oracle).
-    expect(review.status).toBe(404);
-  });
-
   it('a frozen room cannot provision a treasury (PR #144 review)', async () => {
     const fixture = await wsmFixture();
-    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
-    await linkLedgerSteward(fixture.knomosis, userId);
+    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
     const frozen = await req('POST', `/rooms/${ROOM}/governance/freeze`, cookie, {
       action: 'freeze',
       scope: 'room',
@@ -1223,12 +1032,7 @@ describe('WS-M treasury + payment intents', () => {
       deployment_id: LOCAL_DEPLOYMENT.deployment_id,
       ledger_room: '7',
       accepted_assets: ['USDC'],
-      deposit_limits: {
-        per_user_per_period: '1000000',
-        per_room_per_period: '10000000',
-        per_deposit_max: '500000',
-        period_seconds: 86_400,
-      },
+      deposit_limits: DEPOSIT_LIMITS,
     });
     expect(blocked.status).toBe(403);
     expect(((await blocked.json()) as { error: { code: string } }).error.code).toBe(
@@ -1238,19 +1042,8 @@ describe('WS-M treasury + payment intents', () => {
 
   it('the accounting export is steward-gated and versioned', async () => {
     const fixture = await wsmFixture();
-    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
-    await linkLedgerSteward(fixture.knomosis, userId);
-    await req('POST', `/rooms/${ROOM}/treasury`, cookie, {
-      deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      ledger_room: '7',
-      accepted_assets: ['USDC'],
-      deposit_limits: {
-        per_user_per_period: '1000000',
-        per_room_per_period: '10000000',
-        per_deposit_max: '500000',
-        period_seconds: 86_400,
-      },
-    });
+    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    await attachedTreasury(fixture.treasury);
     const res = await req(
       'GET',
       `/rooms/${ROOM}/treasury/export?period_start=2026-07-01T00:00:00.000Z&period_end=2026-08-01T00:00:00.000Z`,

@@ -98,14 +98,7 @@ export function TransactionPreviewCard({
           label={t('wallet.preview.wallet', 'Wallet')}
           value={preview.wallet_address_truncated}
         />
-        <Field
-          label={t('wallet.preview.chain', 'Chain')}
-          value={
-            preview.chain_id === null
-              ? preview.chain_name
-              : `${preview.chain_name} (${preview.chain_id})`
-          }
-        />
+        <Field label={t('wallet.preview.chain', 'Chain')} value={preview.chain_name} />
         <Field
           label={t('wallet.preview.contract', 'Contract domain')}
           value={preview.contract_domain}
@@ -114,12 +107,6 @@ export function TransactionPreviewCard({
           label={t('wallet.preview.jurisdiction', 'Availability')}
           value={preview.jurisdiction_status}
         />
-        {preview.expiration !== null ? (
-          <Field
-            label={t('wallet.preview.expiration', 'Signature expires')}
-            value={preview.expiration}
-          />
-        ) : null}
         <Field label={t('wallet.preview.nonce', 'Nonce')} value={preview.nonce} />
       </dl>
 
@@ -127,8 +114,8 @@ export function TransactionPreviewCard({
           field, verbatim, with its plain-language label, derived directly from the
           typed-data message.  The friendly summary above is a curated subset; this
           guarantees the critical target of actions whose signed payload is NOT a
-          recipient/amount pair (proposal_sign.proposalId, charter_update.contentHash/
-          charterVersionId, steward_rotation.incoming/outgoingUserId) is shown before
+          recipient/amount pair (a vote's proposal and choice, a charter's hash and
+          rules, the officers' accounts) is shown before
           the signature is enabled.  Iterate ONLY signed_fields so display ⊆ signed. */}
       {preview.signed_fields.length > 0 ? (
         <div className="flex flex-col gap-1 rounded-md border border-line bg-surface-sunken p-3">

@@ -33,7 +33,6 @@ function walletDeps(fixture: KnomosisFixture, now?: () => number): WalletService
   return {
     wallets: services.wallets,
     actions: services.actions,
-    proposalSignatures: services.proposalSignatures,
     compliance: services.compliance,
     treasuryObligations: services.treasuryObligations,
     ephemeral: services.ephemeral,

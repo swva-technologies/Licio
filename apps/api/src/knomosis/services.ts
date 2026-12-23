@@ -25,9 +25,11 @@ import {
   type CompliancePort,
   defaultCompliancePort,
   defaultRegionResolverPort,
+  defaultRoomLedgerPort,
   defaultRoomTreasuryPort,
   defaultTreasuryObligationsPort,
   type RegionResolverPort,
+  type RoomLedgerPort,
   type RoomTreasuryPort,
   type TreasuryObligationsPort,
 } from './ports.js';
@@ -37,19 +39,16 @@ import {
   type ReadinessChecklistPort,
   type RoomModePort,
 } from './readiness.js';
-import type { ContractTypedDataVerifier } from './signatures.js';
 import type { SimulationDeps } from './simulation.js';
 import {
   type ComprehensionStore,
   type FinancialWalletStore,
   type GovernanceAuditStore,
   type GovernanceProposalStore,
-  type GovernanceSignatureStore,
   InMemoryComprehensionStore,
   InMemoryFinancialWalletStore,
   InMemoryGovernanceAuditStore,
   InMemoryGovernanceProposalStore,
-  InMemoryGovernanceSignatureStore,
   InMemoryKnomosisActionStore,
   InMemoryKnomosisDeploymentStore,
   InMemoryKnomosisReceiptStore,
@@ -87,55 +86,14 @@ export class KnomosisMetrics {
   }
 }
 
-/** Nonce store adapter surface (in-memory here; Drizzle in production). */
-export interface ActionNonceStore {
-  tryConsume(userId: string, deploymentId: string, nonce: string): Promise<boolean>;
-  isUsed(userId: string, deploymentId: string, nonce: string): Promise<boolean>;
-  /** WS-L data-rights: delete the user's anti-replay nonces on account deletion. */
-  purgeByUser(userId: string): Promise<number>;
-  clear(): Promise<void>;
-}
-
-export class InMemoryActionNonceStore implements ActionNonceStore {
-  readonly #used = new Set<string>();
-
-  async tryConsume(userId: string, deploymentId: string, nonce: string): Promise<boolean> {
-    const key = `${userId}:${deploymentId}:${nonce}`;
-    if (this.#used.has(key)) return false;
-    this.#used.add(key);
-    return true;
-  }
-
-  async isUsed(userId: string, deploymentId: string, nonce: string): Promise<boolean> {
-    return this.#used.has(`${userId}:${deploymentId}:${nonce}`);
-  }
-
-  async purgeByUser(userId: string): Promise<number> {
-    let removed = 0;
-    for (const key of this.#used) {
-      if (key.startsWith(`${userId}:`)) {
-        this.#used.delete(key);
-        removed += 1;
-      }
-    }
-    return removed;
-  }
-
-  async clear(): Promise<void> {
-    this.#used.clear();
-  }
-}
-
 export interface KnomosisServices {
   wallets: FinancialWalletStore;
   deployments: KnomosisDeploymentStore;
   actions: KnomosisActionStore;
   events: OnChainEventStore;
-  nonces: ActionNonceStore;
   actorMappings: WalletActorMappingStore;
   proposals: GovernanceProposalStore;
   votes: ProposalVoteStore;
-  proposalSignatures: GovernanceSignatureStore;
   simTreasury: SimTreasuryStore;
   governanceAudit: GovernanceAuditStore;
   reconciliation: ReconciliationStore;
@@ -147,6 +105,7 @@ export interface KnomosisServices {
   compliance: CompliancePort;
   treasuryObligations: TreasuryObligationsPort;
   roomTreasuries: RoomTreasuryPort;
+  roomLedger: RoomLedgerPort;
   regionResolver: RegionResolverPort;
   readinessChecklist: ReadinessChecklistPort;
   rooms: RoomGovernancePort | null;
@@ -154,8 +113,7 @@ export interface KnomosisServices {
   lawPacks: LawPackPort;
   /** null ⇒ no gateway configured (every gateway consumer degrades closed). */
   gateway: () => KnomosisGateway | null;
-  /** EIP-1271/6492 verifiers (undefined ⇒ EOA-only verification). */
-  contractTypedDataVerifier?: ContractTypedDataVerifier | undefined;
+  /** EIP-1271/6492 verifier for linking a wallet (undefined ⇒ EOA only). */
   contractSiweVerifier?: ContractSignatureVerifier | undefined;
 
   // Cross-cutting.
@@ -199,11 +157,9 @@ export function createInMemoryKnomosisServices(options: InMemoryKnomosisOptions)
     deployments: new InMemoryKnomosisDeploymentStore(),
     actions: new InMemoryKnomosisActionStore(),
     events: new InMemoryOnChainEventStore(),
-    nonces: new InMemoryActionNonceStore(),
     actorMappings: new InMemoryWalletActorMappingStore(),
     proposals,
     votes: new InMemoryProposalVoteStore(proposals),
-    proposalSignatures: new InMemoryGovernanceSignatureStore(proposals),
     simTreasury: new InMemorySimTreasuryStore(),
     governanceAudit: new InMemoryGovernanceAuditStore(),
     reconciliation: new InMemoryReconciliationStore(),
@@ -214,6 +170,7 @@ export function createInMemoryKnomosisServices(options: InMemoryKnomosisOptions)
     compliance: defaultCompliancePort,
     treasuryObligations: defaultTreasuryObligationsPort,
     roomTreasuries: defaultRoomTreasuryPort,
+    roomLedger: defaultRoomLedgerPort,
     regionResolver: defaultRegionResolverPort,
     readinessChecklist: failClosedReadinessChecklistPort,
     rooms: null,

@@ -22,17 +22,16 @@ import {
   featureCellForAction,
   formatMinorUnits,
   type GovernanceMode,
-  isLedgerSignedActionType,
+  isKnomosisSignedActionType,
+  isRoomActionType,
   KNOMOSIS_ASSET_DECIMALS,
-  KNOMOSIS_EIP712_DOMAIN_NAME,
-  KNOMOSIS_TYPED_DATA_REGISTRY,
-  type KnomosisEip712Domain,
+  KNOMOSIS_SIGNED_ACTIONS,
   type KnomosisEnvironment,
   type KnomosisPreflightResponse,
   type KnomosisReasonCode,
   type KnomosisSignedActionType,
   type LedgerActionMessage,
-  type LedgerSignedActionType,
+  ledgerTreasuryAccount,
   type PreflightStep,
   REAL_FUNDS_ENVIRONMENTS,
   reviewSubjectForAction,
@@ -44,8 +43,13 @@ import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisRuntimeConfig } from './config.js';
 import type { KnomosisGateway } from './gateway.js';
 import { ledgerBinding, type PinnedDeployment, pinnedDeployment } from './pin.js';
-import type { CompliancePort, RoomTreasuryPort } from './ports.js';
-import { worstSanctionsVerdict } from './ports.js';
+import {
+  type CompliancePort,
+  type RoomLedgerPort,
+  type RoomTreasuryPort,
+  roomActionObjection,
+  worstSanctionsVerdict,
+} from './ports.js';
 import { ledgerPayload, ledgerSignatureFailure } from './signatures.js';
 import type { FinancialWalletStore } from './stores.js';
 import { resolveWalletRiskState } from './wallet-risk-resolve.js';
@@ -72,6 +76,7 @@ export interface PreflightDeps {
   rooms: RoomGovernancePort;
   lawPacks: LawPackPort;
   roomTreasuries: RoomTreasuryPort;
+  roomLedger: RoomLedgerPort;
   gateway: () => KnomosisGateway | null;
   compliance: CompliancePort;
   ephemeral: EphemeralStore;
@@ -171,18 +176,48 @@ export const MODE_ENVIRONMENTS: Readonly<
   mature_production: ['mature_production'],
 };
 
-/** Action types that move funds (sanctions screening applies, WS-L.3.1b). */
+/** May a room in this mode send this action to that ledger?  A frozen room may
+ *  still cancel: only that stops a payout its members have passed. */
+export const modePermits = (
+  mode: GovernanceMode,
+  actionType: KnomosisSignedActionType,
+  environment: KnomosisEnvironment,
+): boolean =>
+  mode === 'frozen'
+    ? actionType === 'proposal_cancel'
+    : (MODE_ENVIRONMENTS[mode]?.includes(environment) ?? false);
+
+/** Action types that move funds, or decide that they will move: the parties are
+ *  screened (WS-L.3.1b), and at the vote as well as the payout, because a passed
+ *  payout is no longer Licio's to stop. */
 export const FUND_TRANSFER_ACTIONS: ReadonlySet<KnomosisSignedActionType> = new Set([
   'treasury_deposit',
-  'grant_payout',
   'bounty_contribution',
+  'payout_proposal',
+  'grant_payout',
 ]);
 
-/** Law-pack cap category per amount-bearing action type. */
-export const CAP_CATEGORY: Readonly<Partial<Record<LedgerSignedActionType, string>>> = {
-  grant_payout: 'grant',
+/** The law-pack cap a payment comes under.  A payout's caps are checked when its
+ *  vote is opened (`treasury/room-ledger.ts`). */
+export const CAP_CATEGORY: Readonly<Partial<Record<KnomosisSignedActionType, string>>> = {
   bounty_contribution: 'bounty',
 };
+
+/** The one attempt a compliance review of this action is about: the proposal that
+ *  a payout is, or the payment intent a deposit settles. */
+export const reviewRefFor = (
+  actionType: KnomosisSignedActionType,
+  message: Readonly<Record<string, string>>,
+  paymentIntentId: string | undefined,
+): string | null =>
+  isRoomActionType(actionType) ? (message['proposalId'] ?? null) : (paymentIntentId ?? null);
+
+/** Who acts where, for {@link roomActionObjection}. */
+export const roomScope = (input: { roomId: string; userId: string; deploymentId: string }) => ({
+  roomId: input.roomId,
+  userId: input.userId,
+  deploymentId: input.deploymentId,
+});
 
 function fail(
   step: PreflightStep,
@@ -202,15 +237,6 @@ function fail(
   };
 }
 
-export function buildEip712Domain(deployment: PinnedDeployment): KnomosisEip712Domain {
-  return {
-    name: KNOMOSIS_EIP712_DOMAIN_NAME,
-    version: deployment.eip712_domain_version,
-    chainId: deployment.chain_id,
-    verifyingContract: deployment.verifying_contract_address,
-  };
-}
-
 // Minor-unit precision per SUPPORTED asset now lives in `@licio/shared`
 // (`KNOMOSIS_ASSET_DECIMALS`) so the client deposit entry and this server-side
 // summary can never scale the same asset differently.  An asset NOT listed
@@ -220,11 +246,11 @@ export { KNOMOSIS_ASSET_DECIMALS } from '@licio/shared';
 
 /** Deterministic plain-language summary the §23.5 hash pairing covers. */
 export function buildHumanSummary(
-  actionType: LedgerSignedActionType,
+  actionType: KnomosisSignedActionType,
   roomName: string,
   message: Record<string, string>,
 ): string {
-  const { actionName } = KNOMOSIS_TYPED_DATA_REGISTRY[actionType];
+  const { actionName } = KNOMOSIS_SIGNED_ACTIONS[actionType];
   const amount = message['amount'];
   const asset = message['asset'];
   const decimals = asset !== undefined ? KNOMOSIS_ASSET_DECIMALS[asset] : undefined;
@@ -243,35 +269,39 @@ export function pairSummaryToPayload(summary: string, typedDataHash: string): st
 }
 
 /**
- * Rebuild the ledger action a message stands for, in the room's treasury on
- * this deployment.  Null when the room has no treasury there, or the message
- * is malformed or names another treasury.
+ * Rebuild the ledger action a message stands for, in this room's treasury.
+ * Null when the room has no treasury on the deployment, or the message is
+ * malformed or names another treasury.  Opening a room comes before its
+ * treasury, so there the room is the one the message names.
  */
 export async function buildLedgerPayload(
   deps: { roomTreasuries: RoomTreasuryPort },
   deployment: PinnedDeployment,
   roomId: string,
-  actionType: LedgerSignedActionType,
+  actionType: KnomosisSignedActionType,
   message: Record<string, string>,
 ): Promise<{ ledger: LedgerActionMessage; typedDataHash: `0x${string}` } | null> {
-  const treasury = await deps.roomTreasuries.treasuryFor(roomId, deployment.deployment_id);
-  if (treasury === null) return null;
   if (message['roomId'] !== roomId || message['deploymentId'] !== deployment.deployment_id) {
     return null;
   }
-  if (message['treasuryId'] !== undefined && message['treasuryId'] !== treasury.treasuryId) {
-    return null;
-  }
   try {
-    return ledgerPayload(actionType, message, ledgerBinding(deployment, treasury.account));
+    let account: string;
+    if (actionType === 'room_open') {
+      account = ledgerTreasuryAccount(message['ledgerRoom'] ?? '');
+    } else {
+      const treasury = await deps.roomTreasuries.treasuryFor(roomId, deployment.deployment_id);
+      if (treasury === null) return null;
+      if ((message['treasuryId'] ?? treasury.treasuryId) !== treasury.treasuryId) return null;
+      account = treasury.account;
+    }
+    return ledgerPayload(actionType, message, ledgerBinding(deployment, account));
   } catch {
     return null;
   }
 }
 
-/** What the ledger says against a message: its signer must be the actor's
- *  account, its nonce that account's next, and a payout's account the
- *  recipient's.  Null when it says nothing. */
+/** What the ledger says against a deposit: its signer must be the actor's account
+ *  and its nonce that account's next.  Null when it says nothing. */
 async function ledgerObjection(
   gateway: KnomosisGateway | null,
   message: Record<string, string>,
@@ -307,23 +337,6 @@ async function ledgerObjection(
       message: 'The account’s nonce has moved on; review and sign again.',
     };
   }
-  const recipient = message['recipient'];
-  if (recipient !== undefined) {
-    const paid = await gateway.getAccountByAddress(recipient);
-    if (paid.kind === 'unavailable') return unavailable;
-    if (paid.kind === 'missing') {
-      return {
-        code: 'LEDGER_ACCOUNT_MISSING',
-        message: 'The recipient’s wallet has no account on the ledger yet.',
-      };
-    }
-    if (paid.value.actorId !== message['recipientAccount']) {
-      return {
-        code: 'PAYLOAD_MISMATCH',
-        message: 'The signed account is not the recipient’s.',
-      };
-    }
-  }
   return null;
 }
 
@@ -353,7 +366,7 @@ export async function runPreflight(
 
   // 1. action_type — one the ledger carries (fail-closed).
   const { actionType } = input;
-  if (!isLedgerSignedActionType(actionType)) {
+  if (!isKnomosisSignedActionType(actionType)) {
     return audited(
       fail(
         'action_type',
@@ -373,7 +386,7 @@ export async function runPreflight(
       fail('governance_mode', 'GOVERNANCE_MODE_INVALID', 'Unknown room.', input, nowIso),
     );
   }
-  if (room.mode === 'frozen') {
+  if (room.mode === 'frozen' && actionType !== 'proposal_cancel') {
     return audited(
       fail(
         'governance_mode',
@@ -396,8 +409,7 @@ export async function runPreflight(
       ),
     );
   }
-  const permittedEnvironments = MODE_ENVIRONMENTS[room.mode];
-  if (!permittedEnvironments?.includes(deployment.environment)) {
+  if (!modePermits(room.mode, actionType, deployment.environment)) {
     return audited(
       fail(
         'governance_mode',
@@ -510,29 +522,25 @@ export async function runPreflight(
       fail('signature', 'SIGNATURE_INVALID', 'The signature failed verification.', input, nowIso),
     );
   }
-  const objection = await ledgerObjection(deps.gateway(), message);
-  if (objection !== null) {
-    return audited(fail('signature', objection.code, objection.message, input, nowIso));
-  }
 
-  // 4. role_permission — per the room's role model (WS-M.1.3 seam; MVP rules:
-  //    members may deposit and contribute; stewards execute payouts).
-  const stewardOnly = actionType === 'grant_payout';
-  const permitted = stewardOnly
-    ? await deps.rooms.isSteward(input.roomId, input.userId)
-    : await deps.rooms.isMember(input.roomId, input.userId);
-  if (!permitted) {
+  // 4. role_permission — a member, and for the room's own actions whatever the
+  //    room, the proposal and the member's place in it allow now.
+  if (!(await deps.rooms.isMember(input.roomId, input.userId))) {
     return audited(
       fail(
         'role_permission',
         'ROLE_INSUFFICIENT',
-        stewardOnly
-          ? 'This action requires a room steward.'
-          : 'This action requires room membership.',
+        'This action requires room membership.',
         input,
         nowIso,
       ),
     );
+  }
+  const objection = isRoomActionType(actionType)
+    ? await roomActionObjection(deps.roomLedger, actionType, roomScope(input), message)
+    : await ledgerObjection(deps.gateway(), message);
+  if (objection !== null) {
+    return audited(fail('role_permission', objection.code, objection.message, input, nowIso));
   }
 
   // 5. caps — law-pack per-action caps for spend actions (exact decimal math).
@@ -604,8 +612,8 @@ export async function runPreflight(
 
   // 6b. jurisdiction (WS-L.3.1b) — applies to EVERY real signed action, not just
   //     fund transfers: an unknown/blocked jurisdiction means "no crypto features"
-  //     per the WS-N port contract, so a binding proposal_sign / charter_update /
-  //     steward_rotation signature must be gated on region eligibility too.
+  //     per the WS-N port contract, so a ballot must be gated on region eligibility
+  //     too.
   const region = await deps.regionForUser(input.userId);
   const jurisdiction = await deps.compliance.jurisdiction({
     userId: input.userId,
@@ -654,8 +662,8 @@ export async function runPreflight(
     userId: input.userId,
     actionType,
     amountMinorUnits: message['amount'] ?? null,
-    // ONLY an intent-backed transfer names a review attempt (its intent id — a
-    // genuine per-attempt id, single-use and reviewable).  A DIRECT transfer
+    // ONLY an intent-backed transfer or a proposal names a review attempt (its
+    // id — a genuine per-attempt id, single-use and reviewable).  A DIRECT transfer
     // passes NO ref: `fraudRisk` day-buckets a null-ref high-value case and
     // withholds the cleared-review exit (fail-closed), so a direct high-value
     // transfer stays held and can never be cleared-and-reused for an unlimited
@@ -663,7 +671,7 @@ export async function runPreflight(
     // clearance cover every later identical transfer; the per-attempt hash would
     // have re-opened a case on each retry.  High-value transfers that need review
     // must go through a PAYMENT INTENT (whose id IS the durable per-attempt ref).
-    reviewRef: input.paymentIntentId ?? null,
+    reviewRef: reviewRefFor(actionType, message, input.paymentIntentId),
     // The same subject the WS-M intent leg derives, from the same cell: a
     // room-treasury payout is the ROOM's review, a pay-in is the payer's.
     // Classifying it differently here would split one transfer's review in two.
@@ -688,7 +696,7 @@ export async function runPreflight(
       fail(
         'fraud_risk',
         'FRAUD_RISK',
-        input.paymentIntentId === undefined
+        actionType === 'treasury_deposit' && input.paymentIntentId === undefined
           ? 'High-value transfers must go through a payment intent so the amount can be reviewed.'
           : 'This action is held for compliance review before it can proceed.',
         input,

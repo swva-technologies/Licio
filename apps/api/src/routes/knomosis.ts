@@ -18,7 +18,6 @@ import {
   type PaymentIntentState,
 } from '@licio/governance';
 import {
-  ACTION_TYPE_FOR_PAYMENT_TARGET,
   KILL_SWITCH_IDS,
   type KnomosisSignedActionType,
   killSwitchAdminRequestSchema,
@@ -53,7 +52,7 @@ import {
   readKillSwitchRegistry,
   requestKillSwitchDeactivation,
 } from '../knomosis/killswitch.js';
-import { KNOMOSIS_PIN, ledgerSalt, pinnedDeployment } from '../knomosis/pin.js';
+import { ledgerSalt, pinnedDeployment } from '../knomosis/pin.js';
 import { FUND_TRANSFER_ACTIONS, type PreflightDeps, runPreflight } from '../knomosis/preflight.js';
 import { getKnomosisServices, type KnomosisServices } from '../knomosis/services.js';
 import { composeStandingEtag, readBalances, readBudget } from '../knomosis/standing.js';
@@ -68,7 +67,6 @@ import {
   requireSteward,
   requireVerifiedAccount,
 } from '../middleware/auth.js';
-import { bindPayoutRecipient } from '../treasury/intents.js';
 import { getTreasuryServices, treasuryServicesConfigured } from '../treasury/services.js';
 
 const deny = (code: string, message: string) => ({ error: { code, message } });
@@ -88,7 +86,7 @@ const STEP_UP_METHODS = ['webauthn', 'email_otp', 'wallet'] as const;
  * review entirely (the review case key names the same subject and amount, so
  * `createCase` would hand the new transfer the old cleared case).
  *
- * So the intent must BE this transfer: the caller's own (or their room's), for
+ * So the intent must BE this transfer: the caller's own, for
  * this room, this asset, this amount, and still live.  A mismatch is rejected
  * outright rather than silently dropped — dropping it would quietly split the
  * transfer's review in two, which is the defect the id exists to prevent.
@@ -102,10 +100,6 @@ async function verifyClaimedIntent(input: {
   roomId: string;
   actionType: string;
   typedDataMessage: Record<string, unknown>;
-  /** The submit's client key, when present: lets the ORIGINAL-actor check for a
-   *  room-owned payout recognize the caller's OWN action in ANY state (a dead
-   *  `failed`/`reverted` row the live lookup skips) precisely, by owner + key. */
-  idempotencyKey?: string;
   /** The deployment the action would move funds ON (`body.deployment_id`): the
    *  intent is bound to its treasury's deployment, so a claim naming a DIFFERENT
    *  deployment is not this movement (see the binding in the identity block). */
@@ -134,62 +128,19 @@ async function verifyClaimedIntent(input: {
     message: 'The payment intent does not match this action.',
   };
   if (intent === null) return mismatch;
-  // Ownership.  A member's own intent is authorized by the owner match.  A
-  // room-owned payout (null owner: grant/compensation) is authorized EITHER by
-  // current STEWARDSHIP (to mint a fresh action — the same `isSteward` test
-  // `/actions/:id` uses to hide another steward's action, and the gate
-  // `submitAction` re-runs for a `grant_payout`) OR by being the ORIGINAL ACTOR
-  // of the action already settling it (a lost-response retry of one's OWN
-  // submission, which a steward-role revocation landing in between must not
-  // strand — the action id they need to recover is theirs).  Both MUST be
-  // checked here, in the identity block, because the retry replay skips
-  // `submitAction`'s gate: without it any authenticated user who merely names a
-  // room-owned intent id + payload passes as its "retry" and is handed the
-  // steward's action id and submission state (WS-N.2.3d tipping-off).
-  if (intent.userId !== null) {
-    if (intent.userId !== input.userId) return mismatch;
-  } else {
-    const services = getKnomosisServices();
-    // Fail closed: an unwired governance port cannot authorize a room payout.
-    if (services.rooms === null) return mismatch;
-    // The action already settling this intent, read in ANY state — a lost-response
-    // retry of one's OWN payout must be recognized even after that action reached
-    // `failed`/`reverted` (which the LIVE lookup skips) and even after the steward
-    // role was revoked, or the retry gets `intent_mismatch` before it can reach the
-    // idempotency replay that returns their own action id/status.  Prefer the
-    // caller's OWN idempotency-scoped action (precise: owner + key); else the newest
-    // action for the intent (`getLatestByPaymentIntentId`, all-state).
-    const ownAction =
-      input.idempotencyKey !== undefined
-        ? await services.actions.getByIdempotencyKey(input.userId, input.idempotencyKey)
-        : null;
-    const settling =
-      ownAction ?? (await services.actions.getLatestByPaymentIntentId(intent.paymentIntentId));
-    const isOriginalActor = settling !== null && settling.actorUserId === input.userId;
-    if (!isOriginalActor && !(await services.rooms.isSteward(intent.roomId, input.userId))) {
-      return mismatch;
-    }
-  }
+  if (intent.userId !== input.userId) return mismatch;
   if (intent.roomId !== input.roomId) return mismatch;
   // …and the SAME movement.  Amount and asset come from the signed payload, so
-  // a cleared small intent cannot cover a large transfer — but they are not
-  // enough on their own: a cleared payout intent for grant A would otherwise
-  // cover a same-room, same-asset, same-amount payout to grant B, and B would
-  // skip its own review (the later treasury attach rejects the mismatch, but
-  // only after this action has already been forwarded).  So the intent's TARGET
-  // must be the one the message names.
+  // a cleared small intent cannot cover a large transfer, and the intent's
+  // TARGET must be the one the message names, so that it covers no other bounty.
   if (intent.amount !== input.typedDataMessage['amount']) return mismatch;
   if (intent.asset !== input.typedDataMessage['asset']) return mismatch;
-  // The action this intent SETTLES THROUGH — not the target type itself.  They
-  // are not the same enum and not the identity mapping: `steward_compensation`
-  // pays out as a `grant_payout`, so a raw comparison rejects a valid payout
-  // and leaves its cleared review unusable.  The SSOT owns the pairing.
-  if (ACTION_TYPE_FOR_PAYMENT_TARGET[intent.targetType] !== input.actionType) return mismatch;
+  if (intent.targetType !== input.actionType) return mismatch;
   const targetField = TARGET_ID_FIELD_FOR_ACTION[input.actionType];
   // A fund-moving action with no known target field cannot be bound to an
   // intent at all — fail closed rather than accept an unbindable claim.
   if (targetField === undefined) return mismatch;
-  // A deposit's target IS its treasury; the payout classes name their own row.
+  // A deposit's target IS its treasury; a bounty contribution names its bounty.
   const expectedTarget =
     intent.targetType === 'treasury_deposit' ? intent.treasuryId : intent.targetId;
   if (expectedTarget !== input.typedDataMessage[targetField]) return mismatch;
@@ -208,31 +159,8 @@ async function verifyClaimedIntent(input: {
   }
   // Everything above is IDENTITY — whose intent this is and what it settles.
   // A retry stops here: it minted its action already, and the gate below is
-  // about minting.  (A payout's RECIPIENT binding is a MINT gate, not identity —
-  // see below — so a replay does not re-run it: the action already forwarded
-  // under a recipient the preflight vetted, and a grant clawed back SINCE must
-  // not now strand that recovery.)
+  // about minting.
   if (input.identityOnly === true) return null;
-  // A payout must pay the grant's APPROVED recipient, checked BEFORE the action
-  // forwards.  The target match above only proves the action names grant A;
-  // without this a steward could sign a `grant_payout` under A's cleared intent
-  // (same amount/asset) paying a DIFFERENT address, and the transfer would
-  // forward before the attach's recipient check ran — settling outside the intent
-  // ledger.  This is the PREFLIGHT (non-identity) call; the submit rides a token
-  // that binds the exact typed-data hash (recipient included), so it cannot swap
-  // the recipient after this gate.  ONE binding, shared with the attach.
-  const recipientError = await bindPayoutRecipient(
-    getTreasuryServices(),
-    intent,
-    input.typedDataMessage,
-    // A `user:<id>` recipient binds to a wallet on the payout's CHAIN — the intent
-    // treasury's deployment chain (the deployment the identity check above already
-    // pinned to `input.deployment_id`).
-    pinnedDeployment(intentTreasury.deploymentId)?.chain_id,
-  );
-  if (recipientError !== null) {
-    return { code: recipientError.code, message: recipientError.message };
-  }
   // …and still an attempt IN FLIGHT.  `PAYMENT_INTENT_TIMED_STATES` is exactly
   // the pre-submission window in which an action is being minted (the states
   // the expiry sweep watches); past it the intent's action already exists, so
@@ -276,6 +204,7 @@ function preflightDeps(services: KnomosisServices): PreflightDeps | null {
     rooms: services.rooms,
     lawPacks: services.lawPacks,
     roomTreasuries: services.roomTreasuries,
+    roomLedger: services.roomLedger,
     gateway: services.gateway,
     compliance: services.compliance,
     ephemeral: services.ephemeral,
@@ -295,6 +224,7 @@ function submissionDeps(services: KnomosisServices): SubmissionDeps | null {
     wallets: services.wallets,
     rooms: services.rooms,
     roomTreasuries: services.roomTreasuries,
+    roomLedger: services.roomLedger,
     actorMappings: services.actorMappings,
     compliance: services.compliance,
     regionForUser: (userId) => services.regionResolver.regionForUser(userId),
@@ -366,12 +296,9 @@ export function createKnomosisRoutes() {
               chain_id: pin.chain_id,
               chain_name: pin.chain_name,
               l1_bridge_address: pin.l1_bridge_address,
-              verifying_contract_address: pin.verifying_contract_address,
               contract_manifest_hash: pin.contract_manifest_hash,
               abi_manifest_hash: pin.abi_manifest_hash,
               pinned_knomosis_commit: pin.pinned_knomosis_commit,
-              eip712_domain_version: pin.eip712_domain_version,
-              typed_data_registry_version: KNOMOSIS_PIN.typed_data_registry_version,
               ledger_salt: ledgerSalt(pin),
               resources: pin.resources,
               confirmation_depth: pin.confirmation_depth,
@@ -553,7 +480,6 @@ export function createKnomosisRoutes() {
             actionType: body.action_type,
             typedDataMessage: body.typed_data_message,
             deploymentId: body.deployment_id,
-            idempotencyKey: body.idempotency_key,
             stage: 'submit',
             identityOnly: true,
           });
@@ -563,9 +489,7 @@ export function createKnomosisRoutes() {
           // BOTH replays `submitAction` performs, or this skips the gates for
           // one and re-gates the other.  The idempotency key finds the caller's
           // OWN earlier attempt; the intent — now known to be theirs — finds
-          // whoever settled it first, which for a room-owned payout is another
-          // steward under their own actor-scoped key, and their retry is just
-          // as much a retry.
+          // one that was made under another key.
           const isRetry =
             (await services.actions.getByIdempotencyKey(auth.userId, body.idempotency_key)) !==
               null ||

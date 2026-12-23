@@ -6,12 +6,11 @@ import { resolveGovernanceConfig } from '../governance/config.js';
 import { createGovernanceService } from '../governance/services.js';
 import { createInMemoryGovernanceStores } from '../governance/stores.js';
 
-function make(cryptoEnabled = false) {
+function make() {
   let n = 0;
   return createGovernanceService({
     stores: createInMemoryGovernanceStores(),
     config: resolveGovernanceConfig({
-      cryptoEnabled,
       electionTermSeconds: 1,
       electionWindowSeconds: 1,
     }),
@@ -58,26 +57,8 @@ describe('GovernanceService error paths', () => {
     expect((await svc.approveModel('r', id, null, null)).ok).toBe(false); // not_eligible (un-evaluated)
   });
 
-  it('treasury guards (crypto on): no agent, then missing capability', async () => {
-    const svc = make(true);
-    await svc.bootstrapSeat('r', 's');
-    const input = {
-      category: 'transparency_report',
-      amount: 0,
-      asset: null,
-      coiDeclared: false,
-      proposedAt: '2026-06-19T00:00:00.000Z',
-    };
-    expect((await svc.executeTreasuryAction('r', input)).ok).toBe(false); // no_agent
-    const p = await svc.proposeModel('r', 's', bundle(), 'p', true); // no gateway capability
-    const id = p.ok ? p.value.modelId : '';
-    await svc.evaluateModel(id);
-    await svc.approveModel('r', id, null, null);
-    expect((await svc.executeTreasuryAction('r', input)).ok).toBe(false); // no_capability
-  });
-
   it('proposeLawPack rejects an invalid law-pack (steward gate passes first)', async () => {
-    const svc = make(true);
+    const svc = make();
     await svc.bootstrapSeat('r', 's');
     const res = await svc.proposeLawPack('r', 's', { bad: true });
     expect(res.ok).toBe(false);
@@ -85,7 +66,7 @@ describe('GovernanceService error paths', () => {
   });
 
   it('proposeLawPack rejects a non-steward', async () => {
-    const svc = make(true);
+    const svc = make();
     await svc.bootstrapSeat('r', 's');
     const res = await svc.proposeLawPack('r', 'intruder', { bad: true });
     expect(!res.ok && res.code).toBe('not_steward');

@@ -23,10 +23,11 @@ import {
   governanceTabWithProductionSchema,
   modeTransitionRequestSchema,
   type ProductionProposal,
+  type ProductionProposalState,
+  type ProposalBudget,
   productionProposalCreateSchema,
   productionProposalListResponseSchema,
   productionProposalResponseSchema,
-  proposalTallyWireSchema,
   proposalVoteRequestSchema,
   READINESS_TARGET_MODES,
   type ReadinessTargetMode,
@@ -69,6 +70,7 @@ import type {
   GovernanceProposalRecord,
   ProposalVoteStore,
 } from '../knomosis/stores.js';
+import { mapBounded } from '../lib/concurrency.js';
 import { zValidator } from '../lib/validate.js';
 import {
   type AuthEnv,
@@ -77,7 +79,10 @@ import {
   requireVerifiedAccount,
 } from '../middleware/auth.js';
 import { denyCapability } from '../moderation/authz.js';
-import { createProductionProposal, executeProposal } from '../treasury/proposals.js';
+import { proposalBudget } from '../treasury/budgets.js';
+import { activeLawPack } from '../treasury/law-packs.js';
+import { productionProposalView } from '../treasury/proposal-standing.js';
+import { createProductionProposal } from '../treasury/proposals.js';
 import { evaluateWsmReadiness, requestWsmModeTransition } from '../treasury/readiness.js';
 import { getTreasuryServices, treasuryServicesConfigured } from '../treasury/services.js';
 import { treasuryDashboard } from '../treasury/treasury.js';
@@ -148,44 +153,40 @@ async function toWireProposal(
   };
 }
 
-/** WS-M production wire projection (production rows: simulationMode=false). */
-function toWireProductionProposal(record: GovernanceProposalRecord): ProductionProposal {
-  return {
-    proposal_id: record.proposalId,
-    room_id: record.roomId,
-    proposer_user_id: record.proposerUserId,
-    proposal_type: record.proposalType,
-    title: record.title,
-    plain_language_summary: record.plainLanguageSummary,
-    category: record.category ?? null,
-    requested_amount: record.requestedAmount,
-    asset: record.asset,
-    recipient_ref: record.recipientRef,
-    conflict_disclosures: record.conflictDisclosures,
-    risk_assessment: record.riskAssessment,
-    requested_action: record.requestedAction,
-    expected_deliverable: record.expectedDeliverable,
-    law_pack_version_id: record.lawPackVersionId ?? null,
-    preflight_state: record.preflightState,
-    // No cast: the wire unions are derived from the same stored vocabularies
-    // these fields hold, so the assignment is proved rather than asserted.
-    voting_state: record.votingState,
-    challenge_state: record.challengeState,
-    execution_state: record.executionState,
-    // `tallySnapshot` is a `jsonb` column — genuinely `unknown` at this
-    // boundary, so it is PARSED rather than asserted.  The old cast claimed a
-    // shape of an untyped column, which is the one place a cast can be wrong
-    // without anything upstream having changed at all.
-    tally:
-      record.tallySnapshot === null ? null : proposalTallyWireSchema.parse(record.tallySnapshot),
-    deliberation_ends_at: record.deliberationEndsAt ?? null,
-    voting_ends_at: record.votingEndsAt ?? null,
-    challenge_window_ends_at: record.challengeWindowEndsAt ?? null,
-    executable_after: record.executableAfter,
-    created_at: record.createdAt,
-    executed_at: record.executedAt,
-  };
+/** The room's production proposals as this member sees them, each with the
+ *  ledger's word on it.  None while no treasury container is wired. */
+async function productionProposals(
+  rows: readonly GovernanceProposalRecord[],
+  viewerUserId: string,
+): Promise<ProductionProposal[]> {
+  if (!treasuryServicesConfigured()) return [];
+  const views = await mapBounded(
+    rows.filter((row) => !row.simulationMode),
+    8,
+    (row) => productionProposalView(getTreasuryServices(), row, viewerUserId),
+  );
+  return views.map((view) => {
+    if (!view.ok) throw view.error;
+    return view.value;
+  });
 }
+
+/** What opening a proposal would cost this member, if this room charges for it. */
+async function proposalBudgetView(roomId: string, userId: string): Promise<ProposalBudget | null> {
+  if (!treasuryServicesConfigured()) return null;
+  const services = getTreasuryServices();
+  const active = await activeLawPack(services, roomId);
+  const rules = active?.pack.actionBudgetRules;
+  return rules === undefined ? null : proposalBudget(services, { roomId, userId, rules });
+}
+
+/** The states in which nothing more happens to a proposal. */
+const SETTLED: ReadonlySet<ProductionProposalState> = new Set([
+  'rejected',
+  'lapsed',
+  'enacted',
+  'cancelled',
+]);
 
 /** The default readiness target: the next escalation step from the current mode. */
 function defaultReadinessTarget(mode: string): ReadinessTargetMode {
@@ -270,17 +271,16 @@ export function createRoomGovernanceSimRoutes() {
         if (!gate.ok) return c.json(deny(gate.code, gate.message), gate.status);
         const sim = simulationDeps(services);
         const proposals = await services.proposals.listByRoom(roomId, 50);
-        const active = proposals.filter(
-          (p) => p.votingState === 'open' || p.executionState === 'timelocked',
-        );
         const isSimulated = gate.mode === 'simulated';
         // MODE-AWARE projection (PR #144 review): a production spend row can
         // never ride the sim shape (its `SIM-*` asset contract would make the
         // response parse THROW on a USDC proposal), and a real-asset room's
         // leftover practice rows stay off the production list — each mode
         // serializes only its own rows, in its own shape.
-        const activeSim = active.filter((p) => p.simulationMode);
-        const activeProduction = active.filter((p) => !p.simulationMode);
+        const activeSim = proposals.filter(
+          (p) =>
+            p.simulationMode && (p.votingState === 'open' || p.executionState === 'timelocked'),
+        );
         return c.json(
           governanceTabWithProductionSchema.parse({
             room_id: roomId,
@@ -292,7 +292,9 @@ export function createRoomGovernanceSimRoutes() {
               : [],
             active_production_proposals: isSimulated
               ? []
-              : activeProduction.map((p) => toWireProductionProposal(p)),
+              : (await productionProposals(proposals, auth.userId)).filter(
+                  (p) => !SETTLED.has(p.state),
+                ),
             treasury: isSimulated ? await simTreasuryView(sim, roomId) : null,
           }),
         );
@@ -311,9 +313,8 @@ export function createRoomGovernanceSimRoutes() {
           // room's simulated practice history stays on the sim wire below.
           return c.json(
             productionProposalListResponseSchema.parse({
-              proposals: proposals
-                .filter((p) => !p.simulationMode)
-                .map((p) => toWireProductionProposal(p)),
+              proposals: await productionProposals(proposals, auth.userId),
+              proposal_budget: await proposalBudgetView(roomId, auth.userId),
             }),
           );
         }
@@ -435,7 +436,11 @@ export function createRoomGovernanceSimRoutes() {
             if ('code' in result) return c.json(deny(result.code, result.message), result.status);
             return c.json(
               productionProposalResponseSchema.parse({
-                proposal: toWireProductionProposal(result.proposal),
+                proposal: await productionProposalView(
+                  getTreasuryServices(),
+                  result.proposal,
+                  auth.userId,
+                ),
               }),
               201,
             );
@@ -471,7 +476,7 @@ export function createRoomGovernanceSimRoutes() {
             return c.json(notFound, 404);
           }
           // Same mode branch as the list: a production proposal opened by id
-          // must carry its production shape (law-pack pin, windows, tally) —
+          // must carry its production shape (law-pack pin, the ledger's vote) —
           // never a simulated-shaped row with zero sim votes.
           // Both branches parse through the EGRESS schema, as the list, create,
           // vote and execute siblings all do.  This was the one proposal path
@@ -481,11 +486,9 @@ export function createRoomGovernanceSimRoutes() {
           // system to look at the shape.
           if (gate.mode !== 'simulated') {
             if (proposal.simulationMode) return c.json(notFound, 404);
-            return c.json(
-              productionProposalResponseSchema.parse({
-                proposal: toWireProductionProposal(proposal),
-              }),
-            );
+            const [view] = await productionProposals([proposal], auth.userId);
+            if (view === undefined) return c.json(notFound, 404);
+            return c.json(productionProposalResponseSchema.parse({ proposal: view }));
           }
           if (!proposal.simulationMode) return c.json(notFound, 404);
           return c.json(
@@ -539,28 +542,8 @@ export function createRoomGovernanceSimRoutes() {
           const gate = await simGate(services, params.roomId, auth.userId, true);
           if (!gate.ok) return c.json(deny(gate.code, gate.message), gate.status);
           if (gate.mode !== 'simulated') {
-            // WS-M production execution (WS-M.4.3b): the explicit steward
-            // trigger through the shipped fail-closed treasury executor.
-            // ADULT-gated like signing, deposits, and treasury actions — the
-            // shared sim/production route makes the gate conditional here
-            // (simulated practice stays age-open) (PR #144 review).
-            if (auth.ageBand !== 'adult') {
-              return c.json(deny('adult_required', 'This feature is not available'), 403);
-            }
-            if (!treasuryServicesConfigured()) {
-              return c.json(deny('mode_invalid', 'Execution here exists in simulated mode.'), 409);
-            }
-            const result = await executeProposal(getTreasuryServices(), {
-              roomId: params.roomId,
-              proposalId: params.proposalId,
-              userId: auth.userId,
-            });
-            if ('code' in result) return c.json(deny(result.code, result.message), result.status);
-            return c.json(
-              productionProposalResponseSchema.parse({
-                proposal: toWireProductionProposal(result.proposal),
-              }),
-            );
+            // A real-asset proposal is enacted by a signed ledger action.
+            return c.json(deny('mode_invalid', 'Execution here exists in simulated mode.'), 409);
           }
           const result = await executeSimProposal(simulationDeps(services), {
             roomId: params.roomId,
@@ -581,7 +564,7 @@ export function createRoomGovernanceSimRoutes() {
         if (!gate.ok) return c.json(deny(gate.code, gate.message), gate.status);
         if (gate.mode !== 'simulated') {
           // Real-asset modes serve the WS-M dashboard: last-RECONCILED balances
-          // plus reservation headroom (WS-M.2.2c), never the simulated ledger.
+          // (WS-M.2.2c), never the simulated ledger.
           if (!treasuryServicesConfigured()) {
             return c.json(
               deny('mode_invalid', 'The simulated treasury exists in simulated mode.'),

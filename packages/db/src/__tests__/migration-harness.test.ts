@@ -186,7 +186,7 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     await client.unsafe(
       `INSERT INTO knomosis.knomosis_action_record
          (action_record_id, deployment_id, action_type, room_id, actor_wallet_account_id, actor_user_id, payload_hash, typed_data_hash, signed_action, reconciliation_state, idempotency_key)
-       VALUES ('${haltedAction}', '${deployment}', 'proposal_sign', '${roomPublic}', '${wallet}', '${userId}', '${hash}', '${hash}', '{}'::jsonb, 'halted_unsupported_version', '${randomUUID()}')`,
+       VALUES ('${haltedAction}', '${deployment}', 'treasury_deposit', '${roomPublic}', '${wallet}', '${userId}', '${hash}', '${hash}', '{}'::jsonb, 'halted_unsupported_version', '${randomUUID()}')`,
     );
     const halt = `('${deployment}', 'action', 'event:7.0', 'halted_unsupported_version', 'critical', '{"seq":"7"}'::jsonb, 7)`;
     await client.unsafe(

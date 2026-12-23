@@ -13,6 +13,7 @@ import type {
   LensCreateRequest,
   NotificationPreferences,
   PaymentIntentState,
+  ProductionProposalState,
   RoomCreateRequest,
   RoomJoinModel,
   RoomPostingPolicy,
@@ -920,7 +921,7 @@ function invalidateRoomGovernance(
   roomId: string,
 ): void {
   // Every WS-M key is room-prefixed, so ONE prefix invalidation covers the
-  // profile, readiness, treasury tab, proposals, grants, and audit reads —
+  // profile, readiness, treasury tab, proposals, voter, and audit reads —
   // and the room detail itself (`governance_mode` lives on it).
   void queryClient.invalidateQueries({ queryKey: queryKeys.room(roomId) });
 }
@@ -965,12 +966,34 @@ export function useTreasuryTabQuery(roomId: string, enabled: boolean) {
   });
 }
 
+/** The states of a proposal that an action on the ledger can change.  A vote
+ *  that was just opened still reads `ready` until the ledger shows it. */
+const LEDGER_MOVES: ReadonlySet<ProductionProposalState> = new Set([
+  'ready',
+  'unavailable',
+  'voting',
+  'waiting',
+  'enactable',
+]);
+
+/** The ledger tells the browser nothing, so the list is read again while one of
+ *  its proposals can still move there. */
+export function proposalsPollInterval(
+  proposals: readonly treasuryApi.ProposalListItem[],
+): number | false {
+  const moving = proposals.some(
+    (item) => treasuryApi.isProductionProposal(item) && LEDGER_MOVES.has(item.state),
+  );
+  return moving ? 60_000 : false;
+}
+
 /** WS-M.4.1a — the mode-aware proposal list (production OR simulated). */
 export function useProposalListQuery(roomId: string, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.governanceProposals(roomId),
     queryFn: () => treasuryApi.fetchProposals(roomId),
     ...cachePolicy.room,
+    refetchInterval: (query) => proposalsPollInterval(query.state.data?.proposals ?? []),
     enabled,
   });
 }
@@ -994,22 +1017,45 @@ export function useCreateSimProposalMutation(roomId: string) {
   });
 }
 
-export function useSignProposalMutation(roomId: string) {
+/** Read the room's governance again, after an action was sent to the ledger. */
+export function useRefreshRoomGovernance(roomId: string): () => void {
+  const queryClient = useQueryClient();
+  return () => invalidateRoomGovernance(queryClient, roomId);
+}
+
+/** GL.7 — attach the ledger room that the steward opened. */
+export function useCreateTreasuryMutation(roomId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: {
-      proposalId: string;
-      request: Parameters<typeof treasuryApi.signProposal>[2];
-    }) => treasuryApi.signProposal(roomId, input.proposalId, input.request),
+    mutationFn: (input: Parameters<typeof treasuryApi.createTreasury>[1]) =>
+      treasuryApi.createTreasury(roomId, input),
     onSuccess: () => invalidateRoomGovernance(queryClient, roomId),
   });
 }
 
-export function useExecuteProposalMutation(roomId: string) {
+/** GL.7 — the reader's place on the room's list of voters. */
+export function useVoterRegistrationQuery(roomId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.voterRegistration(roomId),
+    queryFn: () => treasuryApi.fetchVoterRegistration(roomId),
+    ...cachePolicy.room,
+    // Until the ledger has the change.
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      return state === 'registering' || state === 'leaving' ? 15_000 : false;
+    },
+    enabled,
+  });
+}
+
+/** Join the list with a wallet, or leave it (null). */
+export function useVoterMutation(roomId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (proposalId: string) => treasuryApi.executeProposal(roomId, proposalId),
-    onSuccess: () => invalidateRoomGovernance(queryClient, roomId),
+    mutationFn: (input: Parameters<typeof treasuryApi.registerVoter>[1] | null) =>
+      input === null ? treasuryApi.withdrawVoter(roomId) : treasuryApi.registerVoter(roomId, input),
+    onSuccess: (registration) =>
+      queryClient.setQueryData(queryKeys.voterRegistration(roomId), registration),
   });
 }
 
@@ -1021,16 +1067,6 @@ export function useFileChallengeMutation(roomId: string) {
       request: Parameters<typeof treasuryApi.fileChallenge>[2];
     }) => treasuryApi.fileChallenge(roomId, input.proposalId, input.request),
     onSuccess: () => invalidateRoomGovernance(queryClient, roomId),
-  });
-}
-
-/** WS-M.5.1a — the room's grants (member-visible transparency read). */
-export function useRoomGrantsQuery(roomId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: queryKeys.roomGrants(roomId),
-    queryFn: () => treasuryApi.fetchGrants(roomId),
-    ...cachePolicy.room,
-    enabled,
   });
 }
 

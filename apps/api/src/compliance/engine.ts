@@ -29,7 +29,7 @@
 // readings differ and the caller picks:
 //   • with a `featureCell` — the verdict speaks for THAT cell.  A region that
 //     enables payments but disables `governance` answers `blocked` for a
-//     `proposal_sign`, which the region-wide reading could never express: it
+//     `proposal_vote`, which the region-wide reading could never express: it
 //     would have said `allowed` off the payments cells and let a prohibited
 //     governance signature through.  Every real signed action names its cell.
 //   • without one — the region-wide reading (production eligibility off the

@@ -11,7 +11,6 @@
 
 import {
   KNOMOSIS_SIGNED_ACTION_TYPES,
-  KNOMOSIS_TYPED_DATA_REGISTRY_VERSION,
   knomosisDeploymentStatusSchema,
   knomosisEnvironmentSchema,
   type LedgerBinding,
@@ -32,9 +31,8 @@ export const pinnedDeploymentSchema = z
   .object({
     deployment_id: z.string().uuid(),
     environment: knomosisEnvironmentSchema,
-    /** The L1 the ledger settles to: a wallet is linked on it, and it is the
-     *  chain in the domain of the signatures Licio itself verifies.  A ledger
-     *  action names no chain; its domain is the ledger's own id. */
+    /** The L1 the ledger settles to: a wallet is linked on it.  A ledger action
+     *  names no chain; its signing domain is the ledger's own id. */
     chain_id: z.number().int().positive(),
     chain_name: z.string().min(1).max(64),
     /** The ledger's `--deployment-id`, as hex: the gateway reports it, and the
@@ -46,12 +44,10 @@ export const pinnedDeploymentSchema = z
       z.string().regex(/^(0|[1-9]\d{0,19})$/),
     ),
     l1_bridge_address: lowercaseAddress,
-    verifying_contract_address: lowercaseAddress,
     runtime_endpoint_ref: z.string().min(1).max(128),
     contract_manifest_hash: hash32,
     abi_manifest_hash: hash32,
     pinned_knomosis_commit: commitHash,
-    eip712_domain_version: z.string().min(1).max(16),
     confirmation_depth: z.number().int().min(0),
     /** Per-action reversibility statements (WS-L.1.1b-1 → WS-L.2.6a). */
     reversibility: z.record(z.enum(KNOMOSIS_SIGNED_ACTION_TYPES), z.string().min(1).max(500)),
@@ -64,7 +60,6 @@ export const pinConfigSchema = z
   .object({
     $comment: z.string().min(1),
     version: z.number().int().min(1),
-    typed_data_registry_version: z.string().min(1).max(16),
     validation_memo: z.string().min(1).max(256),
     /** The Knomosis release whose gateway contract this build speaks: equal to
      *  the gateway's `/v1/info` `contractVersion` (checked per call). */
@@ -83,18 +78,6 @@ export const pinConfigSchema = z
   })
   .strict()
   .superRefine((config, ctx) => {
-    // The pin file's typed-data registry version must equal the code's SSOT
-    // (`KNOMOSIS_TYPED_DATA_REGISTRY_VERSION`).  Without this the two can silently
-    // diverge — the pin could advertise a registry version the running EIP-712
-    // signer/verifier does not implement, so wallet signatures verify against the
-    // wrong domain.  Fail closed at boot (scripts/check-knomosis-pins.ts mirrors it).
-    if (config.typed_data_registry_version !== KNOMOSIS_TYPED_DATA_REGISTRY_VERSION) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['typed_data_registry_version'],
-        message: `pin typed_data_registry_version "${config.typed_data_registry_version}" != code SSOT "${KNOMOSIS_TYPED_DATA_REGISTRY_VERSION}"`,
-      });
-    }
     const ids = new Set<string>();
     const nonRetiredEnvChain = new Set<string>();
     for (const [i, d] of config.deployments.entries()) {

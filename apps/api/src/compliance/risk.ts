@@ -117,10 +117,10 @@ export function createFraudRisk(deps: FraudRiskDeps): CompliancePort['fraudRisk'
     }
     const nowMs = deps.now();
     // The window belongs to the SUBJECT, not the actor.  A room-treasury payout
-    // stream is the room's: bucketing it per-steward gives each steward a fresh
-    // count and volume window for the same stream — so rotating stewards walks
+    // stream is the room's: bucketing it per member gives each member a fresh
+    // count and volume window for the same stream — so taking turns walks
     // straight through a room-level limit — and charges the room's payouts
-    // against that steward's personal window on the way.  A personal pay-in has
+    // against that member's personal window on the way.  A personal pay-in has
     // no subject but the payer, so it is unchanged.
     const velocityKey = `vel:${subject.kind}:${subject.ref}`;
     for (const limit of limitsForRegion(config, region.region)) {

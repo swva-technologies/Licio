@@ -181,7 +181,7 @@ export function findDuplicateLiterals(sources: readonly ParsedSource[]): Duplica
 function main(): void {
   const paths = execFileSync(
     'git',
-    ['ls-files', '--cached', '--others', '--exclude-standard', '*.ts', '*.tsx'],
+    ['ls-files', '--deduplicate', '--cached', '--others', '--exclude-standard', '*.ts', '*.tsx'],
     { cwd: ROOT, encoding: 'utf-8' },
   )
     .split('\n')

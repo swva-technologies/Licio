@@ -12,6 +12,12 @@
 > `apps/api/src/treasury/` services, the mode-aware `room-governance.ts` extensions, the
 > `treasury-governance.ts` route surface, and the `apps/web/src/components/treasury/`
 > member/steward surfaces).
+>
+> **Superseded in part (2026-12, Knomosis plan unit GL.7).**  The votes of a room
+> with real money are on the ledger, so the parts below on weighted and delegated
+> ballots, tallies, multisig ceremonies, reservations, grant and milestone records
+> and the execution of proposals describe what was built and then deleted.  The
+> design in force is `24-room-votes-on-the-ledger.md`.
 
 ---
 
@@ -512,7 +518,6 @@ const LawPackBundle = z.object({
   })),
   coiRequirements: z.object({
     disclosureTriggers: z.array(z.string()),
-    recusalRequired: z.boolean(),
     independentReviewFor: z.array(ProposalType),
   }),
   appealRules: z.object({ whoCanAppeal: z.array(z.string()), timelineSeconds: z.number().int().positive(), process: z.string() }),
@@ -2165,7 +2170,7 @@ Consumed cross-workstream endpoints: `POST /knomosis/actions/preflight`, `POST /
 
 These structures are stored inside the law-pack bundle (WS-M.1.3a) and referenced by `RoomGovernanceProfile` policy refs:
 - **Quorum policy:** `{ basis: 'eligible_voters' | 'role_class', minFraction: 0..1 }` per proposal type.
-- **Threshold policy:** `{ minAffirmativeFraction: 0..1 }` per proposal type (>0.5 majority, ~0.667 supermajority).
+- **Threshold policy:** `{ minAffirmativeFraction }` per proposal type, above 0 and at most 0.9999, the highest bar the ledger holds (>0.5 majority, ~0.667 supermajority).
 - **Timelock policy:** `{ seconds: positive, max 90d }` per proposal type.
 - **Multisig policy (role definitions):** `{ signers: address[], n: required, m: total, signingRequired: true }` per role/action.
 - **Anti-capture policy:** `{ maxVotingWeightPerAccount, eligibility: { minMembershipDays, minContributions, requireVerifiedIdentity, newWalletCoolingOffDays } }`.

@@ -4,9 +4,8 @@
 // the same interfaces the in-memory adapters satisfy, against the REAL
 // migration chain (0082's CHECKs, partial uniques, and append-only triggers):
 // idempotency-key-as-record intent inserts, CAS state transitions, the
-// one-reservation-per-proposal and one-active-delegation-per-scope uniques,
-// the fork-proof hash-chained audit (one child per (room, prevHash), one
-// genesis per room), and the WS-M casVotingState settle gate.  Run when
+// voter list's two uniques, the ledger number's compare-and-set, the fork-proof hash-chained audit (one child per (room, prevHash), one
+// genesis per room), and the simulated proposals' execution claim.  Run when
 // DATABASE_URL is set (the CI test job provisions the service container).
 //
 //   DATABASE_URL=postgres://licio:licio_dev@localhost:5432/licio_dev pnpm test
@@ -15,10 +14,8 @@ import { randomUUID } from 'node:crypto';
 import {
   actionBudgets,
   createDbClient,
-  delegationRecords,
   governanceChallenges,
   governanceProposals,
-  governanceSignatures,
   knomosisActionRecords,
   knomosisDeployments,
   migrationsFolder,
@@ -26,8 +23,7 @@ import {
   roomGovernanceProfiles,
   roomReadinessAttestations,
   roomTreasuries,
-  treasuryGrants,
-  treasuryReservations,
+  roomVoters,
   users,
   walletAccounts,
 } from '@licio/db';
@@ -38,7 +34,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   DrizzleGovernanceAuditStore,
   DrizzleGovernanceProposalStore,
-  DrizzleGovernanceSignatureStore,
   DrizzleKnomosisActionStore,
   DrizzleKnomosisReceiptStore,
 } from '../knomosis/drizzle-knomosis-stores.js';
@@ -50,10 +45,11 @@ import type {
 import { createDrizzleTreasuryStores } from '../treasury/drizzle-treasury-stores.js';
 import type {
   GovernanceProfileRecord,
-  PaymentIntentRecord,
+  NewPaymentIntent,
   TreasuryRecord,
 } from '../treasury/stores.js';
 import { storedAction } from './knomosis-test-helpers.js';
+import { voterStoreContract } from './treasury-test-helpers.js';
 
 const DB_URL = process.env['DATABASE_URL'];
 type Db = ReturnType<typeof createDbClient>;
@@ -95,17 +91,16 @@ function proposalOf(roomId: string, userId: string): GovernanceProposalRecord {
     votingState: 'open',
     challengeState: 'none',
     executionState: 'not_executed',
-    simulationMode: false,
+    // The database wants a real one's ledger number and effect.
+    simulationMode: true,
     executableAfter: null,
     createdAt: NOW(),
     executedAt: null,
     executionClaimedAt: null,
     lawPackVersionId: null,
-    category: 'grant',
+    ledgerNumber: null,
+    ledgerEffect: null,
     deliberationEndsAt: null,
-    votingEndsAt: NOW(),
-    challengeWindowEndsAt: null,
-    tallySnapshot: null,
   };
 }
 
@@ -221,12 +216,8 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       await db
         .delete(governanceChallenges)
         .where(inArray(governanceChallenges.proposalId, proposalIds));
-      await db.delete(treasuryGrants).where(inArray(treasuryGrants.proposalId, proposalIds));
-      await db
-        .delete(treasuryReservations)
-        .where(inArray(treasuryReservations.proposalId, proposalIds));
     }
-    await db.delete(delegationRecords).where(eq(delegationRecords.roomId, roomId));
+    await db.delete(roomVoters).where(eq(roomVoters.roomId, roomId));
     await db.delete(actionBudgets).where(eq(actionBudgets.roomId, roomId));
     await db.delete(paymentIntents).where(eq(paymentIntents.roomId, roomId));
     await db.delete(roomGovernanceProfiles).where(eq(roomGovernanceProfiles.roomId, roomId));
@@ -365,45 +356,11 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
 
   // --- Reservations --------------------------------------------------------------
 
-  it('holds ONE reservation per proposal and CAS-transitions its state', async () => {
-    const proposalId = await makeProposal();
-    const record = {
-      reservationId: randomUUID(),
-      treasuryId: treasury.treasuryId,
-      proposalId,
-      category: 'grant',
-      asset: 'USDC',
-      amount: '1000',
-      state: 'reserved' as const,
-      createdAt: NOW(),
-      updatedAt: NOW(),
-    };
-    expect(await stores.reservations.insert(record)).not.toBeNull();
-    // The partial unique bites: a second reservation for the SAME proposal loses.
-    expect(await stores.reservations.insert({ ...record, reservationId: randomUUID() })).toBeNull();
-    expect((await stores.reservations.getByProposal(proposalId))?.reservationId).toBe(
-      record.reservationId,
-    );
-
-    const active = await stores.reservations.listActiveByTreasury(treasury.treasuryId, 'grant');
-    expect(active.some((r) => r.reservationId === record.reservationId)).toBe(true);
-
-    expect(
-      await stores.reservations.transition(record.reservationId, 'reserved', 'consumed', NOW()),
-    ).toBe(true);
-    // The CAS loses on a repeat (stored state is no longer `reserved`).
-    expect(
-      await stores.reservations.transition(record.reservationId, 'reserved', 'released', NOW()),
-    ).toBe(false);
-    const consumed = await stores.reservations.listConsumedByTreasury(treasury.treasuryId, 'grant');
-    expect(consumed.some((r) => r.reservationId === record.reservationId)).toBe(true);
-  });
-
   // --- Payment intents -------------------------------------------------------------
 
   it('treats the idempotency unique as the record and CAS-transitions states', async () => {
     const idempotencyKey = randomUUID();
-    const record: PaymentIntentRecord = {
+    const record: NewPaymentIntent = {
       paymentIntentId: randomUUID(),
       userId,
       roomId,
@@ -471,29 +428,10 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
         (i) => i.paymentIntentId === record.paymentIntentId,
       ),
     ).toBe(false);
-
-    // ROOM-owned scope (W5 review): user_id NULL dedupes on (room, key) via
-    // the 0083 partial unique index — the insert collision returns the row.
-    const roomKey = randomUUID();
-    const roomOwned: PaymentIntentRecord = {
-      ...record,
-      paymentIntentId: randomUUID(),
-      userId: null,
-      targetType: 'grant_payout',
-      targetId: randomUUID(),
-      idempotencyKey: roomKey,
-    };
-    const roomInserted = await stores.intents.insert(roomOwned);
-    expect(roomInserted.paymentIntentId).toBe(roomOwned.paymentIntentId);
-    const roomReplay = await stores.intents.insert({ ...roomOwned, paymentIntentId: randomUUID() });
-    expect(roomReplay.paymentIntentId).toBe(roomOwned.paymentIntentId);
-    expect(
-      (await stores.intents.findByIdempotencyKey(null, roomId, roomKey))?.paymentIntentId,
-    ).toBe(roomOwned.paymentIntentId);
   });
 
   it('lists only timed-out PRE-SUBMISSION intents as expired', async () => {
-    const expired: PaymentIntentRecord = {
+    const expired: NewPaymentIntent = {
       paymentIntentId: randomUUID(),
       userId,
       roomId,
@@ -528,7 +466,7 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
 
   it('listActiveByUser excludes REORGED intents (W14: the transfer reversed)', async () => {
     const owner = await makeUser(db, 'wsm_reorg');
-    const intentOf = (executionState: 'confirmed' | 'reorged'): PaymentIntentRecord => ({
+    const intentOf = (executionState: 'confirmed' | 'reorged'): NewPaymentIntent => ({
       paymentIntentId: randomUUID(),
       userId: owner,
       roomId,
@@ -606,6 +544,11 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       live.actionRecordId,
     );
 
+    const unsettled = async (type: 'grant_payout' | 'payout_proposal') =>
+      (await actions.listUnsettledByRoom(roomId, type)).map((record) => record.actionRecordId);
+    expect(await unsettled('grant_payout')).toEqual([live.actionRecordId]);
+    expect(await unsettled('payout_proposal')).toEqual([]);
+
     // A ledger event names a signer and a nonce: whoever spends it, live first.
     const { signer, nonce } = live.signedAction.ledger.message;
     const failed = { ...actionOf('failed'), signedAction: live.signedAction };
@@ -647,135 +590,16 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     await receipts.upsert(
       receiptOf(live.actionRecordId, '8', { kind: 'private', ownerUserId: steward }),
     );
-    // An erased account's payout: over a receipt that is not final, never over one that is.
-    const unconfirmed = { finalState: 'unconfirmed' };
-    await receipts.recordUnconfirmed(receiptOf(dead.actionRecordId, '16', unconfirmed));
-    await receipts.recordUnconfirmed(receiptOf(failed.actionRecordId, '32', unconfirmed));
-    await receipts.recordUnconfirmed(receiptOf(randomUUID(), '64', unconfirmed));
-    const total = async (state: 'finalized' | 'unconfirmed') =>
-      (await receipts.sumMovements(state)).filter((sum) => sum.roomId === roomId);
-    const row = { roomId, actionType: 'grant_payout', asset: 'USDC' };
-    expect(await total('finalized')).toEqual([{ ...row, total: '18446744073709551619' }]);
-    expect(await total('unconfirmed')).toEqual([{ ...row, total: '96' }]);
+    expect((await receipts.sumFinalized()).filter((sum) => sum.roomId === roomId)).toEqual([
+      { roomId, actionType: 'grant_payout', asset: 'USDC', total: '18446744073709551619' },
+    ]);
 
     await db.delete(knomosisActionRecords).where(eq(knomosisActionRecords.roomId, roomId));
     await db.delete(walletAccounts).where(eq(walletAccounts.userId, steward));
     await db.delete(users).where(eq(users.userId, steward));
   });
 
-  it('round-trips a delegated ballot’s CONSUMED delegator set (migration 0105)', async () => {
-    // The in-memory store keeps the whole record, so it cannot tell whether the
-    // Drizzle adapter actually writes and reads the column — exactly the shape
-    // of no-op that has shipped here before.  Only a live round-trip can.
-    const signatures = new DrizzleGovernanceSignatureStore(db);
-    const signer = await makeUser(db, 'wsm_sig_a');
-    const delegatorA = randomUUID();
-    const delegatorB = randomUUID();
-    const inserted = await db
-      .insert(walletAccounts)
-      .values({
-        userId: signer,
-        addressHash: Buffer.from(randomUUID().replaceAll('-', ''), 'hex'),
-        addressTruncated: '0xfeed…beef',
-        chainId: 1337,
-        walletType: 'eoa' as const,
-        unlinkState: 'active' as const,
-        riskState: 'normal' as const,
-      })
-      .returning();
-    const walletAccountId = (inserted[0] as { walletAccountId: string }).walletAccountId;
-    const proposalId = await makeProposal();
-    const base = {
-      proposalId,
-      userId: signer,
-      walletAccountId,
-      signatureType: 'eip712_ecdsa' as const,
-      typedDataHash: HEX32('d'),
-      signatureRef: `0x${'ab'.repeat(32)}`,
-      weightSnapshot: '2',
-      eligibilityReason: 'Delegated: own vote + 2 eligible delegations (1) capped at 2.',
-      createdAt: NOW(),
-      choice: 'approve' as const,
-      nonce: randomUUID(),
-    };
-    expect(
-      await signatures.insert({
-        ...base,
-        signatureId: randomUUID(),
-        purpose: 'vote',
-        countedDelegatorIds: [delegatorA, delegatorB],
-      }),
-    ).toMatchObject({ ok: true });
-    const [voteRow] = await signatures.listByProposal(proposalId);
-    expect(voteRow?.countedDelegatorIds).toEqual([delegatorA, delegatorB]);
-    // A model that folds no delegations records NULL, and the reader must not
-    // turn that into an empty set — "not recorded" and "consumed nothing" are
-    // different answers, and the consumption guard branches on which it is.
-    expect(
-      await signatures.insert({
-        ...base,
-        signatureId: randomUUID(),
-        purpose: 'approval',
-        nonce: randomUUID(),
-        countedDelegatorIds: null,
-      }),
-    ).toMatchObject({ ok: true });
-    const rows = await signatures.listByProposal(proposalId);
-    expect(rows.find((r) => r.purpose === 'approval')?.countedDelegatorIds ?? null).toBeNull();
-    await db.delete(governanceSignatures).where(eq(governanceSignatures.proposalId, proposalId));
-    await db.delete(walletAccounts).where(eq(walletAccounts.userId, signer));
-    await db.delete(users).where(eq(users.userId, signer));
-  });
-
   // --- Grants ----------------------------------------------------------------------
-
-  it('creates ONE grant per proposal and round-trips milestone updates', async () => {
-    const proposalId = await makeProposal();
-    const milestoneId = randomUUID();
-    const record = {
-      grantId: randomUUID(),
-      roomId,
-      treasuryId: treasury.treasuryId,
-      proposalId,
-      recipientRef: 'fixture-recipient',
-      purpose: 'Contract test grant',
-      amount: '1000',
-      asset: 'USDC',
-      milestones: [
-        {
-          milestoneId,
-          description: 'All of it',
-          amount: '1000',
-          state: 'pending' as const,
-          paymentIntentId: null,
-        },
-      ],
-      milestoneState: 'pending' as const,
-      reviewState: 'pending' as const,
-      payoutState: 'not_started' as const,
-      auditSummary: null,
-      createdAt: NOW(),
-    };
-    expect(await stores.grants.insert(record)).not.toBeNull();
-    expect(await stores.grants.insert({ ...record, grantId: randomUUID() })).toBeNull();
-    expect((await stores.grants.getByProposal(proposalId))?.grantId).toBe(record.grantId);
-
-    const [firstMilestone] = record.milestones;
-    if (firstMilestone === undefined) throw new Error('fixture milestone missing');
-    const updated = await stores.grants.update({
-      ...record,
-      milestones: [{ ...firstMilestone, state: 'accepted' }],
-      milestoneState: 'accepted',
-      reviewState: 'cleared',
-      payoutState: 'paid',
-    });
-    expect(updated?.payoutState).toBe('paid');
-    const roundTrip = await stores.grants.getById(record.grantId);
-    expect(roundTrip?.milestones[0]?.state).toBe('accepted');
-    expect(
-      (await stores.grants.listByRoom(roomId, 10)).some((g) => g.grantId === record.grantId),
-    ).toBe(true);
-  });
 
   // --- Action budgets -----------------------------------------------------------------
 
@@ -811,47 +635,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
 
   // --- Delegations -----------------------------------------------------------------------
 
-  it('enforces one ACTIVE delegation per (room, delegator, scope)', async () => {
-    const delegateId = await makeUser(db, 'wsm_delegate');
-    try {
-      const record = {
-        delegationId: randomUUID(),
-        roomId,
-        delegatorUserId: userId,
-        delegateUserId: delegateId,
-        scope: { all: true } as const,
-        scopeKey: 'all',
-        state: 'active' as const,
-        createdAt: NOW(),
-        revokedAt: null,
-      };
-      expect(await stores.delegations.insert(record)).not.toBeNull();
-      // The partial unique bites while the first is active…
-      expect(await stores.delegations.insert({ ...record, delegationId: randomUUID() })).toBeNull();
-      expect(
-        (await stores.delegations.listActiveByDelegate(roomId, delegateId)).some(
-          (d) => d.delegationId === record.delegationId,
-        ),
-      ).toBe(true);
-      expect(
-        (await stores.delegations.listActiveByDelegator(roomId, userId)).some(
-          (d) => d.delegationId === record.delegationId,
-        ),
-      ).toBe(true);
-
-      const revoked = await stores.delegations.revoke(record.delegationId, NOW());
-      expect(revoked?.state).toBe('revoked');
-      // …and releases after revocation.
-      expect(
-        await stores.delegations.insert({ ...record, delegationId: randomUUID() }),
-      ).not.toBeNull();
-      expect((await stores.delegations.listByRoom(roomId, 10)).length).toBeGreaterThanOrEqual(2);
-    } finally {
-      await db.delete(delegationRecords).where(eq(delegationRecords.roomId, roomId));
-      await db.delete(users).where(eq(users.userId, delegateId));
-    }
-  });
-
   // --- Challenges -----------------------------------------------------------------------
 
   it('CAS-resolves challenges per the pure table', async () => {
@@ -870,7 +653,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       resolvedAt: null,
     };
     await stores.challenges.insert(record);
-    expect(await stores.challenges.countOpenByProposal(proposalId)).toBe(1);
 
     const upheld = await stores.challenges.transition(record.challengeId, 'open', 'upheld', {
       note: 'Confirmed.',
@@ -887,7 +669,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
         resolvedAt: NOW(),
       }),
     ).toBeNull();
-    expect(await stores.challenges.countOpenByProposal(proposalId)).toBe(0);
     expect((await stores.challenges.listByProposal(proposalId))[0]?.challengeId).toBe(
       record.challengeId,
     );
@@ -1009,18 +790,48 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect(await audit.listChainedByRoom(roomId)).toHaveLength(2);
   });
 
+  it('marks an enactment with its audit entry, past a lost race for the chain, or not at all', async () => {
+    const { proposalId } = await proposals.insert(proposalOf(roomId, userId));
+    proposalIds.push(proposalId);
+    const { transact } = createDrizzleTreasuryStores(db);
+    const entry = (prevHash: string, integrityHash: string): GovernanceAuditRecord => ({
+      entryId: randomUUID(),
+      roomId,
+      actionType: 'proposal_executed',
+      actorUserId: null,
+      actionDetails: {},
+      simulationMode: false,
+      createdAt: NOW(),
+      prevHash,
+      integrityHash,
+    });
+    const enact = (fail: boolean) =>
+      transact(async (unit) => {
+        expect(await unit.proposals.markEnacted(proposalId, NOW())).toBe(true);
+        // Taken already; the transaction goes on to the head there is now.
+        expect(await unit.governanceAudit.appendChained(entry(HEX32('d'), HEX32('1')))).toBeNull();
+        const head = await unit.governanceAudit.chainHead(roomId);
+        await unit.governanceAudit.appendChained(entry(head?.integrityHash ?? '', HEX32('2')));
+        if (fail) throw new Error('lost');
+      });
+    await expect(enact(true)).rejects.toThrow('lost');
+    expect((await proposals.getById(proposalId))?.executionState).toBe('not_executed');
+    expect((await audit.chainHead(roomId))?.integrityHash).toBe(HEX32('f'));
+    await enact(false);
+    expect((await proposals.getById(proposalId))?.executionState).toBe('executed');
+    expect((await audit.chainHead(roomId))?.integrityHash).toBe(HEX32('2'));
+  });
+
   // --- Non-null mapping arms + scoped-type delegations -------------------------
 
   it('round-trips non-null optional columns across the mapping layer', async () => {
-    // A grant milestone carrying its payment-intent linkage.
-    const proposalId = await makeProposal();
-    const intent: PaymentIntentRecord = {
+    const intent: NewPaymentIntent = {
       paymentIntentId: randomUUID(),
       userId,
       roomId,
       treasuryId: treasury.treasuryId,
-      targetType: 'grant_payout',
-      targetId: proposalId,
+      targetType: 'bounty_contribution',
+      targetId: randomUUID(),
       asset: 'USDC',
       amount: '10',
       jurisdictionState: 'allowed',
@@ -1040,34 +851,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect(stored?.quoteRef).toEqual({ estimated_fee: '5' });
     expect(stored?.retryCount).toBe(1);
 
-    const milestoneId = randomUUID();
-    const grant = await stores.grants.insert({
-      grantId: randomUUID(),
-      roomId,
-      treasuryId: treasury.treasuryId,
-      proposalId,
-      recipientRef: 'coop',
-      purpose: 'Linked milestone',
-      amount: '10',
-      asset: 'USDC',
-      milestones: [
-        {
-          milestoneId,
-          description: 'All',
-          amount: '10',
-          state: 'accepted',
-          paymentIntentId: intent.paymentIntentId,
-        },
-      ],
-      milestoneState: 'accepted',
-      reviewState: 'cleared',
-      payoutState: 'scheduled',
-      auditSummary: 'ok',
-      createdAt: NOW(),
-    });
-    expect(grant?.milestones[0]?.paymentIntentId).toBe(intent.paymentIntentId);
-    expect((await stores.grants.getById(grant?.grantId ?? ''))?.auditSummary).toBe('ok');
-
     // A budget carrying rate-limit state.
     const budget = await stores.budgets.put(
       {
@@ -1082,23 +865,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       null,
     );
     expect(budget?.rateLimitState).toEqual({ burst: 2 });
-
-    // A TYPE-scoped delegation (the non-`all` scope arm).
-    const scoped = await stores.delegations.insert({
-      delegationId: randomUUID(),
-      roomId,
-      delegatorUserId: userId,
-      delegateUserId: userId,
-      scope: { proposal_type: 'capped_grant' },
-      scopeKey: 'type:capped_grant',
-      state: 'active',
-      createdAt: NOW(),
-      revokedAt: null,
-    });
-    expect(scoped?.scope).toEqual({ proposal_type: 'capped_grant' });
-    expect((await stores.delegations.getById(scoped?.delegationId ?? ''))?.scopeKey).toBe(
-      'type:capped_grant',
-    );
   });
 
   it('round-trips the remaining nullable-column arms', async () => {
@@ -1181,13 +947,13 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       (await stores.attestations.get(roomId, 'safety_override_acknowledged'))?.attestedByUserId,
     ).toBeNull();
 
-    // Intent expiresAt patch arm + a user-erased intent read (userId null arm).
-    const intent: PaymentIntentRecord = {
+    // Intent expiresAt patch arm.
+    const intent: NewPaymentIntent = {
       paymentIntentId: randomUUID(),
-      userId: null,
+      userId,
       roomId,
       treasuryId: treasury.treasuryId,
-      targetType: 'steward_compensation',
+      targetType: 'treasury_deposit',
       targetId: randomUUID(),
       asset: 'USDC',
       amount: '1',
@@ -1213,16 +979,62 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       NOW(),
     );
     expect(patched?.expiresAt).toBe(later);
-    expect(patched?.userId).toBeNull();
+  });
+
+  it('keeps the list of voters by the same rules as the in-memory store', async () => {
+    await voterStoreContract(stores.voters, {
+      room: roomId,
+      users: [userId, otherUserId],
+      wallets: [null, null],
+    });
+  });
+
+  it('follows a payout on the ledger: its number once, its enactment once', async () => {
+    const payoutOf = async (ledgerNumber: string) => {
+      const record = await proposals.insert({
+        ...proposalOf(roomId, userId),
+        simulationMode: false,
+        ledgerNumber,
+        ledgerEffect: { kind: 'payout', to: '42', resource: '1', amount: '1000' },
+      });
+      proposalIds.push(record.proposalId);
+      return record;
+    };
+    const payout = await payoutOf('9007199254740993'); // past 2^53
+    expect((await proposals.getByLedgerNumber(roomId, '9007199254740993'))?.ledgerEffect).toEqual(
+      payout.ledgerEffect,
+    );
+    // Two rows never share a number in one room.
+    await expect(payoutOf('9007199254740993')).rejects.toMatchObject({
+      cause: { code: '23505' },
+    });
+    expect(await proposals.renumber(payout.proposalId, '1', '5')).toBe(false);
+    expect(await proposals.renumber(payout.proposalId, '9007199254740993', '5')).toBe(true);
+    expect(await proposals.getByLedgerNumber(roomId, '9007199254740993')).toBeNull();
+
+    const count = async (since: string | null) =>
+      (await proposals.listLedgerPayouts(roomId, since)).length;
+    const enactedAt = NOW();
+    const later = new Date(Date.parse(enactedAt) + 1_000).toISOString();
+    expect(await count(null)).toBe(1);
+    expect(await count(later)).toBe(1); // not enacted, so it counts whatever the period
+    expect(await proposals.markEnacted(payout.proposalId, enactedAt)).toBe(true);
+    expect(await proposals.markEnacted(payout.proposalId, later)).toBe(false);
+    expect((await proposals.getById(payout.proposalId))?.executedAt).toBe(enactedAt);
+    expect(await count(enactedAt)).toBe(1);
+    expect(await count(later)).toBe(0);
+
+    expect(await proposals.setChallengeState(payout.proposalId, 'open')).toBe(true);
+    expect((await proposals.getById(payout.proposalId))?.challengeState).toBe('open');
   });
 
   it('claims, finalizes, and lists executable proposals atomically (Drizzle CAS)', async () => {
     const proposalId = await makeProposal();
     const past = new Date(Date.now() - 60_000).toISOString();
-    const settled = await proposals.casVotingState(proposalId, 'open', 'passed', {
+    const settled = await proposals.resolveVotingIfOpen(proposalId, {
+      votingState: 'passed',
       executionState: 'timelocked',
       executableAfter: past,
-      tallySnapshot: { outcome: 'passed' },
     });
     expect(settled?.executionState).toBe('timelocked');
 
@@ -1320,11 +1132,11 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect(await audit.countByRoom(roomId)).toBeGreaterThan(0);
   });
 
-  it('W3 surfaces: keyset pages, period deposits, per-asset reservations, unsettled query', async () => {
+  it('W3 surfaces: keyset pages and period deposits', async () => {
     // Keyset pagination over the treasury history is complete and duplicate-free.
     const pageIds: string[] = [];
     for (let i = 0; i < 3; i += 1) {
-      const record: PaymentIntentRecord = {
+      const record: NewPaymentIntent = {
         paymentIntentId: randomUUID(),
         userId,
         roomId,
@@ -1363,53 +1175,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     const since = new Date(Date.now() - 3_600_000).toISOString();
     const deposits = await stores.intents.listDepositsInPeriod(roomId, since);
     expect(deposits.length).toBeGreaterThanOrEqual(3);
-    expect(deposits.every((d) => d.targetType !== 'grant_payout')).toBe(true);
-
-    // Per-asset open reservations across categories.
-    const proposalId = await makeProposal();
-    await stores.reservations.insert({
-      reservationId: randomUUID(),
-      treasuryId: treasury.treasuryId,
-      proposalId,
-      category: 'bounty',
-      asset: 'USDC',
-      amount: '3',
-      state: 'reserved',
-      createdAt: NOW(),
-      updatedAt: NOW(),
-    });
-    const open = await stores.reservations.listActiveByTreasuryAsset(treasury.treasuryId, 'USDC');
-    expect(open.some((r) => r.proposalId === proposalId)).toBe(true);
-
-    // The unsettled query returns live production work only.
-    const unsettled = await proposals.listUnsettledByRoom(roomId, 100);
-    expect(unsettled.every((p) => !p.simulationMode)).toBe(true);
-    expect(
-      unsettled.every(
-        (p) =>
-          p.votingState === 'deliberation' ||
-          p.votingState === 'open' ||
-          (p.votingState === 'passed' &&
-            (p.executionState === 'timelocked' || p.executionState === 'executing')),
-      ),
-    ).toBe(true);
-    expect(unsettled.some((p) => p.proposalId === proposalId)).toBe(true);
-  });
-
-  // --- casVotingState (evolved knomosis proposal store) --------------------------------------
-
-  it('settles a proposal exactly once via the casVotingState gate', async () => {
-    const proposalId = await makeProposal();
-    const settled = await proposals.casVotingState(proposalId, 'open', 'passed', {
-      tallySnapshot: { outcome: 'passed', approve: '2', reject: '0' },
-      executionState: 'timelocked',
-      executableAfter: NOW(),
-      challengeWindowEndsAt: NOW(),
-    });
-    expect(settled?.votingState).toBe('passed');
-    expect(settled?.executionState).toBe('timelocked');
-    expect(settled?.tallySnapshot).toMatchObject({ outcome: 'passed' });
-    // A racing settle loses: the stored state is no longer `open`.
-    expect(await proposals.casVotingState(proposalId, 'open', 'rejected', {})).toBeNull();
+    expect(deposits.every((d) => d.roomId === roomId && d.createdAt >= since)).toBe(true);
   });
 });

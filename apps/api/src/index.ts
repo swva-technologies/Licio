@@ -136,7 +136,6 @@ import {
 } from './forum/services.js';
 import type { ContributionStore } from './forum/stores.js';
 import { toContributionPublic } from './forum/threads.js';
-import { resolveGovernanceConfig } from './governance/config.js';
 import { createDrizzleGovernanceStores } from './governance/drizzle-governance-stores.js';
 import {
   buildAuthorHistoryReader,
@@ -226,6 +225,7 @@ import {
 } from './invariants/services.js';
 import { storeKnomosisConfigValue } from './knomosis/config.js';
 import { exportFinancialWalletData, purgeFinancialWalletData } from './knomosis/data-rights.js';
+import { runningClock } from './knomosis/dev-ledger-rooms.js';
 import { createDrizzleKnomosisStores } from './knomosis/drizzle-knomosis-stores.js';
 import { FakeKnomosisGateway, HttpKnomosisGateway } from './knomosis/gateway.js';
 import { KNOMOSIS_PIN } from './knomosis/pin.js';
@@ -236,7 +236,6 @@ import {
   setKnomosisServices,
   setServicesGateway,
 } from './knomosis/services.js';
-import { createContractTypedDataVerifier } from './knomosis/signatures.js';
 import {
   buildGovernanceKillSwitchGuards,
   buildLawPackPort,
@@ -331,18 +330,17 @@ import {
 } from './telemetry/drizzle-telemetry-stores.js';
 import { startTelemetryScheduler, TELEMETRY_SCHEDULER_INTERVAL_MS } from './telemetry/scheduler.js';
 import { createInMemoryTelemetryServices, setTelemetryServices } from './telemetry/service.js';
-import { DrizzleElectorateBasisStore } from './treasury/drizzle-electorate-basis.js';
 import { createDrizzleTreasuryStores } from './treasury/drizzle-treasury-stores.js';
 import { buildWsmReadinessChecklistPort } from './treasury/readiness.js';
+import { loadRegistrar } from './treasury/registrar.js';
 import {
-  buildMembershipFactsPort,
+  buildRoomLedgerPort,
   buildRoomTreasuryPort,
-  buildStewardElectionPort,
-  buildTreasuryExecutorPort,
   buildTreasuryObligationsPort,
   createInMemoryTreasuryServices,
   setTreasuryServices,
 } from './treasury/services.js';
+import { buildMembershipFactsPort } from './treasury/voters.js';
 
 const env = validateServerEnv(process.env);
 const logger = createLogger(env.LOG_LEVEL);
@@ -1527,11 +1525,9 @@ if (db) {
   knomosisServices.deployments = knomosisStores.deployments;
   knomosisServices.actions = knomosisStores.actions;
   knomosisServices.events = knomosisStores.events;
-  knomosisServices.nonces = knomosisStores.nonces;
   knomosisServices.actorMappings = knomosisStores.actorMappings;
   knomosisServices.proposals = knomosisStores.proposals;
   knomosisServices.votes = knomosisStores.votes;
-  knomosisServices.proposalSignatures = knomosisStores.proposalSignatures;
   knomosisServices.simTreasury = knomosisStores.simTreasury;
   knomosisServices.governanceAudit = knomosisStores.governanceAudit;
   knomosisServices.reconciliation = knomosisStores.reconciliation;
@@ -1561,6 +1557,8 @@ identityServices.purgeFinancialWallets = async (userId) => {
   );
   if (treasuryServicesConfigured()) {
     await getTreasuryServices().intents.anonymizeUser(userId);
+    // The registrar takes the account off the rooms' voter lists.
+    await getTreasuryServices().voters.withdrawUser(userId);
   }
 };
 // The WS-U governance stores are SHARED with the law-pack port below.
@@ -1575,9 +1573,9 @@ const localeRegionResolver = buildRegionResolver(identityServices);
 knomosisServices.regionResolver = localeRegionResolver;
 // EIP-1271/6492 contract-wallet verification shares the CHAIN_RPC_URLS map
 // the identity SIWE flow uses; without endpoints only EOA signatures verify.
-const knomosisRpcUrls = identityServices.config.siwe.chainRpcUrls ?? {};
-knomosisServices.contractSiweVerifier = createContractVerifier(knomosisRpcUrls);
-knomosisServices.contractTypedDataVerifier = createContractTypedDataVerifier(knomosisRpcUrls);
+knomosisServices.contractSiweVerifier = createContractVerifier(
+  identityServices.config.siwe.chainRpcUrls ?? {},
+);
 // Gateway selection (fail-closed): production uses the HTTP client ONLY when
 // both env values are set (bearer token FILE-loaded, never inline); otherwise
 // null — every gateway consumer degrades closed.  Non-production gets the
@@ -1620,7 +1618,7 @@ if (env.KNOMOSIS_GATEWAY_URL !== undefined && env.KNOMOSIS_GATEWAY_TOKEN_FILE !=
     }),
   );
 } else if (env.NODE_ENV !== 'production') {
-  setServicesGateway(knomosisServices, new FakeKnomosisGateway());
+  setServicesGateway(knomosisServices, new FakeKnomosisGateway(runningClock()));
 }
 // DEV convenience (NEVER in production): a bare `pnpm dev` box has no admin surface
 // to flip the fail-closed WS-L runtime flags, so the wallet + governance surfaces
@@ -2165,13 +2163,6 @@ if (governanceLlmDecision.enabled) {
 
 setGovernanceService(
   createGovernanceService({
-    // Boot-resolved from the SAME knomosis.* source for the static election/agent
-    // config, but the crypto gate reads a LIVE getter so disabling the runtime
-    // flag immediately stops treasury execution (not just after a reboot).
-    config: resolveGovernanceConfig({
-      cryptoEnabled: knomosisServices.config().cryptoEnabled,
-    }),
-    cryptoFlag: () => knomosisServices.config().cryptoEnabled,
     stores: governanceStores,
     killSwitches: buildGovernanceKillSwitchGuards(knomosisServices),
     ...(governanceNlProvider ? { nlProvider: governanceNlProvider } : {}),
@@ -2213,28 +2204,12 @@ knomosisServices.readinessChecklist = buildReadinessChecklistPort(forumServices,
 // WS-M: the treasury-and-governance container over the SAME substrate — the
 // production Drizzle stores when a database is configured, the REAL membership
 // facts (forum subscription age + in-context governance participation +
-// identity verification), the shipped fail-closed treasury executor (WS-M is
-// its production caller), and forced elections for community-voted rotations.
+// identity verification), and the registrar that writes the rooms' voter lists.
 const treasuryServices = createInMemoryTreasuryServices({
   knomosis: knomosisServices,
   governanceStores,
-  membership: buildMembershipFactsPort(
-    forumServices,
-    identityServices,
-    knomosisServices,
-    // LAZY, and deliberately so: this container is built BEFORE the Drizzle stores are
-    // assigned over it, so a port capturing the store eagerly would capture the
-    // in-memory one and serve it in production.  Resolving per call reads whatever the
-    // boot finished wiring.  With no `db` the in-memory default applies.
-    db ? () => new DrizzleElectorateBasisStore(db) : undefined,
-  ),
-  treasuryExecutor: buildTreasuryExecutorPort(getGovernanceService()),
-  elections: buildStewardElectionPort(getGovernanceService(), (roomId) =>
-    // ONE measurement reporting the count AND its instant: the election records
-    // that instant as its open, and `castElectionVote` compares a voter's join
-    // against it.
-    forumServices.rooms.measureEligibleVoters(roomId),
-  ),
+  membership: buildMembershipFactsPort(forumServices, identityServices, knomosisServices),
+  registrar: loadRegistrar(env, knomosisServices.gateway),
 });
 if (db) {
   Object.assign(treasuryServices, createDrizzleTreasuryStores(db));
@@ -2244,10 +2219,11 @@ setTreasuryServices(treasuryServices);
 // (charter + elected seat/appeals + treasury policy + safety attestation),
 // replacing the fail-closed defaults.
 knomosisServices.readinessChecklist = buildWsmReadinessChecklistPort(treasuryServices);
-// WS-L.2.5b: wallet unlink now sees the LIVE WS-M obligations (unsettled
-// user: grants + in-flight intents), replacing the empty default (W12).
+// WS-L.2.5b: wallet unlink now sees the LIVE WS-M obligations (in-flight
+// intents), replacing the empty default (W12).
 knomosisServices.treasuryObligations = buildTreasuryObligationsPort(treasuryServices);
 knomosisServices.roomTreasuries = buildRoomTreasuryPort(treasuryServices);
+knomosisServices.roomLedger = buildRoomLedgerPort(treasuryServices);
 // The forum contribution path consults the in-room agent (subordinate to the
 // platform floor) for any room with an active community-approved binding. The
 // agent's author-history signals are read from the real identity + forum +

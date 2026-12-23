@@ -136,7 +136,12 @@ export function RoomGovernanceDialog({
               <GovernanceLifecyclePanel roomId={roomId} isRoomSteward={isRoomSteward} />
             ) : null}
             {active === 'treasury' && governanceEnabled && inLifecycle ? (
-              <TreasuryPanel roomId={roomId} joined={room.joined} isRoomSteward={isRoomSteward} />
+              <TreasuryPanel
+                roomId={roomId}
+                roomName={room.name}
+                joined={room.joined}
+                isRoomSteward={isRoomSteward}
+              />
             ) : null}
             {active === 'proposals' && governanceEnabled && inLifecycle ? (
               <ProposalsPanel

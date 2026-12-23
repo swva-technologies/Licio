@@ -17,6 +17,10 @@ export interface InMemoryRollback {
   beginRollback(): () => void;
 }
 
+/** The in-memory stores among these, which a unit has to put back itself. */
+export const rollbacksOf = (stores: readonly object[]): InMemoryRollback[] =>
+  stores.filter((store): store is InMemoryRollback => 'beginRollback' in store);
+
 /**
  * The rollback for a `Map`-backed store — which is nearly all of them.
  *

@@ -217,9 +217,8 @@ promotion PR fills it from this row.
 | Agreed values | UNMEASURED — **launch-blocking for testnet promotion** |
 | Tolerance | runs agree within ±50% per action type (fee markets vary); record median and p95 |
 
-**Procedure.** For each of the six registered action types
-(`proposal_sign`, `treasury_deposit`, `grant_payout`, `charter_update`,
-`bounty_contribution`, `steward_rotation`), execute ≥10 real actions and
+**Procedure.** For each registered action type (`KNOMOSIS_SIGNED_ACTIONS`,
+`packages/shared/src/knomosis/typed-data.ts`), execute ≥10 real actions and
 record the network fee and any Knomosis action-budget consumption
 (`GatewayBudget`, `apps/api/src/knomosis/gateway.ts`). Repeat.
 

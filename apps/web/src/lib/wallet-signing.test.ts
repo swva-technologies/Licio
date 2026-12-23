@@ -1,57 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-M.2.3b browser signing helper: nonces are canonical uint256 decimal
-// strings (and unique), expirations are unix seconds in the future, the wallet
-// is handed the payload exactly as built, and wallet rejection or a malformed
-// signature resolves to null (never an unhandled throw).
+// WS-M.2.3b browser signing helper: the wallet is handed the payload exactly as
+// built, and wallet rejection or a malformed signature resolves to null (never
+// an unhandled throw).
 
-import { buildTypedDataPayload } from '@licio/shared';
+import { ledgerTypedDataFor } from '@licio/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { Eip1193Provider } from '../wallet/eip1193.js';
-import {
-  discoverProviders,
-  freshNonce,
-  requestAccount,
-  signatureExpiration,
-  signTypedData,
-} from './wallet-signing.js';
+import { discoverProviders, requestAccount, signTypedData } from './wallet-signing.js';
 
 const ADDRESS = `0x${'cd'.repeat(20)}`;
-const DOMAIN = {
-  name: 'Licio' as const,
-  version: '1',
-  chainId: 11155111,
-  verifyingContract: `0x${'ef'.repeat(20)}`,
-};
-const MESSAGE = {
-  roomId: '77777777-7777-4777-8777-777777777777',
-  proposalId: '11111111-1111-4111-8111-111111111111',
-  purpose: 'vote',
-  choice: 'approve',
-  actor: ADDRESS,
-  nonce: '42',
-  expiration: '9999999999',
-  deploymentId: '66666666-6666-4666-8666-666666666666',
-};
-const PAYLOAD = buildTypedDataPayload('proposal_sign', DOMAIN, MESSAGE);
-
-describe('freshNonce / signatureExpiration', () => {
-  it('mints canonical uint256 decimal nonces that do not repeat', () => {
-    const seen = new Set<string>();
-    for (let i = 0; i < 50; i += 1) {
-      const nonce = freshNonce();
-      expect(nonce).toMatch(/^(0|[1-9]\d{0,77})$/);
-      seen.add(nonce);
-    }
-    expect(seen.size).toBe(50);
-  });
-
-  it('stamps a unix-seconds expiration in the future', () => {
-    const nowMs = 1_750_000_000_000;
-    const expiration = Number(signatureExpiration(nowMs));
-    expect(expiration).toBe(Math.floor(nowMs / 1000) + 600);
-  });
-});
+const PAYLOAD = ledgerTypedDataFor(
+  'proposal_cancel',
+  {
+    roomId: '77777777-7777-4777-8777-777777777777',
+    proposalId: '11111111-1111-4111-8111-111111111111',
+    ledgerProposal: '12',
+    actor: ADDRESS,
+    signer: '4',
+    nonce: '42',
+    deploymentId: '66666666-6666-4666-8666-666666666666',
+  },
+  {
+    resources: { USDC: '2' },
+    treasuryAccount: '9223372036854775815',
+    salt: `0x${'5a'.repeat(32)}`,
+  },
+);
 
 describe('signTypedData', () => {
   const sign = (request: Eip1193Provider['request']) =>

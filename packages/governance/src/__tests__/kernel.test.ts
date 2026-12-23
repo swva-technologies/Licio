@@ -41,15 +41,11 @@ const bounds: TreasuryBounds = {
 
 function action(over: Partial<TreasuryAction> = {}): TreasuryAction {
   return {
-    actionId: 'a1',
-    roomId: 'r1',
     category: 'member_distribution',
     amount: 50,
     asset: 'USDC',
-    timestamp: NOW,
     proposedAt: NOW,
     coiDeclared: false,
-    proposalRef: null,
     targetAllocation: null,
     ...over,
   };

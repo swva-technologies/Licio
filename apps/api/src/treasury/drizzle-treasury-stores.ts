@@ -9,20 +9,23 @@
 import {
   actionBudgets,
   type createDbClient,
-  delegationRecords,
+  type DbExecutor,
   governanceChallenges,
   governanceCharterVersions,
   paymentIntents,
   roomGovernanceProfiles,
   roomReadinessAttestations,
   roomTreasuries,
-  treasuryGrants,
+  roomVoters,
   treasuryReconciliationSnapshots,
-  treasuryReservations,
 } from '@licio/db';
 import { PAYMENT_INTENT_TIMED_STATES } from '@licio/governance';
 import type { PauseFlags, PaymentIntentState } from '@licio/shared';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import {
+  DrizzleGovernanceAuditStore,
+  DrizzleGovernanceProposalStore,
+} from '../knomosis/drizzle-knomosis-stores.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
 import type {
   ActionBudgetRecord,
@@ -33,24 +36,20 @@ import type {
   ChallengeStore,
   CharterStore,
   CharterVersionRecord,
-  DelegationRecordEntity,
-  DelegationStore,
   GovernanceProfileRecord,
   GovernanceProfileStore,
-  GrantMilestoneRecord,
-  GrantRecord,
-  GrantStore,
+  NewPaymentIntent,
   PaymentIntentRecord,
   PaymentIntentStore,
-  ReservationRecord,
-  ReservationState,
-  ReservationStore,
+  RoomVoterRecord,
+  RoomVoterStore,
   SnapshotRecord,
   SnapshotStore,
   TreasuryRecord,
   TreasuryStore,
+  TreasuryTransact,
 } from './stores.js';
-import { projectGrantAggregates, TERMINAL_INTENT_STATES } from './stores.js';
+import { TERMINAL_INTENT_STATES } from './stores.js';
 
 type Db = ReturnType<typeof createDbClient>;
 
@@ -79,7 +78,7 @@ function mapProfile(row: typeof roomGovernanceProfiles.$inferSelect): Governance
 }
 
 export class DrizzleGovernanceProfileStore implements GovernanceProfileStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async get(roomId: string): Promise<GovernanceProfileRecord | null> {
     const rows = await this.db
@@ -228,7 +227,7 @@ function mapCharter(row: typeof governanceCharterVersions.$inferSelect): Charter
 }
 
 export class DrizzleCharterStore implements CharterStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async latestByRoom(roomId: string): Promise<CharterVersionRecord | null> {
     const rows = await this.db
@@ -250,8 +249,11 @@ export class DrizzleCharterStore implements CharterStore {
   }
 
   async insert(record: CharterVersionRecord): Promise<CharterVersionRecord | null> {
-    try {
-      await this.db.insert(governanceCharterVersions).values({
+    // A taken (room, version) is skipped and not raised: an error would abort
+    // the transaction this may run in, and the retry with it.
+    const rows = await this.db
+      .insert(governanceCharterVersions)
+      .values({
         charterVersionId: record.charterVersionId,
         roomId: record.roomId,
         version: record.version,
@@ -259,12 +261,12 @@ export class DrizzleCharterStore implements CharterStore {
         contentHash: record.contentHash,
         createdByUserId: record.createdByUserId,
         createdAt: new Date(record.createdAt),
-      });
-      return record;
-    } catch (error) {
-      if (isUniqueViolation(error)) return null; // (room, version) collision
-      throw error;
-    }
+      })
+      .onConflictDoNothing({
+        target: [governanceCharterVersions.roomId, governanceCharterVersions.version],
+      })
+      .returning({ id: governanceCharterVersions.charterVersionId });
+    return rows.length > 0 ? record : null;
   }
 
   async listByRoom(roomId: string): Promise<CharterVersionRecord[]> {
@@ -405,6 +407,20 @@ export class DrizzleTreasuryStore implements TreasuryStore {
     return rows.length > 0;
   }
 
+  async getByLedgerRoom(deploymentId: string, ledgerRoom: string): Promise<TreasuryRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(roomTreasuries)
+      .where(
+        and(
+          eq(roomTreasuries.deploymentId, deploymentId),
+          eq(roomTreasuries.ledgerRoom, BigInt(ledgerRoom)),
+        ),
+      )
+      .limit(1);
+    return rows[0] ? mapTreasury(rows[0]) : null;
+  }
+
   async listAll(): Promise<TreasuryRecord[]> {
     const rows = await this.db.select().from(roomTreasuries);
     return rows.map(mapTreasury);
@@ -412,122 +428,6 @@ export class DrizzleTreasuryStore implements TreasuryStore {
 
   async clear(): Promise<void> {
     await this.db.delete(roomTreasuries);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Reservations
-// ---------------------------------------------------------------------------
-
-function mapReservation(row: typeof treasuryReservations.$inferSelect): ReservationRecord {
-  return {
-    reservationId: row.reservationId,
-    treasuryId: row.treasuryId,
-    proposalId: row.proposalId,
-    category: row.category,
-    asset: row.asset,
-    amount: row.amount,
-    state: row.state,
-    createdAt: iso(row.createdAt),
-    updatedAt: iso(row.updatedAt),
-  };
-}
-
-export class DrizzleReservationStore implements ReservationStore {
-  constructor(private readonly db: Db) {}
-
-  async getByProposal(proposalId: string): Promise<ReservationRecord | null> {
-    const rows = await this.db
-      .select()
-      .from(treasuryReservations)
-      .where(eq(treasuryReservations.proposalId, proposalId))
-      .limit(1);
-    return rows[0] ? mapReservation(rows[0]) : null;
-  }
-
-  async insert(record: ReservationRecord): Promise<ReservationRecord | null> {
-    try {
-      await this.db.insert(treasuryReservations).values({
-        reservationId: record.reservationId,
-        treasuryId: record.treasuryId,
-        proposalId: record.proposalId,
-        category: record.category,
-        asset: record.asset,
-        amount: record.amount,
-        state: record.state,
-        createdAt: new Date(record.createdAt),
-        updatedAt: new Date(record.updatedAt),
-      });
-      return record;
-    } catch (error) {
-      if (isUniqueViolation(error)) return null; // one per proposal
-      throw error;
-    }
-  }
-
-  async transition(
-    reservationId: string,
-    from: ReservationState,
-    to: ReservationState,
-    updatedAt: string,
-  ): Promise<boolean> {
-    const rows = await this.db
-      .update(treasuryReservations)
-      .set({ state: to, updatedAt: new Date(updatedAt) })
-      .where(
-        and(
-          eq(treasuryReservations.reservationId, reservationId),
-          eq(treasuryReservations.state, from),
-        ),
-      )
-      .returning({ reservationId: treasuryReservations.reservationId });
-    return rows.length > 0;
-  }
-
-  async listActiveByTreasury(treasuryId: string, category: string): Promise<ReservationRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(treasuryReservations)
-      .where(
-        and(
-          eq(treasuryReservations.treasuryId, treasuryId),
-          eq(treasuryReservations.category, category),
-          eq(treasuryReservations.state, 'reserved'),
-        ),
-      );
-    return rows.map(mapReservation);
-  }
-
-  async listActiveByTreasuryAsset(treasuryId: string, asset: string): Promise<ReservationRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(treasuryReservations)
-      .where(
-        and(
-          eq(treasuryReservations.treasuryId, treasuryId),
-          eq(treasuryReservations.asset, asset),
-          eq(treasuryReservations.state, 'reserved'),
-        ),
-      );
-    return rows.map(mapReservation);
-  }
-
-  async listConsumedByTreasury(treasuryId: string, category: string): Promise<ReservationRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(treasuryReservations)
-      .where(
-        and(
-          eq(treasuryReservations.treasuryId, treasuryId),
-          eq(treasuryReservations.category, category),
-          eq(treasuryReservations.state, 'consumed'),
-        ),
-      );
-    return rows.map(mapReservation);
-  }
-
-  async clear(): Promise<void> {
-    await this.db.delete(treasuryReservations);
   }
 }
 
@@ -599,7 +499,7 @@ export class DrizzlePaymentIntentStore implements PaymentIntentStore {
   }
 
   async findByIdempotencyKey(
-    userId: string | null,
+    userId: string,
     roomId: string,
     idempotencyKey: string,
   ): Promise<PaymentIntentRecord | null> {
@@ -608,14 +508,7 @@ export class DrizzlePaymentIntentStore implements PaymentIntentStore {
       .from(paymentIntents)
       .where(
         and(
-          userId === null
-            ? and(
-                isNull(paymentIntents.userId),
-                // The room-owned scope covers the PAYOUT classes only (0086):
-                // an ERASED member deposit also carries a null user.
-                inArray(paymentIntents.targetType, ['grant_payout', 'steward_compensation']),
-              )
-            : eq(paymentIntents.userId, userId),
+          eq(paymentIntents.userId, userId),
           eq(paymentIntents.roomId, roomId),
           eq(paymentIntents.idempotencyKey, idempotencyKey),
         ),
@@ -633,7 +526,7 @@ export class DrizzlePaymentIntentStore implements PaymentIntentStore {
     return rows[0] ? mapIntent(rows[0]) : null;
   }
 
-  async insert(record: PaymentIntentRecord): Promise<PaymentIntentRecord> {
+  async insert(record: NewPaymentIntent): Promise<PaymentIntentRecord> {
     try {
       await this.db.insert(paymentIntents).values({
         paymentIntentId: record.paymentIntentId,
@@ -658,9 +551,7 @@ export class DrizzlePaymentIntentStore implements PaymentIntentStore {
       });
       return record;
     } catch (error) {
-      // Both idempotency scopes collide here: (user, room, key) via the
-      // member unique index, (room, key) via the room-owned partial index
-      // (migration 0083) — either way the EXISTING row is the answer.
+      // The same (user, room, key) again: the EXISTING row is the answer.
       if (isUniqueViolation(error)) {
         const existing = await this.findByIdempotencyKey(
           record.userId,
@@ -750,11 +641,7 @@ export class DrizzlePaymentIntentStore implements PaymentIntentStore {
       .select()
       .from(paymentIntents)
       .where(
-        and(
-          eq(paymentIntents.roomId, roomId),
-          inArray(paymentIntents.targetType, ['treasury_deposit', 'bounty_contribution']),
-          gte(paymentIntents.createdAt, new Date(sinceIso)),
-        ),
+        and(eq(paymentIntents.roomId, roomId), gte(paymentIntents.createdAt, new Date(sinceIso))),
       );
     return rows.map(mapIntent);
   }
@@ -873,198 +760,6 @@ export class DrizzlePaymentIntentStore implements PaymentIntentStore {
 }
 
 // ---------------------------------------------------------------------------
-// Grants
-// ---------------------------------------------------------------------------
-
-function mapGrant(row: typeof treasuryGrants.$inferSelect): GrantRecord {
-  return {
-    grantId: row.grantId,
-    roomId: row.roomId,
-    treasuryId: row.treasuryId,
-    proposalId: row.proposalId,
-    recipientRef: row.recipientRef,
-    purpose: row.purpose,
-    amount: row.amount,
-    asset: row.asset,
-    milestones: row.milestones as GrantRecord['milestones'],
-    milestoneState: row.milestoneState,
-    reviewState: row.reviewState,
-    payoutState: row.payoutState,
-    auditSummary: row.auditSummary,
-    createdAt: iso(row.createdAt),
-  };
-}
-
-export class DrizzleGrantStore implements GrantStore {
-  constructor(private readonly db: Db) {}
-
-  async getById(grantId: string): Promise<GrantRecord | null> {
-    const rows = await this.db
-      .select()
-      .from(treasuryGrants)
-      .where(eq(treasuryGrants.grantId, grantId))
-      .limit(1);
-    return rows[0] ? mapGrant(rows[0]) : null;
-  }
-
-  async getByProposal(proposalId: string): Promise<GrantRecord | null> {
-    const rows = await this.db
-      .select()
-      .from(treasuryGrants)
-      .where(eq(treasuryGrants.proposalId, proposalId))
-      .limit(1);
-    return rows[0] ? mapGrant(rows[0]) : null;
-  }
-
-  async insert(record: GrantRecord): Promise<GrantRecord | null> {
-    try {
-      await this.db.insert(treasuryGrants).values({
-        grantId: record.grantId,
-        roomId: record.roomId,
-        treasuryId: record.treasuryId,
-        proposalId: record.proposalId,
-        recipientRef: record.recipientRef,
-        purpose: record.purpose,
-        amount: record.amount,
-        asset: record.asset,
-        milestones: record.milestones,
-        milestoneState: record.milestoneState,
-        reviewState: record.reviewState,
-        payoutState: record.payoutState,
-        auditSummary: record.auditSummary,
-        createdAt: new Date(record.createdAt),
-      });
-      return record;
-    } catch (error) {
-      if (isUniqueViolation(error)) return null; // one per proposal
-      throw error;
-    }
-  }
-
-  async update(record: GrantRecord): Promise<GrantRecord | null> {
-    const rows = await this.db
-      .update(treasuryGrants)
-      .set({
-        milestones: record.milestones,
-        milestoneState: record.milestoneState,
-        reviewState: record.reviewState,
-        payoutState: record.payoutState,
-        auditSummary: record.auditSummary,
-      })
-      .where(eq(treasuryGrants.grantId, record.grantId))
-      .returning();
-    return rows[0] ? mapGrant(rows[0]) : null;
-  }
-
-  async applyMilestoneTransition(
-    grantId: string,
-    milestoneId: string,
-    fromState: GrantMilestoneRecord['state'],
-    toState: GrantMilestoneRecord['state'],
-    paymentIntentId: string | null,
-  ): Promise<GrantRecord | null> {
-    // Row-locked read-modify-write: the transaction serializes concurrent
-    // milestone updates so neither snapshot can clobber the other's tranche.
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(treasuryGrants)
-        .where(eq(treasuryGrants.grantId, grantId))
-        .for('update')
-        .limit(1);
-      const row = rows[0];
-      if (row === undefined) return null;
-      const grant = mapGrant(row);
-      const milestone = grant.milestones.find((m) => m.milestoneId === milestoneId);
-      if (milestone === undefined || milestone.state !== fromState) return null;
-      milestone.state = toState;
-      if (paymentIntentId !== null) milestone.paymentIntentId = paymentIntentId;
-      const aggregates = projectGrantAggregates(grant.milestones, grant.payoutState);
-      const updated = await tx
-        .update(treasuryGrants)
-        .set({
-          milestones: grant.milestones,
-          milestoneState: aggregates.milestoneState,
-          payoutState: aggregates.payoutState,
-        })
-        .where(eq(treasuryGrants.grantId, grantId))
-        .returning();
-      return updated[0] ? mapGrant(updated[0]) : null;
-    });
-  }
-
-  async setPayoutState(
-    grantId: string,
-    payoutState: GrantRecord['payoutState'],
-    auditSummary?: string,
-  ): Promise<boolean> {
-    const rows = await this.db
-      .update(treasuryGrants)
-      .set({ payoutState, ...(auditSummary !== undefined ? { auditSummary } : {}) })
-      .where(eq(treasuryGrants.grantId, grantId))
-      .returning({ grantId: treasuryGrants.grantId });
-    return rows.length > 0;
-  }
-
-  async setReviewState(grantId: string, reviewState: GrantRecord['reviewState']): Promise<boolean> {
-    const rows = await this.db
-      .update(treasuryGrants)
-      .set({ reviewState })
-      .where(eq(treasuryGrants.grantId, grantId))
-      .returning({ grantId: treasuryGrants.grantId });
-    return rows.length > 0;
-  }
-
-  async listUnsettledByRecipient(recipientRef: string, limit: number): Promise<GrantRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(treasuryGrants)
-      .where(
-        and(
-          eq(treasuryGrants.recipientRef, recipientRef),
-          notInArray(treasuryGrants.payoutState, ['paid', 'clawed_back', 'closed']),
-        ),
-      )
-      .limit(limit);
-    return rows.map(mapGrant);
-  }
-
-  async listUnsettledByTreasury(
-    treasuryId: string,
-    limit: number,
-    afterId: string | null = null,
-  ): Promise<GrantRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(treasuryGrants)
-      .where(
-        and(
-          eq(treasuryGrants.treasuryId, treasuryId),
-          notInArray(treasuryGrants.payoutState, ['paid', 'clawed_back', 'closed']),
-          afterId === null ? undefined : gt(treasuryGrants.grantId, afterId),
-        ),
-      )
-      .orderBy(asc(treasuryGrants.grantId))
-      .limit(limit);
-    return rows.map(mapGrant);
-  }
-
-  async listByRoom(roomId: string, limit: number): Promise<GrantRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(treasuryGrants)
-      .where(eq(treasuryGrants.roomId, roomId))
-      .orderBy(desc(treasuryGrants.createdAt))
-      .limit(limit);
-    return rows.map(mapGrant);
-  }
-
-  async clear(): Promise<void> {
-    await this.db.delete(treasuryGrants);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Action budgets (optimistic concurrency via updated_at expectation)
 // ---------------------------------------------------------------------------
 
@@ -1081,7 +776,7 @@ function mapBudget(row: typeof actionBudgets.$inferSelect): ActionBudgetRecord {
 }
 
 export class DrizzleActionBudgetStore implements ActionBudgetStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async get(roomId: string, actorKey: string): Promise<ActionBudgetRecord | null> {
     const rows = await this.db
@@ -1097,8 +792,10 @@ export class DrizzleActionBudgetStore implements ActionBudgetStore {
     expectedUpdatedAt: string | null,
   ): Promise<ActionBudgetRecord | null> {
     if (expectedUpdatedAt === null) {
-      try {
-        await this.db.insert(actionBudgets).values({
+      // Not a caught violation: that would end the caller's transaction.
+      const inserted = await this.db
+        .insert(actionBudgets)
+        .values({
           budgetId: record.budgetId,
           roomId: record.roomId,
           actorKey: record.actorKey,
@@ -1106,12 +803,10 @@ export class DrizzleActionBudgetStore implements ActionBudgetStore {
           lastRefillAt: new Date(record.lastRefillAt),
           rateLimitState: record.rateLimitState,
           updatedAt: new Date(record.updatedAt),
-        });
-        return record;
-      } catch (error) {
-        if (isUniqueViolation(error)) return null; // insert-only collision
-        throw error;
-      }
+        })
+        .onConflictDoNothing()
+        .returning({ budgetId: actionBudgets.budgetId });
+      return inserted.length > 0 ? record : null;
     }
     const rows = await this.db
       .update(actionBudgets)
@@ -1138,152 +833,97 @@ export class DrizzleActionBudgetStore implements ActionBudgetStore {
 }
 
 // ---------------------------------------------------------------------------
-// Delegations
+// Voters on the ledger
 // ---------------------------------------------------------------------------
 
-function mapDelegation(row: typeof delegationRecords.$inferSelect): DelegationRecordEntity {
-  return {
-    delegationId: row.delegationId,
-    roomId: row.roomId,
-    delegatorUserId: row.delegatorUserId,
-    delegateUserId: row.delegateUserId,
-    scope: row.scope as DelegationRecordEntity['scope'],
-    scopeKey: row.scopeKey,
-    state: row.state,
-    createdAt: iso(row.createdAt),
-    revokedAt: isoOrNull(row.revokedAt),
-  };
+function mapVoter(row: typeof roomVoters.$inferSelect): RoomVoterRecord {
+  return { ...row, updatedAt: iso(row.updatedAt) };
 }
 
-export class DrizzleDelegationStore implements DelegationStore {
+export class DrizzleRoomVoterStore implements RoomVoterStore {
   constructor(private readonly db: Db) {}
 
-  async getById(delegationId: string): Promise<DelegationRecordEntity | null> {
-    const rows = await this.db
-      .select()
-      .from(delegationRecords)
-      .where(eq(delegationRecords.delegationId, delegationId))
-      .limit(1);
-    return rows[0] ? mapDelegation(rows[0]) : null;
-  }
-
-  async insert(record: DelegationRecordEntity): Promise<DelegationRecordEntity | null> {
+  async request(record: RoomVoterRecord): Promise<RoomVoterRecord | null> {
+    const updatedAt = new Date(record.updatedAt);
     try {
-      await this.db.insert(delegationRecords).values({
-        delegationId: record.delegationId,
-        roomId: record.roomId,
-        delegatorUserId: record.delegatorUserId,
-        delegateUserId: record.delegateUserId,
-        scope: record.scope,
-        scopeKey: record.scopeKey,
-        state: record.state,
-        createdAt: new Date(record.createdAt),
-        revokedAt: dateOrNull(record.revokedAt),
-      });
-      return record;
+      const rows = await this.db
+        .insert(roomVoters)
+        .values({ ...record, wanted: true, member: false, updatedAt })
+        .onConflictDoUpdate({
+          target: [roomVoters.roomId, roomVoters.actorId],
+          set: {
+            userId: record.userId,
+            walletAccountId: record.walletAccountId,
+            wanted: true,
+            updatedAt,
+          },
+          setWhere: sql`${roomVoters.userId} = ${record.userId} OR NOT (${roomVoters.wanted} OR ${roomVoters.member})`,
+        })
+        .returning();
+      return rows[0] ? mapVoter(rows[0]) : null;
     } catch (error) {
-      if (isUniqueViolation(error)) return null; // one active per scope
+      // `room_voter_user_uq`: this member votes with another wallet already.
+      if (isUniqueViolation(error)) return null;
       throw error;
     }
   }
 
-  async revoke(delegationId: string, revokedAt: string): Promise<DelegationRecordEntity | null> {
-    const rows = await this.db
-      .update(delegationRecords)
-      .set({ state: 'revoked', revokedAt: new Date(revokedAt) })
-      .where(
-        and(
-          eq(delegationRecords.delegationId, delegationId),
-          eq(delegationRecords.state, 'active'),
-        ),
-      )
-      .returning();
-    return rows[0] ? mapDelegation(rows[0]) : null;
-  }
-
-  async listActiveByDelegate(
-    roomId: string,
-    delegateUserId: string,
-  ): Promise<DelegationRecordEntity[]> {
+  async getByUser(roomId: string, userId: string): Promise<RoomVoterRecord | null> {
     const rows = await this.db
       .select()
-      .from(delegationRecords)
+      .from(roomVoters)
+      .where(and(eq(roomVoters.roomId, roomId), eq(roomVoters.userId, userId)))
+      .orderBy(desc(roomVoters.wanted))
+      .limit(1);
+    return rows[0] ? mapVoter(rows[0]) : null;
+  }
+
+  async listAll(): Promise<RoomVoterRecord[]> {
+    return (await this.db.select().from(roomVoters)).map(mapVoter);
+  }
+
+  async withdraw(roomId: string, userId: string, updatedAt: string): Promise<void> {
+    await this.db
+      .update(roomVoters)
+      .set({ wanted: false, updatedAt: new Date(updatedAt) })
+      .where(and(eq(roomVoters.roomId, roomId), eq(roomVoters.userId, userId), roomVoters.wanted));
+  }
+
+  async withdrawUser(userId: string): Promise<number> {
+    const rows = await this.db
+      .update(roomVoters)
+      .set({ userId: null, walletAccountId: null, wanted: false })
+      .where(eq(roomVoters.userId, userId))
+      .returning({ voterId: roomVoters.voterId });
+    return rows.length;
+  }
+
+  async setMember(
+    roomId: string,
+    actorId: string,
+    member: boolean,
+    updatedAt: string,
+  ): Promise<void> {
+    await this.db
+      .update(roomVoters)
+      .set({ member, updatedAt: new Date(updatedAt) })
+      .where(and(eq(roomVoters.roomId, roomId), eq(roomVoters.actorId, actorId)));
+  }
+
+  async deleteSettled(voterId: string): Promise<void> {
+    await this.db
+      .delete(roomVoters)
       .where(
         and(
-          eq(delegationRecords.roomId, roomId),
-          eq(delegationRecords.delegateUserId, delegateUserId),
-          eq(delegationRecords.state, 'active'),
+          eq(roomVoters.voterId, voterId),
+          eq(roomVoters.wanted, false),
+          eq(roomVoters.member, false),
         ),
       );
-    return rows.map(mapDelegation);
-  }
-
-  async listActiveByDelegator(
-    roomId: string,
-    delegatorUserId: string,
-  ): Promise<DelegationRecordEntity[]> {
-    const rows = await this.db
-      .select()
-      .from(delegationRecords)
-      .where(
-        and(
-          eq(delegationRecords.roomId, roomId),
-          eq(delegationRecords.delegatorUserId, delegatorUserId),
-          eq(delegationRecords.state, 'active'),
-        ),
-      );
-    return rows.map(mapDelegation);
-  }
-
-  async listByDelegators(
-    roomId: string,
-    delegatorUserIds: readonly string[],
-  ): Promise<DelegationRecordEntity[]> {
-    if (delegatorUserIds.length === 0) return [];
-    // ONE indexed read for every candidate — `delegation_delegator_idx`
-    // (migration 0113) covers `(room_id, delegator_user_id)` across ALL states,
-    // which neither existing index could: the active partial unique excludes the
-    // revoked rows this predicate must see, and the other is keyed on the delegate.
-    const rows = await this.db
-      .select()
-      .from(delegationRecords)
-      .where(
-        and(
-          eq(delegationRecords.roomId, roomId),
-          inArray(delegationRecords.delegatorUserId, [...delegatorUserIds]),
-        ),
-      );
-    return rows.map(mapDelegation);
-  }
-
-  async listByDelegator(
-    roomId: string,
-    delegatorUserId: string,
-  ): Promise<DelegationRecordEntity[]> {
-    const rows = await this.db
-      .select()
-      .from(delegationRecords)
-      .where(
-        and(
-          eq(delegationRecords.roomId, roomId),
-          eq(delegationRecords.delegatorUserId, delegatorUserId),
-        ),
-      );
-    return rows.map(mapDelegation);
-  }
-
-  async listByRoom(roomId: string, limit: number): Promise<DelegationRecordEntity[]> {
-    const rows = await this.db
-      .select()
-      .from(delegationRecords)
-      .where(eq(delegationRecords.roomId, roomId))
-      .orderBy(desc(delegationRecords.createdAt))
-      .limit(limit);
-    return rows.map(mapDelegation);
   }
 
   async clear(): Promise<void> {
-    await this.db.delete(delegationRecords);
+    await this.db.delete(roomVoters);
   }
 }
 
@@ -1308,7 +948,7 @@ function mapChallenge(row: typeof governanceChallenges.$inferSelect): ChallengeR
 }
 
 export class DrizzleChallengeStore implements ChallengeStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async getById(challengeId: string): Promise<ChallengeRecord | null> {
     const rows = await this.db
@@ -1367,19 +1007,6 @@ export class DrizzleChallengeStore implements ChallengeStore {
       .where(eq(governanceChallenges.proposalId, proposalId))
       .orderBy(governanceChallenges.createdAt);
     return rows.map(mapChallenge);
-  }
-
-  async countOpenByProposal(proposalId: string): Promise<number> {
-    const rows = await this.db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(governanceChallenges)
-      .where(
-        and(
-          eq(governanceChallenges.proposalId, proposalId),
-          inArray(governanceChallenges.state, ['open', 'escalated']),
-        ),
-      );
-    return rows[0]?.count ?? 0;
   }
 
   async clear(): Promise<void> {
@@ -1513,13 +1140,22 @@ export function createDrizzleTreasuryStores(db: Db) {
     profiles: new DrizzleGovernanceProfileStore(db),
     charters: new DrizzleCharterStore(db),
     treasuries: new DrizzleTreasuryStore(db),
-    reservations: new DrizzleReservationStore(db),
     intents: new DrizzlePaymentIntentStore(db),
-    grants: new DrizzleGrantStore(db),
     budgets: new DrizzleActionBudgetStore(db),
-    delegations: new DrizzleDelegationStore(db),
+    voters: new DrizzleRoomVoterStore(db),
     challenges: new DrizzleChallengeStore(db),
     snapshots: new DrizzleSnapshotStore(db),
     attestations: new DrizzleAttestationStore(db),
+    transact: ((work) =>
+      db.transaction((tx) =>
+        work({
+          proposals: new DrizzleGovernanceProposalStore(tx),
+          challenges: new DrizzleChallengeStore(tx),
+          budgets: new DrizzleActionBudgetStore(tx),
+          governanceAudit: new DrizzleGovernanceAuditStore(tx),
+          profiles: new DrizzleGovernanceProfileStore(tx),
+          charters: new DrizzleCharterStore(tx),
+        }),
+      )) satisfies TreasuryTransact,
   };
 }

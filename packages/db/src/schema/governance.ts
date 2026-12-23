@@ -394,23 +394,3 @@ export const roomPendingRemoderations = knomosisSchema.table(
   ],
 );
 export type RoomPendingRemoderationRow = typeof roomPendingRemoderations.$inferSelect;
-
-/** Log of agent-submitted treasury actions and their kernel verdicts (WS-U.5). */
-export const agentTreasuryActions = knomosisSchema.table(
-  'agent_treasury_action',
-  {
-    actionId: uuid('action_id').primaryKey().defaultRandom(),
-    roomId: uuid('room_id').notNull(), // soft ref
-    category: text('category').notNull(),
-    amount: numeric('amount').notNull(),
-    asset: text('asset'),
-    // The per-asset target allocation for an investment_rebalance (null otherwise),
-    // persisted so an accepted rebalance is auditable/replayable against the bands.
-    targetAllocation: jsonb('target_allocation'),
-    accepted: boolean('accepted').notNull(),
-    verdict: jsonb('verdict').notNull(), // the kernel Verdict (evidence or rejection)
-    executedAt: instant('executed_at').notNull().defaultNow(),
-  },
-  (t) => [index('agent_treasury_action_room_idx').on(t.roomId)],
-);
-export type AgentTreasuryActionRow = typeof agentTreasuryActions.$inferSelect;

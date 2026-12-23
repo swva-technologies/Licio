@@ -12,7 +12,7 @@
 //
 // Three implementations of one interface:
 //  - `FakeKnomosisGateway` — a small in-memory ledger for dev and tests:
-//    accounts, nonces, balances and the ledger's own events, no network.
+//    accounts, nonces, balances, rooms and the ledger's own events, no network.
 //    The contract test runs the real gateway beside it.
 //  - `HttpKnomosisGateway` — the fetch client, with a file-loaded service
 //    token.  It speaks only to a gateway whose `/v1/info` reports the pinned
@@ -22,9 +22,17 @@
 // The gateway holds no user keys and neither does this client: the wallet
 // signed the action, and its bytes are forwarded as they are.
 
-import { encodeLedgerSignedAction, type LedgerSignedAction } from '@licio/shared';
-import type { z } from 'zod';
+import type { LedgerVoteRule } from '@licio/governance';
 import {
+  encodeLedgerSignedAction,
+  type LedgerSignedAction,
+  ledgerTreasuryAccount,
+} from '@licio/shared';
+import type { z } from 'zod';
+import { DevLedgerRooms, type LedgerPayout } from './dev-ledger-rooms.js';
+import {
+  type GatewayProposal,
+  type GatewayRoom,
   gatewayAccountSchema,
   gatewayBalanceListSchema,
   gatewayBudgetSchema,
@@ -32,9 +40,11 @@ import {
   type gatewayEventSchema,
   gatewayGapSchema,
   gatewayInfoSchema,
+  gatewayProposalSchema,
   gatewayRoomSchema,
   gatewayVerdictSchema,
 } from './gateway-schemas.js';
+import { roomEventOf } from './room-events.js';
 
 export type GatewaySubmitResult =
   | { kind: 'accepted' }
@@ -47,7 +57,6 @@ export type GatewaySubmitResult =
 export type GatewayEvent = z.infer<typeof gatewayEventSchema>;
 export type GatewayAccount = z.infer<typeof gatewayAccountSchema>;
 export type GatewayBudget = z.infer<typeof gatewayBudgetSchema>;
-export type GatewayRoom = z.infer<typeof gatewayRoomSchema>;
 
 export type GatewayEventsResult =
   | {
@@ -85,6 +94,7 @@ export interface KnomosisGateway {
   getBalances(actorId: string): Promise<GatewayRead<GatewayBalances>>;
   getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>>;
   getRoom(room: string): Promise<GatewayRead<GatewayRoom>>;
+  getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>>;
   getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult>;
 }
 
@@ -102,28 +112,43 @@ interface FakeAccount {
  *  deployment's USDC (pin.config.json). */
 const DEV_GRANT: Readonly<Record<string, bigint>> = { '2': 10n ** 15n };
 
+/** The rule of a room nobody opened: a day to vote, a day's delay, a week to
+ *  enact, at 240 turns a day. */
+const DEV_RULE: LedgerVoteRule = {
+  quorumBps: 2_000n,
+  thresholdBps: 5_000n,
+  window: 240n,
+  delay: 240n,
+  grace: 1_680n,
+};
+
 const OFFLINE = { kind: 'unavailable', detail: 'gateway offline (simulated)' } as const;
 
 export class FakeKnomosisGateway implements KnomosisGateway {
   readonly #accounts = new Map<string, FakeAccount>();
   readonly #balances = new Map<string, bigint>();
-  readonly #stewards = new Map<string, string>();
-  readonly #enacted = new Set<string>();
   readonly #verdicts = new Map<string, GatewaySubmitResult>();
   readonly #events: GatewayEvent[] = [];
   #seq = 0n;
   #oldestRetainedSeq = 1n;
   #declineNext: string | null = null;
 
+  /** Its rooms, and its turn. */
+  readonly rooms: DevLedgerRooms;
   /** When true, every call reports `unavailable` (outage simulation). */
   offline = false;
-  /** When false, an address or room that is not there stays missing.  In dev
-   *  the first lookup registers and funds an account, because nobody bridges
-   *  money to an in-memory ledger, and a room nobody opened is the room of the
-   *  account registered last. */
+  /** When false, an address that is not there stays missing.  In dev the first
+   *  lookup registers and funds an account, because nobody bridges money to an
+   *  in-memory ledger. */
   createOnLookup = true;
   /** Whether an entry of this ledger's log is final. */
   final = true;
+
+  /** `clock`: the turns that pass by themselves; without one, time stands still
+   *  until `rooms.skip`. */
+  constructor(clock?: () => bigint) {
+    this.rooms = new DevLedgerRooms(clock);
+  }
 
   // --- Controls -------------------------------------------------------------
 
@@ -149,8 +174,33 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     return seq;
   }
 
-  openRoom(room: string, steward: string): void {
-    this.#stewards.set(room, steward);
+  /** Open a room as its steward would, with the same account as registrar. */
+  openRoom(room: string, steward: string, rule: LedgerVoteRule = DEV_RULE): void {
+    const officer = BigInt(steward);
+    this.rooms.apply(
+      steward,
+      {
+        kind: 'openRoom',
+        room: BigInt(room),
+        registrar: officer,
+        steward: officer,
+        charterHash: new Uint8Array(32),
+        exitAddress: Uint8Array.from(
+          Buffer.from(BigInt(room).toString(16).padStart(40, '0'), 'hex'),
+        ),
+        charterQuorumBps: rule.quorumBps,
+        charterThresholdBps: rule.thresholdBps,
+        charterWindow: rule.window,
+        charterDelay: rule.delay,
+        charterGrace: rule.grace,
+        payoutQuorumBps: rule.quorumBps,
+        payoutThresholdBps: rule.thresholdBps,
+        payoutWindow: rule.window,
+        payoutDelay: rule.delay,
+        payoutGrace: rule.grace,
+      },
+      () => false,
+    );
   }
 
   setBalance(actorId: string, resource: string, amount: string): void {
@@ -182,23 +232,40 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     const account = this.#account(signer.toString());
     if (account === undefined) return 'unknown signer';
     if (nonce !== account.nextNonce) return 'nonce mismatch';
-    if (action.kind !== 'transfer' && action.kind !== 'enactPayout') return 'unsupported action';
-    const resource = action.resource.toString();
-    let from = signer;
-    if (action.kind === 'enactPayout') {
-      from = (1n << 63n) | action.room;
-      const proposal = `${action.room}/${action.proposal}`;
-      if (this.#enacted.has(proposal)) return 'proposal already enacted';
-      if (this.#held(from.toString(), resource) < action.amount) return 'insufficient balance';
-      this.#enacted.add(proposal);
-    } else {
+    let payment: (LedgerPayout & { from: string }) | null = null;
+    let event: Pick<GatewayEvent, 'type' | 'payload'>[] = [];
+    if (action.kind === 'transfer') {
       if (action.sender !== signer) return 'not the sender';
-      if (this.#held(from.toString(), resource) < action.amount) return 'insufficient balance';
+      payment = {
+        from: account.actorId,
+        resource: `${action.resource}`,
+        recipient: `${action.recipient}`,
+        amount: action.amount,
+      };
+      if (this.#held(payment.from, payment.resource) < payment.amount)
+        return 'insufficient balance';
+    } else if ('room' in action) {
+      const from = ledgerTreasuryAccount(`${action.room}`);
+      const paid = this.rooms.apply(
+        account.actorId,
+        action,
+        ({ resource, amount }) => this.#held(from, resource) >= amount,
+      );
+      if (typeof paid === 'string') return paid;
+      if (paid !== null) payment = { ...paid, from };
+      event = [roomEventOf(action, account.actorId)];
+    } else {
+      return 'unsupported action';
     }
     account.nextNonce += 1n;
     this.append(
-      this.#move(from.toString(), resource, -action.amount),
-      this.#move(action.recipient.toString(), resource, action.amount),
+      ...(payment === null
+        ? []
+        : [
+            this.#move(payment.from, payment.resource, -payment.amount),
+            this.#move(payment.recipient, payment.resource, payment.amount),
+          ]),
+      ...event,
       {
         type: 'nonceAdvanced',
         payload: {
@@ -278,20 +345,14 @@ export class FakeKnomosisGateway implements KnomosisGateway {
 
   async getRoom(room: string): Promise<GatewayRead<GatewayRoom>> {
     if (this.offline) return OFFLINE;
-    const steward =
-      this.#stewards.get(room) ??
-      (this.createOnLookup ? [...this.#accounts.values()].at(-1)?.actorId : undefined);
-    if (steward === undefined) return { kind: 'missing' };
-    this.#stewards.set(room, steward);
-    return {
-      kind: 'ok',
-      value: {
-        room,
-        steward,
-        treasury: ((1n << 63n) | BigInt(room)).toString(),
-        charter: { exitAddress: `0x${BigInt(room).toString(16).padStart(40, '0')}` },
-      },
-    };
+    const value = this.rooms.room(room);
+    return value === null ? { kind: 'missing' } : { kind: 'ok', value };
+  }
+
+  async getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>> {
+    if (this.offline) return OFFLINE;
+    const value = this.rooms.proposal(room, proposal);
+    return value === null ? { kind: 'missing' } : { kind: 'ok', value };
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {
@@ -497,6 +558,13 @@ export class HttpKnomosisGateway implements KnomosisGateway {
 
   getRoom(room: string): Promise<GatewayRead<GatewayRoom>> {
     return this.#read(`/v1/rooms/${encodeURIComponent(room)}`, gatewayRoomSchema);
+  }
+
+  getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>> {
+    return this.#read(
+      `/v1/rooms/${encodeURIComponent(room)}/proposals/${encodeURIComponent(proposal)}`,
+      gatewayProposalSchema,
+    );
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {

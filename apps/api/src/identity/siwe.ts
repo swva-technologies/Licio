@@ -14,9 +14,10 @@
 // The verified address is hashed under the AUTH-domain HMAC key — domain-separated
 // from the financial-wallet key — so signing in with a wallet can never be
 // correlated with a financial WalletAccount (§19.5).
+import { truncateForDisplay } from '@licio/shared';
 import { createPublicClient, http, recoverMessageAddress } from 'viem';
 import { generateSiweNonce, parseSiweMessage } from 'viem/siwe';
-import { deriveKey, hmacHex, KEY_DOMAINS, truncateAddress } from './crypto.js';
+import { deriveKey, hmacHex, KEY_DOMAINS } from './crypto.js';
 import type { EphemeralStore } from './ephemeral-store.js';
 
 export interface SiweConfig {
@@ -208,7 +209,7 @@ export async function verifySiwe(input: VerifySiweInput): Promise<SiweResult> {
     ok: true,
     address: fields.address,
     addressLower: fields.address.toLowerCase(),
-    addressTruncated: truncateAddress(fields.address),
+    addressTruncated: truncateForDisplay(fields.address),
     chainId: fields.chainId,
     walletType,
   };

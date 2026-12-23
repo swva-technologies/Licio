@@ -87,13 +87,3 @@ export function accountRef(masterSecret: string, identifier: string): string {
   const key = deriveKey(masterSecret, KEY_DOMAINS.accountRef);
   return hmacHex(key, identifier.toLowerCase());
 }
-
-/**
- * Truncate a hex address to a display form `0x12ab…cd34`.  Pure display — never a
- * security boundary.  Inputs shorter than the head+tail simply round-trip.
- */
-export function truncateAddress(address: string): string {
-  const a = address.trim();
-  if (a.length <= 12) return a;
-  return `${a.slice(0, 6)}…${a.slice(-4)}`;
-}

@@ -18,7 +18,8 @@ import { decCompare } from '@licio/governance';
 import type { KnomosisReasonCode, KnomosisSignedActionType, SubmissionState } from '@licio/shared';
 import {
   featureCellForAction,
-  isLedgerSignedActionType,
+  isKnomosisSignedActionType,
+  isRoomActionType,
   parseLedgerAction,
   REAL_FUNDS_ENVIRONMENTS,
   reviewSubjectForAction,
@@ -29,8 +30,13 @@ import type { EphemeralStore } from '../identity/ephemeral-store.js';
 import type { KnomosisRuntimeConfig } from './config.js';
 import type { KnomosisGateway } from './gateway.js';
 import { pinnedDeployment } from './pin.js';
-import type { CompliancePort, RoomTreasuryPort } from './ports.js';
-import { worstSanctionsVerdict } from './ports.js';
+import {
+  type CompliancePort,
+  type RoomLedgerPort,
+  type RoomTreasuryPort,
+  roomActionObjection,
+  worstSanctionsVerdict,
+} from './ports.js';
 import {
   buildHumanSummary,
   buildLedgerPayload,
@@ -39,11 +45,13 @@ import {
   consumePreflightToken,
   FUND_TRANSFER_ACTIONS,
   type LawPackPort,
-  MODE_ENVIRONMENTS,
+  modePermits,
   type PreflightTokenBinding,
   peekPreflightToken,
   preflightBindingMismatch,
   type RoomGovernancePort,
+  reviewRefFor,
+  roomScope,
 } from './preflight.js';
 import { ledgerSignatureBytes, ledgerSignatureFailure } from './signatures.js';
 import type {
@@ -94,6 +102,9 @@ export interface SubmissionDeps {
   rooms: RoomGovernancePort;
   /** Where the room's money is: half of what the signature covers. */
   roomTreasuries: RoomTreasuryPort;
+  /** The room's own actions: re-run at submit, like every gate that can change
+   *  while the preflight token lives. */
+  roomLedger: RoomLedgerPort;
   /** Compliance seam — the §23.5 step-7/7b/8 sanctions/jurisdiction/fraud gates
    *  are RE-RUN at submit (a recipient can be sanctioned, a region blocked, or a
    *  fraud signal flip during the token TTL) so a stale token never forwards on a
@@ -212,8 +223,7 @@ function replayOrRetry(record: KnomosisActionRecordEntity): SubmitActionOutcome 
  * enforce, asked in one place so they cannot drift apart:
  *
  *   • `(actor, idempotency_key)` — the caller's own earlier attempt;
- *   • the payment intent — whoever settled it first, which for a room-owned
- *     payout is another steward under their own actor scope.
+ *   • the payment intent — an earlier attempt of the caller's under another key.
  *
  * The intent lookup trusts `input.paymentIntentId` because the ROUTE authorizes
  * the claim before calling us (owner, room, asset, amount, target) — the same
@@ -274,10 +284,10 @@ export async function submitAction(
     };
   }
   const { actionType, typedDataMessage: message } = input;
-  const payload = isLedgerSignedActionType(actionType)
+  const payload = isKnomosisSignedActionType(actionType)
     ? await buildLedgerPayload(deps, deployment, input.roomId, actionType, message)
     : null;
-  if (!isLedgerSignedActionType(actionType) || payload === null) {
+  if (!isKnomosisSignedActionType(actionType) || payload === null) {
     return {
       ok: false,
       status: 400,
@@ -345,12 +355,12 @@ export async function submitAction(
   }
 
   // RE-RUN the MUTABLE governance gates (room mode + role) BEFORE reserving: a
-  // room can be FROZEN or a mode changed, and a steward/member role revoked,
-  // during the token TTL — a high-impact grant_payout/steward_rotation must not
-  // reserve/forward on the stale preflight authorization (WS-L.3.2a re-runs
+  // room can be FROZEN or a mode changed, and a membership or an officer's seat
+  // lost, during the token TTL — a high-impact action must not reserve/forward on
+  // the stale preflight authorization (WS-L.3.2a re-runs
   // WS-L.3.1a steps 2 + 4).
   const room = await deps.rooms.roomGovernance(input.roomId);
-  if (room === null || room.mode === 'frozen') {
+  if (room === null || (room.mode === 'frozen' && actionType !== 'proposal_cancel')) {
     return {
       ok: false,
       status: 409,
@@ -358,7 +368,7 @@ export async function submitAction(
       message: 'This room’s governance is frozen or unavailable.',
     };
   }
-  if (!MODE_ENVIRONMENTS[room.mode]?.includes(deployment.environment)) {
+  if (!modePermits(room.mode, actionType, deployment.environment)) {
     return {
       ok: false,
       status: 409,
@@ -366,24 +376,22 @@ export async function submitAction(
       message: 'This room’s governance mode no longer permits real actions on this deployment.',
     };
   }
-  const stewardOnly = actionType === 'grant_payout';
-  const permitted = stewardOnly
-    ? await deps.rooms.isSteward(input.roomId, input.userId)
-    : await deps.rooms.isMember(input.roomId, input.userId);
-  if (!permitted) {
+  if (!(await deps.rooms.isMember(input.roomId, input.userId))) {
     return {
       ok: false,
       status: 409,
       code: 'ROLE_INSUFFICIENT',
-      message: stewardOnly
-        ? 'This action requires a room steward.'
-        : 'This action requires room membership.',
+      message: 'This action requires room membership.',
     };
   }
+  const objection = isRoomActionType(actionType)
+    ? await roomActionObjection(deps.roomLedger, actionType, roomScope(input), message)
+    : null;
+  if (objection !== null) return { ok: false, status: 409, ...objection };
 
   // RE-RUN the §23.5 step-5 LAW-PACK CAP gate at submit for spend actions: a room
-  // can LOWER or REMOVE the grant/bounty per-action cap during the preflight-token
-  // TTL, so a previously-preflighted `grant_payout`/`bounty_contribution` must not
+  // can LOWER or REMOVE the bounty per-action cap during the preflight-token
+  // TTL, so a previously-preflighted `bounty_contribution` must not
   // forward over the NEW cap (WS-L.3.2a re-runs WS-L.3.1a step 5).
   const capCategory = CAP_CATEGORY[actionType];
   if (capCategory !== undefined) {
@@ -498,12 +506,12 @@ export async function submitAction(
       userId: input.userId,
       actionType,
       amountMinorUnits: message['amount'] ?? null,
-      // ONLY an intent-backed transfer names a review attempt (its intent id).  A
+      // ONLY an intent-backed transfer or a proposal names a review attempt.  A
       // direct one passes NO ref (the same choice the preflight makes), so its
       // high-value case is day-bucketed and NEVER honors a clearance — a direct
       // high-value transfer cannot be cleared-and-reused for an unlimited stream;
       // it must go through a payment intent to be reviewable.
-      reviewRef: input.paymentIntentId ?? null,
+      reviewRef: reviewRefFor(actionType, message, input.paymentIntentId),
       // The same subject the WS-M intent leg derives, from the same cell: a
       // room-treasury payout is the ROOM's review, a pay-in is the payer's.
       // Classifying it differently here would split one transfer's review in two.
@@ -531,7 +539,7 @@ export async function submitAction(
         status: 409,
         code: 'FRAUD_RISK',
         message:
-          input.paymentIntentId === undefined
+          actionType === 'treasury_deposit' && input.paymentIntentId === undefined
             ? 'High-value transfers must go through a payment intent so the amount can be reviewed.'
             : 'This action is held for compliance review before it can proceed.',
       };
@@ -653,6 +661,19 @@ export async function submitAction(
       'The submitted signature failed verification.',
       `signature ${failure}`,
     );
+  }
+
+  // The check above ran before this opening was on record, so two payouts opened
+  // at the same moment could each have passed it alone.  Both are on record by
+  // now, so of any two at least one sees the other here.
+  if (actionType === 'payout_proposal') {
+    const crowded = await roomActionObjection(
+      deps.roomLedger,
+      actionType,
+      roomScope(input),
+      message,
+    );
+    if (crowded !== null) return failReserved(409, crowded.code, crowded.message, crowded.message);
   }
 
   await deps.audit.append({
@@ -849,7 +870,7 @@ export async function resubmitPendingActions(
   for (const record of pending) {
     // An incident pause must stop the SCHEDULER's retries too, not just the HTTP
     // submit route — including the ACTION-TYPE-specific switch (a treasury_execution
-    // pause must stop a grant_payout resubmit even if action_submission is off).
+    // pause must stop a payout resubmit even if action_submission is off).
     if (
       deps.submissionPaused &&
       (await deps.submissionPaused(record.roomId, record.actionType, record.actorUserId))

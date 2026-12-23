@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { ApiClientError } from '../lib/api.js';
-import { storyDebatesPollInterval } from '../lib/queries.js';
+import { proposalsPollInterval, storyDebatesPollInterval } from '../lib/queries.js';
 import { cachePolicy, createAppQueryClient } from '../lib/query-client.js';
+import type { ProposalListItem } from '../lib/treasury-api.js';
 
 describe('createAppQueryClient', () => {
   it('configures stale-while-revalidate defaults and mutation no-retry', () => {
@@ -76,5 +77,16 @@ describe('cachePolicy', () => {
     expect(storyDebatesPollInterval(2)).toBe(60_000);
     expect(storyDebatesPollInterval(0)).toBeGreaterThan(0);
     expect(storyDebatesPollInterval(0)).toBe(120_000);
+  });
+
+  it('proposals are read again while one can still move on the ledger, a vote just opened included', () => {
+    const item = (over: object) => ({ vote: null, ...over }) as unknown as ProposalListItem;
+    for (const state of ['ready', 'unavailable', 'voting', 'waiting', 'enactable']) {
+      expect(proposalsPollInterval([item({ state: 'enacted' }), item({ state })])).toBe(60_000);
+    }
+    for (const state of ['deliberating', 'rejected', 'lapsed', 'enacted', 'cancelled']) {
+      expect(proposalsPollInterval([item({ state })])).toBe(false);
+    }
+    expect(proposalsPollInterval([item({ simulation_mode: true })])).toBe(false);
   });
 });

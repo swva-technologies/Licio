@@ -160,22 +160,27 @@ describe('validateServerEnv', () => {
     expect(validateServerEnv(validEnv).COMPLIANCE_SCREENING_URL).toBeUndefined();
   });
 
-  it('accepts a COMPLETE Knomosis gateway pair and rejects a PARTIAL one (WS-L)', () => {
-    const result = validateServerEnv({
+  it('accepts a COMPLETE Knomosis gateway set and rejects a PARTIAL one (WS-L)', () => {
+    const complete = {
       ...validEnv,
       KNOMOSIS_GATEWAY_URL: 'https://gateway.knomosis.example',
       KNOMOSIS_GATEWAY_TOKEN_FILE: '/run/secrets/knomosis-gateway-token',
-    });
-    expect(result.KNOMOSIS_GATEWAY_URL).toBe('https://gateway.knomosis.example');
+      KNOMOSIS_REGISTRAR_KEY_FILE: '/run/secrets/knomosis-registrar-key',
+    };
+    expect(validateServerEnv(complete).KNOMOSIS_GATEWAY_URL).toBe(complete.KNOMOSIS_GATEWAY_URL);
 
-    // A URL with no token file (or vice versa) is a deployment typo that would
-    // silently leave the gateway null — reject it at startup, not at first use.
-    expect(() =>
-      validateServerEnv({ ...validEnv, KNOMOSIS_GATEWAY_URL: 'https://gateway.knomosis.example' }),
-    ).toThrow(/Incomplete KNOMOSIS_GATEWAY configuration/);
-    expect(() =>
-      validateServerEnv({ ...validEnv, KNOMOSIS_GATEWAY_TOKEN_FILE: '/run/secrets/tok' }),
-    ).toThrow(/Incomplete KNOMOSIS_GATEWAY configuration/);
+    // A URL without its token is a deployment typo that would silently leave the
+    // gateway null, and a gateway without the registrar's key one where no room
+    // could ever get a voter: refused at startup, not found out at first use.
+    for (const missing of [
+      'KNOMOSIS_GATEWAY_URL',
+      'KNOMOSIS_GATEWAY_TOKEN_FILE',
+      'KNOMOSIS_REGISTRAR_KEY_FILE',
+    ] as const) {
+      expect(() => validateServerEnv({ ...complete, [missing]: undefined })).toThrow(
+        /Incomplete KNOMOSIS_GATEWAY configuration/,
+      );
+    }
   });
 
   it('accepts a COMPLETE LCAP→IPFS bridge pair and rejects a PARTIAL one (Gate-19)', () => {

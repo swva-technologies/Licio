@@ -249,10 +249,8 @@ interface HeldIntent {
 }
 
 /**
- * Who this intent's review is about — the same rule `reviewSubjectForAction` applies
- * on the seam, read off the intent's own ownership.  A room-owned payout
- * belongs to the treasury, not to whichever steward authorized it, so the queue
- * can find its review knowing only the intent (it never learns the steward).
+ * Who this intent's review is about — the payer, or the room once the payer's
+ * account is erased.
  */
 const intentReviewSubject = (intent: HeldIntent): ReviewSubject =>
   intent.userId !== null
@@ -321,8 +319,8 @@ async function recordIntentReviewDecision(
       const subject = intentReviewSubject(input.intent);
       const opened = await createCase(buildCaseDeps(services), {
         // The intent's own subject — never the payment id as a stand-in "user",
-        // which would file a room's payout in the user queue and the erasure
-        // scrub under an id that is not a user's.
+        // which would put the case in the user queue and the erasure scrub under
+        // an id that is not a user's.
         subjectKind: subject.kind,
         subjectRef: subject.ref,
         triggerType: 'pattern',
@@ -1422,7 +1420,7 @@ export function createComplianceRoutes() {
         // held (the safe direction), never a cleared-but-unrecorded one.
         const held = await getTreasuryServices().intents.getById(body.payment_intent_id);
         // Not flagged, or already TERMINAL: a reviewer who loaded the queue while
-        // the intent was live may click Release after the expiry/clawback path
+        // the intent was live may click Release after the expiry sweep
         // moved it to `abandoned`/`failed` — the compliance CAS would still flip
         // the column and report `cleared` for an intent that can never quote or
         // submit.  Re-check the execution state here (the queue query already
@@ -1491,7 +1489,7 @@ export function createComplianceRoutes() {
         // the same reason.  A block is as consequential as a release: it stops a
         // member's funds.  Blocking first opened a window in which the case-chain
         // write could fail AFTER the `flagged → blocked` CAS while the
-        // expiry/clawback sweep terminalized the timed intent before the
+        // expiry sweep terminalized the timed intent before the
         // best-effort revert landed — leaving it blocked/abandoned with NO durable
         // reviewer decision.  Recording first fails CLOSED: a
         // decision-recorded-but-not-blocked intent stays `flagged` (held), never a

@@ -2,18 +2,22 @@
 //
 // WS-M.2.2c — the mode-aware treasury panel: the simulated ledger keeps its
 // undismissable simulation banner; the production dashboard shows ONLY
-// last-reconciled balances plus the reconciliation/freeze state and reserved
-// headroom; missing/mode-less treasuries render honest empty states.
+// last-reconciled balances plus the reconciliation/freeze state;
+// missing/mode-less treasuries render honest empty states, and a steward whose
+// room is not on the ledger gets the forms that open it.
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '../../lib/api.js';
 import { checkA11y } from '../../test/axe.js';
 
 const mockTab = vi.fn();
-const mockGrants = vi.fn(() => ({ data: [] }));
+const mockDeployments = vi.fn(() => ({ data: { deployments: [] as unknown[] } }));
+vi.mock('./OpenRoomForm.js', () => ({
+  OpenRoomForm: ({ deploymentId }: { deploymentId: string }) => <p>opens on {deploymentId}</p>,
+}));
 vi.mock('../../lib/queries.js', () => ({
   useTreasuryTabQuery: () => mockTab(),
-  useRoomGrantsQuery: () => mockGrants(),
+  useKnomosisDeploymentsQuery: () => mockDeployments(),
   usePaymentIntentQuery: () => ({ data: undefined }),
   useWalletsQuery: () => ({ data: { items: [], nextCursor: null } }),
   useKnomosisManifestQuery: () => ({ data: undefined }),
@@ -39,13 +43,12 @@ const TREASURY = {
   freeze_reason: null,
   pause_flags: { deposits: false, proposals: false, executions: false },
   reconciliation_state: 'synced' as const,
-  reserved_by_category: { grant: '250000' },
   created_at: '2026-06-01T00:00:00.000Z',
 };
 
 beforeEach(() => {
   mockTab.mockReset();
-  mockGrants.mockClear();
+  mockDeployments.mockClear();
 });
 
 describe('TreasuryPanel (WS-M.2.2c)', () => {
@@ -68,14 +71,12 @@ describe('TreasuryPanel (WS-M.2.2c)', () => {
     expect(screen.getByText('SIM-USDC')).toBeInTheDocument();
   });
 
-  it('renders reconciled balances, reservation headroom, and the deposit form', async () => {
+  it('renders reconciled balances and the deposit form', async () => {
     mockTab.mockReturnValue({ isLoading: false, isError: false, data: { treasury: TREASURY } });
     const { container } = render(<TreasuryPanel roomId="r1" joined isRoomSteward={false} />);
     expect(screen.getByText(/balances \(last reconciled\)/i)).toBeInTheDocument();
     expect(screen.getByText('1.5')).toBeInTheDocument(); // 1500000 at 6 decimals
     expect(screen.getByText('Reconciled')).toBeInTheDocument();
-    expect(screen.getByText(/reserved for passed proposals/i)).toBeInTheDocument();
-    expect(screen.getByText(/grant: 250000/i)).toBeInTheDocument();
     expect(screen.getByRole('form', { name: /contribute to the treasury/i })).toBeInTheDocument();
     expect(await checkA11y(container)).toHaveNoViolations();
   });
@@ -100,10 +101,16 @@ describe('TreasuryPanel (WS-M.2.2c)', () => {
     expect(screen.queryByRole('form', { name: /contribute/i })).not.toBeInTheDocument();
   });
 
-  it('shows an honest empty state when no treasury is provisioned', () => {
+  it('gives the steward the forms while the room is not on the ledger, and others the news', () => {
     mockTab.mockReturnValue({ isLoading: false, isError: false, data: { treasury: null } });
+    const member = render(<TreasuryPanel roomId="r1" joined isRoomSteward={false} />);
+    expect(screen.getByText(/not open on the ledger yet/i)).toBeInTheDocument();
+    member.unmount();
+    mockDeployments.mockReturnValueOnce({
+      data: { deployments: [{ deployment_id: TREASURY.deployment_id }] },
+    });
     render(<TreasuryPanel roomId="r1" joined isRoomSteward />);
-    expect(screen.getByText(/no treasury provisioned/i)).toBeInTheDocument();
+    expect(screen.getByText(`opens on ${TREASURY.deployment_id}`)).toBeInTheDocument();
   });
 
   it('renders a plain error state for a non-mode failure, and loading first', () => {
@@ -121,35 +128,7 @@ describe('TreasuryPanel (WS-M.2.2c)', () => {
     expect(screen.getByText(/couldn't load the treasury/i)).toBeInTheDocument();
   });
 
-  it('shows the never-reconciled note, grants, and the steward export hint', () => {
-    mockGrants.mockReturnValue({
-      data: [
-        {
-          grant_id: '11111111-1111-4111-8111-111111111111',
-          room_id: TREASURY.room_id,
-          treasury_id: TREASURY.treasury_id,
-          proposal_id: '22222222-2222-4222-8222-222222222222',
-          recipient_ref: 'coop',
-          purpose: 'River survey',
-          amount: '1000000',
-          asset: 'USDC',
-          milestones: [
-            {
-              milestone_id: '33333333-3333-4333-8333-333333333333',
-              description: 'All',
-              amount: '1000000',
-              state: 'pending',
-              payment_intent_id: null,
-            },
-          ],
-          milestone_state: 'pending',
-          review_state: 'pending',
-          payout_state: 'not_started',
-          audit_summary: null,
-          created_at: '2026-07-01T00:00:00.000Z',
-        },
-      ],
-    } as never);
+  it('shows the never-reconciled note and the steward export hint', () => {
     mockTab.mockReturnValue({
       isLoading: false,
       isError: false,
@@ -160,8 +139,6 @@ describe('TreasuryPanel (WS-M.2.2c)', () => {
     render(<TreasuryPanel roomId="r1" joined={false} isRoomSteward />);
     expect(screen.getByText(/not reconciled yet/i)).toBeInTheDocument();
     expect(screen.getByText(/no reconciled balances yet/i)).toBeInTheDocument();
-    expect(screen.getByText('River survey')).toBeInTheDocument();
-    expect(screen.getByText(/1 milestones/i)).toBeInTheDocument();
     expect(screen.getByText(/versioned accounting export/i)).toBeInTheDocument();
   });
 

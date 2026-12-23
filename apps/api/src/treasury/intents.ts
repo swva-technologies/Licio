@@ -25,21 +25,17 @@ import {
 } from '@licio/governance';
 import type { PaymentIntentState, PaymentTargetType } from '@licio/shared';
 import {
-  ACTION_TYPE_FOR_PAYMENT_TARGET,
-  featureCellForPaymentTarget,
+  featureCellForAction,
   REAL_FUNDS_ENVIRONMENTS,
-  reviewSubjectForAction,
   TARGET_ID_FIELD_FOR_ACTION,
 } from '@licio/shared';
 import type { PwattConfigStore } from '../events/stores.js';
-import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
 import { killSwitchDecision } from '../knomosis/killswitch.js';
 import { pinnedDeployment } from '../knomosis/pin.js';
 import type { CompliancePort, RegionResolverPort, SanctionsVerdict } from '../knomosis/ports.js';
 
 import type {
-  FinancialWalletStore,
   KnomosisActionRecordEntity,
   KnomosisActionStore,
   KnomosisReceiptStore,
@@ -52,7 +48,7 @@ import {
   tgErr,
 } from './profile.js';
 import type {
-  GrantStore,
+  NewPaymentIntent,
   PaymentIntentRecord,
   PaymentIntentStore,
   TreasuryRecord,
@@ -62,12 +58,6 @@ export interface IntentDeps extends ProfileDeps {
   intents: PaymentIntentStore;
   actions: KnomosisActionStore;
   receipts: KnomosisReceiptStore;
-  /** Payout finality projects onto the linked grant (WS-M.5.1a). */
-  grants: GrantStore;
-  /** `user:<id>` grant recipients bind to the member's LINKED wallets at
-   *  attach (hashed comparison — addresses are never stored raw) (W11). */
-  wallets: FinancialWalletStore;
-  masterSecret: string;
   gateway: () => KnomosisGateway | null;
   compliance: CompliancePort;
   regionResolver: RegionResolverPort;
@@ -82,15 +72,6 @@ export interface IntentDeps extends ProfileDeps {
     wsmEstimatedFeeMinorUnits: string;
   };
 }
-
-/** Deposit-class targets add funds; payout-class targets disburse them. */
-const DEPOSIT_TARGETS: ReadonlySet<PaymentTargetType> = new Set([
-  'treasury_deposit',
-  'bounty_contribution',
-]);
-
-const operationFor = (target: PaymentTargetType): 'deposits' | 'executions' =>
-  DEPOSIT_TARGETS.has(target) ? 'deposits' : 'executions';
 
 /** States that count toward the deposit-period aggregates: anything not
  *  conclusively dead (abandoned/failed) or reverted still claims allowance —
@@ -112,15 +93,8 @@ const ALLOWANCE_STATES: ReadonlySet<PaymentIntentState> = new Set([
 ]);
 
 export interface CreateIntentInput {
-  /** null = ROOM-owned (grant/compensation payouts): idempotency scopes to
-   *  (room, key) and any room steward may drive the lifecycle. */
-  userId: string | null;
-  /** The user ACTING (the acting steward for a room-owned payout, the member for
-   *  a deposit) — always present.  Used to scope the regional kill switch: a
-   *  room-owned intent (`userId` null) must resolve the ACTOR's region, or a
-   *  null region reads as inside EVERY regional pause and one region's incident
-   *  halts all room-owned payout creation globally. */
-  actorUserId: string;
+  /** The member who pays. */
+  userId: string;
   roomId: string;
   targetType: PaymentTargetType;
   targetId: string;
@@ -169,11 +143,6 @@ export async function createPaymentIntent(
   deps: IntentDeps,
   input: CreateIntentInput,
 ): Promise<TreasuryGovernanceError | { ok: true; intent: PaymentIntentRecord; existing: boolean }> {
-  // Deposits are MEMBER actions — the per-user allowance math is meaningless
-  // without an owner, so a room-owned deposit intent cannot exist.
-  if (input.userId === null && DEPOSIT_TARGETS.has(input.targetType)) {
-    return tgErr(400, 'owner_required', 'Deposit-class intents require an owning member.');
-  }
   // Idempotency FIRST — even before the mutable gates: a replay of an
   // ALREADY-CREATED intent has no new side effects, so a freeze/kill-switch/
   // asset-policy change landing after the original create must not hide the
@@ -185,16 +154,11 @@ export async function createPaymentIntent(
   );
   if (replayed !== null) return { ok: true, intent: replayed, existing: true };
 
-  const operation = operationFor(input.targetType);
-  const guard = await assertGovernanceWritable(deps, input.roomId, operation);
+  const guard = await assertGovernanceWritable(deps, input.roomId, 'deposits');
   if (guard !== null) return guard;
 
-  // Scope the regional kill switch to the ACTOR's region — the member for a
-  // deposit, the acting steward for a room-owned payout (`userId` null).  Reading
-  // a room-owned intent's region as null let one region's `payment_intent_creation`
-  // pause halt ALL room-owned payout creation globally (a null region matches every
-  // regional scope), while member deposits stayed correctly region-scoped.
-  const region = await deps.regionResolver.regionForUser(input.userId ?? input.actorUserId);
+  // A regional pause is about the member's region.
+  const region = await deps.regionResolver.regionForUser(input.userId);
   const killSwitch = await killSwitchDecision(deps.configStore, 'payment_intent_creation', {
     roomId: input.roomId,
     region,
@@ -209,39 +173,33 @@ export async function createPaymentIntent(
     return tgErr(400, 'asset_not_accepted', `This treasury does not accept "${input.asset}".`);
   }
 
-  if (DEPOSIT_TARGETS.has(input.targetType)) {
-    if (input.userId === null) {
-      // Unreachable (guarded at the top) — restated here for the narrowing.
-      return tgErr(400, 'owner_required', 'Deposit-class intents require an owning member.');
-    }
-    // WS-M.2.2a deposit limits: single, per-user-period, per-room-period.
-    if (decCompare(input.amount, treasury.depositLimits.perDepositMax) > 0) {
-      return tgErr(
-        409,
-        'deposit_limit_exceeded',
-        `The deposit exceeds the per-deposit maximum ${treasury.depositLimits.perDepositMax}.`,
-      );
-    }
-    const allowance = await depositAllowance(deps, input.roomId, input.userId, input.asset);
-    if (allowance === null) return tgErr(404, 'no_treasury', 'This room has no treasury.');
-    if (decCompare(input.amount, allowance.userRemaining) > 0) {
-      return tgErr(
-        409,
-        'deposit_limit_exceeded',
-        `The deposit exceeds your remaining allowance ${allowance.userRemaining} this period.`,
-      );
-    }
-    if (decCompare(input.amount, allowance.roomRemaining) > 0) {
-      return tgErr(
-        409,
-        'deposit_limit_exceeded',
-        `The deposit exceeds the room's remaining allowance ${allowance.roomRemaining} this period.`,
-      );
-    }
+  // WS-M.2.2a deposit limits: single, per-user-period, per-room-period.
+  if (decCompare(input.amount, treasury.depositLimits.perDepositMax) > 0) {
+    return tgErr(
+      409,
+      'deposit_limit_exceeded',
+      `The deposit exceeds the per-deposit maximum ${treasury.depositLimits.perDepositMax}.`,
+    );
+  }
+  const allowance = await depositAllowance(deps, input.roomId, input.userId, input.asset);
+  if (allowance === null) return tgErr(404, 'no_treasury', 'This room has no treasury.');
+  if (decCompare(input.amount, allowance.userRemaining) > 0) {
+    return tgErr(
+      409,
+      'deposit_limit_exceeded',
+      `The deposit exceeds your remaining allowance ${allowance.userRemaining} this period.`,
+    );
+  }
+  if (decCompare(input.amount, allowance.roomRemaining) > 0) {
+    return tgErr(
+      409,
+      'deposit_limit_exceeded',
+      `The deposit exceeds the room's remaining allowance ${allowance.roomRemaining} this period.`,
+    );
   }
 
   const nowMs = deps.now();
-  const record: PaymentIntentRecord = {
+  const record: NewPaymentIntent = {
     paymentIntentId: deps.uuid(),
     userId: input.userId,
     roomId: input.roomId,
@@ -264,7 +222,7 @@ export async function createPaymentIntent(
   };
   const intent = await deps.intents.insert(record);
   const wasExisting = intent.paymentIntentId !== record.paymentIntentId;
-  if (!wasExisting && DEPOSIT_TARGETS.has(input.targetType)) {
+  if (!wasExisting) {
     // The allowance read and the insert are not one atomic step: two racing
     // creates can each pass the pre-insert check.  RE-VERIFY with this row
     // included — an overshoot abandons ITSELF (fail-closed; the client
@@ -430,11 +388,7 @@ export async function preflightIntent(
       ? { ok: true, intent }
       : tgErr(409, 'invalid_transition', 'The intent is not in a preflightable state.');
   }
-  const guard = await assertGovernanceWritable(
-    deps,
-    intent.roomId,
-    operationFor(intent.targetType),
-  );
+  const guard = await assertGovernanceWritable(deps, intent.roomId, 'deposits');
   if (guard !== null) return guard;
   const treasury = await deps.treasuries.getById(intent.treasuryId);
   if (treasury === null) return tgErr(404, 'no_treasury', 'This room has no treasury.');
@@ -444,9 +398,9 @@ export async function preflightIntent(
   // Jurisdiction binds the intent's OWNER, not whoever drives the lifecycle:
   // a steward preflighting a member's deposit must evaluate the MEMBER's
   // region, or an allowed steward could clear an intent for a blocked-region
-  // member.  Room-owned payouts (null owner) evaluate the acting steward —
-  // the party actually executing the on-chain movement.
-  const subjectUserId = intent.userId ?? actorUserId;
+  // member.  An intent whose owner was erased has nobody to evaluate.
+  const subjectUserId = intent.userId;
+  if (subjectUserId === null) return tgErr(404, 'not_found', 'Resource not found');
   const region = await deps.regionResolver.regionForUser(subjectUserId);
   const jurisdiction = await deps.compliance.jurisdiction({
     userId: subjectUserId,
@@ -457,16 +411,10 @@ export async function preflightIntent(
     // The cell this intent exercises ON ITS DEPLOYMENT — the same SSOT the
     // WS-L action leg uses, so one movement cannot be gated against two
     // different policies, and a testnet intent asks for the testnet cell.
-    // The cell this intent exercises ON ITS DEPLOYMENT — the same SSOT the
-    // WS-L action leg uses, so one movement cannot be gated against two
-    // different policies, and a testnet intent asks for the testnet cell.
     // An unpinned deployment reads as non-real-funds here exactly as it does
     // for `realFunds` above; it can never settle either way, since the WS-L
     // submit rejects an unknown deployment outright.
-    featureCell: featureCellForPaymentTarget(
-      intent.targetType,
-      deployment?.environment ?? 'testnet',
-    ),
+    featureCell: featureCellForAction(intent.targetType, deployment?.environment ?? 'testnet'),
     asset: intent.asset,
   });
   if (jurisdiction === 'blocked') {
@@ -504,15 +452,8 @@ export async function preflightIntent(
     // clears releases this deposit, never every later deposit of the same
     // amount (each is its own intent, hence its own review).
     reviewRef: intent.paymentIntentId,
-    // …and the intent's OWNER is the subject.  A room-owned payout belongs to
-    // the treasury — "not to whichever steward happened to accept the
-    // milestone", as its own creation states — so two stewards preflighting it
-    // share ONE review, and the fraud queue (which knows the room, never the
-    // steward) can find that review to release it.
-    reviewSubject: reviewSubjectForAction(ACTION_TYPE_FOR_PAYMENT_TARGET[intent.targetType], {
-      userId: subjectUserId,
-      roomId: intent.roomId,
-    }),
+    // The payer is the subject: a deposit is the member's own movement.
+    reviewSubject: null,
   });
   if (fraud === 'blocked') {
     return tgErr(403, 'fraud_risk', 'This action was flagged by risk checks.');
@@ -562,11 +503,7 @@ export async function quoteIntent(
       : tgErr(409, 'invalid_transition', 'The intent cannot be quoted.');
   }
   // A freeze/pause landed AFTER preflight must stop the lifecycle here too.
-  const guard = await assertGovernanceWritable(
-    deps,
-    intent.roomId,
-    operationFor(intent.targetType),
-  );
+  const guard = await assertGovernanceWritable(deps, intent.roomId, 'deposits');
   if (guard !== null) return guard;
   const updated = await transitionIntent(
     deps,
@@ -604,11 +541,7 @@ export async function markIntentSigned(
       ? { ok: true, intent }
       : tgErr(409, 'invalid_transition', 'The intent cannot be signed.');
   }
-  const guard = await assertGovernanceWritable(
-    deps,
-    intent.roomId,
-    operationFor(intent.targetType),
-  );
+  const guard = await assertGovernanceWritable(deps, intent.roomId, 'deposits');
   if (guard !== null) return guard;
   const updated = await transitionIntent(
     deps,
@@ -619,102 +552,6 @@ export async function markIntentSigned(
   );
   if (updated === null) return tgErr(409, 'invalid_transition', 'The intent cannot be signed.');
   return { ok: true, intent: updated };
-}
-
-export interface PayoutRecipientDeps {
-  grants: GrantStore;
-  wallets: FinancialWalletStore;
-  masterSecret: string;
-}
-
-/**
- * Does the signed payout pay the grant's APPROVED recipient?  A `grant_payout` /
- * `steward_compensation` intent names a grant, and that grant names who may be
- * paid — an address, or a `user:<id>` bound to that member's linked wallets.  A
- * same-grant / same-amount / same-asset action to a DIFFERENT address would
- * otherwise settle the intent while the money went elsewhere, so this MUST be
- * checked BEFORE the WS-L action forwards (at the intent-claim authz + the
- * attach), not only at the attach — which runs after the transfer has already
- * been placed on chain, leaving the movement outside the intent ledger/export.
- * Returns null when there is nothing to bind (a non-payout intent) or the
- * binding holds; a typed error otherwise.  ONE definition, so the pre-forward
- * gate and the attach can never disagree about who a payout may pay.
- */
-export async function bindPayoutRecipient(
-  deps: PayoutRecipientDeps,
-  intent: Pick<PaymentIntentRecord, 'targetType' | 'targetId'>,
-  message: Record<string, unknown>,
-  // The CHAIN the payout settles on (the intent treasury's deployment chain).
-  // A `user:<id>` recipient binds to a wallet ON THIS CHAIN — wallets are
-  // chain-scoped and the actor path enforces `wallet.chainId === deployment
-  // .chain_id`, so binding chain-agnostically would let a payout on chain B
-  // settle to an address the recipient only controls on chain A.  `undefined`
-  // (an unresolvable/unpinned deployment) fails a user-recipient bind CLOSED.
-  deploymentChainId: number | undefined,
-): Promise<TreasuryGovernanceError | null> {
-  if (intent.targetType !== 'grant_payout' && intent.targetType !== 'steward_compensation') {
-    return null;
-  }
-  const grant = await deps.grants.getById(intent.targetId);
-  if (grant === null) {
-    return tgErr(422, 'action_mismatch', 'The payout intent has no backing grant.');
-  }
-  // A clawed-back grant must never receive a new settlement (W9).
-  if (grant.payoutState === 'clawed_back') {
-    return tgErr(409, 'grant_clawed_back', 'This grant was clawed back; payouts are closed.');
-  }
-  const approvedRecipient = grant.recipientRef.toLowerCase();
-  const signedRecipient =
-    typeof message['recipient'] === 'string' ? message['recipient'].toLowerCase() : '';
-  if (/^0x[0-9a-f]{40}$/.test(approvedRecipient)) {
-    if (signedRecipient !== approvedRecipient) {
-      return tgErr(
-        422,
-        'action_mismatch',
-        'The signed recipient differs from the approved grant recipient.',
-      );
-    }
-    return null;
-  }
-  if (/^user:[0-9a-f-]{36}$/.test(grant.recipientRef)) {
-    // A `user:<id>` recipient binds to that member's LINKED wallets: the signed
-    // address must hash to one of them, or a same-grant/same-amount action could
-    // pay an unrelated address and still mark the grant paid (W11).  Addresses
-    // are stored hashed, so the comparison is keyed.
-    if (!/^0x[0-9a-f]{40}$/.test(signedRecipient)) {
-      return tgErr(422, 'action_mismatch', 'The signed recipient is not a valid address.');
-    }
-    // The wallet must be linked ON THE PAYOUT'S CHAIN.  An unresolvable chain
-    // (unpinned deployment) leaves nothing to bind against, so it fails closed —
-    // never bind a user recipient chain-agnostically (the chain-crossing hole).
-    if (deploymentChainId === undefined) {
-      return tgErr(
-        422,
-        'recipient_not_bound',
-        'The payout deployment chain could not be resolved to bind the recipient wallet.',
-      );
-    }
-    const recipientUserId = grant.recipientRef.slice('user:'.length);
-    const linked = (await deps.wallets.listByUser(recipientUserId, false)).filter(
-      (w) => w.unlinkState === 'active' && w.chainId === deploymentChainId,
-    );
-    const signedHash = hashFinancialWalletAddress(deps.masterSecret, signedRecipient);
-    if (!linked.some((w) => w.addressHashHex === signedHash)) {
-      return tgErr(
-        422,
-        'recipient_not_bound',
-        'The signed address is not a linked wallet of the approved recipient on the payout chain.',
-      );
-    }
-    return null;
-  }
-  // Any OTHER opaque ref (a co-op name, free text) has nothing to bind against —
-  // an on-chain payout cannot verify its destination, so it fails CLOSED.
-  return tgErr(
-    422,
-    'recipient_not_bound',
-    'This grant recipient cannot be bound to an on-chain address.',
-  );
 }
 
 /**
@@ -777,14 +614,11 @@ export async function attachIntentSubmission(
   ) {
     return tgErr(409, 'action_terminal', 'This action record already failed or reverted.');
   }
-  // Member-owned intents bind the action's ACTOR to the owner; room-owned
-  // intents (null owner: grant/compensation payouts) accept any steward's
-  // signed action — the route enforces stewardship, and the room + type +
-  // amount/asset + signed-target bindings below still hold in full.
+  // The payer signed it, in this room, as this kind of payment.
   if (
     action.roomId !== intent.roomId ||
     (intent.userId !== null && action.actorUserId !== intent.userId) ||
-    action.actionType !== ACTION_TYPE_FOR_PAYMENT_TARGET[intent.targetType]
+    action.actionType !== intent.targetType
   ) {
     return tgErr(422, 'action_mismatch', 'The action record does not belong to this intent.');
   }
@@ -797,27 +631,15 @@ export async function attachIntentSubmission(
     );
   }
   // The SIGNED TARGET must be this intent's target: with two same-shape
-  // intents, a foreign grant/bounty/treasury action would otherwise settle
+  // intents, a foreign bounty or treasury action would otherwise settle
   // the wrong record (deposit intents carry the treasury id as their target).
-  // Every payment target settles through an action that names its target; an
-  // action with no target field cannot carry an intent at all, so an absent
-  // entry is a refusal, never a skipped check.
-  const targetField = TARGET_ID_FIELD_FOR_ACTION[ACTION_TYPE_FOR_PAYMENT_TARGET[intent.targetType]];
-  if (targetField === undefined) {
-    return tgErr(422, 'action_mismatch', 'This intent cannot be settled by a signed action.');
-  }
+  const targetField = TARGET_ID_FIELD_FOR_ACTION[intent.targetType];
   const signedTarget = message[targetField];
   const expectedTarget =
     intent.targetType === 'treasury_deposit' ? intent.treasuryId : intent.targetId;
   if (signedTarget !== expectedTarget) {
     return tgErr(422, 'action_mismatch', 'The signed target differs from this payment intent.');
   }
-  // Payout actions must pay the APPROVED recipient: for an address-shaped
-  // grant recipient, the signed `recipient` field has to match — otherwise a
-  // steward could attach a same-grant/same-amount action paying their own
-  // address and reconciliation would mark the grant paid.  (Opaque refs
-  // (`user:…`, a co-op name) have no on-chain address to compare; the WS-L
-  // action layer screens the actual payout address regardless.)
   // The action must ride the intent's DEPLOYMENT: with multiple active
   // deployments, a same-shape action from another deployment would settle
   // this intent against the wrong treasury chain (W11).
@@ -828,18 +650,6 @@ export async function attachIntentSubmission(
   if (action.deploymentId !== intentTreasury.deploymentId) {
     return tgErr(422, 'action_mismatch', 'The action belongs to a different deployment.');
   }
-  // The signed payout must pay the grant's APPROVED recipient — the SAME binding
-  // the pre-forward intent-claim gate runs, from the one definition, so the two
-  // can never disagree about who a payout may pay.  A `user:<id>` recipient is
-  // bound to a wallet on the intent treasury's DEPLOYMENT CHAIN (the same chain
-  // the action rode, validated just above), never chain-agnostically.
-  const recipientError = await bindPayoutRecipient(
-    deps,
-    intent,
-    message,
-    pinnedDeployment(intentTreasury.deploymentId)?.chain_id,
-  );
-  if (recipientError !== null) return recipientError;
   // One WS-L action settles exactly ONE intent — a record already bound to
   // another intent would double-count a single transfer in the ledger/export.
   const alreadyBound = await deps.intents.findByActionRecordId(actionRecordId);
@@ -911,7 +721,7 @@ export async function reconcileIntents(deps: IntentDeps, pageSize = 200): Promis
   let afterId: string | null = null;
   // Keyset pages over EVERY reconcilable intent: a fixed first-N slice would
   // let long-lived stuck rows starve later intents whose actions have
-  // finalized, freezing deposits and payouts short of ledger finality.
+  // finalized, freezing deposits short of ledger finality.
   // `signed` rides along for the AUTO-ATTACH recovery below (W13).
   for (;;) {
     const candidates = await deps.intents.listByStates(
@@ -929,9 +739,7 @@ export async function reconcileIntents(deps: IntentDeps, pageSize = 200): Promis
       // attach leaves a durable action the server can re-bind by that link
       // (`getByPaymentIntentId`, LIVE-only) — the full attach validation
       // (bindings, freeze, uniqueness) still applies, and the intent would
-      // otherwise expire while the transfer finalized off-ledger.  The link is
-      // actor-agnostic, so a room-owned payout intent (null owner:
-      // grant/compensation) recovers ANY steward's signed action for it (W14).
+      // otherwise expire while the transfer finalized off-ledger.
       if (intent.executionState === 'signed') {
         const orphan = await orphanActionFor(deps, intent);
         if (orphan !== null) {
@@ -979,7 +787,7 @@ export async function reconcileIntents(deps: IntentDeps, pageSize = 200): Promis
         const updated = await transitionIntent(deps, current, next, patch, null);
         if (updated === null) break;
         advanced += 1;
-        if (next === 'finalized' && DEPOSIT_TARGETS.has(updated.targetType)) {
+        if (next === 'finalized') {
           await appendChainedAudit(deps, {
             roomId: updated.roomId,
             actionType: 'deposit_recorded',
@@ -993,144 +801,12 @@ export async function reconcileIntents(deps: IntentDeps, pageSize = 200): Promis
             treasuryId: updated.treasuryId,
           });
         }
-        if (
-          next === 'finalized' &&
-          (updated.targetType === 'grant_payout' || updated.targetType === 'steward_compensation')
-        ) {
-          // `targetId` is the grant (a compensation intent that names no grant
-          // simply resolves to null and projects nothing).
-          await projectGrantPayout(deps, updated.targetId);
-        }
         current = updated;
       }
     }
     if (candidates.length < pageSize) break;
   }
   return advanced;
-}
-
-/**
- * Project a grant's payout state from its milestones' intent finality
- * (WS-M.5.1a; scheduling alone never claims payment): `paid` once every
- * milestone that can still pay has both a payout intent AND that intent's
- * on-chain finality, `partially_paid` while only some have.
- *
- * The denominator is the PAYABLE milestone set, mirroring the liquidity
- * encumbrance in `proposals.ts`: a terminally `rejected` milestone can never
- * carry a `paymentIntentId` (only the `accepted` branch of
- * `updateGrantMilestone` mints one, and `rejected` has no outgoing
- * transition), so counting it in the denominator pinned a grant with any
- * rejected tranche at `partially_paid` FOREVER — and an unsettled grant keeps
- * `listUnsettledByRecipient` blocking the recipient's last wallet unlink.
- *
- * Keyed on the GRANT rather than on the settling intent, and exported, because
- * finality is not the only event that changes this projection: a rejection
- * landing AFTER the last payable tranche finalized moves the denominator with
- * no intent left in flight, so `reconcileIntents` (which sweeps intent states)
- * never sees it — the milestone-transition path has to re-project directly.
- */
-export async function projectGrantPayout(deps: IntentDeps, grantId: string): Promise<void> {
-  const grant = await deps.grants.getById(grantId);
-  if (grant === null || grant.payoutState === 'clawed_back') return;
-  let finalized = 0;
-  let scheduled = 0;
-  let payable = 0;
-  for (const milestone of grant.milestones) {
-    if (milestone.state === 'rejected') continue;
-    payable += 1;
-    if (milestone.paymentIntentId === null) continue;
-    scheduled += 1;
-    const linked = await deps.intents.getById(milestone.paymentIntentId);
-    if (linked?.executionState === 'finalized') finalized += 1;
-  }
-  // EVERY MILESTONE REJECTED ⇒ terminal, not perpetually `not_started`.  With an
-  // empty payable set the old `finalized === 0` return left the grant unsettled
-  // for ever, and `listUnsettledByRecipient` counts every state except
-  // paid/clawed_back as an outstanding obligation — so a grant whose tranches
-  // can NEVER pay permanently blocked the recipient from unlinking their last
-  // wallet.  `closed` (migration 0109) says what happened: nothing paid, nothing
-  // reversed, nothing left to do.
-  if (payable === 0) {
-    if (grant.payoutState !== 'closed') {
-      await deps.grants.setPayoutState(grant.grantId, 'closed');
-    }
-    return;
-  }
-  if (finalized === 0) return;
-  const payoutState =
-    finalized === payable && scheduled === payable
-      ? ('paid' as const)
-      : ('partially_paid' as const);
-  if (payoutState === grant.payoutState) return;
-  // COLUMN-scoped (W12): a whole-grant update here would write the stale
-  // milestones snapshot back over a concurrent milestone transition.
-  await deps.grants.setPayoutState(grant.grantId, payoutState);
-}
-
-/**
- * Re-project every UNSETTLED grant of one treasury.
- *
- * `projectGrantPayout` is called inline from the milestone transition, and that
- * call is non-fatal by design: the transition is already durable and a projection
- * failure must not turn a recorded rejection into a 409 the steward retries.  The
- * comment there used to justify swallowing it with "the next intent finality
- * re-projects anyway", which is true for every grant that HAS an intent and false
- * for the case that needs it most — an all-rejected grant has no payment intent, so
- * no finality ever arrives, `reconcileIntents` sweeps intents and never sees it, and
- * the grant sat outside `paid`/`clawed_back` for ever while
- * `listUnsettledByRecipient` counted it as an outstanding obligation blocking the
- * recipient's last wallet unlink.  A swallowed error needs somewhere for the work to
- * land; this is it.
- *
- * The projection is a pure recomputation from the grant's own milestones and their
- * linked intents, writing only when the state actually changes, so re-running it
- * over a grant that needs nothing costs a read and is otherwise invisible.
- *
- * Keyset-paged by `grantId`, like the liquidity encumbrance walk: settling a grant
- * removes it from the unsettled set, and paging by id rather than offset means a row
- * dropping out cannot make the sweep skip the row after it.
- */
-export async function reconcileGrantPayouts(
-  deps: IntentDeps,
-  treasuryId: string,
-  pageSize = 200,
-): Promise<number> {
-  let projected = 0;
-  let afterId: string | null = null;
-  for (;;) {
-    const page = await deps.grants.listUnsettledByTreasury(treasuryId, pageSize, afterId);
-    if (page.length === 0) break;
-    afterId = page[page.length - 1]?.grantId ?? null;
-    for (const grant of page) {
-      await projectGrantPayout(deps, grant.grantId);
-      projected += 1;
-    }
-    if (page.length < pageSize) break;
-  }
-  return projected;
-}
-
-/**
- * Abandon ONE intent still in a pre-submission timed state (the clawback
- * cancellation path, W9): same table-checked + audited transition the expiry
- * sweep uses.  Post-submission states are untouched — an on-chain movement in
- * flight cannot be cancelled here; the attach/retry guards handle the rest.
- *
- * AND an intent whose money has moved is not abandonable — the same guard the
- * expiry sweep applies (`orphanActionFor`).  `signed` is a timed state, so a
- * clawback (or a user cancel) landing after the payout action was submitted but
- * before the client/auto-attach bound it would otherwise reap the intent that
- * `reconcileIntents` no longer scans, stranding the settled transfer outside
- * the ledger and the accounting export.
- */
-export async function abandonOpenIntent(
-  deps: IntentDeps,
-  paymentIntentId: string,
-): Promise<boolean> {
-  const intent = await deps.intents.getById(paymentIntentId);
-  if (intent === null || !TIMED_STATES.has(intent.executionState)) return false;
-  if ((await orphanActionFor(deps, intent)) !== null) return false;
-  return (await transitionIntent(deps, intent, 'abandoned', {}, null)) !== null;
 }
 
 /** Backstop on the expiry page loop (100k intents/run) — never an infinite sweep. */
@@ -1217,8 +893,7 @@ export async function abandonExpiredReorgs(deps: IntentDeps, limit = 200): Promi
 /**
  * The durable action a signed intent's client minted but never attached — the
  * W13 recovery's evidence.  Found by the intent↔action link the submit stamps
- * onto the action record (`payment_intent_id`); actor-agnostic, so it recovers a
- * room-owned payout's action under ANY steward without a room-scoped lookup.
+ * onto the action record (`payment_intent_id`).
  *
  * A LIVE action is recovered at any retry count — `knomosis_action_intent_uq`
  * scopes the live link to at most one, the SAME row the attach's uniqueness
@@ -1282,25 +957,15 @@ export async function retryIntent(
 ): Promise<TreasuryGovernanceError | { ok: true; intent: PaymentIntentRecord }> {
   const intent = await deps.intents.getById(paymentIntentId);
   if (intent === null) return tgErr(404, 'not_found', 'Resource not found');
-  const guard = await assertGovernanceWritable(
-    deps,
-    intent.roomId,
-    operationFor(intent.targetType),
-  );
+  const guard = await assertGovernanceWritable(deps, intent.roomId, 'deposits');
   if (guard !== null) return guard;
   if (intent.retryCount >= deps.wsmConfig().wsmIntentMaxRetries) {
     return tgErr(409, 'retries_exhausted', 'This intent has no retries left.');
   }
-  if (intent.targetType === 'grant_payout' || intent.targetType === 'steward_compensation') {
-    const grant = await deps.grants.getById(intent.targetId);
-    if (grant === null || grant.payoutState === 'clawed_back') {
-      return tgErr(409, 'grant_clawed_back', 'This grant was clawed back; payouts are closed.');
-    }
-  }
   // A failed/reverted deposit left the allowance aggregate — the room/user may
   // have consumed the freed headroom since.  Re-apply the SAME deposit-limit
   // checks the create path runs before re-entering the in-flight set.
-  if (DEPOSIT_TARGETS.has(intent.targetType) && intent.userId !== null) {
+  if (intent.userId !== null) {
     const treasury = await deps.treasuries.getById(intent.treasuryId);
     if (treasury === null) return tgErr(404, 'no_treasury', 'This room has no treasury.');
     const allowance = await depositAllowance(deps, intent.roomId, intent.userId, intent.asset);
@@ -1331,7 +996,7 @@ export async function retryIntent(
   // The allowance read and the transition are not one atomic step: RE-VERIFY
   // with this row re-included (raw sums; same fail-closed shape as create) —
   // an overshoot abandons the retry, never the cap.
-  if (DEPOSIT_TARGETS.has(updated.targetType) && updated.userId !== null) {
+  if (updated.userId !== null) {
     const treasury = await deps.treasuries.getById(updated.treasuryId);
     if (treasury !== null) {
       const periodStart = deps.now() - treasury.depositLimits.periodSeconds * 1000;

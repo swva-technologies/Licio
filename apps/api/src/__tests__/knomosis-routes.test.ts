@@ -194,7 +194,6 @@ describe('deployments + manifest (WS-L.1.1a-1)', () => {
     const manifest = await get(`/knomosis/deployments/${deploymentId}/manifest`, cookie);
     expect(manifest.status).toBe(200);
     expect(await manifest.json()).toMatchObject({
-      verifying_contract_address: LOCAL_DEPLOYMENT.verifying_contract_address,
       ledger_salt: ledgerSalt(LOCAL_DEPLOYMENT),
       resources: LOCAL_DEPLOYMENT.resources,
     });
@@ -419,18 +418,6 @@ describe('additional fail-closed route branches', () => {
 
 describe('preflight → submit → status → standing → receipts over HTTP', () => {
   const ROOM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-
-  /** A payout of the test grant to the caller's own ledger account. */
-  async function payoutMessage(fixture: KnomosisFixture): Promise<Record<string, string>> {
-    const { treasuryId: _, ...message } = await depositMessage(fixture.gateway, { roomId: ROOM });
-    return {
-      ...message,
-      grantId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-      ledgerProposal: '0',
-      recipient: testAccount.address,
-      recipientAccount: message['signer'] ?? '',
-    };
-  }
 
   async function linkAndMapWallet(fixture: KnomosisFixture, userId: string): Promise<string> {
     const walletAccountId = fixture.knomosis.uuid();
@@ -662,15 +649,11 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
     /** A treasury intent store the test drives directly. */
     function wireIntent(
       intent: Record<string, unknown> | null,
-      grant: Record<string, unknown> | null = null,
       // The intent's TREASURY deployment: the claim binds it so a cleared intent
       // cannot cover a submit on a rotated/additional deployment (WS-N.2.2c).
       // Defaults to the request's deployment (match); `null` models a missing
       // treasury (fail closed).
       treasuryDeploymentId: string | null = LOCAL_DEPLOYMENT.deployment_id,
-      // The recipient's linked wallets, for a `user:<id>` grant recipient — the
-      // payout binds to one ON THE PAYOUT CHAIN (defaults to none).
-      recipientWallets: Array<Record<string, unknown>> = [],
     ) {
       setTreasuryServices({
         intents: { getById: async () => intent },
@@ -683,11 +666,6 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
                   deploymentId: treasuryDeploymentId,
                 },
         },
-        // The payout recipient binding (WS-M) resolves the grant to check the
-        // signed recipient BEFORE the action forwards; deposit intents never
-        // reach it (bindPayoutRecipient returns early for non-payouts).
-        grants: { getById: async () => grant },
-        wallets: { listByUser: async () => recipientWallets },
         masterSecret: 'test-secret',
       } as never);
     }
@@ -698,7 +676,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       roomId: ROOM,
       // The signed deposit message names this treasury; the intent must be for
       // the SAME target, not merely the same room/asset/amount.  (A deposit's
-      // target IS its treasury — the payout classes name their own row.)
+      // target IS its treasury.)
       targetType: 'treasury_deposit',
       treasuryId: TEST_TREASURY_ID,
       targetId: TEST_TREASURY_ID,
@@ -729,7 +707,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       const walletAccountId = await linkAndMapWallet(fixture, userId);
       const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
       const message = await depositMessage(fixture.gateway, { roomId: ROOM });
-      wireIntent(liveIntent({ userId, ...overrides }), null, treasuryDeploymentId);
+      wireIntent(liveIntent({ userId, ...overrides }), treasuryDeploymentId);
       return await post('/knomosis/actions/preflight', cookie, {
         action_type: 'treasury_deposit',
         room_id: ROOM,
@@ -768,7 +746,7 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
         // A cleared intent for ANOTHER target in the same room, for the same
         // asset and amount, must not cover this transfer.
         { treasuryId: '33333333-3333-4333-8333-333333333333' },
-        { targetType: 'grant_payout' },
+        { targetType: 'bounty_contribution' },
       ]) {
         const res = await preflightClaiming(INTENT, overrides);
         expect(res.status).toBe(400);
@@ -798,175 +776,6 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       );
     });
 
-    it('accepts a steward_compensation intent settling through a grant_payout action', async () => {
-      // The pairing is NOT the identity: a raw `targetType === actionType`
-      // comparison rejected this valid payout, so its reviewer-cleared review
-      // could never be reused and the compensation stayed held.
-      const fixture = await freshKnomosisServices();
-      fixture.knomosis.rooms = {
-        roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-        isMember: async () => true,
-        isSteward: async () => true,
-        contentVisibleToUser: async () => true,
-      };
-      const { userId, cookie } = await seedUserWithSession(fixture.identity);
-      const walletAccountId = await linkAndMapWallet(fixture, userId);
-      const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const message = await payoutMessage(fixture);
-      wireIntent(
-        {
-          paymentIntentId: INTENT,
-          userId,
-          roomId: ROOM,
-          targetType: 'steward_compensation',
-          targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-          treasuryId: TEST_TREASURY_ID,
-          asset: 'USDC',
-          amount: '1000000',
-          executionState: 'quoted',
-          expiresAt: new Date(Date.now() + 600_000).toISOString(),
-        },
-        // The backing grant approves the signed recipient (address match).
-        { recipientRef: testAccount.address.toLowerCase(), payoutState: 'active' },
-      );
-      const res = await post('/knomosis/actions/preflight', cookie, {
-        action_type: 'grant_payout',
-        room_id: ROOM,
-        deployment_id: deploymentId,
-        wallet_account_id: walletAccountId,
-        payment_intent_id: INTENT,
-        typed_data_message: message,
-        signature: await signedLedgerAction('grant_payout', message),
-      });
-      // Not `intent_mismatch`: the claim is honoured (the action may still fail
-      // its own gates, but never on the intent pairing).
-      expect(res.status).not.toBe(400);
-    });
-
-    it('binds a user:<id> recipient to a wallet ON THE PAYOUT CHAIN, rejecting the same address on another chain (codex: chain-scoped recipient)', async () => {
-      const fixture = await freshKnomosisServices();
-      fixture.knomosis.rooms = {
-        roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-        isMember: async () => true,
-        isSteward: async () => true,
-        contentVisibleToUser: async () => true,
-      };
-      const { userId, cookie } = await seedUserWithSession(fixture.identity);
-      const walletAccountId = await linkAndMapWallet(fixture, userId);
-      const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const recipientUserId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-      const grantId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-      const message = await payoutMessage(fixture);
-      const signature = await signedLedgerAction('grant_payout', message);
-      // The recipient wallet's address, hashed under the wireIntent masterSecret.
-      const addressHashHex = hashFinancialWalletAddress(
-        'test-secret',
-        testAccount.address.toLowerCase(),
-      );
-      const recipientWallet = (chainId: number) => ({
-        walletAccountId: 'a0000000-0000-4000-8000-0000000000c1',
-        userId: recipientUserId,
-        addressHashHex,
-        addressTruncated: '0x1234…5678',
-        chainId,
-        walletType: 'eoa',
-        unlinkState: 'active',
-        riskState: 'normal',
-        label: null,
-        linkedAt: new Date().toISOString(),
-        lastUsedAt: null,
-        unlinkRequestedAt: null,
-        unlinkFinalizeAfter: null,
-        unlinkedAt: null,
-      });
-      const intentRecord = {
-        paymentIntentId: INTENT,
-        userId: null,
-        roomId: ROOM,
-        targetType: 'steward_compensation',
-        targetId: grantId,
-        treasuryId: TEST_TREASURY_ID,
-        asset: 'USDC',
-        amount: '1000000',
-        executionState: 'quoted',
-        expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      };
-      const grant = { recipientRef: `user:${recipientUserId}`, payoutState: 'active' };
-      const preflight = () =>
-        post('/knomosis/actions/preflight', cookie, {
-          action_type: 'grant_payout',
-          room_id: ROOM,
-          deployment_id: deploymentId,
-          wallet_account_id: walletAccountId,
-          payment_intent_id: INTENT,
-          typed_data_message: message,
-          signature,
-        });
-
-      // The recipient's wallet is on a DIFFERENT chain than the payout deployment:
-      // the same address may be an uncontrolled contract there, so the bind fails.
-      wireIntent(intentRecord, grant, deploymentId, [
-        recipientWallet(LOCAL_DEPLOYMENT.chain_id + 424_242),
-      ]);
-      const wrong = await preflight();
-      expect(wrong.status).toBe(400);
-      expect(((await wrong.json()) as { error: { code: string } }).error.code).toBe(
-        'recipient_not_bound',
-      );
-
-      // The SAME address linked on the payout chain → the recipient bind passes.
-      wireIntent(intentRecord, grant, deploymentId, [recipientWallet(LOCAL_DEPLOYMENT.chain_id)]);
-      const right = await preflight();
-      expect(right.status).not.toBe(400);
-    });
-
-    it('rejects a payout claim whose signed recipient is NOT the approved grant recipient — before it forwards (thread knomosis.ts:181)', async () => {
-      const fixture = await freshKnomosisServices();
-      fixture.knomosis.rooms = {
-        roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-        isMember: async () => true,
-        isSteward: async () => true,
-        contentVisibleToUser: async () => true,
-      };
-      const { userId, cookie } = await seedUserWithSession(fixture.identity);
-      const walletAccountId = await linkAndMapWallet(fixture, userId);
-      const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      // The steward signs a payout to their OWN address, but the grant approved a
-      // DIFFERENT recipient.  Without the pre-forward binding this passes the
-      // intent claim (target/amount/asset match), the WS-L action forwards, and
-      // only the later attach catches it — after the money moved.
-      const message = await payoutMessage(fixture);
-      wireIntent(
-        {
-          paymentIntentId: INTENT,
-          userId,
-          roomId: ROOM,
-          targetType: 'grant_payout',
-          targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-          treasuryId: TEST_TREASURY_ID,
-          asset: 'USDC',
-          amount: '1000000',
-          executionState: 'quoted',
-          expiresAt: new Date(Date.now() + 600_000).toISOString(),
-        },
-        // The grant approved a DIFFERENT address.
-        { recipientRef: `0x${'ab'.repeat(20)}`, payoutState: 'active' },
-      );
-      const res = await post('/knomosis/actions/preflight', cookie, {
-        action_type: 'grant_payout',
-        room_id: ROOM,
-        deployment_id: deploymentId,
-        wallet_account_id: walletAccountId,
-        payment_intent_id: INTENT,
-        typed_data_message: message,
-        signature: await signedLedgerAction('grant_payout', message),
-      });
-      expect(res.status).toBe(400);
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
-        'action_mismatch',
-      );
-    });
-
     it('does not hand another member’s action to whoever quotes their intent id', async () => {
       // The retry lookup keys on the intent, so the claim must be AUTHORIZED
       // before it is trusted as evidence of a retry.  Otherwise a caller who
@@ -980,190 +789,6 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
         'intent_mismatch',
       );
-    });
-
-    it('a room-owned payout: a STEWARD may claim it, a non-steward may NOT (WS-N.2.3d)', async () => {
-      // A null-owner payout is authorized by STEWARDSHIP, not ownership — the
-      // check lives in the identity block so the submit retry replay (which skips
-      // the pipeline's steward gate) cannot hand a non-steward the steward's
-      // action id/state by merely naming the intent.
-      async function payoutClaim(isSteward: boolean): Promise<Response> {
-        const fixture = await freshKnomosisServices();
-        fixture.knomosis.rooms = {
-          roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-          isMember: async () => true,
-          isSteward: async () => isSteward,
-          contentVisibleToUser: async () => true,
-        };
-        const { userId, cookie } = await seedUserWithSession(fixture.identity);
-        const walletAccountId = await linkAndMapWallet(fixture, userId);
-        const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-        const message = await payoutMessage(fixture);
-        wireIntent(
-          {
-            paymentIntentId: INTENT,
-            userId: null, // ROOM-OWNED: authorized by stewardship alone
-            roomId: ROOM,
-            targetType: 'grant_payout',
-            targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-            treasuryId: TEST_TREASURY_ID,
-            asset: 'USDC',
-            amount: '1000000',
-            executionState: 'quoted',
-            expiresAt: new Date(Date.now() + 600_000).toISOString(),
-          },
-          // The grant approves the signed recipient (the non-steward is denied
-          // earlier, on the stewardship pairing, before this binding).
-          { recipientRef: testAccount.address.toLowerCase(), payoutState: 'active' },
-        );
-        return await post('/knomosis/actions/preflight', cookie, {
-          action_type: 'grant_payout',
-          room_id: ROOM,
-          deployment_id: deploymentId,
-          wallet_account_id: walletAccountId,
-          payment_intent_id: INTENT,
-          typed_data_message: message,
-          signature: await signedLedgerAction('grant_payout', message),
-        });
-      }
-      // A steward's claim is honoured (it may still fail a later gate, never on
-      // the intent pairing); a non-steward is rejected on the pairing itself.
-      expect((await payoutClaim(true)).status).not.toBe(400);
-      const denied = await payoutClaim(false);
-      expect(denied.status).toBe(400);
-      expect(((await denied.json()) as { error: { code: string } }).error.code).toBe(
-        'intent_mismatch',
-      );
-    });
-
-    it('a room-owned payout: the ORIGINAL actor may replay their submit after their role is revoked', async () => {
-      const fixture = await freshKnomosisServices();
-      fixture.knomosis.rooms = {
-        roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-        isMember: async () => true,
-        isSteward: async () => false, // role REVOKED after they submitted
-        contentVisibleToUser: async () => true,
-      };
-      const { userId, cookie } = await seedUserWithSession(fixture.identity);
-      const walletAccountId = await linkAndMapWallet(fixture, userId);
-      const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const message = await payoutMessage(fixture);
-      const key = crypto.randomUUID();
-      // The steward ALREADY submitted this room-owned payout — the action is theirs.
-      await fixture.knomosis.actions.insert({
-        actionRecordId: crypto.randomUUID(),
-        deploymentId,
-        actionType: 'grant_payout',
-        roomId: ROOM,
-        actorWalletAccountId: walletAccountId,
-        actorUserId: userId,
-        payloadHash: `0x${'11'.repeat(32)}`,
-        typedDataHash: `0x${'22'.repeat(32)}`,
-        signedAction: storedAction(message),
-        submissionState: 'submitted',
-        failureReason: null,
-        indexedEventRef: null,
-        reconciliationState: 'pending',
-        idempotencyKey: key,
-        paymentIntentId: INTENT,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
-      wireIntent({
-        paymentIntentId: INTENT,
-        userId: null, // ROOM-OWNED
-        roomId: ROOM,
-        targetType: 'grant_payout',
-        targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        treasuryId: TEST_TREASURY_ID,
-        asset: 'USDC',
-        amount: '1000000',
-        executionState: 'signed',
-        expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      });
-      // The lost-response retry is authorized by IDEMPOTENCY OWNERSHIP (their own
-      // action), not current stewardship, so it REPLAYS the action id/status
-      // instead of being denied intent_mismatch by the revoked role.
-      const retry = await post('/knomosis/actions/submit', cookie, {
-        preflight_token: 'replayed-token-stand-in',
-        idempotency_key: key,
-        action_type: 'grant_payout',
-        room_id: ROOM,
-        deployment_id: deploymentId,
-        wallet_account_id: walletAccountId,
-        payment_intent_id: INTENT,
-        typed_data_message: message,
-        signature: `0x${'a'.repeat(130)}`,
-      });
-      expect(retry.status).toBe(202);
-      const body = (await retry.json()) as { submission_state?: string };
-      expect(body.submission_state).toBe('submitted');
-    });
-
-    it('a room-owned payout: the ORIGINAL actor may replay even after their action FAILED and their role was revoked (thread knomosis.ts:138)', async () => {
-      const fixture = await freshKnomosisServices();
-      fixture.knomosis.rooms = {
-        roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-        isMember: async () => true,
-        isSteward: async () => false, // role REVOKED
-        contentVisibleToUser: async () => true,
-      };
-      const { userId, cookie } = await seedUserWithSession(fixture.identity);
-      const walletAccountId = await linkAndMapWallet(fixture, userId);
-      const deploymentId = LOCAL_DEPLOYMENT.deployment_id;
-      const message = await payoutMessage(fixture);
-      const key = crypto.randomUUID();
-      // Their submit reached the gateway and FAILED before the response landed —
-      // a DEAD (`failed`) action the LIVE lookup skips.  The authz must still
-      // recognize them as the original actor (via own-idempotency / all-state),
-      // or the retry gets `intent_mismatch` before it can replay the failed status.
-      await fixture.knomosis.actions.insert({
-        actionRecordId: crypto.randomUUID(),
-        deploymentId,
-        actionType: 'grant_payout',
-        roomId: ROOM,
-        actorWalletAccountId: walletAccountId,
-        actorUserId: userId,
-        payloadHash: `0x${'11'.repeat(32)}`,
-        typedDataHash: `0x${'22'.repeat(32)}`,
-        signedAction: storedAction(message),
-        submissionState: 'failed',
-        failureReason: 'GATEWAY_TIMEOUT',
-        indexedEventRef: null,
-        reconciliationState: 'pending',
-        idempotencyKey: key,
-        paymentIntentId: INTENT,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
-      wireIntent({
-        paymentIntentId: INTENT,
-        userId: null, // ROOM-OWNED
-        roomId: ROOM,
-        targetType: 'grant_payout',
-        targetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        treasuryId: TEST_TREASURY_ID,
-        asset: 'USDC',
-        amount: '1000000',
-        executionState: 'signed',
-        expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      });
-      const retry = await post('/knomosis/actions/submit', cookie, {
-        preflight_token: 'replayed-token-stand-in',
-        idempotency_key: key,
-        action_type: 'grant_payout',
-        room_id: ROOM,
-        deployment_id: deploymentId,
-        wallet_account_id: walletAccountId,
-        payment_intent_id: INTENT,
-        typed_data_message: message,
-        signature: `0x${'a'.repeat(130)}`,
-      });
-      // Authorized (NOT `intent_mismatch`) and replays the failed status so they
-      // can learn the fate of a transfer that may be on chain.
-      expect(retry.status).toBe(202);
-      const body = (await retry.json()) as { submission_state?: string };
-      expect(body.submission_state).toBe('failed');
     });
 
     it('rejects an intent past the pre-submission window, or expired', async () => {

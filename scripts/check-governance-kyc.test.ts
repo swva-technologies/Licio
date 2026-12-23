@@ -959,6 +959,20 @@ describe('runGovernanceKycGate', () => {
     expect(issues.some((issue) => issue.includes('stale ALLOWLIST'))).toBe(true);
   });
 
+  it('covers only the method an allowlist entry names', () => {
+    const issues = runGovernanceKycGate((relPath) =>
+      relPath === 'apps/api/src/routes/treasury-governance.ts'
+        ? `export const r = new Hono()
+             .post('/rooms/:roomId/governance/voter', (c) => c.json({}))
+             .delete('/rooms/:roomId/governance/voter', (c) => c.json({}));`
+        : 'export const nothing = 1;',
+    );
+    const ungated = issues.filter((issue) => issue.includes('without the KYC'));
+    expect(ungated).toEqual([
+      expect.stringContaining('POST /rooms/:roomId/governance/voter performs a'),
+    ]);
+  });
+
   it.each([
     ['a mid-line POST', midLinePost, 'POST /rooms/:roomId/sneaky/vote'],
     ['a mid-line DELETE', midLineDelete, 'DELETE /rooms/:roomId/sneaky/:id'],

@@ -7,11 +7,12 @@
 // FAIL-CLOSED gap halt and rebuild, three-source reconciliation, and the
 // treasury-expansion gate.
 
+import type { KnomosisSignedActionType } from '@licio/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import { purgeFinancialWalletData } from '../knomosis/data-rights.js';
 import { type IngestDeps, ingestGatewayEvents, rebuildFromSnapshot } from '../knomosis/ingest.js';
-import type { CompliancePort } from '../knomosis/ports.js';
+import type { CompliancePort, RoomActionDraft } from '../knomosis/ports.js';
 import {
   type PreflightDeps,
   type PreflightRequestInput,
@@ -35,6 +36,7 @@ import {
   depositMessage,
   freshKnomosisServices,
   LOCAL_DEPLOYMENT,
+  passPayout,
   resetKnomosisFixture,
   signedLedgerAction,
   TEST_TREASURY_ACCOUNT,
@@ -66,11 +68,11 @@ function room(
   };
 }
 
-const grantCap = (perActionMax: () => string) => ({
+const bountyCap = (perActionMax: () => string) => ({
   treasuryBounds: async () => ({
     caps: [
       {
-        category: 'grant' as const,
+        category: 'bounty' as const,
         perActionMax: perActionMax(),
         perWindowMax: '100000000',
         windowSeconds: 3600,
@@ -144,7 +146,7 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
   return { fixture, userId, walletAccountId, deps, ingestDeps, notified, alerts };
 }
 
-type Signed = PreflightRequestInput & { actionType: 'treasury_deposit' | 'grant_payout' };
+type Signed = PreflightRequestInput & { actionType: KnomosisSignedActionType };
 
 /** A signed deposit; `overrides` are signed too. */
 async function deposit(h: Harness, overrides: Record<string, string> = {}): Promise<Signed> {
@@ -160,29 +162,43 @@ async function deposit(h: Harness, overrides: Record<string, string> = {}): Prom
   };
 }
 
-/** A signed payout of ledger proposal 0 to the second test account. */
-async function payout(h: Harness, overrides: Record<string, string> = {}): Promise<Signed> {
+/** A signed contribution to a bounty. */
+async function bounty(h: Harness, amount: string): Promise<Signed> {
+  const { treasuryId: _, ...common } = await depositMessage(h.fixture.gateway, { amount });
+  const message = { ...common, bountyId: '55555555-5555-4555-8555-555555555555' };
+  return {
+    ...(await deposit(h)),
+    actionType: 'bounty_contribution',
+    typedDataMessage: message,
+    signature: await signedLedgerAction('bounty_contribution', message),
+  };
+}
+
+/** A signed payout of ledger proposal 0 to the second test account, while the
+ *  room says that this is what its member may sign. */
+async function payout(h: Harness): Promise<Signed> {
   const { treasuryId: _, ...common } = await depositMessage(h.fixture.gateway, { amount: '5000' });
   const paid = await h.fixture.gateway.getAccountByAddress(testAccount2.address);
   if (paid.kind !== 'ok') throw new Error('no recipient account');
   const message = {
     ...common,
-    grantId: '55555555-5555-4555-8555-555555555555',
+    proposalId: '55555555-5555-4555-8555-555555555555',
     ledgerProposal: '0',
     recipient: testAccount2.address,
     recipientAccount: paid.value.actorId,
-    ...overrides,
   };
+  roomSays(h, { ok: true, message });
   return {
-    userId: h.userId,
+    ...(await deposit(h)),
     actionType: 'grant_payout',
-    roomId: ROOM,
-    deploymentId: DEPLOYMENT,
-    walletAccountId: h.walletAccountId,
     typedDataMessage: message,
     signature: await signedLedgerAction('grant_payout', message),
   };
 }
+
+const roomSays = (h: Harness, draft: RoomActionDraft): void => {
+  h.fixture.knomosis.roomLedger = { draft: async () => draft, onEvent: async () => {} };
+};
 
 async function preflighted(h: Harness, request: Signed): Promise<SubmitActionInput> {
   const pre = await runPreflight(h.deps, request);
@@ -251,12 +267,6 @@ describe('WS-L.3.1 preflight pipeline', () => {
   // Each row is one gate, tried by a request that passes all the others.
   it.each<[string, SetupOptions, Partial<PreflightRequestInput>, string]>([
     ['an unregistered action type', {}, { actionType: 'pay_to_rank' }, 'ACTION_TYPE_UNKNOWN'],
-    [
-      'a vote, which the ledger does not take',
-      {},
-      { actionType: 'proposal_sign' },
-      'ACTION_TYPE_UNKNOWN',
-    ],
     ['a frozen room', { rooms: room('frozen') }, {}, 'GOVERNANCE_FROZEN'],
     ['a non-member', { rooms: room('testnet', { member: false }) }, {}, 'ROLE_INSUFFICIENT'],
     ['a wallet never screened', { risk: 'pending' }, {}, 'RISK_BLOCKED'],
@@ -283,15 +293,15 @@ describe('WS-L.3.1 preflight pipeline', () => {
 
   // Signed as they stand: what is refused is what the message says.
   it.each([
-    ['a spent nonce', { nonce: '7' }, 'NONCE_REUSED'],
-    ['another account’s number', { signer: '999' }, 'SIGNATURE_INVALID'],
-    ['another room', { roomId: crypto.randomUUID() }, 'DOMAIN_MISMATCH'],
-    ['another treasury', { treasuryId: crypto.randomUUID() }, 'DOMAIN_MISMATCH'],
-    ['another wallet’s address', { actor: testAccount2.address }, 'SIGNATURE_INVALID'],
-  ])('refuses a message that names %s', async (_name, change, code) => {
+    ['a spent nonce', { nonce: '7' }, 'NONCE_REUSED', 'role_permission'],
+    ['another account’s number', { signer: '999' }, 'SIGNATURE_INVALID', 'role_permission'],
+    ['another room', { roomId: crypto.randomUUID() }, 'DOMAIN_MISMATCH', 'signature'],
+    ['another treasury', { treasuryId: crypto.randomUUID() }, 'DOMAIN_MISMATCH', 'signature'],
+    ['another wallet’s address', { actor: testAccount2.address }, 'SIGNATURE_INVALID', 'signature'],
+  ])('refuses a message that names %s', async (_name, change, code, step) => {
     const h = await setup();
     const result = await runPreflight(h.deps, await deposit(h, change));
-    expect(result).toMatchObject({ result: 'fail', reason_code: code, failed_step: 'signature' });
+    expect(result).toMatchObject({ result: 'fail', reason_code: code, failed_step: step });
   });
 
   it('refuses a message edited after it was signed', async () => {
@@ -334,29 +344,38 @@ describe('WS-L.3.1 preflight pipeline', () => {
     ).toMatchObject({ reason_code: 'LEDGER_ACCOUNT_MISSING' });
   });
 
-  it('refuses a payout to an account that is not the recipient’s', async () => {
-    const h = await setup({ rooms: room('testnet', { steward: true }) });
-    h.fixture.knomosis.lawPacks = grantCap(() => '1000000');
-    const result = await runPreflight(h.deps, await payout(h, { recipientAccount: '100' }));
-    expect(result).toMatchObject({ result: 'fail', reason_code: 'PAYLOAD_MISMATCH' });
+  it('takes a room’s action only while the room would write the same one', async () => {
+    const h = await setup();
+    const request = await payout(h);
+    expect(await runPreflight(h.deps, request)).toMatchObject({ result: 'pass' });
+    roomSays(h, {
+      ok: true,
+      message: { ...(request.typedDataMessage as Record<string, string>), amount: '4999' },
+    });
+    expect(await runPreflight(h.deps, request)).toMatchObject({
+      reason_code: 'PAYLOAD_MISMATCH',
+      failed_step: 'role_permission',
+    });
+    roomSays(h, { ok: false, code: 'POLICY_CONFLICT', message: 'Too late.' });
+    expect(await runPreflight(h.deps, request)).toMatchObject({
+      reason_code: 'POLICY_CONFLICT',
+      human_message: 'Too late.',
+    });
   });
 
-  it('holds a payout to the steward role and the room’s spending cap', async () => {
+  it('holds a bounty to the law pack’s cap', async () => {
     const h = await setup();
-    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({
-      reason_code: 'ROLE_INSUFFICIENT',
-    });
-    h.fixture.knomosis.rooms = room('testnet', { steward: true });
-    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({
+    const request = await bounty(h, '5000');
+    expect(await runPreflight(h.deps, request)).toMatchObject({
       reason_code: 'CAP_EXCEEDED', // no law pack, no spending
     });
-    h.fixture.knomosis.lawPacks = grantCap(() => '4999');
-    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({
+    h.fixture.knomosis.lawPacks = bountyCap(() => '4999');
+    expect(await runPreflight(h.deps, request)).toMatchObject({
       reason_code: 'CAP_EXCEEDED',
       failed_step: 'caps',
     });
-    h.fixture.knomosis.lawPacks = grantCap(() => '5000');
-    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({ result: 'pass' });
+    h.fixture.knomosis.lawPacks = bountyCap(() => '5000');
+    expect(await runPreflight(h.deps, request)).toMatchObject({ result: 'pass' });
   });
 
   it('does NOT clear a pending wallet from an absence-of-signal read-through; a genuinely cleared wallet passes (G3, thread-Y)', async () => {
@@ -487,12 +506,40 @@ describe('WS-L.3.2 submission + state machine', () => {
   });
 
   it('re-checks the law-pack cap at SUBMIT — a cap lowered during the token TTL blocks (H7)', async () => {
-    const h = await setup({ rooms: room('testnet', { steward: true }) });
+    const h = await setup();
     let cap = '1000000';
-    h.fixture.knomosis.lawPacks = grantCap(() => cap);
-    const input = await preflighted(h, await payout(h));
+    h.fixture.knomosis.lawPacks = bountyCap(() => cap);
+    const input = await preflighted(h, await bounty(h, '5000'));
     cap = '100';
     expect(refusal(await submitAction(h.deps, input))).toBe('CAP_EXCEEDED');
+  });
+
+  it('asks the room again at SUBMIT: a vote can close during the token TTL', async () => {
+    const h = await setup();
+    const input = await preflighted(h, await payout(h));
+    roomSays(h, { ok: false, code: 'POLICY_CONFLICT', message: 'Too late.' });
+    expect(refusal(await submitAction(h.deps, input))).toBe('POLICY_CONFLICT');
+  });
+
+  it('asks once more, with the action on record, before a payout’s vote is opened', async () => {
+    const h = await setup();
+    const { typedDataMessage: message } = await payout(h);
+    const input = await preflighted(h, {
+      ...(await payout(h)),
+      actionType: 'payout_proposal',
+      signature: await signedLedgerAction('payout_proposal', message),
+    });
+    const { actions } = h.fixture.knomosis;
+    const mine = () => actions.getByIdempotencyKey(h.userId, input.idempotencyKey);
+    h.fixture.knomosis.roomLedger = {
+      draft: async () =>
+        (await mine()) === null
+          ? { ok: true, message }
+          : { ok: false, code: 'CAP_EXCEEDED', message: 'Another one was opened just now.' },
+      onEvent: async () => {},
+    };
+    expect(refusal(await submitAction(h.deps, input))).toBe('CAP_EXCEEDED');
+    expect(await mine()).toMatchObject({ submissionState: 'failed' });
   });
 
   it('a token serves one submission, for exactly what was preflighted', async () => {
@@ -737,10 +784,15 @@ describe('WS-L.3.3 ingestion', () => {
   });
 
   it('follows a payout out of the treasury', async () => {
-    const h = await setup({ rooms: room('testnet', { steward: true }) });
-    h.fixture.knomosis.lawPacks = grantCap(() => '1000000');
+    const h = await setup();
     h.fixture.gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '6000');
-    const record = await submitted(h, await payout(h));
+    const request = await payout(h);
+    passPayout(h.fixture.gateway, '7', {
+      resource: USDC,
+      recipient: request.typedDataMessage['recipientAccount'] ?? '',
+      amount: '5000',
+    });
+    const record = await submitted(h, request);
     await ingest(h);
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
   });
@@ -936,7 +988,7 @@ describe('WS-L.3.4 reconciliation', () => {
       {
         entityType: 'treasury',
         severity: 'critical',
-        details: { expected: '1000000', actual: '999990', missing: '10' },
+        details: { deposited: '1000000', paid_out: '0', actual: '999990', missing: '10' },
       },
     ]);
     gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '1000000');
@@ -944,36 +996,28 @@ describe('WS-L.3.4 reconciliation', () => {
     expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(true);
   });
 
-  it('explains a shortfall by payouts still in flight, and outlives the depositor', async () => {
+  it('explains a shortfall by what the ledger paid out, and outlives the depositor', async () => {
     const h = await setup();
     const { gateway, knomosis } = h.fixture;
     await submitted(h, await deposit(h));
     await ingest(h);
     await purgeFinancialWalletData(knomosis, h.userId);
-    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '995000');
-    const { typedDataMessage } = await payout(h);
-    const leaving = actionRecord(typedDataMessage, { actionType: 'grant_payout' });
-    await knomosis.actions.insert(leaving);
-    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
-    await knomosis.actions.update({ ...leaving, submissionState: 'failed' });
-    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
-  });
-
-  it('still explains a payout whose account was erased before its entry was read', async () => {
-    const h = await setup();
-    const { gateway, knomosis } = h.fixture;
-    await submitted(h, await deposit(h));
-    await ingest(h);
-    const { typedDataMessage } = await payout(h);
-    const leaving = actionRecord(typedDataMessage, { actionType: 'grant_payout' });
-    await knomosis.actions.insert(leaving);
-    await purgeFinancialWalletData(knomosis, leaving.actorUserId);
-    expect(await knomosis.actions.getById(leaving.actionRecordId)).toBeNull();
+    let paid: string | null = '5000';
+    const asked: string[] = [];
+    knomosis.roomTreasuries.paidOut = async (_roomId, asset, atLeast) => {
+      asked.push(`${asset} ${atLeast}`);
+      return paid;
+    };
     gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '995000');
     expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
     // It explains its own amount and no more.
     gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '994999');
+    // Nothing is judged while the ledger cannot say what it paid.
+    paid = null;
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
+    paid = '5000';
     expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
+    expect(asked).toEqual(['USDC 5000', 'USDC 5001', 'USDC 5001']);
   });
 
   it('waits for a balance as recent as the events it has taken in', async () => {

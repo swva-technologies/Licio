@@ -63,7 +63,6 @@ function walletDeps(services: KnomosisServices): WalletServiceDeps {
   return {
     wallets: services.wallets,
     actions: services.actions,
-    proposalSignatures: services.proposalSignatures,
     compliance: services.compliance,
     treasuryObligations: services.treasuryObligations,
     ephemeral: services.ephemeral,

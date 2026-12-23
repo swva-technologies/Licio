@@ -43,8 +43,8 @@ const fullPack = (): LawPack =>
       steward: { permissions: ['execute'], signingRequired: true },
     },
     quorumRules: {
-      capped_grant: { basis: 'eligible_voters', minFraction: 0.2 },
-      charter_update: { basis: 'eligible_voters', minFraction: 0.3 },
+      capped_grant: { minFraction: 0.2 },
+      charter_update: { minFraction: 0.3 },
     },
     thresholdRules: {
       capped_grant: { minAffirmativeFraction: 0.5 },
@@ -55,7 +55,6 @@ const fullPack = (): LawPack =>
       charter_update: { seconds: 259_200 },
     },
     weightModel: 'one_civic_account_one_vote',
-    maxVotingWeightPerAccount: 1,
     eligibility: {
       minMembershipDays: 30,
       minContributions: 3,
@@ -64,7 +63,6 @@ const fullPack = (): LawPack =>
     },
     coiRequirements: {
       disclosureTriggers: ['financial relationship with the recipient'],
-      recusalRequired: true,
       independentReviewFor: ['capped_grant'],
     },
     appealRules: {
@@ -141,12 +139,10 @@ const corpus = (): LawPackFixtureCorpus =>
         kind: 'proposal_tally',
         label: 'grant passes a simple majority at quorum',
         proposalType: 'capped_grant',
-        votes: [
-          { voterUserId: 'a', choice: 'approve', weightSnapshot: 1 },
-          { voterUserId: 'b', choice: 'approve', weightSnapshot: 1 },
-          { voterUserId: 'c', choice: 'reject', weightSnapshot: 1 },
-        ],
-        eligibleCount: 10,
+        voters: 10,
+        approve: 2,
+        reject: 1,
+        abstain: 0,
         deadlinePassed: true,
         expect: 'passed',
       },
@@ -154,34 +150,22 @@ const corpus = (): LawPackFixtureCorpus =>
         kind: 'proposal_tally',
         label: 'charter update below supermajority rejects',
         proposalType: 'charter_update',
-        votes: [
-          { voterUserId: 'a', choice: 'approve', weightSnapshot: 1 },
-          { voterUserId: 'b', choice: 'approve', weightSnapshot: 1 },
-          { voterUserId: 'c', choice: 'reject', weightSnapshot: 1 },
-        ],
-        eligibleCount: 10,
+        voters: 10,
+        approve: 2,
+        reject: 1,
+        abstain: 0,
         deadlinePassed: true,
         expect: 'rejected',
       },
       {
         kind: 'eligibility',
-        label: 'cooling-off wallet recused from treasury votes',
+        label: 'a newly linked wallet waits',
         facts: {
-          userId: 'v1',
           membershipDays: 60,
           contributionCount: 10,
           verifiedIdentity: true,
-          newestWalletAgeDays: 2,
-          walletClusterId: null,
-          hasDisclosedConflict: false,
-          roleClasses: [],
-          reputationScore: 0,
-          tokenVoteUnits: 0,
-          isDesignatedSigner: false,
+          walletAgeDays: 2,
         },
-        treasuryControlling: true,
-        recusalRequired: false,
-        clustersAlreadyVoted: [],
         expect: 'wallet_cooling_off',
       },
     ],
@@ -190,29 +174,6 @@ const corpus = (): LawPackFixtureCorpus =>
 describe('validateLawPackBundle (WS-M.1.3c structural)', () => {
   it('accepts the full extended bundle', () => {
     expect(validateLawPackBundle(fullPack())).toEqual([]);
-  });
-
-  it('rejects duplicate multisig signers (W9 review)', () => {
-    const pack = fullPack();
-    // Execution counts DISTINCT approvals: [u1, u1] with required 2 could
-    // never execute any proposal.
-    const parsed = lawPackSchema.safeParse({
-      ...pack,
-      multisig: { signers: ['u1', 'u1'], required: 2 },
-    });
-    expect(parsed.success).toBe(false);
-  });
-
-  it('rejects a role_class quorum basis without a multisig signer set (W6 review)', () => {
-    const pack = fullPack();
-    const quorum = pack.quorumRules ?? {};
-    const firstType = Object.keys(quorum)[0] ?? 'capped_grant';
-    const problems = validateLawPackBundle({
-      ...pack,
-      multisig: undefined,
-      quorumRules: { ...quorum, [firstType]: { basis: 'role_class', minFraction: 0.5 } },
-    });
-    expect(problems.some((p) => p.path === `quorumRules.${firstType}`)).toBe(true);
   });
 
   it('accepts a minimal shipped WS-U pack (no WS-M blocks)', () => {
@@ -300,7 +261,7 @@ describe('validateLawPackBundle (WS-M.1.3c structural)', () => {
 
   it('rejects dangling rules for unlisted proposal types', () => {
     const pack = fullPack();
-    (pack.quorumRules ?? {})['unlisted_type'] = { basis: 'eligible_voters', minFraction: 0.1 };
+    (pack.quorumRules ?? {})['unlisted_type'] = { minFraction: 0.1 };
     expect(validateLawPackBundle(pack)).toContainEqual(
       expect.objectContaining({ path: 'quorumRules.unlisted_type' }),
     );
@@ -320,26 +281,27 @@ describe('validateLawPackBundle (WS-M.1.3c structural)', () => {
     // affirmative floor — validated clean.  `tally-inversion` below is why that
     // matters: at a zero bar one approval outweighs any number of rejections.
     const pack = fullPack();
-    (pack.quorumRules ?? {})['capped_grant'] = { basis: 'eligible_voters', minFraction: 0 };
+    (pack.quorumRules ?? {})['capped_grant'] = { minFraction: 0 };
     (pack.thresholdRules ?? {})['capped_grant'] = { minAffirmativeFraction: 0 };
     expect(validateLawPackBundle(pack)).toContainEqual(
       expect.objectContaining({ path: 'thresholdRules.capped_grant' }),
     );
   });
 
-  it('requires the per-account cap alongside a weight model', () => {
-    const pack = fullPack();
-    delete pack.maxVotingWeightPerAccount;
-    expect(validateLawPackBundle(pack)).toContainEqual(
-      expect.objectContaining({ path: 'maxVotingWeightPerAccount' }),
-    );
+  it('rejects a threshold the ledger would have to round down', () => {
+    const withBar = (minAffirmativeFraction: number) => {
+      const pack = fullPack();
+      (pack.thresholdRules ?? {})['capped_grant'] = { minAffirmativeFraction };
+      return validateLawPackBundle(pack).map((problem) => problem.path);
+    };
+    expect(withBar(0.9999)).toEqual([]);
+    expect(withBar(0.99995)).toEqual(['thresholdRules.capped_grant']);
+    expect(withBar(1)).toEqual(['thresholdRules.capped_grant']);
   });
 
-  it('requires a multisig policy under multisig_steward', () => {
-    const pack = { ...fullPack(), weightModel: 'multisig_steward' as const };
-    expect(validateLawPackBundle(pack)).toContainEqual(
-      expect.objectContaining({ path: 'multisig' }),
-    );
+  it('has no N-of-M model: the ledger’s quorum counts abstentions', () => {
+    const pack = { ...fullPack(), weightModel: 'multisig_steward' };
+    expect(lawPackSchema.safeParse(pack).success).toBe(false);
   });
 
   it('rejects independent review for an unlisted proposal type', () => {
@@ -381,13 +343,6 @@ describe('validateLawPackForRealAssets (WS-M.1.2e law_pack_valid bar)', () => {
     const problems = validateLawPackForRealAssets(minimal);
     expect(problems.map((p) => p.path)).toEqual(
       expect.arrayContaining(['humanSummary', 'eligibility', 'hashCommitment']),
-    );
-  });
-
-  it('flags gated weight models as requiring the §17.5 preconditions', () => {
-    const pack = { ...fullPack(), weightModel: 'quadratic_capped' as const };
-    expect(validateLawPackForRealAssets(pack)).toContainEqual(
-      expect.objectContaining({ path: 'weightModel' }),
     );
   });
 });
@@ -441,55 +396,6 @@ describe('runLawPackFixtures (WS-M.1.3c harness)', () => {
     delete pack.eligibility;
     const result = runLawPackFixtures(pack, corpus());
     expect(result.failures.some((f) => f.actual.includes('no eligibility block'))).toBe(true);
-  });
-
-  it('applies the role_class basis: quorum is measured over the multisig signer set', () => {
-    // Mirror the runtime — a role_class quorum's basis is the signer set, NOT the
-    // fixture eligibleCount, and only signer ballots count toward quorum.
-    const pack = fullPack();
-    pack.multisig = { signers: ['s1', 's2'], required: 2 };
-    pack.quorumRules = {
-      ...pack.quorumRules,
-      capped_grant: { basis: 'role_class', minFraction: 1 },
-    };
-
-    // Both SIGNERS vote → the signer-set quorum is met → passes, even though the
-    // (ignored) eligibleCount is deliberately wrong.
-    const signerCorpus = corpus();
-    signerCorpus.fixtures = signerCorpus.fixtures.map((f) =>
-      f.kind === 'proposal_tally' && f.proposalType === 'capped_grant'
-        ? {
-            ...f,
-            votes: [
-              { voterUserId: 's1', choice: 'approve' as const, weightSnapshot: 1 },
-              { voterUserId: 's2', choice: 'approve' as const, weightSnapshot: 1 },
-            ],
-            eligibleCount: 99,
-            expect: 'passed' as const,
-          }
-        : f,
-    );
-    expect(runLawPackFixtures(pack, signerCorpus).failures).toEqual([]);
-
-    // NON-signers cannot clear the signer-set quorum, whatever eligibleCount claims:
-    // the harness catches the wrong `expect` (quorum_not_met), NOT a false pass.
-    const nonSignerCorpus = corpus();
-    nonSignerCorpus.fixtures = nonSignerCorpus.fixtures.map((f) =>
-      f.kind === 'proposal_tally' && f.proposalType === 'capped_grant'
-        ? {
-            ...f,
-            votes: [
-              { voterUserId: 'x', choice: 'approve' as const, weightSnapshot: 1 },
-              { voterUserId: 'y', choice: 'approve' as const, weightSnapshot: 1 },
-            ],
-            eligibleCount: 2,
-            expect: 'passed' as const,
-          }
-        : f,
-    );
-    const result = runLawPackFixtures(pack, nonSignerCorpus);
-    expect(result.passed).toBe(false);
-    expect(result.failures).toContainEqual(expect.objectContaining({ actual: 'quorum_not_met' }));
   });
 });
 
