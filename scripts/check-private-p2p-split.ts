@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { blankCommentsIn, blankSourceComments } from './gate-comments.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const WEB_SRC = resolve(ROOT, 'apps/web/src');
+const WEB_SRC = 'apps/web/src';
 const SPECIFIER = '@licio/private-p2p';
 
 /** Pure: the static-value-import violations in one source (importable for tests). */
@@ -67,18 +67,24 @@ function collect(dir: string): string[] {
   return out;
 }
 
-function main(): void {
+/** Every static edge onto the plane from the web sources under `root`. */
+export function findStaticEdges(root: string): string[] {
   const errors: string[] = [];
   // ONE compiler host for the whole tree — the per-file helper spun up a
   // TypeScript host for each of ~720 files and took this mandatory gate to 46
   // seconds.  A gate slow enough to be killed is a gate that stops being run.
-  const files = collect(WEB_SRC);
+  const files = collect(resolve(root, WEB_SRC));
   const blanked = blankCommentsIn(
-    files.map((file) => ({ path: file.replace(ROOT, ''), content: readFileSync(file, 'utf-8') })),
+    files.map((file) => ({ path: file.replace(root, ''), content: readFileSync(file, 'utf-8') })),
   );
   for (const [filename, content] of blanked) {
     errors.push(...scanBlankedPrivate(filename, content));
   }
+  return errors;
+}
+
+function main(): void {
+  const errors = findStaticEdges(ROOT);
   if (errors.length > 0) {
     console.error(
       'check:private-p2p-split FAILED — @licio/private-p2p must be dynamically imported:',

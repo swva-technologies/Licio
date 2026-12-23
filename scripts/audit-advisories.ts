@@ -84,7 +84,9 @@ export function filterFindings(
   return findings;
 }
 
-async function postBulk(body: Record<string, string[]>): Promise<Record<string, BulkAdvisory[]>> {
+export async function postBulk(
+  body: Record<string, string[]>,
+): Promise<Record<string, BulkAdvisory[]>> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
