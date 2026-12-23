@@ -40,6 +40,7 @@ import {
   ne,
   notInArray,
   or,
+  type SQL,
   sql,
 } from 'drizzle-orm';
 import { keysetAfterRow } from '../lib/keyset.js';
@@ -49,7 +50,6 @@ import type {
   AuditLogCursor,
   ComprehensionResultRecord,
   ComprehensionStore,
-  FinalizedMovement,
   FinancialWalletRecord,
   FinancialWalletStore,
   GovernanceAuditRecord,
@@ -69,6 +69,7 @@ import type {
   OnChainEventStore,
   ProposalVoteRecord,
   ProposalVoteStore,
+  ReceiptMovement,
   ReconciliationResultRecord,
   ReconciliationStore,
   SimTreasuryEntryRecord,
@@ -2194,6 +2195,15 @@ export class DrizzleKnomosisReceiptStore implements KnomosisReceiptStore {
   constructor(private readonly db: Db) {}
 
   async upsert(record: KnomosisReceiptRecord): Promise<KnomosisReceiptRecord> {
+    await this.#write(record);
+    return record;
+  }
+
+  async recordUnconfirmed(record: KnomosisReceiptRecord): Promise<void> {
+    await this.#write(record, ne(knomosisReceipts.finalState, 'finalized'));
+  }
+
+  async #write(record: KnomosisReceiptRecord, replaceWhere?: SQL): Promise<void> {
     await this.db
       .insert(knomosisReceipts)
       .values({
@@ -2215,8 +2225,8 @@ export class DrizzleKnomosisReceiptStore implements KnomosisReceiptStore {
           finalState: record.finalState,
           updatedAt: new Date(record.updatedAt),
         },
+        ...(replaceWhere === undefined ? {} : { setWhere: replaceWhere }),
       });
-    return record;
   }
 
   async getByAction(
@@ -2259,7 +2269,7 @@ export class DrizzleKnomosisReceiptStore implements KnomosisReceiptStore {
     return rows.map(mapReceipt);
   }
 
-  async sumFinalized(): Promise<FinalizedMovement[]> {
+  async sumMovements(finalState: string): Promise<ReceiptMovement[]> {
     const field = (name: string) =>
       sql<string>`${knomosisReceipts.payload} ->> ${sql.raw(`'${name}'`)}`;
     const [roomId, actionType, asset] = [field('room_id'), field('action_type'), field('asset')];
@@ -2274,7 +2284,7 @@ export class DrizzleKnomosisReceiptStore implements KnomosisReceiptStore {
       .where(
         and(
           eq(knomosisReceipts.kind, 'public'),
-          eq(knomosisReceipts.finalState, 'finalized'),
+          eq(knomosisReceipts.finalState, finalState),
           sql`${asset} IS NOT NULL`,
           sql`${field('amount')} IS NOT NULL`,
         ),

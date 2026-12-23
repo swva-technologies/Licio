@@ -210,7 +210,9 @@ Wallet addresses are treated as personal data where applicable (§19.5):
   (`apps/api/src/identity/privacy-jobs.ts`) govern off-chain erasure.
   The `signed_action` audit JSONB is retained under the counsel-approved
   financial retention schedule (§17.10) — a tracked WS-N retention item,
-  not indefinite by default.
+  not indefinite by default. A payout the ledger has not confirmed when its
+  account is erased leaves its public receipt, which names no account, so
+  that the treasury's money stays explained.
 - **On-chain, not erasable:** public chain records cannot be erased by
   Licio. This is disclosed to every user **before signing**, on every
   action preview, as a constant the preview type cannot omit:

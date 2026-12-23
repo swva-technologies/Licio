@@ -9,24 +9,24 @@
 // only — NEVER the financial-domain address hash — mirroring the owner-facing
 // wallet projection.  Reporter/counterparty identities are never included.
 
+import { leaveUnconfirmedReceipt, type ReceiptDeps } from './receipts.js';
 import type { ActionNonceStore } from './services.js';
-import type {
-  ComprehensionStore,
-  FinancialWalletStore,
-  GovernanceAuditStore,
-  GovernanceProposalStore,
-  GovernanceSignatureStore,
-  KnomosisActionStore,
-  KnomosisReceiptStore,
-  ProposalVoteStore,
-  SimTreasuryStore,
+import {
+  type ComprehensionStore,
+  type FinancialWalletStore,
+  type GovernanceAuditStore,
+  type GovernanceProposalStore,
+  type GovernanceSignatureStore,
+  type KnomosisActionStore,
+  type ProposalVoteStore,
+  type SimTreasuryStore,
+  TERMINAL_SUBMISSION_STATES,
 } from './stores.js';
 
-export interface WalletDataRightsDeps {
+export interface WalletDataRightsDeps extends ReceiptDeps {
   wallets: FinancialWalletStore;
   actions: KnomosisActionStore;
   proposalSignatures: GovernanceSignatureStore;
-  receipts: KnomosisReceiptStore;
   // WS-L.4 simulated-governance personal rows (WS-D tombstones users, so the DB
   // ON DELETE clauses never fire — these are purged/anonymized explicitly).
   proposals: GovernanceProposalStore;
@@ -37,8 +37,8 @@ export interface WalletDataRightsDeps {
   nonces: ActionNonceStore;
 }
 
-/** A high ceiling that covers realistic per-user receipt volume, so a DSAR
- *  export is COMPLETE rather than silently truncated (the store returns all
+/** A high ceiling that covers realistic per-user volume, so a DSAR export or an
+ *  erasure is COMPLETE rather than silently truncated (the store returns all
  *  rows up to this bound). */
 const MAX_EXPORT_ROWS = 1_000_000;
 
@@ -124,13 +124,23 @@ export async function exportFinancialWalletData(
  * WS-L hard deletion: purge every personal financial row for a user — private
  * receipts, signed actions, proposal signatures, and the wallet links
  * themselves.  Public receipts (no owner) are the public ledger and are left
- * intact.  Idempotent (each purge is a filtered delete).
+ * intact.  A payout the ledger has not confirmed leaves one too: the treasury
+ * still has to account for its money, and the event that would have settled it
+ * finds no action any more.  Idempotent (each purge is a filtered delete).
  */
 export async function purgeFinancialWalletData(
   deps: WalletDataRightsDeps,
   userId: string,
 ): Promise<void> {
   await deps.receipts.purgeByUser(userId);
+  for (const record of await deps.actions.listByActor(userId, MAX_EXPORT_ROWS)) {
+    // A `reserving` action was never sent, so no money can have moved.
+    const sent = record.submissionState !== 'reserving';
+    if (record.actionType !== 'grant_payout' || !sent) continue;
+    if (!TERMINAL_SUBMISSION_STATES.has(record.submissionState)) {
+      await leaveUnconfirmedReceipt(deps, record);
+    }
+  }
   await deps.actions.purgeByUser(userId);
   await deps.proposalSignatures.purgeByUser(userId);
   await deps.wallets.purgeByUser(userId);

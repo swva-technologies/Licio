@@ -413,6 +413,21 @@ describe('WS-L.3.2 submission + state machine', () => {
     expect(held).toMatchObject({ value: { balances: { [USDC]: '1000000' } } });
   });
 
+  it('forwards nothing whose account it could not record', async () => {
+    const h = await setup();
+    const signed = await deposit(h);
+    const { actorMappings, actions } = h.fixture.knomosis;
+    actorMappings.put = async () => {
+      throw new Error('store away');
+    };
+    await expect(submitted(h, signed)).rejects.toThrow('store away');
+    // Left `reserving`: the scheduler forwards `submitted` actions only.
+    expect(await actions.listSubmittedRetryable(DEPLOYMENT, 10)).toEqual([]);
+    expect(await actions.listByActor(h.userId, 10)).toMatchObject([
+      { submissionState: 'reserving' },
+    ]);
+  });
+
   // What was true at preflight is asked again, and no row is left behind.
   it.each([
     [
@@ -670,6 +685,35 @@ describe('WS-L.3.3 ingestion', () => {
     const record = await submitted(h, await deposit(h));
     await ingest(h);
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('settled');
+    // Its entry is behind the cursor by the time the ledger's word is final.
+    h.fixture.gateway.final = true;
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    const { receipts } = h.fixture.knomosis;
+    expect(await receipts.getByAction(record.actionRecordId, 'public')).toMatchObject({
+      finalState: 'finalized',
+    });
+    expect(h.notified).toEqual(['settled', 'finalized']);
+  });
+
+  it('settles an action whose verdict lands while its event is taken in', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    const { actions, events } = h.fixture.knomosis;
+    await actions.update({ ...record, submissionState: 'submitted' });
+    const store = events.ingest.bind(events);
+    events.ingest = async (event) => {
+      await actions.updateIfState(record.actionRecordId, 'submitted', {
+        submissionState: 'accepted',
+        failureReason: null,
+        indexedEventRef: null,
+        updatedAt: record.updatedAt,
+      });
+      return store(event);
+    };
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    expect(h.notified).toEqual(['finalized']);
   });
 
   it('follows a payout out of the treasury', async () => {
@@ -892,6 +936,23 @@ describe('WS-L.3.4 reconciliation', () => {
     await knomosis.actions.insert(leaving);
     expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
     await knomosis.actions.update({ ...leaving, submissionState: 'failed' });
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
+  });
+
+  it('still explains a payout whose account was erased before its entry was read', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    await submitted(h, await deposit(h));
+    await ingest(h);
+    const { typedDataMessage } = await payout(h);
+    const leaving = actionRecord(typedDataMessage, { actionType: 'grant_payout' });
+    await knomosis.actions.insert(leaving);
+    await purgeFinancialWalletData(knomosis, leaving.actorUserId);
+    expect(await knomosis.actions.getById(leaving.actionRecordId)).toBeNull();
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '995000');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
+    // It explains its own amount and no more.
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '994999');
     expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
   });
 

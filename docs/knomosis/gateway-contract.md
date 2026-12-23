@@ -151,7 +151,9 @@ gateway_index)`, and the cursor moves only past a whole entry.
 sources: Licio's action records, the receipts written for them, and the
 ledger (the event that settled each action, and what each room's treasury
 account holds).  A treasury may hold more than Licio knows of, because anyone
-can pay into it; only a shortfall is a divergence.  A snapshot older than the
+can pay into it; only a shortfall is a divergence.  A payout whose account is
+erased before the ledger's entry for it is read leaves a public receipt in the
+state `unconfirmed`, which explains that amount and no more.  A snapshot older than the
 event cursor is not judged.  Any unexplained divergence blocks treasury
 expansion (`canExpandTreasury`), and a critical one raises an un-silenceable
 alert and asks a human for a treasury freeze review.

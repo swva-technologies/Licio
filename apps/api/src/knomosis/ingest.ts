@@ -139,15 +139,49 @@ async function settle(
     target,
     null,
   );
-  // A no-op transition still writes the receipts: a crash between the state and
-  // its receipt is repaired by the next pass (WS-L.3.3a).
-  const effective = updated ?? (await deps.actions.getById(record.actionRecordId));
-  if (effective?.submissionState !== target) return false;
-  await writeReceipts(deps, effective);
-  // Notifications are not deduplicated, so only a real transition sends one.
-  if (updated === null) return false;
-  await deps.notifyActor(effective.actorUserId, effective.actionRecordId, target);
+  if (updated === null) {
+    const current = await deps.actions.getById(record.actionRecordId);
+    if (current === null) return false; // erased with its account
+    // The gateway's verdict got in first.  The cursor is about to pass this
+    // entry, so it is settled now, from the state the verdict left.
+    if (current.submissionState !== record.submissionState) {
+      return settle(deps, chainId, event, current, final);
+    }
+    // Already there: the receipts are written again, which repairs a crash
+    // between the state and its receipt (WS-L.3.3a).  Notifications are not
+    // deduplicated, so none is sent.
+    if (current.submissionState === target) await writeReceipts(deps, current);
+    return false;
+  }
+  await writeReceipts(deps, updated);
+  await deps.notifyActor(updated.actorUserId, updated.actionRecordId, target);
   return true;
+}
+
+/** Fail an action whose nonce went to another one, whatever state a concurrent
+ *  verdict leaves it in. */
+async function failSpent(deps: IngestDeps, record: KnomosisActionRecordEntity): Promise<void> {
+  const reason = 'its nonce was spent on another action';
+  if ((await applyTransition(deps, record, 'failed', reason)) !== null) return;
+  const current = await deps.actions.getById(record.actionRecordId);
+  if (current !== null && current.submissionState !== record.submissionState) {
+    await failSpent(deps, current);
+  }
+}
+
+/** Finalize what was settled while the ledger could still undo it.  Its entries
+ *  are behind the cursor, so no event will come for them again. */
+async function finalizeSettled(deps: IngestDeps, deploymentId: string): Promise<number> {
+  let finalized = 0;
+  for await (const record of inFlightActions(deps.actions, deploymentId)) {
+    if (record.submissionState !== 'settled') continue;
+    const updated = await applyTransition(deps, record, 'finalized', null);
+    if (updated === null) continue;
+    await writeReceipts(deps, updated);
+    await deps.notifyActor(updated.actorUserId, updated.actionRecordId, 'finalized');
+    finalized += 1;
+  }
+  return finalized;
 }
 
 /**
@@ -212,7 +246,7 @@ export async function ingestGatewayEvents(
         if (record === applied) {
           if (await settle(deps, chainId, event, record, page.final)) settled += 1;
         } else if (record.submissionState !== 'failed') {
-          await applyTransition(deps, record, 'failed', 'its nonce was spent on another action');
+          await failSpent(deps, record);
         }
       }
     }
@@ -223,6 +257,7 @@ export async function ingestGatewayEvents(
   // Entries that carry no event never appear in a page, so the page's own cursor
   // can be past the last one.
   await deps.events.recordGatewayCursor(deploymentId, page.nextCursor);
+  if (page.final) settled += await finalizeSettled(deps, deploymentId);
   return { kind: 'ok', settled, cursor: page.nextCursor };
 }
 

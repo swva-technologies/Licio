@@ -24,6 +24,7 @@ import {
   type OnChainEventStore,
   type ReconciliationResultRecord,
   type ReconciliationStore,
+  UNCONFIRMED_RECEIPT_STATE,
 } from './stores.js';
 
 export interface ReconciliationDeps {
@@ -208,7 +209,7 @@ interface TreasuryPosition {
   asset: string;
   /** Finalized deposits less finalized payouts. */
   expected: bigint;
-  /** Payouts still in flight: the account may already be this much lower. */
+  /** Payouts in flight or never confirmed: the account may be this much lower. */
   leaving: bigint;
 }
 
@@ -235,9 +236,17 @@ async function reconcileTreasuries(
     positions.set(key, found);
     return found;
   };
-  for (const { roomId, actionType, asset, total } of await deps.receipts.sumFinalized()) {
+  for (const { roomId, actionType, asset, total } of await deps.receipts.sumMovements(
+    'finalized',
+  )) {
     const sign = TREASURY_SIGN[actionType];
     if (sign !== undefined) position(roomId, asset).expected += sign * BigInt(total);
+  }
+  // …and payouts whose account was erased before their entry was read.
+  for (const { roomId, asset, total } of await deps.receipts.sumMovements(
+    UNCONFIRMED_RECEIPT_STATE,
+  )) {
+    position(roomId, asset).leaving += BigInt(total);
   }
   for await (const { actionType, roomId, signedAction } of inFlightActions(
     deps.actions,

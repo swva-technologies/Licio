@@ -334,7 +334,8 @@ as in-flight timing, or by omitting an asset/entity from the comparison.
   a mismatch too.
 - **Each room's treasury account is compared with the ledger's own balance**:
   finalized deposits less finalized payouts, less the payouts still in
-  flight. Only a *shortfall* is a divergence, because anyone may pay into a
+  flight and those erased with their account before they were confirmed
+  (public receipts in the state `unconfirmed`, with no owner). Only a *shortfall* is a divergence, because anyone may pay into a
   treasury on the ledger directly; money that arrives unannounced is a gift,
   not a loss.
 - **Classification cannot round a material delta to zero**:

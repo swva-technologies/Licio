@@ -662,6 +662,18 @@ export async function submitAction(
     context: { setting: actionType },
   });
 
+  // The token proved the wallet signs for this account (preflight asked the
+  // ledger), so the standing views may read it from here on.  Written BEFORE the
+  // promotion: from there on the scheduler can finish the action without this
+  // request, and a replay never comes back here.  An upsert: an account whose
+  // key was replaced leaves its old wallet to a new account.
+  await deps.actorMappings.put({
+    walletAccountId: input.walletAccountId,
+    deploymentId: input.deploymentId,
+    actorId: `${ledger.message['signer']}`,
+    createdAt: nowIso,
+  });
+
   // ALL gates passed — promote the reservation to `submitted` (the retryable,
   // reconciled state) BEFORE forwarding.  If the CAS loses (a stale-reservation
   // sweep or another writer advanced the row concurrently — near-impossible given
@@ -680,16 +692,6 @@ export async function submitAction(
       message: 'The submission expired before it could be forwarded; re-submit.',
     };
   }
-
-  // The token proved the wallet signs for this account (preflight asked the
-  // ledger), so the standing views may read it from here on.  An upsert: an
-  // account whose key was replaced leaves its old wallet to a new account.
-  await deps.actorMappings.put({
-    walletAccountId: input.walletAccountId,
-    deploymentId: input.deploymentId,
-    actorId: `${ledger.message['signer']}`,
-    createdAt: nowIso,
-  });
 
   const outcome = await forwardToGateway(deps, gateway, submitted, null);
   return {
