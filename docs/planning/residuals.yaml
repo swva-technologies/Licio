@@ -1,0 +1,1542 @@
+# The residual register: every known defect and piece of debt, as data.
+#
+# `pnpm check:residuals` fails on an entry with no status, no owner in the plan
+# or no evidence, and when an evidence string is no longer in the file it names.
+# After an edit, run `pnpm check:residuals --write` to regenerate residuals.md.
+#
+#   status    open | partial | accepted | closed (partial and accepted need a note)
+#   owner     a unit or workstream of 23-remediation-plan.md, or WS-S (frozen)
+#   location  where the audit reported it; line numbers are as of that audit
+#   evidence  for open work, the code that shows the defect; for closed work, the
+#             test or code that shows the fix. Prefer a test title: it moves least.
+entries:
+  - id: JUL-001
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: CR.7
+    title: Delegated voting weight is counted twice when one member splits an `all` and a `type:` delegation across two different delegates
+    location: apps/api/src/treasury/proposals.ts:898
+    evidence:
+      - path: apps/api/src/treasury/proposals.ts
+        contains: delegatorsAlreadyConsumed
+
+  - id: JUL-002
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: CR.7
+    title: Revoking a delegation after the delegate has voted lets the delegator cast the same unit a second time
+    location: apps/api/src/treasury/proposals.ts:881
+    evidence:
+      - path: apps/api/src/treasury/proposals.ts
+        contains: delegatorsAlreadyConsumed
+
+  - id: JUL-003
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: CR.7
+    title: Steward-election turnout denominator is read live at settle
+    location: apps/api/src/governance/service.ts:563
+    evidence:
+      - path: packages/db/drizzle/meta/_journal.json
+        contains: '"tag": "0099_'
+
+  - id: JUL-004
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: CR.7
+    title: WS-M proposal quorum denominator is recomputed at settle
+    location: apps/api/src/treasury/proposals.ts:278
+    evidence:
+      - path: packages/db/drizzle/meta/_journal.json
+        contains: '"tag": "0100_'
+
+  - id: JUL-005
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.7
+    title: The `reputation_bounded` weight model always resolves weight 0, so every proposal in a room that adopts it is rejected
+    location: apps/api/src/treasury/proposals.ts:828
+    evidence:
+      - path: apps/api/src/__tests__/treasury-proposals.test.ts
+        contains: "reputation_bounded weight (§17.5: the fact has to be wired)"
+
+  - id: JUL-006
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.7
+    title: A grant with any rejected milestone can never reach `paid`, permanently blocking the recipient's last wallet unlink
+    location: apps/api/src/treasury/intents.ts:1009
+    evidence:
+      - path: apps/api/src/__tests__/treasury-payments.test.ts
+        contains: "a REJECTED tranche leaves the denominator: the grant still reaches paid"
+
+  - id: JUL-007
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: CR.2
+    title: "WebAuthn `requireUserVerification: true` cannot fail — every test fixture hard-codes the UV flag"
+    location: apps/api/src/identity/__tests__/software-authenticator.ts:119
+    evidence:
+      - path: apps/api/src/identity/__tests__/webauthn-user-verification.test.ts
+        contains: WebAuthn requires USER VERIFICATION, not merely user presence
+
+  - id: JUL-008
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.2
+    title: "`RedisTokenStore.consume` — the PRODUCTION single-use CSRF path — is never called by any test"
+    location: apps/api/src/__tests__/csrf.test.ts:327
+    evidence:
+      - path: apps/api/src/__tests__/csrf.test.ts
+        contains: describe('RedisTokenStore'
+
+  - id: JUL-009
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.2
+    title: The per-account auth lockout (429 + Retry-After) is never exercised at any /v1/auth route
+    location: apps/api/src/__tests__/auth-extended.test.ts:315
+    evidence:
+      - path: apps/api/src/__tests__/auth-extended.test.ts
+        contains: per-account auth lockout at the /v1/auth route boundary
+
+  - id: JUL-010
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.4
+    title: AES-GCM IV uniqueness in draft encryption is never asserted — a fixed nonce would keep every test green
+    location: apps/web/src/offline/draft-crypto.test.ts:21
+    evidence:
+      - path: apps/web/src/offline/draft-crypto.test.ts
+        contains: never reuses an AES-GCM IV, and pins the 96-bit width
+
+  - id: JUL-011
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: Two of seven all-or-none env groups (EMBEDDING, COMPLIANCE_SCREENING) have no partial-group test
+    location: packages/shared/src/__tests__/env.test.ts:69
+    evidence:
+      - path: packages/shared/src/__tests__/env.test.ts
+        contains: accepts a COMPLETE EMBEDDING group and rejects every PARTIAL one
+      - path: packages/shared/src/__tests__/env.test.ts
+        contains: accepts a COMPLETE COMPLIANCE_SCREENING pair and rejects a PARTIAL one
+
+  - id: JUL-012
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: Nothing asserts the dev-only `http://localhost:5173` origin is absent in production — it feeds both CORS and the CSRF Origin allowlist
+    location: apps/api/src/__tests__/cors.test.ts:34
+    evidence:
+      - path: apps/api/src/__tests__/cors.test.ts
+        contains: emits no ACAO for the dev localhost origin in production
+
+  - id: JUL-013
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.4
+    title: The UGC sanitizer's attribute/URI configuration is never given hostile input — only its tag allow-list is tested
+    location: packages/shared/src/__tests__/ugc-render.test.ts:47
+    evidence:
+      - path: packages/shared/src/__tests__/ugc-render.test.ts
+        contains: drops an href whose scheme is outside http/https/mailto
+
+  - id: JUL-014
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.2
+    title: SIWE nonce burn on a MALFORMED message — the deliberate pre-validation `take` — is untested
+    location: apps/api/src/identity/__tests__/siwe.test.ts:232
+    evidence:
+      - path: apps/api/src/identity/__tests__/siwe.test.ts
+        contains: the nonce burn is UNCONDITIONAL (pre-validation early returns)
+
+  - id: JUL-015
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.2
+    title: SIWE `notBefore` in the future is never tested — only the `issuedAt` skew branch is
+    location: apps/api/src/identity/__tests__/siwe.test.ts:165
+    evidence:
+      - path: apps/api/src/identity/__tests__/siwe.test.ts
+        contains: rejects a message whose notBefore is still in the future
+
+  - id: JUL-016
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: SG.7
+    title: The three WS-S launch-gate real-WebRTC specs are never executed by any CI job
+    location: .github/workflows/ci.yml:246
+    evidence:
+      - path: .github/workflows/ci.yml
+        contains: pnpm --filter web test:e2e:webrtc
+    note: Runs on every pull request, which is stronger than the scheduled job SG.7 asks for.
+
+  - id: JUL-017
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.8
+    title: The frontend-only Playwright suite asserts against 502 'Loading' skeletons — the front-page and Rooms WCAG gates cover no product content
+    location: apps/web/playwright.config.ts:44
+    evidence:
+      - path: apps/web/e2e/front-page.bff.spec.ts
+        contains: AxeBuilder
+      - path: apps/web/e2e/routing.spec.ts
+        contains: passes WCAG 2.2 AA checks on the Rooms route
+
+  - id: JUL-018
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.8
+    title: The not-found routing test asserts only the app-shell nav, which is present on every route
+    location: apps/web/e2e/routing.spec.ts:47
+    evidence:
+      - path: apps/web/e2e/routing.spec.ts
+        contains: renders a not-found state inside the shell for an unknown path
+
+  - id: JUL-019
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.8
+    title: The E2E harness multiplies the WS-S rendezvous rate limits by 50, so the private-room specs never meet the production budgets
+    location: apps/api/src/routes/private-rendezvous.ts:87
+    evidence:
+      - path: apps/api/src/__tests__/private-rendezvous.test.ts
+        contains: rate-limit budgets — production values + the harness guard
+    note: The harness still relaxes the budget. The production values, and the refusal to relax them in production, now have their own suite.
+
+  - id: JUL-020
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.8
+    title: comments.bff.spec.ts is the designated WS-T comment-flow E2E and never posts a comment
+    location: apps/web/e2e/comments.bff.spec.ts:14
+    evidence:
+      - path: apps/web/e2e/comments.bff.spec.ts
+        contains: an authenticated member posts a comment that survives a reload
+
+  - id: JUL-021
+    source: 2026-07-28 deep audit
+    severity: low
+    status: partial
+    owner: CR.8
+    title: smoke.test.ts and routing.spec.ts drop the wcag21aa tag every other spec includes
+    location: apps/web/e2e/routing.spec.ts:56
+    evidence:
+      - path: apps/web/e2e/routing.spec.ts
+        contains: const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']
+      - path: apps/web/e2e/smoke.test.ts
+        contains: .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
+    note: "`routing.spec.ts` is fixed. `smoke.test.ts` still omits `wcag21aa`."
+
+  - id: JUL-022
+    source: 2026-07-28 deep audit
+    severity: high
+    status: open
+    owner: SG.2
+    title: "`**/index.ts` is an unexplained blanket that removes five entire WS-H invariant implementations — including the anti-gaming detectors — from coverage"
+    location: vitest.config.ts:33
+    evidence:
+      - path: vitest.config.ts
+        contains: "'**/index.ts',"
+    note: Braid, pathsig, MERI, Reeb, CID and tropical kernels live in `index.ts` files.
+
+  - id: JUL-023
+    source: 2026-07-28 deep audit
+    severity: high
+    status: open
+    owner: SG.2
+    title: "`scripts/**` — 15,067 lines of CI static-gate logic with 24 test files — is absent from coverage.include, so the enforcement layer for the project's ABSOLUTE invariants is never measured"
+    location: vitest.config.ts:15
+    evidence:
+      - path: vitest.config.ts
+        contains: |-
+          'apps/web/src/**/*.tsx',
+                ],
+                exclude
+    note: The include list ends without `scripts/**`.
+
+  - id: JUL-024
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SG.2
+    title: Every workspace-local vitest.config.ts omits the coverage block, so `pnpm --filter <ws> test --coverage` prints a number and always exits 0
+    location: apps/web/vitest.config.ts:11
+    evidence:
+      - path: vitest.shared.ts
+        contains: export function refuseWorkspaceCoverage
+    note: A workspace-local coverage run is refused and names the command that gates, so no second bar exists.
+
+  - id: JUL-025
+    source: 2026-07-28 deep audit
+    severity: low
+    status: open
+    owner: SG.2
+    title: "`apps/api/src/knomosis/redis-stores.ts` is the one gated infrastructure adapter left in the denominator, and no test — unit or gated — ever loads it"
+    location: vitest.config.ts:54
+    evidence:
+      - path: apps/api/src/knomosis/redis-stores.ts
+        contains: export class RedisWalletAbuseLimiter
+    note: No test loads the adapter, and it is not on the exclusion list.
+
+  - id: JUL-026
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: CR.6
+    title: WS-L §28.3 treasury-expansion gate `canExpandTreasury` has zero production call sites — five sibling comments reason about it as if it were live
+    location: apps/api/src/knomosis/reconciliation.ts:459
+    evidence:
+      - path: apps/api/src/treasury/readiness.ts
+        contains: canExpandTreasury
+      - path: apps/api/src/__tests__/treasury-governance-foundation.test.ts
+        contains: an unresolved DEPLOYMENT divergence blocks production expansion
+
+  - id: JUL-027
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.6
+    title: WS-M §28.3 gate `canExpandWsmTreasury` is dead while `readiness.ts` re-implements its predicate inline
+    location: apps/api/src/treasury/treasury-reconciliation.ts:221
+    evidence:
+      - path: apps/api/src/treasury/readiness.ts
+        contains: canExpandWsmTreasury
+
+  - id: JUL-028
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.6
+    title: Four moderation-console client calls with live server routes are unreachable from any UI — the console cannot assign a case, revert an action, set reviewer status, or export the audit
+    location: apps/web/src/lib/safety-api.ts:183
+    evidence:
+      - path: apps/web/src/components/moderation/ModerationConsole.panels.test.tsx
+        contains: a prior action can be reverted with the selected reason code
+      - path: apps/web/src/components/moderation/ModerationConsole.tsx
+        contains: "mutationFn: () => exportAudit()"
+
+  - id: JUL-029
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.6
+    title: "`pwatt/shadow.ts` claims `rankFrontPageV0` is the WS-I safe fallback's ordering, but the served fallback uses `chronologicalOrder` and the shadow boundary never runs on any request path"
+    location: apps/api/src/pwatt/shadow.ts:3
+    evidence:
+      - path: apps/api/src/pwatt/shadow.ts
+        contains: chronologicalOrder
+
+  - id: JUL-030
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.6
+    title: The WS-K §24.5 governance-advisory pipeline (`governance-ai.ts`, 247 lines) is reachable from no route — its dependency builder `buildGovernanceAiDeps` is the only wiring builder with no production caller
+    location: apps/api/src/ai-governance/wiring.ts:127
+    evidence:
+      - path: apps/api/src/treasury/services.ts
+        contains: const aiDeps = buildGovernanceAiDeps(ai);
+
+  - id: JUL-031
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.6
+    title: "WS-K thread summaries can be reported but never generated: `generateThreadSummary` has no production caller while `reportSummary` from the same module is routed"
+    location: apps/api/src/ai-governance/summaries.ts:118
+    evidence:
+      - path: apps/api/src/ai-governance/scheduler.ts
+        contains: await generateThreadSummary(deps, thread.threadId)
+
+  - id: JUL-032
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR.6
+    title: "`VITE_LCAP_NETWORK_ID` is read at runtime but absent from `clientEnvSchema`, so it is silently unvalidated"
+    location: packages/shared/src/env/client.ts:38
+    evidence:
+      - path: packages/shared/src/__tests__/env.test.ts
+        contains: rejects a BLANK VITE_LCAP_NETWORK_ID
+
+  - id: JUL-033
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: SG.3
+    title: "Two spellings of the applause denylist: `check:no-applause` misses every snake_case wire field the `check-lcap-schema-egress` list catches"
+    location: scripts/check-no-applause.ts:34
+    evidence:
+      - path: scripts/check-no-applause.ts
+        contains: from './applause-tokens.js'
+      - path: scripts/check-lcap-schema-egress.ts
+        contains: from './applause-tokens.js'
+
+  - id: JUL-034
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: SG.3
+    title: Five hand-rolled `stripComments` beside the parser-based SSOT — the private-p2p gate copy reports the WRONG source line
+    location: scripts/private-p2p-gates.ts:44
+    evidence:
+      - path: scripts/private-p2p-gates.ts
+        contains: Delegates to the parser-based blanker
+
+  - id: JUL-035
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: SG.3
+    title: Copy-pasted IndexedDB opener lost its `versionchange` fix in the LCAP copy — the memoised connection is never dropped
+    location: apps/web/src/lcap/db.ts:152
+    evidence:
+      - path: apps/web/src/lcap/db.test.ts
+        contains: drops the memo so getLcapDb() reopens after a versionchange self-close
+
+  - id: JUL-036
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SG.3
+    title: Five implementations of canonical JSON, provably disagreeing, including a verbatim inline copy in apps/web that is load-bearing for member bundle verification
+    location: apps/web/src/lib/governance-download.ts:20
+    evidence:
+      - path: packages/shared/src/utils/canonical-json.ts
+        contains: ONE walker, two named policies
+      - path: packages/shared/src/__tests__/canonical-json.test.ts
+        contains: the two policies disagree ONLY on values JSON cannot represent
+
+  - id: JUL-037
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SG.3
+    title: "`KNOMOSIS_SIGNED_ACTION_TYPES` re-spelled in the CI pin gate, under a header claiming the gate imports the app's schema"
+    location: scripts/knomosis-pin-checks.ts:24
+    evidence:
+      - path: scripts/knomosis-pin-checks.ts
+        contains: import { KNOMOSIS_SIGNED_ACTION_TYPES } from '../packages/shared/src/knomosis/signed-action-types.js'
+
+  - id: JUL-038
+    source: 2026-07-28 deep audit
+    severity: low
+    status: partial
+    owner: SG.3
+    title: "`MAX_URL_LENGTH` is the documented URL bound but every production consumer spells the literal `2048`"
+    location: packages/shared/src/utils/url.ts:126
+    evidence:
+      - path: packages/shared/src/schemas/common.ts
+        contains: Every site that used to re-spell `.max(2048)` inherits it now.
+      - path: packages/shared/src/schemas/debate.ts
+        contains: "url: z.string().min(1).max(2_048)"
+      - path: apps/api/src/ai-governance/llm/debate.ts
+        contains: const URL_MAX_CHARS = 2_048;
+    note: The shared URL schemas use the constant. The two debate sites still spell the number.
+
+  - id: JUL-039
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SG.3
+    title: "`MAX_CONTRIBUTION_BODY_WIRE_LENGTH` is documented as derived from the per-type caps but hard-codes 5_000, which `contributionUpdateSchema` then spells a third time"
+    location: packages/shared/src/schemas/contribution.ts:256
+    evidence:
+      - path: packages/shared/src/schemas/contribution.ts
+        contains: ...Object.values(CONTRIBUTION_BODY_LIMITS)
+
+  - id: JUL-040
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SG.3
+    title: The moderation SSOT points at a drift test that does not exist under that name
+    location: packages/shared/src/constants/moderation.ts:72
+    evidence:
+      - path: packages/shared/src/constants/moderation.ts
+        contains: moderation-doctrine-consistency.test.ts
+      - path: apps/api/src/__tests__/moderation-doctrine-consistency.test.ts
+        contains: MODERATION
+
+  - id: JUL-041
+    source: 2026-07-28 deep audit
+    severity: high
+    status: open
+    owner: PF.2
+    title: Feed serving path issues one query per candidate story across four retrievers (~1500 sequential round-trips per /v1/feed request)
+    location: apps/api/src/ranking/retrievers.ts:270
+    evidence:
+      - path: apps/api/src/ranking/retrievers.ts
+        contains: const components = await this.ports.latestPwattComponents(story.storyId);
+      - path: apps/api/src/ranking/retrievers.ts
+        contains: const window = await this.ports.latestDayWindow(story.storyId);
+      - path: apps/api/src/ranking/retrievers.ts
+        contains: const sourced = await this.ports.sourcedCountByStory(story.storyId);
+    note: Room reads are memoised per serve. The per-story reads remain.
+
+  - id: JUL-042
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: PF.3
+    title: "`invariantStore.latest()` has no index supporting its ORDER BY; every call sorts a story's full year of invariant rows"
+    location: apps/api/src/events/drizzle-event-stores.ts:678
+    evidence:
+      - path: packages/db/drizzle/0101_invariant_latest_idx.sql
+        contains: CREATE INDEX
+
+  - id: JUL-043
+    source: 2026-07-28 deep audit
+    severity: high
+    status: open
+    owner: PF.4
+    title: "/v1/threads directory scan: three uncached queries per scanned thread, up to 15,000 per page request"
+    location: apps/api/src/routes/forum.ts:314
+    evidence:
+      - path: apps/api/src/routes/forum.ts
+        contains: if (await threadOnGlobalDirectory(bundle, thread)) visible.push(thread);
+    note: Three reads per scanned thread, one thread at a time, up to 25 batches of 200.
+
+  - id: JUL-044
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: PF.3
+    title: "`attentionVelocity` loads a target's ENTIRE invariant-output history to find one previous window"
+    location: apps/api/src/ranking/features.ts:300
+    evidence:
+      - path: apps/api/src/events/__tests__/drizzle-event-stores.integration.test.ts
+        contains: previousWindow answers in SQL what a full-history scan used to answer in the heap
+
+  - id: JUL-045
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: PF.4
+    title: Comment page fetches the reply forest one parent at a time — 200 queries per /stories/:id/comments request
+    location: apps/api/src/forum/comments.ts:146
+    evidence:
+      - path: apps/api/src/__tests__/forum-comment-page.test.ts
+        contains: the comment forest costs one read per level, not per node
+
+  - id: JUL-046
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: PF.3
+    title: Admin invariant dashboards full-table-scan `invariant_outputs` into the Node heap
+    location: apps/api/src/routes/invariants-admin.ts:185
+    evidence:
+      - path: apps/api/src/__tests__/invariants-admin.test.ts
+        contains: invariant-output dashboards read a BOUNDED slice (no full-table scan)
+
+  - id: JUL-047
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: PF.4
+    title: '`makeAuthorResolver` documents "no N+1 on a 50-row page" but issues one getUser per distinct author'
+    location: apps/api/src/routes/forum.ts:174
+    evidence:
+      - path: apps/api/src/__tests__/forum.test.ts
+        contains: resolves 12 DISTINCT comment authors with a single batched read
+
+  - id: JUL-048
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: partial
+    owner: PF.2
+    title: Five identical `stories.listRecent()` scans per feed serve, each transferring the generated tsvector column
+    location: apps/api/src/ranking/retrievers.ts:222
+    evidence:
+      - path: apps/api/src/ranking/retrievers.ts
+        contains: function loadRecentStories(
+      - path: apps/api/src/ingestion/drizzle-ingestion-stores.ts
+        contains: |
+          async listRecent(limit: number): Promise<StoryRecord[]> {
+              const rows = await this.#db
+                .select()
+    note: One read per serve now. The read still selects the generated tsvector column.
+
+  - id: JUL-049
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: open
+    owner: PF.2
+    title: The user's 30-day attention history is re-queried three times per feed serve, with no supporting composite index
+    location: apps/api/src/ranking/services.ts:175
+    evidence:
+      - path: apps/api/src/ranking/services.ts
+        contains: for (const aggregate of await events.attentionStore.listByUserSince(userId, sinceIso)) {
+      - path: packages/db/drizzle/0003_ws_e_events.sql
+        contains: CREATE INDEX "attention_aggregates_user_idx" ON "attention_aggregates" USING btree ("user_id_or_privacy_bucket");
+    note: Three separate reads per serve, and the only owner index has no time column.
+
+  - id: JUL-050
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: open
+    owner: PF.5
+    title: MinHash candidate retrieval has no LIMIT — a hot LSH band degenerates the "sub-linear" dedup screen
+    location: apps/api/src/ingestion/drizzle-ingestion-stores.ts:1061
+    evidence:
+      - path: apps/api/src/ingestion/drizzle-ingestion-stores.ts
+        contains: and story_id <> ${excludeStoryId}`,
+
+  - id: JUL-051
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: PF.5
+    title: Treasury scheduler sweeps every room per tick with per-room queries, and one failure aborts the remainder
+    location: apps/api/src/treasury/scheduler.ts:57
+    evidence:
+      - path: apps/api/src/__tests__/treasury-services.test.ts
+        contains: "isolates ONE poison room: every room after it still settles"
+    note: The per-room queries remain, bounded by `WSM_SWEEP_CONCURRENCY`.
+
+  - id: JUL-052
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: PF.5
+    title: "LCAP /exchange: one request drives up to 4096 sequential single-row DB probes (remote amplification DoS)"
+    location: apps/api/src/lcap/routes.ts:658
+    evidence:
+      - path: apps/api/src/lcap/routes.ts
+        contains: await server.hasObjects(pulseReferencedCids(request.pulse))
+      - path: apps/api/src/__tests__/lcap-store-contract.test.ts
+        contains: hasObjects
+
+  - id: JUL-053
+    source: 2026-07-28 deep audit
+    severity: low
+    status: partial
+    owner: PF.5
+    title: "/rooms/:roomId/join-requests: unbounded SELECT plus one user lookup per pending request"
+    location: apps/api/src/routes/rooms.ts:600
+    evidence:
+      - path: apps/api/src/__tests__/rooms.test.ts
+        contains: join-request queue resolves handles in ONE batched read
+      - path: apps/api/src/forum/drizzle-forum-stores.ts
+        contains: |-
+          .orderBy(asc(roomSubscriptionsTable.requestedAt));
+              return rows.map((row) => this.#toSubscription(row));
+    note: Handle lookups are batched. The queue read itself has no limit.
+
+  - id: JUL-054
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: PF.5
+    title: Retention sweep runs one to two statements per identifiable owner, serially, over an unbounded owner list
+    location: apps/api/src/events/retention.ts:139
+    evidence:
+      - path: apps/api/src/events/retention.ts
+        contains: for (const [cutoff, group] of byCutoff)
+    note: Owners are grouped, so statements no longer grow per owner. The owner list itself is still read whole.
+
+  - id: JUL-055
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: PF
+    title: PWAtt scoring resolves one user per actor per item and does a linear `find` inside the actor loop
+    location: apps/api/src/pwatt/scoring.ts:666
+    evidence:
+      - path: apps/api/src/__tests__/pwatt-scoring.test.ts
+        contains: resolves every actor in ONE batch
+
+  - id: JUL-056
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: PF.2
+    title: /v1/feed pays a stories query on every production request purely to gate a DEV-only fixture path
+    location: apps/api/src/routes/v1.ts:327
+    evidence:
+      - path: apps/api/src/__tests__/v1.test.ts
+        contains: issues NO fixture-probe query on a production feed request
+
+  - id: JUL-057
+    source: 2026-07-28 deep audit
+    severity: high
+    status: closed
+    owner: TB.7
+    title: CLAUDE.md claims apps/web loads `@licio/lcap` by dynamic import only and that split gates enforce it; no such gate exists and the tree is full of static value imports
+    location: CLAUDE.md:290
+    evidence:
+      - path: CLAUDE.md
+        contains: The `@licio/lcap` CORE has no such gate and IS imported
+
+  - id: JUL-058
+    source: 2026-07-28 deep audit
+    severity: low
+    status: open
+    owner: TB.7
+    title: "CLAUDE.md's stated test counts are stale to the point of inversion: the \"with live Postgres/Redis\" figure is now lower than the measured bare-run figure"
+    location: CLAUDE.md:805
+    evidence:
+      - path: CLAUDE.md
+        contains: "**Test counts.**"
+    note: Counts are still typed by hand.
+
+  - id: JUL-059
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: TB.7
+    title: The export-hygiene debt counts in CLAUDE.md and docs/planning/audit-residuals-2026-07.md are stale by 13% and 35%
+    location: CLAUDE.md:395
+    evidence:
+      - path: CLAUDE.md
+        contains: headline count is quoted here
+
+  - id: JUL-060
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: TB.8
+    title: Six rows of CLAUDE.md's Key dependencies table name version ranges the workspaces no longer declare
+    location: CLAUDE.md:601
+    evidence:
+      - path: CLAUDE.md
+        contains: "| `ioredis` 6.x | api |"
+
+  - id: JUL-061
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: SR.0
+    title: Tier-2 rendezvous presence proof is not bound to the announcement it rides in, so any member can lift an honest device's cap and evict it from discovery
+    location: packages/private-p2p/src/rendezvous-cap/credential.ts:221
+    evidence:
+      - path: packages/private-p2p/src/rendezvous-cap/credential.ts
+        contains: "export function rendezvousPresentationHeader(binding: Uint8Array)"
+    note: Fixed in the frozen plane.
+
+  - id: JUL-062
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: SR.0
+    title: "`envelope.signature` accepts non-canonical base64url, so 15 byte-distinct envelopes verify for one op and are misreported as a device fork"
+    location: packages/private-p2p/src/reducer/validate-op.ts:213
+    evidence:
+      - path: packages/private-p2p/src/__tests__/validate-op.test.ts
+        contains: a non-canonical base64url signature → malformed_encoding
+    note: Fixed in the frozen plane.
+
+  - id: JUL-063
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: open
+    owner: WS-S
+    title: The §15.3.2 announce-jitter, cover-record and risk-tier discovery mitigations have no runtime consumer, so the rendezvous server sees an exact, un-decoyed, synchronized per-room online-device count
+    location: apps/web/src/private-p2p/connect-peer.ts:347
+    evidence:
+      - path: packages/private-p2p/src/sync/rendezvous.ts
+        contains: export function jitteredAnnounceTime(
+    note: Only the package and its own test use the mitigations. Frozen with WS-S; it must close before WS-S unfreezes.
+
+  - id: JUL-064
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SR.0
+    title: An over-long Tier-2 credential passes install-time verification but makes every announce THROW, hard-failing the whole dial instead of degrading to Tier-1
+    location: packages/private-p2p/src/crypto/bbs/blind.ts:244
+    evidence:
+      - path: packages/private-p2p/src/crypto/bbs/blind.ts
+        contains: Parse through the WIRE SSOT (`signatureFromBytes`)
+    note: Fixed in the frozen plane.
+
+  - id: JUL-065
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.5
+    title: validate() binds a checkpoint inclusion proof to the record's room using the UNSIGNED proof.room_id, so any room authority can elevate another room's record to `checkpointed`
+    location: packages/lcap/src/validate/validate.ts:250
+    evidence:
+      - path: packages/lcap/src/__tests__/validate.test.ts
+        contains: does not reach checkpointed via a FOREIGN room checkpoint claiming this room in the proof
+
+  - id: JUL-066
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR.5
+    title: reduceThreadProjection accepts an `edit` from ANY author, so a room member can replace another member's contribution content in the deterministic visible projection
+    location: packages/lcap/src/records/projection.ts:205
+    evidence:
+      - path: packages/lcap/src/__tests__/records.test.ts
+        contains: refuses a cross-author edit and keeps it inspectable
+
+  - id: JUL-067
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: A `restricted` account can never mint a session, so the WS-J restrict sanction locks the user out of the appeal path the middleware promises them
+    location: apps/api/src/routes/auth-support.ts:124
+    evidence:
+      - path: apps/api/src/__tests__/auth-extended.test.ts
+        contains: MINTS a session for a RESTRICTED account, then denies only its public writes
+
+  - id: JUL-068
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: open
+    owner: CR.3
+    title: "POST /v1/auth/register is an account-existence oracle: the duplicate-email branch returns the same body but omits the session cookie the new-account branch sets"
+    location: apps/api/src/routes/auth-register.ts:281
+    evidence:
+      - path: apps/api/src/routes/auth-register.ts
+        contains: |-
+          return c.json(registeredAgeBandSchema.parse({ age_band: gate.band }));
+                  }
+                  if (await services.store.getUserByHandle(body.handle))
+    note: The body and the timing match. Only a new account receives a session cookie, so the two answers still differ.
+
+  - id: JUL-069
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: POST /v1/ai/summaries/:id/report and /v1/ai/translations/:id/report let one authenticated account insert unbounded rows into the steward review queue
+    location: apps/api/src/ai-governance/summaries.ts:239
+    evidence:
+      - path: apps/api/src/routes/ai-governance-public.ts
+        contains: reportAccountLimit,
+      - path: apps/api/src/__tests__/ai-governance-routes.test.ts
+        contains: the attached reports are BOUNDED per item; the count is not
+
+  - id: JUL-070
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: Search cursor `created_at` is validated with Date.parse, which accepts strings Postgres's ::timestamptz rejects — unauthenticated 500 on GET /v1/search
+    location: apps/api/src/ingestion/search.ts:65
+    evidence:
+      - path: apps/api/src/ingestion/search.ts
+        contains: if (!isoTimestampSchema.safeParse(createdAt).success) return null;
+
+  - id: JUL-071
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: Room-directory search escapes LIKE wildcards but not the escape character, so a caller can inject `%` wildcards
+    location: apps/api/src/forum/drizzle-forum-stores.ts:849
+    evidence:
+      - path: apps/api/src/forum/drizzle-forum-stores.ts
+        contains: metacharacters first leaves a caller-supplied
+
+  - id: JUL-072
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: An empty `User-agent:` value in robots.txt out-ranks the `*` group, so the crawler fetches paths the publisher disallowed
+    location: apps/api/src/ingestion/robots.ts:77
+    evidence:
+      - path: apps/api/src/ingestion/robots.ts
+        contains: agent.length > 0 && token.includes(agent)
+
+  - id: JUL-073
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: SG.5
+    title: Turning personalization OFF does not clear the dwell-cap / source-open / traversal trackers, so pre-opt-out attention is uploaded after re-opt-in
+    location: apps/web/src/signals/processor.ts:109
+    evidence:
+      - path: apps/web/src/signals/processor.test.ts
+        contains: opt-out clears the cap / open / traversal trackers
+
+  - id: JUL-074
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: SG.5
+    title: check:no-raw-egress BFF-import allowlist only matches named imports — a namespace or dynamic import of lib/api evades it entirely
+    location: scripts/check-no-raw-egress.ts:141
+    evidence:
+      - path: scripts/check-no-raw-egress.ts
+        contains: whole('dynamic import')
+
+  - id: JUL-075
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: SG.5
+    title: Gate comment-stripping blanks source from a `/*` inside a string literal to the next `*/`, hiding an egress call in between
+    location: scripts/check-no-raw-egress.ts:115
+    evidence:
+      - path: scripts/check-no-raw-egress.ts
+        contains: const code = blankParsedComments(content, root);
+
+  - id: JUL-076
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SG.5
+    title: The private-plane egress gates never scan apps/api/src/private-rendezvous/ — the server-blind rendezvous module
+    location: scripts/private-p2p-gates.ts:281
+    evidence:
+      - path: scripts/check-no-raw-egress.ts
+        contains: "'apps/api/src/private-rendezvous')"
+
+  - id: JUL-077
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SG
+    title: The private-room server-table allowlist is a hand-maintained two-table list, so a third private-room table is never checked
+    location: packages/db/src/private-room-guard.ts:52
+    evidence:
+      - path: packages/db/src/__tests__/private-room-guard.test.ts
+        contains: the Drizzle-derived scope agrees with the allowlist, and every table is judged
+
+  - id: JUL-078
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: AM
+    title: The ranking profile's freshness decay curves — and the §11.5 sensitive-content conservative curve — are dead code for every story that has a stored `freshness_decay`
+    location: packages/ranking/src/pipeline.ts:145
+    evidence:
+      - path: packages/ranking/src/__tests__/pipeline.test.ts
+        contains: an OLD sensitive story is capped by the conservative curve, not left at its stored score
+
+  - id: JUL-079
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: AM
+    title: The bounded near-duplicate BFS assigns DIFFERENT cluster keys to members of one connected component, so `meri_max_per_cluster` can be exceeded many times over
+    location: apps/api/src/ranking/features.ts:354
+    evidence:
+      - path: apps/api/src/__tests__/ranking-surfaces.test.ts
+        contains: chains share ONE cluster key even when A and C are not mutual hits
+    note: Beyond the walk bounds the key is still an approximation.
+
+  - id: JUL-080
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: AM
+    title: "`actorV1Contribution` violates its documented monotonicity when the citation bonus is applied to an already-saturated per-type value"
+    location: packages/invariants/src/pwatt/v1-components.ts:233
+    evidence:
+      - path: packages/invariants/src/__tests__/pwatt-v1-components.test.ts
+        contains: the citation bonus keeps the score monotone at ANY saturation point
+
+  - id: JUL-081
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: POST /v1/takedowns is public, unauthenticated and CSRF-exempt but has no body cap, unlike every sibling in that class
+    location: apps/api/src/routes/stories.ts:290
+    evidence:
+      - path: apps/api/src/__tests__/stories.test.ts
+        contains: POST /v1/takedowns body bounds
+
+  - id: JUL-082
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: The Anthropic SDK client is constructed with no logger, so it logs through console — bypassing pino, and dumping governed-room content when ANTHROPIC_LOG is set
+    location: apps/api/src/ai-governance/llm/provider.ts:419
+    evidence:
+      - path: apps/api/src/__tests__/governance-llm-provider.test.ts
+        contains: emits nothing to console
+
+  - id: JUL-083
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: buildReportQueue severity / date-window / status filters are called and never asserted — the moderation queue can drop all three filters and 289 moderation tests stay green
+    location: apps/api/src/__tests__/moderation-review.test.ts:186
+    evidence:
+      - path: apps/api/src/__tests__/moderation-review.test.ts
+        contains: narrows both sections and the total by severity, and never widens
+
+  - id: JUL-084
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: "`countQualifyingByRoomActor(...) >= 0` is the only assertion on the governance-eligibility contribution count, in the only test that exercises its Drizzle SQL"
+    location: apps/api/src/__tests__/treasury-integration.test.ts:1131
+    evidence:
+      - path: apps/api/src/__tests__/treasury-integration.test.ts
+        contains: expect(await audit.countQualifyingByRoomActor(roomId, userId)).toBe(3);
+
+  - id: JUL-085
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: The exponential-backoff assertions sit inside `if (typeof retryDelay === 'function')` — deleting retryDelay from the query client entirely leaves all 8 tests green
+    location: apps/web/src/__tests__/query-client.test.ts:26
+    evidence:
+      - path: apps/web/src/__tests__/query-client.test.ts
+        contains: if (typeof retry !== 'function' || typeof retryDelay !== 'function') {
+
+  - id: JUL-086
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: DSAR 'oldest first' ordering is asserted with a one-element array, so the ORDER BY is untested
+    location: apps/api/src/__tests__/forum-integration.test.ts:634
+    evidence:
+      - path: apps/api/src/__tests__/forum-integration.test.ts
+        contains: lists an owners uploads oldest first, tie-broken by upload id
+
+  - id: JUL-087
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: OfflineBundlePanel private-room tests accumulate real rooms in shared IndexedDB; only the LCAP connection is reset
+    location: apps/web/src/components/lcap/OfflineBundlePanel/OfflineBundlePanel.test.tsx:156
+    evidence:
+      - path: apps/web/src/components/lcap/OfflineBundlePanel/OfflineBundlePanel.test.tsx
+        contains: indexedDB.deleteDatabase(PRIVATE_P2P_DB_NAME)
+
+  - id: JUL-088
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: Live-Redis latency budget of 5 ms average asserted against a container round-trip
+    location: apps/api/src/events/__tests__/redis-event-stores.integration.test.ts:53
+    evidence:
+      - path: apps/api/src/events/__tests__/redis-event-stores.integration.test.ts
+        contains: it.skipIf(!PERF)('meets the WS-E.1.3b nonce-check latency budget'
+
+  - id: JUL-089
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: Five live-Postgres treasury adapter tests FK-depend on a row inserted inside another `it()`
+    location: apps/api/src/__tests__/treasury-integration.test.ts:297
+    evidence:
+      - path: apps/api/src/__tests__/treasury-integration.test.ts
+        contains: five later tests FK-reference `treasury.treasuryId`
+
+  - id: JUL-090
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: Redis pub/sub subscription registration awaited with a fixed 200 ms sleep before publishing
+    location: apps/api/src/__tests__/compliance-integration.test.ts:1142
+    evidence:
+      - path: apps/api/src/__tests__/compliance-integration.test.ts
+        contains: await subscriberClient.subscribe(INVALIDATION_CHANNEL);
+
+  - id: JUL-091
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: PF.7
+    title: Feed and comment images reserve no space — no width/height and no aspect-ratio box on the LCP surface
+    location: apps/web/src/components/story/StoryMedia/StoryMedia.tsx:66
+    evidence:
+      - path: apps/web/src/components/story/StoryMedia/StoryMedia.test.tsx
+        contains: renders width/height so the browser computes the aspect box before load
+
+  - id: JUL-092
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: PF.7
+    title: The story-comments snapshot store has a time sweep but no count or byte cap, so it can grow until the browser evicts the origin
+    location: apps/web/src/offline/read-through.ts:189
+    evidence:
+      - path: apps/web/src/offline/read-through.test.ts
+        contains: caps story-comment snapshots and drops the OLDEST first
+
+  - id: JUL-093
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: "~300 `zValidator` call sites with no hook: every request-validation failure returns a body that violates `apiErrorSchema`, whose own docstring claims otherwise"
+    location: packages/shared/src/schemas/common.ts:43
+    evidence:
+      - path: apps/api/src/__tests__/validation-error-contract.test.ts
+        contains: request-validation failures honour apiErrorSchema
+
+  - id: JUL-094
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: closed
+    owner: CR
+    title: The shared `rateLimit` middleware returns a string-valued error body, so the sign-in and security pages' `case 'rate_limited'` branch can never match it
+    location: apps/api/src/lib/rate-limit.ts:44
+    evidence:
+      - path: apps/api/src/__tests__/rate-limit.test.ts
+        contains: returns the apiErrorSchema shape with the shared `rate_limited` code
+
+  - id: JUL-095
+    source: 2026-07-28 deep audit
+    severity: medium
+    status: partial
+    owner: CR
+    title: "`await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created"
+    location: apps/api/src/routes/auth-register.ts:299
+    evidence:
+      - path: apps/api/src/__tests__/auth-extended.test.ts
+        contains: completes /v1/auth/register with a session when the verification mail throws
+      - path: apps/api/src/routes/auth-credentials.ts
+        contains: await services.mailer.sendCode(user.email, code, 'verify');
+    note: The registration, resend and add-address routes are guarded. The step-up email route still awaits the send.
+
+  - id: JUL-096
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: The only writer to the WS-K moderation-decision transparency log swallows every failure, contradicting the "record every decided in-room moderation" guarantee two lines above it
+    location: apps/api/src/index.ts:1906
+    evidence:
+      - path: apps/api/src/index.ts
+        contains: metrics.increment('ai.governance.moderation.log_append_failed')
+
+  - id: JUL-097
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: "`GET /rooms/:roomId/governance/proposals/:proposalId` is the one proposal path that skips the egress schema its four siblings apply"
+    location: apps/api/src/routes/room-governance.ts:412
+    evidence:
+      - path: apps/api/src/routes/room-governance.ts
+        contains: This was the one proposal path
+
+  - id: JUL-098
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: "`requestWalletUnlink` throws a raw `ZodError` where every other client call path throws `ApiClientError`, and the wallet UI renders `error.message` verbatim"
+    location: apps/web/src/lib/wallet-api.ts:84
+    evidence:
+      - path: apps/web/src/lib/wallet-api.test.ts
+        contains: normalises a MALFORMED 409 body to invalid_response, never a raw ZodError
+
+  - id: JUL-099
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: "`tgError` types its context as `{ json: (body: unknown, status: never) => Response }`, erasing the RPC contract for ~20 treasury-governance error branches"
+    location: apps/api/src/routes/treasury-governance.ts:107
+    evidence:
+      - path: apps/api/src/routes/treasury-governance.ts
+        contains: "function tgError(c: Context<AuthEnv>, error: TreasuryGovernanceError)"
+
+  - id: JUL-100
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: "`PATCH /moderation/config` invents a sixth error shape (`fields: [{key, message}]`) for a validation failure the contract already has a channel for"
+    location: apps/api/src/routes/moderation-console.ts:790
+    evidence:
+      - path: apps/api/src/routes/moderation-console.ts
+        contains: Per-key problems go in `apiErrorSchema`
+
+  - id: JUL-101
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: "`toWireProductionProposal` widens two DB values into narrower wire unions with `as`, disabling the compile error that would catch a future union divergence"
+    location: apps/api/src/routes/room-governance.ts:170
+    evidence:
+      - path: apps/api/src/routes/room-governance.ts
+        contains: so the assignment is proved rather than asserted
+
+  - id: JUL-102
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: CR
+    title: "`existingStoryId` is written and read on `ApiClientError` through matching casts, so a rename on either side is silent"
+    location: apps/web/src/lib/api.ts:710
+    evidence:
+      - path: apps/web/src/lib/api.test.ts
+        contains: throws a TYPED DuplicateStoryError carrying the colliding story id
+
+  - id: JUL-103
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SR.0
+    title: Workbox's generated ungated SKIP_WAITING listener nullifies the private-bundle service-worker activation gate
+    location: apps/web/public/sw-push.js:30
+    evidence:
+      - path: apps/web/src/__tests__/sw-push.test.ts
+        contains: REFUSES a cross-origin SKIP_WAITING, generated listener included
+
+  - id: JUL-104
+    source: 2026-07-28 deep audit
+    severity: low
+    status: closed
+    owner: SR.0
+    title: Middle-click (auxclick) on a UGC/citation link navigates to a blocklisted drainer domain without the §18.5 interstitial
+    location: apps/web/src/components/ugc/UgcBody.tsx:62
+    evidence:
+      - path: apps/web/src/components/ugc/UgcBody.test.tsx
+        contains: intercepts a MIDDLE-click (auxclick, not click)
+
+  - id: JUL-105
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: SG
+    title: Exports used only inside their own file, reported by the internal-exports survey
+    evidence:
+      - path: package.json
+        contains: '"survey:internal-exports"'
+    note: Run the survey for the count. Not a gate.
+
+  - id: JUL-106
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: SG
+    title: Unchanged barrel re-exports, reported by the barrel survey, need a decision per barrel
+    evidence:
+      - path: package.json
+        contains: '"survey:barrel-reexports"'
+
+  - id: JUL-107
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: CR.6
+    title: The reason-code registry is called versioned but carries no version
+    evidence:
+      - path: docs/invariants/README.md
+        contains: versioned registry
+    note: Decide whether an `InvariantOutput` carries the registry version it was validated against.
+
+  - id: JUL-108
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: CR.6
+    title: The session-path axes (topic, action, time, engagement) are a specification vocabulary the runtime does not use
+    evidence:
+      - path: packages/invariants/src/pathsig/index.ts
+        contains: "dimension: number;"
+    note: Decide whether the axes are the source of the dimension count.
+
+  - id: JUL-109
+    source: 2026-07 register
+    severity: medium
+    status: closed
+    owner: LR.2
+    title: The data-subject export and erasure omitted debate data
+    evidence:
+      - path: apps/api/src/forum/data-rights.ts
+        contains: await forum.debates.listByParty(userId, debateAfter, PAGE)
+      - path: apps/api/src/forum/data-rights.ts
+        contains: await forum.debates.anonymizeParty(userId)
+
+  - id: JUL-110
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: SG.2
+    title: Route pages are measured by the coverage gate but several have few or no tests
+    evidence:
+      - path: vitest.config.ts
+        contains: an untested page was invisible to the gate
+    note: "`security.tsx` first, then `privacy-data.tsx`, `profile.tsx` and `auth.tsx`."
+
+  - id: JUL-111
+    source: 2026-07 register
+    severity: low
+    status: accepted
+    owner: SG
+    title: The TypeScript 7 native host prints `context canceled` noise on teardown
+    evidence:
+      - path: scripts/ts-source.ts
+        contains: context canceled
+    note: Blocked upstream. Revisit when the TypeScript API exposes child stdio control or a reusable host.
+
+  - id: JUL-112
+    source: 2026-07 register
+    severity: medium
+    status: open
+    owner: AM
+    title: The MFCI cheap-intake statistic is window-global but attributed to the flagged item
+    evidence:
+      - path: apps/api/src/invariants/services.ts
+        contains: MFCI cheap-statistic intake
+    note: Needs the MFCI definition to rule on attribution.
+
+  - id: JUL-113
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: LR.4
+    title: Block and mute cannot be reached from a comment, because the payload carries only a handle
+    evidence:
+      - path: apps/web/src/components/safety/SafetyRelations.tsx
+        contains: BlockMuteButtons
+    note: Needs a block API keyed by handle. The safety settings page offers both today.
+
+  - id: JUL-114
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: CR.6
+    title: "`SourceReader` has no extracted source text to show, so reader mode is not mounted"
+    evidence:
+      - path: apps/web/src/components/reader/SourceReader/SourceReader.tsx
+        contains: SourceReader
+
+  - id: JUL-115
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: CR.6
+    title: "`Attachment` and `CitationCapture` are not used by the composers"
+    evidence:
+      - path: apps/web/src/components/composer/ComposerAffordances/CitationCapture.tsx
+        contains: CitationCapture
+
+  - id: JUL-116
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: CR.6
+    title: "`SwipeableStoryCard` is not mounted in the feed"
+    evidence:
+      - path: apps/web/src/components/story/SwipeableStoryCard/SwipeableStoryCard.tsx
+        contains: SwipeableStoryCard
+
+  - id: JUL-117
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: CR.6
+    title: "`ScrollArea` and `SafeArea` are not mounted"
+    evidence:
+      - path: apps/web/src/components/ui/SafeArea/SafeArea.tsx
+        contains: SafeArea
+
+  - id: JUL-118
+    source: 2026-07 register
+    severity: low
+    status: open
+    owner: LR.6
+    title: The plain-language copy review has not been done
+    evidence:
+      - path: docs/planning/audit-residuals-2026-07.md
+        contains: plain-language audit
+
+  - id: JUL-119
+    source: 2026-07 register
+    severity: medium
+    status: open
+    owner: CR
+    title: Some cursor parameters accept any string, so a malformed cursor silently restarts pagination
+    evidence:
+      - path: apps/api/src/routes/forum.ts
+        contains: "cursor: z.string().min(1).max(512).optional()"
+      - path: apps/api/src/routes/rooms.ts
+        contains: "cursor: z.string().min(1).max(512).optional()"
+    note: Each decoder needs its grammar written as a schema first.
+
+  - id: DEC-001
+    source: 2026-12-11 audit
+    severity: critical
+    status: open
+    owner: AT
+    title: Attention is self-reported and the cost of a Sybil account is near zero
+    evidence:
+      - path: apps/api/src/events/ingest.ts
+        contains: aggregateRowsByEvent
+    note: Bounded by AM, AT and AB.3. Until then no text may say the ranking resists Sybils.
+
+  - id: DEC-002
+    source: 2026-12-11 audit
+    severity: critical
+    status: open
+    owner: XP.5
+    title: The core hypothesis has never been evaluated against a baseline
+    evidence:
+      - path: docs/planning/23-remediation-plan.md
+        contains: "| XP.5 |"
+    note: The absence was established by search in the audit.
+
+  - id: DEC-003
+    source: 2026-12-11 audit
+    severity: high
+    status: closed
+    owner: KI.1
+    title: The Knomosis client matches the real gateway on no endpoint checked
+    evidence:
+      - path: apps/api/src/__tests__/knomosis-gateway-contract.test.ts
+        contains: reads balances, the action budget and a room
+      - path: .github/workflows/ci.yml
+        contains: "name: Knomosis Contract"
+    note: Closed by pull request 226, which runs the client against the gateway built from the pinned Knomosis commit. The pinned deployment is still local.
+
+  - id: DEC-004
+    source: 2026-12-11 audit
+    severity: high
+    status: open
+    owner: AT.4
+    title: "Privacy is coarsening only: the server holds identified, per-story aggregates"
+    evidence:
+      - path: packages/shared/src/schemas/attention.ts
+        contains: user_id_or_privacy_bucket
+
+  - id: DEC-005
+    source: 2026-12-11 audit
+    severity: high
+    status: open
+    owner: AB.1
+    title: The global sign-up limiter lets one client deny registration to everyone
+    evidence:
+      - path: apps/api/src/routes/auth-register.ts
+        contains: signupLimit
+
+  - id: DEC-006
+    source: 2026-12-11 audit
+    severity: high
+    status: closed
+    owner: SG.1
+    title: Open high and critical dependency advisories
+    evidence:
+      - path: pnpm-workspace.yaml
+        contains: overrides
+    note: "`pnpm audit:advisories` reported no finding at or above high on 2026-12-23. The gate runs on every pull request."
+
+  - id: DEC-007
+    source: 2026-12-11 audit
+    severity: high
+    status: open
+    owner: OB.1
+    title: "No deployment artefacts: no application image, infrastructure definition, runbook, metrics or tracing"
+    evidence:
+      - path: docker-compose.yml
+        contains: "services:"
+    note: The Compose file covers development services only.
+
+  - id: DEC-008
+    source: 2026-12-11 audit
+    severity: high
+    status: open
+    owner: PF.2
+    title: Feed serving does not scale as written, and the schedulers run in the API process
+    evidence:
+      - path: apps/api/src/ranking/retrievers.ts
+        contains: const components = await this.ports.latestPwattComponents(story.storyId);
+    note: PF.6 owns the schedulers.
+
+  - id: DEC-009
+    source: 2026-12-11 audit
+    severity: medium
+    status: partial
+    owner: WS-S
+    title: WS-S was launch-blocking with open metadata leaks, and WS-R had two open authorisation bugs
+    evidence:
+      - path: CLAUDE.md
+        contains: FROZEN and outside the launch bar
+      - path: packages/lcap/src/__tests__/records.test.ts
+        contains: refuses a cross-author edit and keeps it inspectable
+    note: WS-S left the launch bar and both WS-R bugs are fixed. The metadata mitigations stay unwired.
+
+  - id: DEC-010
+    source: 2026-12-11 audit
+    severity: medium
+    status: open
+    owner: CR.1
+    title: "Ingest is not atomic: an event row can exist with no aggregate row"
+    evidence:
+      - path: apps/api/src/events/ingest.ts
+        contains: const { duplicateIds } = await events.eventStore.insertMany(toStore);
+
+  - id: DEC-011
+    source: 2026-12-11 audit
+    severity: medium
+    status: open
+    owner: OB.2
+    title: Migrations cannot be regenerated from the schema
+    evidence:
+      - path: CLAUDE.md
+        contains: NEVER run db:generate here
+
+  - id: DEC-012
+    source: 2026-12-11 audit
+    severity: medium
+    status: open
+    owner: GV.6
+    title: No identity-verification or compliance provider is configured, so governance eligibility has no real check
+    evidence:
+      - path: CLAUDE.md
+        contains: ZERO policies populated until counsel authors them
+
+  - id: DEC-013
+    source: 2026-12-11 audit
+    severity: medium
+    status: partial
+    owner: TB.6
+    title: Scope is far ahead of validation
+    evidence:
+      - path: docs/planning/23-remediation-plan.md
+        contains: Private P2P rooms and the Android courier are frozen
+    note: The freeze is decided. TB.6 records it with unfreeze conditions.
+
+  - id: DEC-014
+    source: 2026-12-11 audit
+    severity: low
+    status: partial
+    owner: TB.7
+    title: "Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook"
+    evidence:
+      - path: .claude/hooks/session-start.sh
+        contains: apt_install
+      - path: CLAUDE.md
+        contains: "**Test counts.**"
+    note: TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. The counts remain.
