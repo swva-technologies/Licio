@@ -364,10 +364,7 @@ describe('ProposalsPanel (WS-M.4)', () => {
     armVoteContext();
     const open = { ...PRODUCTION_PROPOSAL, voting_state: 'open' as const, tally: null };
     mockProposals.mockReturnValue({ isLoading: false, data: [open] });
-    mockSignTypedData.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: open.room_id, proposalId: open.proposal_id },
-    });
+    mockSignTypedData.mockResolvedValue(`0x${'11'.repeat(65)}`);
     mockSignMutation.mockResolvedValue({
       signature_id: '55555555-5555-4555-8555-555555555555',
       weight_snapshot: '1',
@@ -409,10 +406,7 @@ describe('ProposalsPanel (WS-M.4)', () => {
     // The fixture is already passed/not_executed — the co-sign affordance
     // serves multisig designated signers before execution.
     mockProposals.mockReturnValue({ isLoading: false, data: [PRODUCTION_PROPOSAL] });
-    mockSignTypedData.mockResolvedValue({
-      signature: `0x${'22'.repeat(65)}`,
-      message: { roomId: PRODUCTION_PROPOSAL.room_id },
-    });
+    mockSignTypedData.mockResolvedValue(`0x${'11'.repeat(65)}`);
     mockSignMutation.mockResolvedValue({
       signature_id: '55555555-5555-4555-8555-555555555555',
       weight_snapshot: '1',

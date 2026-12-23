@@ -99,9 +99,9 @@ describe('WalletManager', () => {
     expect(linkArgs.signature).toBe('0xsignature');
     // The message binds Licio's domain (anti-phishing).
     expect(linkArgs.message).toContain('wants you to sign in');
-    // It is scoped to the Knomosis chain (8357), NOT the extension's active network
+    // It is scoped to the Knomosis chain (11155111), NOT the extension's active network
     // (mainnet) — a dev never signs a mainnet-bound link message.
-    expect(linkArgs.message).toContain('Chain ID: 8357');
+    expect(linkArgs.message).toContain('Chain ID: 11155111');
     expect(providerRequest.mock.calls.some((c) => c[0].method === 'eth_chainId')).toBe(false);
   });
 

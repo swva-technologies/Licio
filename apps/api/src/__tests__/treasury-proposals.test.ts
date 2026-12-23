@@ -14,6 +14,7 @@ import { InMemoryPwattConfigStore } from '../events/stores.js';
 import { InMemoryLawPackStore } from '../governance/stores.js';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import { DEFAULT_KNOMOSIS_CONFIG } from '../knomosis/config.js';
+import { FakeKnomosisGateway } from '../knomosis/gateway.js';
 import { defaultCompliancePort, defaultRegionResolverPort } from '../knomosis/ports.js';
 import type { RoomGovernancePort } from '../knomosis/preflight.js';
 import type { RoomModePort } from '../knomosis/readiness.js';
@@ -59,9 +60,10 @@ import {
   InMemoryReservationStore,
   InMemoryTreasuryStore,
 } from '../treasury/stores.js';
-import { createTreasury } from '../treasury/treasury.js';
+import { createTreasury, type TreasuryServiceDeps } from '../treasury/treasury.js';
 import {
   LOCAL_DEPLOYMENT,
+  linkLedgerSteward,
   signedTypedData,
   TEST_KEY_2,
   testAccount,
@@ -135,7 +137,7 @@ const fullLawPack = (overrides: Partial<LawPack> = {}): Record<string, unknown> 
   ...overrides,
 });
 
-interface TestHarness extends ProposalDeps {
+interface TestHarness extends ProposalDeps, TreasuryServiceDeps {
   mode: { value: GovernanceMode };
   clockAdvance: (ms: number) => void;
   executorCalls: { category: string; amount: string; pinned: boolean }[];
@@ -219,7 +221,9 @@ function buildHarness(): TestHarness {
       return { count: 3, asOf };
     },
   };
-  const deps: ProposalDeps = {
+  const gateway = new FakeKnomosisGateway();
+  const deps: ProposalDeps & TreasuryServiceDeps = {
+    gateway: () => gateway,
     profiles: new InMemoryGovernanceProfileStore(),
     treasuries: new InMemoryTreasuryStore(),
     reservations: new InMemoryReservationStore(),
@@ -409,10 +413,11 @@ function corpusFor(pack: Record<string, unknown>): Record<string, unknown> {
 
 /** Provision treasury (with a reconciled balance) + adopt the law-pack. */
 async function prepareRoom(deps: TestHarness, packOverrides: Partial<LawPack> = {}) {
+  await linkLedgerSteward(deps, STEWARD);
   const created = await createTreasury(deps, {
     roomId: ROOM,
     deploymentId: LOCAL_DEPLOYMENT.deployment_id,
-    treasuryAddress: `0x${'ab'.repeat(20)}`,
+    ledgerRoom: '7',
     acceptedAssets: ['USDC'],
     depositLimits: {
       perUserPerPeriod: '1000000',
@@ -742,10 +747,11 @@ describe('createProductionProposal (WS-M.4.1a-c + 4.2a)', () => {
     await deps.treasuries.setReconciliation(treasury.treasuryId, 'pending', null, null);
     // Balance snapshot still exists from prepareRoom — wipe it via a fresh harness instead.
     const fresh = buildHarness();
+    await linkLedgerSteward(fresh, STEWARD);
     const t2 = await createTreasury(fresh, {
       roomId: ROOM,
       deploymentId: LOCAL_DEPLOYMENT.deployment_id,
-      treasuryAddress: `0x${'ab'.repeat(20)}`,
+      ledgerRoom: '7',
       acceptedAssets: ['USDC'],
       depositLimits: {
         perUserPerPeriod: '1000000',
@@ -2722,46 +2728,6 @@ describe('settle + challenge + execute (WS-M.4.2d/4.3a/4.3b)', () => {
     // The losing ballot left NOTHING behind — no row that a tally could count.
     const recorded = await deps.proposalSignatures.listByProposal(proposal.proposalId);
     expect(recorded).toHaveLength(1);
-
-    // REVERTING the winner RELEASES its claim, or the delegator's unit would be
-    // disenfranchised for this proposal for ever — a worse failure than the double
-    // count this table prevents.
-    expect(await deps.proposalSignatures.removeByAction(ballot(PROPOSER).signatureRef)).toBe(0);
-    const winner = recorded[0];
-    if (!winner) throw new Error('expected the winning ballot');
-    expect(await deps.proposalSignatures.removeByAction(winner.signatureRef)).toBe(1);
-    const retried = await deps.proposalSignatures.insert(ballot(VOTER_2));
-    expect(retried.ok).toBe(true);
-  });
-
-  it('ledger-only signature rows (null snapshot) never tally or satisfy quorum (W8 review)', async () => {
-    const deps = buildHarness();
-    await prepareRoom(deps);
-    const proposal = await createProposal(deps);
-    await openVoting(deps);
-    // A generic WS-L `proposal_sign` submit records a DURABLE row with no
-    // weight snapshot (it never passed the WS-M eligibility/weight gate).
-    // Two such rows would otherwise meet the 0.2×3 quorum as distinct voters.
-    for (const userId of [PROPOSER, VOTER_2]) {
-      await deps.proposalSignatures.insert({
-        signatureId: crypto.randomUUID(),
-        proposalId: proposal.proposalId,
-        userId,
-        walletAccountId: crypto.randomUUID(),
-        signatureType: 'eip712_ecdsa',
-        typedDataHash: `0x${'2'.repeat(64)}`,
-        signatureRef: crypto.randomUUID(),
-        weightSnapshot: null,
-        eligibilityReason: 'proposal_sign accepted by the gateway (WS-L.3.2a; ledger-only)',
-        createdAt: new Date(deps.now()).toISOString(),
-        purpose: 'vote',
-        choice: 'approve',
-        nonce: crypto.randomUUID(),
-      });
-    }
-    deps.clockAdvance(DEFAULT_KNOMOSIS_CONFIG.wsmVotingSeconds * 1000 + 1_000);
-    await settleDueProposals(deps, ROOM);
-    expect((await deps.proposals.getById(proposal.proposalId))?.votingState).toBe('quorum_not_met');
   });
 
   it('a frozen room defers deadline settlement entirely (W8 review)', async () => {

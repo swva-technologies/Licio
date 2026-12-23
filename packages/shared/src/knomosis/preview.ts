@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-L.2.6a/b/c — transaction-preview assembly (SPEC §17.8).  The preview is
-// DERIVED from the registered typed-data struct and the exact message object
-// that will be signed — never from a parallel object — so the displayed
-// amount/recipient/nonce/expiration structurally CANNOT diverge from the signed
-// payload (the anti-bait-and-switch property, tested by field equality).
+// DERIVED from the exact typed data the wallet will be asked to sign, and from
+// the message it was built from — never from a parallel object — so what is
+// displayed structurally CANNOT diverge from the signed payload (the
+// anti-bait-and-switch property, tested by field equality).
 //
 // UX constraints (WS-L.2.6c) are encoded here as data: the primary button label
 // states the exact outcome (never "Confirm"/"Continue"), and the preview object
@@ -13,12 +13,27 @@
 // pinned deployment (WS-L.1.1b-1), never guessed at the call site.
 
 import { z } from 'zod';
+import type { LedgerTypedData } from './ledger-action.js';
 import {
   KNOMOSIS_TYPED_DATA_REGISTRY,
-  type KnomosisEip712Domain,
   type KnomosisSignedActionType,
-  type TypedDataField,
+  type KnomosisTypedDataPayload,
 } from './typed-data.js';
+
+/** What `eth_signTypedData_v4` is given: Licio's own struct, or a ledger action. */
+export type SignableTypedData = KnomosisTypedDataPayload | LedgerTypedData;
+
+/** Plain-language labels for a ledger action's own fields (WS-L.2.6a). */
+const LEDGER_FIELD_LABELS: Readonly<Record<string, string>> = {
+  resource: 'Asset number on the ledger',
+  sender: 'From account',
+  recipient: 'To account',
+  amount: 'Amount (minor units)',
+  room: 'Room number on the ledger',
+  proposal: 'Proposal number on the ledger',
+  signer: 'Signing account',
+  nonce: 'Account nonce',
+};
 
 /** Risk labels shown on the preview (WS-L.2.6b; from wallet risk state + action). */
 export const PREVIEW_RISK_LABELS = ['normal', 'elevated', 'high'] as const;
@@ -63,10 +78,12 @@ export interface TransactionPreview {
   readonly jurisdiction_status: string;
   readonly risk_label: PreviewRiskLabel;
   readonly wallet_address_truncated: string;
-  readonly chain_id: number;
+  /** Null for a ledger action, whose signature names no chain. */
+  readonly chain_id: number | null;
   readonly chain_name: string;
   readonly contract_domain: string;
-  readonly expiration: string;
+  /** Null for a ledger action, which does not expire. */
+  readonly expiration: string | null;
   readonly nonce: string;
   readonly related_link: string | null;
   readonly support_contact: string;
@@ -134,30 +151,41 @@ const fieldValue = (message: Record<string, string>, name: string): string => {
 };
 
 /**
- * Assemble the full-disclosure preview for a validated typed-data message
- * (WS-L.2.6a/b).  Amount, recipient, nonce, and expiration are read from the
- * MESSAGE OBJECT ITSELF; the struct's field labels drive the field-by-field
- * disclosure, so every signed field is shown and no display-only claim exists
- * that is not in the signed data.
+ * Assemble the full-disclosure preview (WS-L.2.6a/b) of `signed`, the typed
+ * data that goes to the wallet, which was built from `message`.  Every signed
+ * field is shown with its label, read from `signed` itself.  Throws when the
+ * two disagree on the amount or the nonce.
  */
 export function assembleTransactionPreview(
   actionType: KnomosisSignedActionType,
-  domain: KnomosisEip712Domain,
+  signed: SignableTypedData,
   message: Record<string, string>,
   context: PreviewContext,
 ): TransactionPreview {
   const struct = KNOMOSIS_TYPED_DATA_REGISTRY[actionType];
   const parsed = struct.messageSchema.parse(message);
+  for (const shared of ['amount', 'nonce']) {
+    if (signed.message[shared] !== parsed[shared]) {
+      throw new Error(`the signed ${shared} is not the previewed one`);
+    }
+  }
 
   const asset = parsed['asset'] ?? null;
   const amount = parsed['amount'] ?? null;
-  const recipient = parsed['recipient'] ?? domain.verifyingContract;
+  const { domain } = signed;
+  const labels: Readonly<Record<string, string>> =
+    'salt' in domain
+      ? LEDGER_FIELD_LABELS
+      : Object.fromEntries(struct.fields.map((field) => [field.name, field.label]));
 
   return {
     action_name: struct.actionName,
     room_name: context.roomName,
     room_id: fieldValue(parsed, 'roomId'),
-    recipient_or_contract: truncateForDisplay(recipient),
+    recipient_or_contract:
+      'salt' in domain
+        ? `Ledger account ${String(signed.message['recipient'])}`
+        : truncateForDisplay(domain.verifyingContract),
     asset,
     // The user-facing amount is the HUMAN-READABLE display value (e.g. `1.05`),
     // not the raw minor-unit integer (`1050000`) — the raw value stays only in
@@ -170,18 +198,18 @@ export function assembleTransactionPreview(
     jurisdiction_status: context.jurisdictionStatus,
     risk_label: context.riskLabel,
     wallet_address_truncated: truncateForDisplay(fieldValue(parsed, 'actor')),
-    chain_id: domain.chainId,
+    chain_id: 'salt' in domain ? null : domain.chainId,
     chain_name: context.chainName,
-    contract_domain: `${domain.name} v${domain.version} @ ${truncateForDisplay(domain.verifyingContract)}`,
-    expiration: fieldValue(parsed, 'expiration'),
+    contract_domain: `${domain.name} v${domain.version} @ ${truncateForDisplay('salt' in domain ? domain.salt : domain.verifyingContract)}`,
+    expiration: parsed['expiration'] ?? null,
     nonce: fieldValue(parsed, 'nonce'),
     related_link: context.relatedLink,
     support_contact: context.supportContact,
     primary_button_label: primaryButtonLabel(actionType, context.displayAmount, asset),
-    signed_fields: struct.fields.map((f: TypedDataField) => ({
-      label: f.label,
-      name: f.name,
-      value: fieldValue(parsed, f.name),
+    signed_fields: (signed.types[signed.primaryType] ?? []).map(({ name }) => ({
+      label: labels[name] ?? name,
+      name,
+      value: String(signed.message[name]),
     })),
   };
 }

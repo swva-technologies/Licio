@@ -18,9 +18,6 @@ export interface PinnedDeploymentLike {
   contract_manifest_hash: string;
   abi_manifest_hash: string;
   reversibility: Record<string, string>;
-  l1_bridge_address: string;
-  verifying_contract_address: string;
-  contract_allowlist: readonly string[];
 }
 
 // The action types come from `@licio/shared`'s zero-dependency tuple module by
@@ -38,7 +35,7 @@ const SENTINEL_HASH = `0x${'0'.repeat(64)}`;
 /**
  * Every non-schema invariant, returned as a list of human-readable problems
  * (empty ⇒ the pin passes): sentinel-only-local, reversibility coverage,
- * allowlist membership, unique `deployment_id`, AND at most ONE non-retired
+ * unique `deployment_id`, AND at most ONE non-retired
  * deployment per `(environment, chain_id)` — the last mirrors the DB active-only
  * unique index so a bad rotation FAILS the named CI gate rather than slipping
  * through to a runtime-config-sync collision (WS-L.1.1a / WS-L.1.1a-1).
@@ -73,11 +70,6 @@ export function collectPinProblems(deployments: readonly PinnedDeploymentLike[])
     for (const actionType of KNOMOSIS_SIGNED_ACTION_TYPES) {
       if (d.reversibility[actionType] === undefined) {
         problems.push(`deployment ${d.deployment_id} missing reversibility for ${actionType}`);
-      }
-    }
-    for (const addr of [d.l1_bridge_address, d.verifying_contract_address]) {
-      if (!d.contract_allowlist.includes(addr)) {
-        problems.push(`deployment ${d.deployment_id}: ${addr} pinned but not allowlisted`);
       }
     }
   }

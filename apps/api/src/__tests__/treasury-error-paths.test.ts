@@ -39,6 +39,7 @@ import { createTreasury } from '../treasury/treasury.js';
 import {
   freshKnomosisServices,
   LOCAL_DEPLOYMENT,
+  linkLedgerSteward,
   resetKnomosisFixture,
 } from './knomosis-test-helpers.js';
 
@@ -90,7 +91,7 @@ async function provisionTreasury(services: TreasuryServices): Promise<TreasuryRe
     treasuryId: randomUUID(),
     roomId: ROOM,
     deploymentId: randomUUID(),
-    treasuryAddress: `0x${'ab'.repeat(20)}`,
+    ledgerRoom: '7',
     acceptedAssets: ['USDC'],
     balanceSnapshot: null,
     balancesReconciledAt: null,
@@ -1278,7 +1279,7 @@ describe('fourth review wave (PR #144): races, freezes, attestations, exports', 
     const unknown = await createTreasury(services, {
       roomId: ROOM,
       deploymentId: randomUUID(), // not in the pinned manifest
-      treasuryAddress: `0x${'ab'.repeat(20)}`,
+      ledgerRoom: '7',
       acceptedAssets: ['USDC'],
       depositLimits: {
         perUserPerPeriod: '1000',
@@ -1971,10 +1972,11 @@ describe('ninth review wave (PR #144): clawback closure, milestone CAS, freeze-s
         },
       }),
     };
+    await linkLedgerSteward(deps, USER);
     const created = await createTreasury(deps, {
       roomId: ROOM,
       deploymentId: LOCAL_DEPLOYMENT.deployment_id,
-      treasuryAddress: `0x${'cd'.repeat(20)}`,
+      ledgerRoom: '7',
       acceptedAssets: ['USDC'],
       depositLimits: {
         perUserPerPeriod: '1000',

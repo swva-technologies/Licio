@@ -14,6 +14,7 @@ import type {
   GovernanceAuditActionType,
   KnomosisEnvironment,
   KnomosisSignedActionType,
+  LedgerActionMessage,
   ProposalChallengeColumnState,
   ProposalExecutionState,
   ProposalType,
@@ -84,8 +85,13 @@ export interface KnomosisActionRecordEntity {
   actorUserId: string;
   payloadHash: string;
   typedDataHash: string;
-  /** The exact signed payload: typed-data message + signature (audit/forwarding). */
-  signedAction: { message: Record<string, string>; signature: string };
+  /** The product's action, the signature, and the ledger action it covers. */
+  signedAction: {
+    message: Record<string, string>;
+    signature: string;
+    /** What the ledger is sent: its own action, with its signer and nonce. */
+    ledger: LedgerActionMessage;
+  };
   /** The deterministic human summary the user was shown at PREFLIGHT (the
    *  `buildHumanSummary` output paired with `summary_payload_hash`).  Persisted so a
    *  receipt written later — at a stable state, during ingest — pairs against WHAT THE
@@ -208,7 +214,7 @@ export interface GovernanceSignatureRecord {
   signatureType: 'eip712_ecdsa' | 'eip712_eip1271';
   typedDataHash: string;
   signatureRef: string;
-  weightSnapshot: string | null;
+  weightSnapshot: string;
   eligibilityReason: string;
   createdAt: string;
   // --- WS-M.2.3b-1 (migration 0082; defaults cover WS-L.4 rows). -------------
@@ -292,7 +298,7 @@ export interface ReconciliationResultRecord {
   deploymentId: string;
   entityType: 'treasury' | 'proposal' | 'grant' | 'action';
   entityRef: string;
-  outcome: 'match' | 'mismatch' | 'halted_unsupported_version' | 'halted_event_gap';
+  outcome: 'match' | 'mismatch' | 'halted_event_gap';
   severity: 'informational' | 'warning' | 'critical' | null;
   details: Record<string, unknown>;
   lowWatermarkSeq: string | null;
@@ -449,6 +455,13 @@ export interface KnomosisActionStore {
    *  terminal/retryable state instead of expiring off the ledger.  The LIVE-only
    *  `getByPaymentIntentId` above stays the uniqueness/replay predicate. */
   getLatestByPaymentIntentId(paymentIntentId: string): Promise<KnomosisActionRecordEntity | null>;
+  /** Every record that signs this account's nonce, a live one (the
+   *  `knomosis_action_ledger_nonce_uq` holder) first, then the newest. */
+  listByLedgerNonce(
+    deploymentId: string,
+    signer: string,
+    nonce: string,
+  ): Promise<KnomosisActionRecordEntity[]>;
   update(record: KnomosisActionRecordEntity): Promise<KnomosisActionRecordEntity>;
   /** COMPARE-AND-SET the submission state: apply the patch ONLY if the stored row
    *  is still in `expectedState`, returning null when a concurrent writer (e.g.
@@ -466,16 +479,6 @@ export interface KnomosisActionStore {
     },
   ): Promise<KnomosisActionRecordEntity | null>;
   listByRoom(roomId: string, limit: number): Promise<KnomosisActionRecordEntity[]>;
-  /** Event-stream lookup: the action a gateway event refers to (WS-L.3.3a).
-   *  When SEVERAL rows share the `(deployment, typedDataHash)` (a duplicate
-   *  preflight+submit whose loser is `failed`), returns the DETERMINISTIC
-   *  gateway-bound row (forwarded/live > terminal-on-chain > failed > reserving),
-   *  never an arbitrary one, so a gateway event advances the row that actually
-   *  reached the gateway.  Returns null ONLY when no row matches. */
-  getByTypedDataHash(
-    deploymentId: string,
-    typedDataHash: string,
-  ): Promise<KnomosisActionRecordEntity | null>;
   /** Actions still eligible for reconciliation — `pending` (never reconciled) OR
    *  `mismatch` (re-checked each tick so a transient divergence can resolve to a
    *  superseding match), oldest first.  `matched` is terminal (WS-L.3.4b).
@@ -539,23 +542,6 @@ export interface KnomosisActionStore {
    *  export would omit personal financial data the account still holds (WS-L
    *  data-rights). */
   listByActor(userId: string, limit: number): Promise<KnomosisActionRecordEntity[]>;
-  /** EVERY forwarded, still-in-flight action a user signed (non-terminal, excluding
-   *  pre-submit `reserving`), UNCAPPED.  Data-rights purge marks each of these with a
-   *  `purged_action` reconciliation marker BEFORE deleting the rows — a capped
-   *  `listByActor` could leave later in-flight rows unmarked (behind ≥limit terminal
-   *  rows) so a subsequent gateway event would still block treasury expansion as a
-   *  critical orphan (WS-L.3.3b / O1). */
-  listInFlightByActor(userId: string): Promise<KnomosisActionRecordEntity[]>;
-  /** Finalized deposit-type actions for the deployment — the product-side deposit
-   *  ledger the WS-L.3.4a treasury reconciliation compares against gateway standing. */
-  listFinalizedDeposits(deploymentId: string, limit: number): Promise<KnomosisActionRecordEntity[]>;
-  /** SUM of finalized deposit amounts per (wallet, asset), computed in the store
-   *  so the reconciliation ledger is COMPLETE — a fixed-limit page of raw deposits
-   *  would omit later deposits on a high-volume deployment and manufacture false
-   *  treasury mismatches (WS-L.3.4a). */
-  sumFinalizedDeposits(
-    deploymentId: string,
-  ): Promise<{ walletAccountId: string; asset: string; total: string }[]>;
   /** WS-L data-rights: hard-delete every action a user signed on account
    *  deletion; returns the rows removed. */
   purgeByUser(userId: string): Promise<number>;
@@ -568,15 +554,6 @@ export interface OnChainEventStore {
   ingest(record: OnChainEventRecord): Promise<{ record: OnChainEventRecord; inserted: boolean }>;
   getById(eventId: string): Promise<OnChainEventRecord | null>;
   listByDeployment(deploymentId: string, limit: number): Promise<OnChainEventRecord[]>;
-  /** Non-reorged events carrying one of the given typed-data hashes, ascending
-   *  (seq,index).  Reconciliation queries the EXACT hashes of the batch it is
-   *  reconciling instead of paging the whole (unbounded) event history — a
-   *  deployment with >10k events must not let the newest state fall outside a
-   *  fixed listByDeployment window (WS-L.3.4a). */
-  listByTypedDataHashes(
-    deploymentId: string,
-    typedDataHashes: readonly string[],
-  ): Promise<OnChainEventRecord[]>;
   /** The resume cursor for `getEvents`: the group-atomic PROCESSED watermark,
    *  advanced ONLY after a whole `gateway_seq` group is persisted AND processed
    *  (or re-anchored FORWARD by a gap rebuild), NOT the raw max-stored seq — a
@@ -588,18 +565,12 @@ export interface OnChainEventStore {
    *  (only ever moves forward), so a re-fetched-and-reprocessed group is a no-op
    *  (WS-L.3.3a/3.3b). */
   recordGatewayCursor(deploymentId: string, seq: string): Promise<void>;
-  markReorged(eventIds: readonly string[], detectedAtIso: string): Promise<void>;
-  markConfirmed(eventIds: readonly string[]): Promise<void>;
   clear(): Promise<void>;
 }
 
 export interface WalletActorMappingStore {
   get(walletAccountId: string, deploymentId: string): Promise<WalletActorMappingRecord | null>;
   put(record: WalletActorMappingRecord): Promise<WalletActorMappingRecord>;
-  /** Every wallet→actor mapping for a deployment — the treasury reconciliation
-   *  compares ALL mapped actors, including those with no finalized deposit yet
-   *  (a gateway-reported balance with no product ledger is a divergence). */
-  listByDeployment(deploymentId: string): Promise<WalletActorMappingRecord[]>;
   clear(): Promise<void>;
 }
 
@@ -770,11 +741,6 @@ export interface GovernanceSignatureStore {
   listByProposal(proposalId: string): Promise<GovernanceSignatureRecord[]>;
   /** Signatures by this wallet on proposals that are still open (obligations). */
   listOpenByWallet(walletAccountId: string): Promise<GovernanceSignatureRecord[]>;
-  /** Remove the signature recorded for a specific action (its `signatureRef`).
-   *  Called when a `proposal_sign` action REVERTS after acceptance so the vote no
-   *  longer counts in the tally or blocks unlink, and a re-signed retry can insert
-   *  again (WS-L.3.4c).  Returns the rows removed. */
-  removeByAction(actionRecordId: string): Promise<number>;
   /** WS-L data-rights: hard-delete every proposal signature by a user on account
    *  deletion; returns the rows removed. */
   purgeByUser(userId: string): Promise<number>;
@@ -879,6 +845,14 @@ export interface ReconciliationStore {
   clear(): Promise<void>;
 }
 
+export interface FinalizedMovement {
+  roomId: string;
+  actionType: string;
+  asset: string;
+  /** Minor units, a decimal integer. */
+  total: string;
+}
+
 export interface KnomosisReceiptStore {
   /** Upsert by (actionRecordId, kind) — receipts UPDATE when a reorg flips
    *  the final state (WS-L.3.4c). */
@@ -889,6 +863,9 @@ export interface KnomosisReceiptStore {
   ): Promise<KnomosisReceiptRecord | null>;
   listPublicByRoomActions(actionRecordIds: readonly string[]): Promise<KnomosisReceiptRecord[]>;
   listPrivateForUser(userId: string, limit: number): Promise<KnomosisReceiptRecord[]>;
+  /** What finalized actions moved, per room, action type and asset.  Read from
+   *  the PUBLIC receipts, which outlive the account that signed. */
+  sumFinalized(): Promise<FinalizedMovement[]>;
   /** WS-L data-rights: hard-delete every receipt OWNED by a user (the private
    *  ones; public receipts carry no owner) on account deletion; returns removed. */
   purgeByUser(userId: string): Promise<number>;
@@ -1172,51 +1149,29 @@ export const TERMINAL_SUBMISSION_STATES: ReadonlySet<SubmissionState> = new Set(
   'failed',
 ]);
 
-// When several action rows share a `(deployment, typedDataHash)` — a user can
-// preflight the SAME payload twice (preflight never burns the nonce) and submit
-// under two idempotency keys; both reserve, one wins the single-use nonce and
-// forwards while the loser is marked `failed`(NONCE_REUSED) — the row that
-// ACTUALLY reached the gateway must win when a gateway event is bound back to an
-// action.  Only ONE row per hash can forward (the nonce burns for the rest), so
-// the top tier holds at most one row.  Deterministic ⇒ the same event resolves to
-// the same row across the in-memory + Drizzle adapters + reconciliation (WS-L.3.3a).
-const GATEWAY_BINDING_RANK: Readonly<Record<SubmissionState, number>> = {
-  submitted: 0,
-  accepted: 0,
-  settled: 0,
-  challenged: 0,
-  frozen: 0, // forwarded, still live
-  finalized: 1,
-  reverted: 1, // reached the gateway, terminal on-chain
-  failed: 2, // pre-submit loser / gateway decline
-  reserving: 3, // never forwarded
-};
-
-/**
- * Deterministically select the row that is (or was) bound to the gateway among
- * rows sharing a `(deployment, typedDataHash)`: lowest rank wins, ties broken by
- * oldest `createdAt` then `actionRecordId`.  Returns null ONLY for an empty set.
- */
-export function selectGatewayBoundAction(
-  rows: readonly KnomosisActionRecordEntity[],
-): KnomosisActionRecordEntity | null {
-  let best: KnomosisActionRecordEntity | null = null;
-  for (const row of rows) {
-    if (best === null) {
-      best = row;
-      continue;
-    }
-    const r = GATEWAY_BINDING_RANK[row.submissionState];
-    const b = GATEWAY_BINDING_RANK[best.submissionState];
-    if (
-      r < b ||
-      (r === b && row.createdAt < best.createdAt) ||
-      (r === b && row.createdAt === best.createdAt && row.actionRecordId < best.actionRecordId)
-    ) {
-      best = row;
-    }
+/** Every forwarded, unsettled action of a deployment, a page at a time. */
+export async function* inFlightActions(
+  actions: Pick<KnomosisActionStore, 'listInFlightByDeployment'>,
+  deploymentId: string,
+): AsyncGenerator<KnomosisActionRecordEntity> {
+  const PAGE = 1_000;
+  let after: string | undefined;
+  for (;;) {
+    const page = await actions.listInFlightByDeployment(deploymentId, PAGE, after);
+    yield* page;
+    after = page.at(-1)?.actionRecordId;
+    if (page.length < PAGE || after === undefined) return;
   }
-  return best;
+}
+
+/** Whether a record signs this account's nonce. */
+function spendsNonce(
+  record: KnomosisActionRecordEntity,
+  signer: string | boolean,
+  nonce: string | boolean,
+): boolean {
+  const { message } = record.signedAction.ledger;
+  return message['signer'] === signer && message['nonce'] === nonce;
 }
 
 export class InMemoryKnomosisActionStore implements KnomosisActionStore {
@@ -1241,6 +1196,17 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
         !DEAD_ACTION_STATES.has(existing.submissionState)
       ) {
         throw new UniqueViolationError('knomosis_action_intent_uq');
+      }
+      // `knomosis_action_ledger_nonce_uq` (migration 0131), partial the same way.
+      const { signer, nonce } = record.signedAction.ledger.message;
+      if (
+        signer !== undefined &&
+        nonce !== undefined &&
+        existing.deploymentId === record.deploymentId &&
+        !DEAD_ACTION_STATES.has(existing.submissionState) &&
+        spendsNonce(existing, signer, nonce)
+      ) {
+        throw new UniqueViolationError('knomosis_action_ledger_nonce_uq');
       }
     }
     this.#rows.set(record.actionRecordId, structuredClone(record));
@@ -1284,6 +1250,19 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
     return best ? structuredClone(best) : null;
   }
 
+  async listByLedgerNonce(
+    deploymentId: string,
+    signer: string,
+    nonce: string,
+  ): Promise<KnomosisActionRecordEntity[]> {
+    const dead = (r: KnomosisActionRecordEntity): number =>
+      DEAD_ACTION_STATES.has(r.submissionState) ? 1 : 0;
+    return [...this.#rows.values()]
+      .filter((r) => r.deploymentId === deploymentId && spendsNonce(r, signer, nonce))
+      .sort((a, b) => dead(a) - dead(b) || b.createdAt.localeCompare(a.createdAt))
+      .map((r) => structuredClone(r));
+  }
+
   async update(record: KnomosisActionRecordEntity): Promise<KnomosisActionRecordEntity> {
     if (!this.#rows.has(record.actionRecordId)) throw new Error('action record not found');
     this.#rows.set(record.actionRecordId, structuredClone(record));
@@ -1313,20 +1292,6 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit)
       .map((r) => structuredClone(r));
-  }
-
-  async getByTypedDataHash(
-    deploymentId: string,
-    typedDataHash: string,
-  ): Promise<KnomosisActionRecordEntity | null> {
-    const matches: KnomosisActionRecordEntity[] = [];
-    for (const row of this.#rows.values()) {
-      if (row.deploymentId === deploymentId && row.typedDataHash === typedDataHash) {
-        matches.push(row);
-      }
-    }
-    const chosen = selectGatewayBoundAction(matches);
-    return chosen ? structuredClone(chosen) : null;
   }
 
   async listUnreconciled(
@@ -1436,64 +1401,6 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
       .map((r) => structuredClone(r));
   }
 
-  async listInFlightByActor(userId: string): Promise<KnomosisActionRecordEntity[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) =>
-          r.actorUserId === userId &&
-          r.submissionState !== 'reserving' &&
-          !TERMINAL_SUBMISSION_STATES.has(r.submissionState),
-      )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((r) => structuredClone(r));
-  }
-
-  async listFinalizedDeposits(
-    deploymentId: string,
-    limit: number,
-  ): Promise<KnomosisActionRecordEntity[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) =>
-          r.deploymentId === deploymentId &&
-          r.submissionState === 'finalized' &&
-          r.actionType === 'treasury_deposit',
-      )
-      .slice(0, limit)
-      .map((r) => structuredClone(r));
-  }
-
-  async sumFinalizedDeposits(
-    deploymentId: string,
-  ): Promise<{ walletAccountId: string; asset: string; total: string }[]> {
-    // Exact bigint aggregation over EVERY finalized deposit (no page limit).
-    const totals = new Map<string, bigint>();
-    const meta = new Map<string, { walletAccountId: string; asset: string }>();
-    for (const r of this.#rows.values()) {
-      if (
-        r.deploymentId !== deploymentId ||
-        r.submissionState !== 'finalized' ||
-        r.actionType !== 'treasury_deposit'
-      )
-        continue;
-      const asset = r.signedAction.message['asset'];
-      const amount = r.signedAction.message['amount'];
-      if (typeof asset !== 'string' || typeof amount !== 'string' || !/^\d+$/.test(amount))
-        continue;
-      const key = `${r.actorWalletAccountId}\0${asset}`;
-      totals.set(key, (totals.get(key) ?? 0n) + BigInt(amount));
-      if (!meta.has(key)) meta.set(key, { walletAccountId: r.actorWalletAccountId, asset });
-    }
-    return [...totals.entries()].map(([key, total]) => {
-      const m = meta.get(key);
-      return {
-        walletAccountId: m?.walletAccountId ?? '',
-        asset: m?.asset ?? '',
-        total: total.toString(),
-      };
-    });
-  }
-
   async purgeByUser(userId: string): Promise<number> {
     let removed = 0;
     for (const [key, row] of this.#rows) {
@@ -1551,22 +1458,6 @@ export class InMemoryOnChainEventStore implements OnChainEventStore {
       .map((r) => structuredClone(r));
   }
 
-  async listByTypedDataHashes(
-    deploymentId: string,
-    typedDataHashes: readonly string[],
-  ): Promise<OnChainEventRecord[]> {
-    const wanted = new Set(typedDataHashes);
-    if (wanted.size === 0) return [];
-    return [...this.#rows.values()]
-      .filter((r) => {
-        if (r.deploymentId !== deploymentId) return false;
-        const hash = r.decodedPayload['typed_data_hash'];
-        return typeof hash === 'string' && wanted.has(hash);
-      })
-      .sort((a, b) => this.#compareOrder(a, b))
-      .map((r) => structuredClone(r));
-  }
-
   async latestGatewaySeq(deploymentId: string): Promise<string | null> {
     // The resume cursor is the group-atomic PROCESSED watermark (recorded ONLY
     // after a whole seq group is persisted + processed), NOT the raw max-stored
@@ -1581,23 +1472,6 @@ export class InMemoryOnChainEventStore implements OnChainEventStore {
     const current = this.#cursors.get(deploymentId);
     // Monotonic: the cursor only ever advances forward.
     if (current === undefined || next > current) this.#cursors.set(deploymentId, next);
-  }
-
-  async markReorged(eventIds: readonly string[], detectedAtIso: string): Promise<void> {
-    for (const id of eventIds) {
-      const row = this.#rows.get(id);
-      if (row) {
-        row.reorgState = 'reorged';
-        row.reorgDetectedAt = detectedAtIso;
-      }
-    }
-  }
-
-  async markConfirmed(eventIds: readonly string[]): Promise<void> {
-    for (const id of eventIds) {
-      const row = this.#rows.get(id);
-      if (row && row.reorgState === 'pending') row.reorgState = 'confirmed';
-    }
   }
 
   async clear(): Promise<void> {
@@ -1619,14 +1493,6 @@ export class InMemoryWalletActorMappingStore implements WalletActorMappingStore 
   async put(record: WalletActorMappingRecord): Promise<WalletActorMappingRecord> {
     this.#rows.set(`${record.walletAccountId}:${record.deploymentId}`, { ...record });
     return { ...record };
-  }
-
-  async listByDeployment(deploymentId: string): Promise<WalletActorMappingRecord[]> {
-    return [...this.#rows.values()]
-      .filter((r) => r.deploymentId === deploymentId)
-      .map((r) => ({
-        ...r,
-      }));
   }
 
   async clear(): Promise<void> {
@@ -1968,18 +1834,6 @@ export class InMemoryGovernanceSignatureStore implements GovernanceSignatureStor
     return open;
   }
 
-  async removeByAction(actionRecordId: string): Promise<number> {
-    let removed = 0;
-    for (const [key, row] of this.#rows) {
-      if (row.signatureRef === actionRecordId) {
-        this.#rows.delete(key);
-        this.#releaseClaims(row.signatureId);
-        removed += 1;
-      }
-    }
-    return removed;
-  }
-
   async purgeByUser(userId: string): Promise<number> {
     let removed = 0;
     for (const [key, row] of this.#rows) {
@@ -2283,6 +2137,20 @@ export class InMemoryKnomosisReceiptStore implements KnomosisReceiptStore {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit)
       .map((r) => structuredClone(r));
+  }
+
+  async sumFinalized(): Promise<FinalizedMovement[]> {
+    const sums = new Map<string, FinalizedMovement>();
+    for (const { kind, finalState, payload } of this.#rows.values()) {
+      const { room_id: roomId, action_type: actionType, asset, amount } = payload;
+      if (kind !== 'public' || finalState !== 'finalized') continue;
+      if (typeof roomId !== 'string' || typeof actionType !== 'string') continue;
+      if (typeof asset !== 'string' || typeof amount !== 'string') continue;
+      const key = `${roomId}/${actionType}/${asset}`;
+      const total = BigInt(sums.get(key)?.total ?? '0') + BigInt(amount);
+      sums.set(key, { roomId, actionType, asset, total: total.toString() });
+    }
+    return [...sums.values()];
   }
 
   async purgeByUser(userId: string): Promise<number> {

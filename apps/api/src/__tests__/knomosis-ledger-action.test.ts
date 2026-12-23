@@ -2,12 +2,13 @@
 //
 // The TypeScript mirror of the ledger's action forms against the corpus Lean
 // emits (Knomosis `solidity/test/CrossCheck/fixtures/signing_input.json`).  Each
-// row gives the fields big-endian and packed; the expected bytes are Lean's.
+// row gives the fields on their own; the expected bytes are Lean's.
 
 import { readFileSync } from 'node:fs';
 import {
   encodeLedgerSignedAction,
   LEDGER_ACTION_LAYOUTS,
+  LEDGER_VOTE_CHOICES,
   type LedgerAction,
   type LedgerActionKind,
   ledgerTypedData,
@@ -55,20 +56,50 @@ const hexOf = (bytes: Uint8Array) =>
 
 const kinds = Object.keys(LEDGER_ACTION_LAYOUTS) as LedgerActionKind[];
 
-/** Read a row's packed fields through the same layout table. */
-function actionOf(tag: number, packed: Uint8Array): LedgerAction {
-  const kind = kinds.find((k) => LEDGER_ACTION_LAYOUTS[k].tag === tag);
-  if (kind === undefined) throw new Error(`no layout for tag ${tag}`);
-  const action: Record<string, unknown> = { kind };
+/** The first of the room kinds, whose rows carry their fields as the ledger
+ *  encodes them.  Every other row packs its fields big-endian, with no tags. */
+const FIRST_ENCODED_TAG = 26;
+
+type Corpus = z.infer<typeof corpusSchema>['entries'][number];
+
+/** The kind a row is, by the EIP-712 type Lean gives it: a proposal's three
+ *  effects share one tag and are three kinds. */
+function kindOf(row: Corpus): LedgerActionKind {
+  const primaryType = row.typeString.slice(0, row.typeString.indexOf('('));
+  const kind = kinds.find((k) => k.toLowerCase() === primaryType.toLowerCase());
+  if (kind === undefined) throw new Error(`no layout for ${primaryType}`);
+  return kind;
+}
+
+/** Read a row's fields through the same layout table. */
+function actionOf(row: Corpus): LedgerAction {
+  const kind = kindOf(row);
+  const layout = LEDGER_ACTION_LAYOUTS[kind];
+  expect(layout.tag).toBe(row.kind);
+  const encoded = row.kind >= FIRST_ENCODED_TAG;
+  const fields = bytesOf(row.fieldsHex);
   let at = 0;
-  for (const [name, type] of LEDGER_ACTION_LAYOUTS[kind].fields) {
-    const width =
-      type === 'u64' ? 8 : type === 'amount' ? 32 : type === 'address' ? 20 : packed.length - at;
-    const slice = packed.slice(at, at + width);
-    action[name] = type === 'u64' || type === 'amount' ? BigInt(hexOf(slice)) : slice;
+  const take = (width: number) => {
     at += width;
+    return fields.slice(at - width, at);
+  };
+  /** An encoded value: a tag byte, then the integer little-endian. */
+  const integer = (width: number) => {
+    if (encoded) at += 1;
+    const bytes = take(width);
+    return BigInt(hexOf(encoded ? bytes.reverse() : bytes));
+  };
+  const action: Record<string, unknown> = { kind };
+  for (const [index, [name, type]] of layout.fields.entries()) {
+    if (index === 2 && 'effect' in layout) expect(integer(8)).toBe(BigInt(layout.effect));
+    if (type === 'u64') action[name] = integer(8);
+    else if (type === 'amount') action[name] = integer(32);
+    else if (type === 'bool') action[name] = integer(8) === 1n;
+    else if (type === 'choice') action[name] = LEDGER_VOTE_CHOICES[Number(integer(8))];
+    else if (encoded) action[name] = take(Number(integer(8)));
+    else action[name] = take(type === 'address' ? 20 : fields.length - at);
   }
-  expect(at).toBe(packed.length);
+  expect(at).toBe(fields.length);
   return action as LedgerAction;
 }
 
@@ -82,7 +113,7 @@ const transfer = {
 const signature = new Uint8Array(65);
 
 describe('ledger action encoding (LI.1)', () => {
-  it('has the whole corpus, and a row for every kind', () => {
+  it('has the whole corpus, and a row for every tag', () => {
     expect(corpus.entries).toHaveLength(corpus.header.count);
     expect(new Set(corpus.entries.map((row) => row.kind))).toEqual(
       new Set(kinds.map((kind) => LEDGER_ACTION_LAYOUTS[kind].tag)),
@@ -91,7 +122,7 @@ describe('ledger action encoding (LI.1)', () => {
 
   it.each(corpus.entries)('$category, signer $signer, matches Lean', (row) => {
     const encoded = encodeLedgerSignedAction({
-      action: actionOf(row.kind, bytesOf(row.fieldsHex)),
+      action: actionOf(row),
       signer: BigInt(row.signer),
       nonce: BigInt(row.nonce),
       signature: bytesOf(row.sigHex),
@@ -101,7 +132,7 @@ describe('ledger action encoding (LI.1)', () => {
 
   it.each(corpus.entries)('$category, signer $signer, is signed as Lean signs it', (row) => {
     const typed = ledgerTypedData(
-      actionOf(row.kind, bytesOf(row.fieldsHex)),
+      actionOf(row),
       BigInt(row.signer),
       BigInt(row.nonce),
       keccak256(row.deploymentIdHex as `0x${string}`),

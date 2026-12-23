@@ -27,8 +27,8 @@ export const LICIO_SIWE_DOMAIN =
 export const LICIO_SIWE_URI = (import.meta.env['VITE_SIWE_URI'] as string | undefined) ?? APP_URL;
 
 /**
- * The chain id the wallet-LINK SIWE message is scoped to.  Licio links wallets on the
- * Knomosis L2 (chain `8357`); the link is a `personal_sign` of a text message, so the
+ * The chain id the wallet-LINK SIWE message is scoped to.  Licio links wallets on
+ * Sepolia (`11155111`), the L1 its pinned deployment settles on; the link is a `personal_sign` of a text message, so the
  * wallet's ACTIVE network is irrelevant — we bind the message to this chain rather
  * than whatever network the extension happens to be on (which could be mainnet).  This
  * is why a dev wallet never signs a `Chain ID: 1` message.  Overridable via
@@ -38,7 +38,7 @@ export const LICIO_SIWE_URI = (import.meta.env['VITE_SIWE_URI'] as string | unde
 export const LICIO_WALLET_CHAIN_ID = ((): number => {
   const raw = import.meta.env['VITE_WALLET_CHAIN_ID'] as string | undefined;
   const parsed = raw !== undefined ? Number.parseInt(raw, 10) : Number.NaN;
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : 8357;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 11155111;
 })();
 
 /** EIP-55 checksum an address (pure keccak-free: uppercase per the algorithm

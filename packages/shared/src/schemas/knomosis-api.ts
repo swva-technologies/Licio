@@ -13,7 +13,11 @@
 import { z } from 'zod';
 import { SIM_ASSET_PREFIX } from '../knomosis/assets.js';
 import { previewRiskLabelSchema } from '../knomosis/preview.js';
-import { knomosisSignedActionTypeSchema } from '../knomosis/typed-data.js';
+import {
+  hexAddressSchema,
+  knomosisSignedActionTypeSchema,
+  uint64StringSchema,
+} from '../knomosis/typed-data.js';
 import { isoTimestampSchema, uuidSchema } from './common.js';
 
 /** Lowercased 0x-prefixed 20-byte address (pin/manifest canonical form). */
@@ -98,13 +102,41 @@ export const knomosisManifestResponseSchema = z
     /** EIP-712 domain `version` for this deployment. */
     eip712_domain_version: z.string().min(1).max(16),
     typed_data_registry_version: z.string().min(1).max(16),
-    /** Every contract address the gateway may interact with (WS-L.3.1b-1). */
-    contract_allowlist: z.array(lowercaseAddressSchema).max(256),
+    /** The salt of the ledger's own EIP-712 domain: the keccak-256 of its id. */
+    ledger_salt: hash32Schema,
+    /** The ledger's number for each asset code this deployment carries. */
+    resources: z.record(z.string(), uint64StringSchema),
     /** Confirmation depth from the validated finality memo (WS-L.1.1b-1). */
     confirmation_depth: z.number().int().min(0),
   })
   .strict();
 export type KnomosisManifestResponse = z.infer<typeof knomosisManifestResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Ledger accounts (LI.2)
+// ---------------------------------------------------------------------------
+
+/** Which ledger account a linked wallet signs for.  The address travels
+ *  because Licio keeps only its keyed hash, which the server checks it
+ *  against: a caller can look up no wallet but their own. */
+export const ledgerAccountRequestSchema = z
+  .object({
+    deployment_id: uuidSchema,
+    wallet_account_id: uuidSchema,
+    address: hexAddressSchema,
+  })
+  .strict();
+export type LedgerAccountRequest = z.infer<typeof ledgerAccountRequestSchema>;
+
+export const ledgerAccountResponseSchema = z
+  .object({
+    /** The account number the wallet signs as. */
+    signer: uint64StringSchema,
+    /** The nonce the account's next action must carry. */
+    nonce: uint64StringSchema,
+  })
+  .strict();
+export type LedgerAccountResponse = z.infer<typeof ledgerAccountResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // Reason codes + preflight pipeline (WS-L.3.1a-c)
@@ -121,7 +153,6 @@ export const KNOMOSIS_REASON_CODES = [
   'POLICY_CONFLICT',
   'SANCTIONS_BLOCKED',
   'FRAUD_RISK',
-  'CONTRACT_NOT_ALLOWED',
   'JURISDICTION_BLOCKED',
   'JURISDICTION_UNKNOWN',
   'NONCE_REUSED',
@@ -133,6 +164,8 @@ export const KNOMOSIS_REASON_CODES = [
   'PAYLOAD_MISMATCH',
   'WALLET_NOT_ACTIVE',
   'WALLET_CHAIN_MISMATCH',
+  /** The wallet has no account on the ledger: it has never bridged money in. */
+  'LEDGER_ACCOUNT_MISSING',
   'RISK_BLOCKED',
   'DEPLOYMENT_UNKNOWN',
   'CRYPTO_DISABLED',
@@ -149,10 +182,8 @@ export const PREFLIGHT_STEPS = [
   'signature',
   'role_permission',
   'caps',
-  'policy_conflict',
   'sanctions',
   'fraud_risk',
-  'contract_allowlist',
 ] as const;
 export type PreflightStep = (typeof PREFLIGHT_STEPS)[number];
 export const preflightStepSchema = z.enum(PREFLIGHT_STEPS);
@@ -252,14 +283,7 @@ export const SUBMISSION_STATES = [
 export type SubmissionState = (typeof SUBMISSION_STATES)[number];
 export const submissionStateSchema = z.enum(SUBMISSION_STATES);
 
-export const RECONCILIATION_STATES = [
-  'pending',
-  'matched',
-  'mismatch',
-  /** Reconciliation halted fail-closed on an unknown gateway event affecting
-   *  this deployment (WS-L.3 contract note) until the schema is updated. */
-  'halted_unsupported_version',
-] as const;
+export const RECONCILIATION_STATES = ['pending', 'matched', 'mismatch'] as const;
 export type ReconciliationState = (typeof RECONCILIATION_STATES)[number];
 export const reconciliationStateSchema = z.enum(RECONCILIATION_STATES);
 

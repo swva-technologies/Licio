@@ -441,9 +441,8 @@ export async function requestWsmModeTransition(
       // canExpandTreasury", "stays blocked forever on a …").  It had ZERO
       // production call sites: the whole mismatch-resolution machinery existed
       // to un-block a gate that never ran.  A room's own `reconciliationState`
-      // does not cover it — `halted_event_gap`, `halted_unsupported_version`,
-      // orphan events and `compareActorLedger` divergences are DEPLOYMENT-level
-      // and never reach a room row.
+      // does not cover it — an event gap and a balance that disagrees with the
+      // ledger are DEPLOYMENT-level and never reach a room row.
       //
       // Fail-CLOSED when the port is unwired: an expansion gate that silently
       // no-ops because a seam is missing is the failure mode this whole change

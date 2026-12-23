@@ -49,6 +49,7 @@ import type {
   AuditLogCursor,
   ComprehensionResultRecord,
   ComprehensionStore,
+  FinalizedMovement,
   FinancialWalletRecord,
   FinancialWalletStore,
   GovernanceAuditRecord,
@@ -79,7 +80,6 @@ import type {
 import {
   DEAD_ACTION_STATES,
   READINESS_QUALIFYING_AUDIT_ACTIONS,
-  selectGatewayBoundAction,
   TERMINAL_SUBMISSION_STATES,
 } from './stores.js';
 
@@ -623,25 +623,27 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
     return rows[0] ? mapAction(rows[0]) : null;
   }
 
-  async getByTypedDataHash(
+  async listByLedgerNonce(
     deploymentId: string,
-    typedDataHash: string,
-  ): Promise<KnomosisActionRecordEntity | null> {
-    // Fetch ALL rows sharing the hash (bounded: the single-use nonce caps forwarded
-    // rows at one, and identical hash ⇒ identical nonce, so at most a handful of
-    // `failed`/`reserving` losers) and resolve to the deterministic gateway-bound
-    // row via the SAME pure selector the in-memory adapter uses — a `.limit(1)`
-    // with no ORDER BY could pick a `failed` loser and strand the real row (WS-L.3.3a).
+    signer: string,
+    nonce: string,
+  ): Promise<KnomosisActionRecordEntity[]> {
+    const signed = knomosisActionRecords.signedAction;
     const rows = await this.db
       .select()
       .from(knomosisActionRecords)
       .where(
         and(
           eq(knomosisActionRecords.deploymentId, deploymentId),
-          eq(knomosisActionRecords.typedDataHash, typedDataHash),
+          sql`${signed} #>> '{ledger,message,signer}' = ${signer}`,
+          sql`${signed} #>> '{ledger,message,nonce}' = ${nonce}`,
         ),
+      )
+      .orderBy(
+        sql`${knomosisActionRecords.submissionState} IN ('failed', 'reverted')`,
+        desc(knomosisActionRecords.createdAt),
       );
-    return selectGatewayBoundAction(rows.map(mapAction));
+    return rows.map(mapAction);
   }
 
   async update(record: KnomosisActionRecordEntity): Promise<KnomosisActionRecordEntity> {
@@ -822,25 +824,6 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
     return rows.map((r) => r.deploymentId);
   }
 
-  async listFinalizedDeposits(
-    deploymentId: string,
-    limit: number,
-  ): Promise<KnomosisActionRecordEntity[]> {
-    const rows = await this.db
-      .select()
-      .from(knomosisActionRecords)
-      .where(
-        and(
-          eq(knomosisActionRecords.deploymentId, deploymentId),
-          eq(knomosisActionRecords.submissionState, 'finalized'),
-          eq(knomosisActionRecords.actionType, 'treasury_deposit'),
-        ),
-      )
-      .orderBy(asc(knomosisActionRecords.createdAt))
-      .limit(limit);
-    return rows.map(mapAction);
-  }
-
   async listOpenByWallet(walletAccountId: string): Promise<KnomosisActionRecordEntity[]> {
     const rows = await this.db
       .select()
@@ -862,58 +845,6 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
       .orderBy(asc(knomosisActionRecords.createdAt))
       .limit(limit);
     return rows.map(mapAction);
-  }
-
-  async listInFlightByActor(userId: string): Promise<KnomosisActionRecordEntity[]> {
-    const rows = await this.db
-      .select()
-      .from(knomosisActionRecords)
-      .where(
-        and(
-          eq(knomosisActionRecords.actorUserId, userId),
-          // Every forwarded, still-in-flight row — UNCAPPED — so the purge marks all
-          // of them before deleting, never leaving one behind a page of terminal rows
-          // to resurface as a critical orphan divergence (WS-L.3.3b / O1).
-          notInArray(knomosisActionRecords.submissionState, [
-            'reserving',
-            ...TERMINAL_SUBMISSION_STATES,
-          ]),
-        ),
-      )
-      .orderBy(asc(knomosisActionRecords.createdAt));
-    return rows.map(mapAction);
-  }
-
-  async sumFinalizedDeposits(
-    deploymentId: string,
-  ): Promise<{ walletAccountId: string; asset: string; total: string }[]> {
-    // SUM the JSONB amount per (wallet, asset) across ALL finalized deposits —
-    // aggregated in SQL so a high-volume deployment never omits later deposits
-    // from the reconciliation ledger (WS-L.3.4a).
-    const assetExpr = sql<string>`${knomosisActionRecords.signedAction} -> 'message' ->> 'asset'`;
-    const rows = await this.db
-      .select({
-        walletAccountId: knomosisActionRecords.actorWalletAccountId,
-        asset: assetExpr,
-        total: sql<
-          string | null
-        >`sum((${knomosisActionRecords.signedAction} -> 'message' ->> 'amount')::numeric)::text`,
-      })
-      .from(knomosisActionRecords)
-      .where(
-        and(
-          eq(knomosisActionRecords.deploymentId, deploymentId),
-          eq(knomosisActionRecords.submissionState, 'finalized'),
-          eq(knomosisActionRecords.actionType, 'treasury_deposit'),
-        ),
-      )
-      .groupBy(knomosisActionRecords.actorWalletAccountId, assetExpr);
-    return rows
-      .filter(
-        (r): r is { walletAccountId: string; asset: string; total: string | null } =>
-          typeof r.asset === 'string',
-      )
-      .map((r) => ({ walletAccountId: r.walletAccountId, asset: r.asset, total: r.total ?? '0' }));
   }
 
   async purgeByUser(userId: string): Promise<number> {
@@ -1032,31 +963,6 @@ export class DrizzleOnChainEventStore implements OnChainEventStore {
     return rows.map(mapEvent);
   }
 
-  async listByTypedDataHashes(
-    deploymentId: string,
-    typedDataHashes: readonly string[],
-  ): Promise<OnChainEventRecord[]> {
-    if (typedDataHashes.length === 0) return [];
-    const rows = await this.db
-      .select()
-      .from(onChainEvents)
-      .where(
-        and(
-          eq(onChainEvents.deploymentId, deploymentId),
-          // Match the JSONB `typed_data_hash` cell against the batch's hashes —
-          // parameterized IN-list (no string interpolation), index-eligible.
-          inArray(sql`${onChainEvents.decodedPayload} ->> 'typed_data_hash'`, [...typedDataHashes]),
-        ),
-      )
-      .orderBy(
-        asc(onChainEvents.gatewaySeq),
-        asc(onChainEvents.gatewayIndex),
-        asc(onChainEvents.blockNumber),
-        asc(onChainEvents.logIndex),
-      );
-    return rows.map(mapEvent);
-  }
-
   async latestGatewaySeq(deploymentId: string): Promise<string | null> {
     // The resume cursor is the group-atomic PROCESSED watermark (the cursor row),
     // recorded ONLY after a whole seq group is persisted + processed — NOT the raw
@@ -1079,24 +985,6 @@ export class DrizzleOnChainEventStore implements OnChainEventStore {
         set: { seq },
         setWhere: lt(knomosisGatewayCursor.seq, seq),
       });
-  }
-
-  async markReorged(eventIds: readonly string[], detectedAtIso: string): Promise<void> {
-    if (eventIds.length === 0) return;
-    await this.db
-      .update(onChainEvents)
-      .set({ reorgState: 'reorged', reorgDetectedAt: new Date(detectedAtIso) })
-      .where(inArray(onChainEvents.eventId, [...eventIds]));
-  }
-
-  async markConfirmed(eventIds: readonly string[]): Promise<void> {
-    if (eventIds.length === 0) return;
-    await this.db
-      .update(onChainEvents)
-      .set({ reorgState: 'confirmed' })
-      .where(
-        and(inArray(onChainEvents.eventId, [...eventIds]), eq(onChainEvents.reorgState, 'pending')),
-      );
   }
 
   async clear(): Promise<void> {
@@ -1194,19 +1082,6 @@ export class DrizzleWalletActorMappingStore implements WalletActorMappingStore {
         set: { actorId: record.actorId },
       });
     return record;
-  }
-
-  async listByDeployment(deploymentId: string): Promise<WalletActorMappingRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(walletActorMappings)
-      .where(eq(walletActorMappings.deploymentId, deploymentId));
-    return rows.map((row) => ({
-      walletAccountId: row.walletAccountId,
-      deploymentId: row.deploymentId,
-      actorId: row.actorId,
-      createdAt: iso(row.createdAt),
-    }));
   }
 
   async clear(): Promise<void> {
@@ -1827,14 +1702,6 @@ export class DrizzleGovernanceSignatureStore implements GovernanceSignatureStore
     return rows.map((r) => mapSignature(r.signature));
   }
 
-  async removeByAction(actionRecordId: string): Promise<number> {
-    const rows = await this.db
-      .delete(governanceSignatures)
-      .where(eq(governanceSignatures.signatureRef, actionRecordId))
-      .returning({ signatureId: governanceSignatures.signatureId });
-    return rows.length;
-  }
-
   async purgeByUser(userId: string): Promise<number> {
     const rows = await this.db
       .delete(governanceSignatures)
@@ -2390,6 +2257,29 @@ export class DrizzleKnomosisReceiptStore implements KnomosisReceiptStore {
       .orderBy(desc(knomosisReceipts.createdAt))
       .limit(limit);
     return rows.map(mapReceipt);
+  }
+
+  async sumFinalized(): Promise<FinalizedMovement[]> {
+    const field = (name: string) =>
+      sql<string>`${knomosisReceipts.payload} ->> ${sql.raw(`'${name}'`)}`;
+    const [roomId, actionType, asset] = [field('room_id'), field('action_type'), field('asset')];
+    return this.db
+      .select({
+        roomId,
+        actionType,
+        asset,
+        total: sql<string>`sum((${field('amount')})::numeric)::text`,
+      })
+      .from(knomosisReceipts)
+      .where(
+        and(
+          eq(knomosisReceipts.kind, 'public'),
+          eq(knomosisReceipts.finalState, 'finalized'),
+          sql`${asset} IS NOT NULL`,
+          sql`${field('amount')} IS NOT NULL`,
+        ),
+      )
+      .groupBy(roomId, actionType, asset);
   }
 
   async purgeByUser(userId: string): Promise<number> {

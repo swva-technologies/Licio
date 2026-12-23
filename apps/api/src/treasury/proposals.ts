@@ -343,22 +343,11 @@ const wireTally = (tally: ReturnType<typeof tallyProposalVotes>): ProposalTallyW
 /** Recorded votes (purpose=vote) → the pure tally input. */
 function recordedVotes(signatures: readonly GovernanceSignatureRecord[]) {
   return signatures
-    .filter(
-      (s) =>
-        (s.purpose ?? 'vote') === 'vote' &&
-        s.choice !== undefined &&
-        s.choice !== null &&
-        // Only WEIGHT-RESOLVED ballots tally: the generic WS-L submit path
-        // records a durable ledger row (WS-L.3.2a) with a null snapshot —
-        // it never passed the WS-M eligibility/weight gate, so it must not
-        // count as a voter or shift quorum (PR #144 W8).
-        s.weightSnapshot !== null &&
-        s.weightSnapshot !== undefined,
-    )
+    .filter((s) => (s.purpose ?? 'vote') === 'vote' && s.choice !== undefined && s.choice !== null)
     .map((s) => ({
       voterUserId: s.userId,
       choice: s.choice as 'approve' | 'reject' | 'abstain',
-      weightSnapshot: s.weightSnapshot ?? '0',
+      weightSnapshot: s.weightSnapshot,
     }));
 }
 
@@ -1152,12 +1141,12 @@ export async function signProposal(
   // A delegator who already cast their OWN ballot on this proposal keeps it —
   // their weight must not also ride the delegate's signature (double-count).
   const priorSignatures = await deps.proposalSignatures.listByProposal(input.proposalId);
-  // The EARLIEST weight-resolved vote instant per voter: a delegate's
+  // The EARLIEST vote instant per voter: a delegate's
   // `weightSnapshot` was fixed WHEN they voted, so only delegations that existed
   // by then are inside it.
   const voteTimeByUser = new Map<string, string>();
   for (const s of priorSignatures) {
-    if (s.purpose !== 'vote' || s.weightSnapshot == null) continue;
+    if (s.purpose !== 'vote') continue;
     const existing = voteTimeByUser.get(s.userId);
     if (existing === undefined || s.createdAt < existing) voteTimeByUser.set(s.userId, s.createdAt);
   }
@@ -1167,7 +1156,7 @@ export async function signProposal(
   // about a single ballot and can only disagree if they are stored apart.
   const ballotByUser = new Map<string, PriorBallot>();
   for (const s of priorSignatures) {
-    if (s.purpose !== 'vote' || s.weightSnapshot == null) continue;
+    if (s.purpose !== 'vote') continue;
     if (s.createdAt !== voteTimeByUser.get(s.userId)) continue;
     ballotByUser.set(s.userId, {
       createdAt: s.createdAt,
@@ -1891,12 +1880,7 @@ export async function executeProposal(
     const approvals = new Set(
       signatures
         .filter(
-          (s) =>
-            (s.purpose === 'approval' || s.purpose === 'multisig') &&
-            signerSet.has(s.userId) &&
-            // Ledger-only rows from the generic WS-L path (null snapshot)
-            // never satisfy the execution gate (PR #144 W8).
-            s.weightSnapshot != null,
+          (s) => (s.purpose === 'approval' || s.purpose === 'multisig') && signerSet.has(s.userId),
         )
         .map((s) => s.userId),
     );

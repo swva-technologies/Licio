@@ -2,8 +2,7 @@
 //
 // WS-L.1.1a/1.1a-1 pin loader + WS-L runtime config: the pin file validates,
 // sentinel commit/hash values are LOCAL-only (fail-closed for testnet/prod),
-// the allowlist is exact-match + case-insensitive, and the runtime config is
-// fail-closed (defaults kept on invalid stored values; crypto never flips ON
+// and the runtime config is fail-closed (defaults kept on invalid stored values; crypto never flips ON
 // on a read error).
 
 import { KNOMOSIS_SIGNED_ACTION_TYPES } from '@licio/shared';
@@ -15,22 +14,15 @@ import {
   storeKnomosisConfigValue,
   validateKnomosisConfigValue,
 } from '../knomosis/config.js';
-import {
-  isContractAllowed,
-  KNOMOSIS_PIN,
-  parsePinConfig,
-  pinnedDeployment,
-} from '../knomosis/pin.js';
+import { KNOMOSIS_PIN, parsePinConfig, pinnedDeployment } from '../knomosis/pin.js';
 
 describe('WS-L.1.1a pin loader', () => {
   it('the shipped pin file validates and carries the local deployment', () => {
     expect(KNOMOSIS_PIN.deployments.length).toBeGreaterThan(0);
     const local = KNOMOSIS_PIN.deployments[0];
     expect(local?.environment).toBe('local');
-    // The dev deployment is scoped to the Knomosis L2 (8357), settling to its
-    // Sepolia L1 (11155111) — NOT a local-anvil or mainnet chain.
-    expect(local?.chain_id).toBe(8357);
-    expect(local?.l1_chain_id).toBe(11155111);
+    // The dev deployment settles to Sepolia, never to mainnet.
+    expect(local?.chain_id).toBe(11155111);
     // Every registered action type has a reversibility statement (WS-L.2.6a).
     // Iterated from the registry tuple, not a hand-copy of it: a seventh signed
     // action must make this loop demand a statement for it, which a literal
@@ -58,16 +50,13 @@ describe('WS-L.1.1a pin loader', () => {
     ).toThrow();
   });
 
-  it('requires the verifying contract + bridge to be on the allowlist', () => {
-    const base = KNOMOSIS_PIN.deployments[0];
-    if (!base) throw new Error('no local deployment');
+  it.each([
+    ['ledger_deployment_id', 'local'], // a word, not the hex of one
+    ['resources', { USDC: '02' }],
+  ])('refuses a %s the ledger could not mean', (field, value) => {
+    const [base] = KNOMOSIS_PIN.deployments;
     expect(() =>
-      parsePinConfig({
-        ...KNOMOSIS_PIN,
-        deployments: [
-          { ...base, contract_allowlist: ['0x0000000000000000000000000000000000000099'] },
-        ],
-      }),
+      parsePinConfig({ ...KNOMOSIS_PIN, deployments: [{ ...base, [field]: value }] }),
     ).toThrow();
   });
 
@@ -90,19 +79,6 @@ describe('WS-L.1.1a pin loader', () => {
         deployments: [base, { ...base, deployment_id: crypto.randomUUID(), status: 'retired' }],
       }),
     ).not.toThrow();
-  });
-
-  it('allowlist lookups are exact-match and case-insensitive', () => {
-    const local = KNOMOSIS_PIN.deployments[0];
-    if (!local) throw new Error('no local deployment');
-    const allowed = local.contract_allowlist[0] as string;
-    expect(isContractAllowed(local.deployment_id, allowed)).toBe(true);
-    expect(isContractAllowed(local.deployment_id, allowed.toUpperCase())).toBe(true);
-    expect(
-      isContractAllowed(local.deployment_id, '0x0000000000000000000000000000000000009999'),
-    ).toBe(false);
-    // Unknown deployment fails closed.
-    expect(isContractAllowed('unknown-id', allowed)).toBe(false);
   });
 
   it('pinnedDeployment returns undefined for an unknown id (fail closed)', () => {
