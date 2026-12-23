@@ -124,9 +124,10 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
   const { proposals, governanceAudit } = knomosis;
   const profiles = new InMemoryGovernanceProfileStore();
   const charters = new InMemoryCharterStore();
+  const challenges = new InMemoryChallengeStore();
   const unit = new InMemoryUnitOfWork<TreasuryUnit>(
-    { proposals, governanceAudit, profiles, charters },
-    () => rollbacksOf([proposals, governanceAudit, profiles, charters]),
+    { proposals, challenges, governanceAudit, profiles, charters },
+    () => rollbacksOf([proposals, challenges, governanceAudit, profiles, charters]),
   );
   const services: TreasuryServices = {
     transact: (work) => unit.run(work),
@@ -137,7 +138,7 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
     intents: new InMemoryPaymentIntentStore(),
     budgets: new InMemoryActionBudgetStore(),
     voters: new InMemoryRoomVoterStore(),
-    challenges: new InMemoryChallengeStore(),
+    challenges,
     snapshots: new InMemorySnapshotStore(),
     attestations: new InMemoryAttestationStore(),
     // Shipped WS-L/WS-U stores + ports, shared by reference.

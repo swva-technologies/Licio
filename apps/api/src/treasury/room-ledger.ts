@@ -39,6 +39,7 @@ import {
 } from './profile.js';
 import { isConflicted, PENDING_STATES, proposalStanding } from './proposal-standing.js';
 import {
+  challengeStateOf,
   deterministicProposalId,
   newLedgerNumber,
   type ProposalDeps,
@@ -319,7 +320,8 @@ async function proposalObjection(
       : null;
   }
   if (state !== 'enactable') return wrongState(state);
-  if (['open', 'escalated', 'upheld'].includes(proposal.challengeState)) {
+  const challenges = await deps.challenges.listByProposal(proposal.proposalId);
+  if (!['none', 'dismissed'].includes(challengeStateOf(challenges))) {
     return refuse('POLICY_CONFLICT', 'A challenge blocks this proposal.');
   }
   return paused('executions');

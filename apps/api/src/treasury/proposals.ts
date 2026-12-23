@@ -42,7 +42,7 @@ import { ledgerAway, type PayoutLimitDeps, payoutObjection } from './payout-limi
 import { assertGovernanceWritable, type TreasuryGovernanceError, tgErr } from './profile.js';
 import { classifyProposalTarget } from './prohibited-targets.js';
 import { ownsWallet, proposalStanding } from './proposal-standing.js';
-import type { ActionBudgetStore, ChallengeRecord, ChallengeStore } from './stores.js';
+import type { ActionBudgetStore, ChallengeRecord, ChallengeStore, TreasuryUnit } from './stores.js';
 
 export interface ProposalDeps extends LedgerEffectDeps, PayoutLimitDeps {
   challenges: ChallengeStore;
@@ -422,6 +422,31 @@ function proposalAdvisoryFields(create: ProductionProposalCreate): Record<string
 // Challenges (WS-M.4.3a)
 // ---------------------------------------------------------------------------
 
+/** What a proposal's challenges come to: one that is dismissed clears no other. */
+export function challengeStateOf(
+  challenges: readonly ChallengeRecord[],
+): GovernanceProposalRecord['challengeState'] {
+  if (challenges.length === 0) return 'none';
+  return (
+    (['upheld', 'escalated', 'open'] as const).find((state) =>
+      challenges.some((c) => c.state === state),
+    ) ?? 'dismissed'
+  );
+}
+
+/** Record a change of the proposal's challenges and what they come to now.
+ *  The audit entry comes first: two changes in one room wait for each other
+ *  there, so the second one counts what the first one did. */
+async function recordChallenge(
+  deps: ProposalDeps,
+  unit: TreasuryUnit,
+  entry: Parameters<typeof appendChainedAudit>[1] & { proposalId: string },
+): Promise<void> {
+  await appendChainedAudit({ ...deps, governanceAudit: unit.governanceAudit }, entry);
+  const challenges = await unit.challenges.listByProposal(entry.proposalId);
+  await unit.proposals.setChallengeState(entry.proposalId, challengeStateOf(challenges));
+}
+
 export async function fileChallenge(
   deps: ProposalDeps,
   input: {
@@ -477,18 +502,19 @@ export async function fileChallenge(
     createdAt: nowIso,
     resolvedAt: null,
   };
-  await deps.challenges.insert(challenge);
-  await deps.proposals.setChallengeState(input.proposalId, 'open');
-  await appendChainedAudit(deps, {
-    roomId: input.roomId,
-    actionType: 'challenge_filed',
-    actorUserId: input.userId,
-    details: {
-      proposal_id: input.proposalId,
-      challenge_id: challenge.challengeId,
-      challenge_type: input.challengeType,
-    },
-    proposalId: input.proposalId,
+  await deps.transact(async (unit) => {
+    await unit.challenges.insert(challenge);
+    await recordChallenge(deps, unit, {
+      roomId: input.roomId,
+      actionType: 'challenge_filed',
+      actorUserId: input.userId,
+      details: {
+        proposal_id: input.proposalId,
+        challenge_id: challenge.challengeId,
+        challenge_type: input.challengeType,
+      },
+      proposalId: input.proposalId,
+    });
   });
   return { ok: true, challenge };
 }
@@ -548,31 +574,28 @@ export async function resolveChallenge(
   if (input.resolution === 'escalated' && from !== 'open') {
     return tgErr(409, 'invalid_transition', 'Only an open challenge can escalate.');
   }
-  const resolved = await deps.challenges.transition(input.challengeId, from, input.resolution, {
-    note: input.resolutionNote,
-    resolvedByUserId: input.actorUserId,
-    resolvedAt: new Date(deps.now()).toISOString(),
+  const resolved = await deps.transact(async (unit) => {
+    const moved = await unit.challenges.transition(input.challengeId, from, input.resolution, {
+      note: input.resolutionNote,
+      resolvedByUserId: input.actorUserId,
+      resolvedAt: new Date(deps.now()).toISOString(),
+    });
+    if (moved === null) return null;
+    await recordChallenge(deps, unit, {
+      roomId: input.roomId,
+      actionType: 'challenge_resolved',
+      actorUserId: input.actorUserId,
+      details: {
+        proposal_id: proposal.proposalId,
+        challenge_id: input.challengeId,
+        resolution: input.resolution,
+      },
+      proposalId: proposal.proposalId,
+    });
+    return moved;
   });
   if (resolved === null) {
     return tgErr(409, 'invalid_transition', 'The challenge cannot move to that state.');
   }
-  // The proposal's own state is over ALL its challenges: dismissing one must
-  // not clear another's, because an enactment is offered on this state.
-  const siblings = await deps.challenges.listByProposal(proposal.proposalId);
-  const worst = (['upheld', 'escalated', 'open'] as const).find((state) =>
-    siblings.some((c) => c.state === state),
-  );
-  await deps.proposals.setChallengeState(proposal.proposalId, worst ?? 'dismissed');
-  await appendChainedAudit(deps, {
-    roomId: input.roomId,
-    actionType: 'challenge_resolved',
-    actorUserId: input.actorUserId,
-    details: {
-      proposal_id: proposal.proposalId,
-      challenge_id: input.challengeId,
-      resolution: input.resolution,
-    },
-    proposalId: proposal.proposalId,
-  });
   return { ok: true, challenge: resolved };
 }

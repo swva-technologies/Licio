@@ -95,20 +95,18 @@ export async function adoptLedgerCharter(
     const sections = charterSectionsSchema.safeParse(proposal.requestedAction['sections']);
     return sections.success ? [sections.data] : [];
   });
-  const texts = [
-    ...versions.map(({ contentHash, charterVersionId }) => ({ contentHash, charterVersionId })),
-    ...drafts.map((sections) => ({ contentHash: charterContentHash(sections), sections })),
-  ];
-  for (const text of texts) {
-    const lawPack = packs.find((p) => ledgerCharterHash(text.contentHash, p) === charterHash);
+  for (const sections of [...versions.map((v) => v.sections), ...drafts]) {
+    const contentHash = charterContentHash(sections);
+    const lawPack = packs.find((p) => ledgerCharterHash(contentHash, p) === charterHash);
     if (lawPack === undefined) continue;
-    const profile = await deps.profiles.get(roomId);
-    if ('sections' in text) {
-      await publishCharterVersion(deps, { roomId, sections: text.sections, actorUserId: null });
-    } else if (profile?.charterVersionId !== text.charterVersionId) {
-      const now = new Date(deps.now()).toISOString();
-      await deps.profiles.setCharterPointer(roomId, text.charterVersionId, now);
+    // An older text that is voted back in is a new version too, so the versions
+    // and the audit log say what was in force when.
+    if ((await currentCharterHash(deps, roomId)) !== contentHash) {
+      const published = await publishCharterVersion(deps, { roomId, sections, actorUserId: null });
+      // The log is read again, so the next reading puts it in force.
+      if (!published.ok) throw new Error(published.message);
     }
+    const profile = await deps.profiles.get(roomId);
     if (profile?.lawPackId !== lawPack.lawPackId) {
       await setActiveLawPack(deps, { roomId, record: lawPack, actorUserId: null });
     }

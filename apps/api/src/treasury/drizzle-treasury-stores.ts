@@ -947,7 +947,7 @@ function mapChallenge(row: typeof governanceChallenges.$inferSelect): ChallengeR
 }
 
 export class DrizzleChallengeStore implements ChallengeStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async getById(challengeId: string): Promise<ChallengeRecord | null> {
     const rows = await this.db
@@ -1006,19 +1006,6 @@ export class DrizzleChallengeStore implements ChallengeStore {
       .where(eq(governanceChallenges.proposalId, proposalId))
       .orderBy(governanceChallenges.createdAt);
     return rows.map(mapChallenge);
-  }
-
-  async countOpenByProposal(proposalId: string): Promise<number> {
-    const rows = await this.db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(governanceChallenges)
-      .where(
-        and(
-          eq(governanceChallenges.proposalId, proposalId),
-          inArray(governanceChallenges.state, ['open', 'escalated']),
-        ),
-      );
-    return rows[0]?.count ?? 0;
   }
 
   async clear(): Promise<void> {
@@ -1162,6 +1149,7 @@ export function createDrizzleTreasuryStores(db: Db) {
       db.transaction((tx) =>
         work({
           proposals: new DrizzleGovernanceProposalStore(tx),
+          challenges: new DrizzleChallengeStore(tx),
           governanceAudit: new DrizzleGovernanceAuditStore(tx),
           profiles: new DrizzleGovernanceProfileStore(tx),
           charters: new DrizzleCharterStore(tx),

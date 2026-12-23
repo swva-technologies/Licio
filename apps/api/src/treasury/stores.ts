@@ -28,7 +28,7 @@ import type {
   ReconciliationSnapshotResult,
 } from '@licio/shared';
 import type { GovernanceAuditStore, GovernanceProposalStore } from '../knomosis/stores.js';
-import type { InMemoryRollback } from '../lib/in-memory-rollback.js';
+import { type InMemoryRollback, mapRollback } from '../lib/in-memory-rollback.js';
 
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -230,6 +230,7 @@ export interface TreasuryUnit {
   profiles: GovernanceProfileStore;
   charters: CharterStore;
   proposals: GovernanceProposalStore;
+  challenges: ChallengeStore;
   governanceAudit: GovernanceAuditStore;
 }
 export type TreasuryTransact = <T>(work: (unit: TreasuryUnit) => Promise<T>) => Promise<T>;
@@ -402,7 +403,6 @@ export interface ChallengeStore {
     resolution: { note: string | null; resolvedByUserId: string | null; resolvedAt: string },
   ): Promise<ChallengeRecord | null>;
   listByProposal(proposalId: string): Promise<ChallengeRecord[]>;
-  countOpenByProposal(proposalId: string): Promise<number>;
   clear(): Promise<void>;
 }
 
@@ -965,8 +965,12 @@ export class InMemoryRoomVoterStore implements RoomVoterStore {
   }
 }
 
-export class InMemoryChallengeStore implements ChallengeStore {
+export class InMemoryChallengeStore implements ChallengeStore, InMemoryRollback {
   readonly #rows = new Map<string, ChallengeRecord>();
+
+  beginRollback(): () => void {
+    return mapRollback(this.#rows);
+  }
 
   async getById(challengeId: string): Promise<ChallengeRecord | null> {
     const row = this.#rows.get(challengeId);
@@ -986,13 +990,17 @@ export class InMemoryChallengeStore implements ChallengeStore {
   ): Promise<ChallengeRecord | null> {
     const row = this.#rows.get(challengeId);
     if (!row || row.state !== from) return null;
-    row.state = to;
-    row.resolutionNote = resolution.note;
-    row.resolvedByUserId = resolution.resolvedByUserId;
-    // An escalation is a routing step, not a resolution — resolvedAt stays null
-    // until the final disposition (upheld/dismissed).
-    row.resolvedAt = to === 'escalated' ? null : resolution.resolvedAt;
-    return clone(row);
+    const resolved: ChallengeRecord = {
+      ...row,
+      state: to,
+      resolutionNote: resolution.note,
+      resolvedByUserId: resolution.resolvedByUserId,
+      // An escalation is a routing step, not a resolution — resolvedAt stays null
+      // until the final disposition (upheld/dismissed).
+      resolvedAt: to === 'escalated' ? null : resolution.resolvedAt,
+    };
+    this.#rows.set(challengeId, resolved);
+    return clone(resolved);
   }
 
   async listByProposal(proposalId: string): Promise<ChallengeRecord[]> {
@@ -1000,12 +1008,6 @@ export class InMemoryChallengeStore implements ChallengeStore {
       .filter((r) => r.proposalId === proposalId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .map(clone);
-  }
-
-  async countOpenByProposal(proposalId: string): Promise<number> {
-    return [...this.#rows.values()].filter(
-      (r) => r.proposalId === proposalId && (r.state === 'open' || r.state === 'escalated'),
-    ).length;
   }
 
   async clear(): Promise<void> {

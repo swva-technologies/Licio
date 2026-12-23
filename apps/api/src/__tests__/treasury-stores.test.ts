@@ -183,7 +183,7 @@ describe('in-memory WS-M stores (the Drizzle contract, no I/O)', () => {
     expect(await store.listAll()).toHaveLength(0);
   });
 
-  it('challenges: CAS resolution; open count', async () => {
+  it('challenges: CAS resolution', async () => {
     const store = new InMemoryChallengeStore();
     const record: ChallengeRecord = {
       challengeId: randomUUID(),
@@ -199,7 +199,6 @@ describe('in-memory WS-M stores (the Drizzle contract, no I/O)', () => {
       resolvedAt: null,
     };
     await store.insert(record);
-    expect(await store.countOpenByProposal(record.proposalId)).toBe(1);
     const upheld = await store.transition(record.challengeId, 'open', 'upheld', {
       note: 'Confirmed.',
       resolvedByUserId: USER,
@@ -213,7 +212,6 @@ describe('in-memory WS-M stores (the Drizzle contract, no I/O)', () => {
         resolvedAt: NOW(),
       }),
     ).toBeNull();
-    expect(await store.countOpenByProposal(record.proposalId)).toBe(0);
     expect(await store.listByProposal(record.proposalId)).toHaveLength(1);
   });
 

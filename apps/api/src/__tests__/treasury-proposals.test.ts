@@ -488,6 +488,40 @@ describe('challenges (WS-M.4.3a)', () => {
     expect(await enact()).toMatchObject({ ok: true });
   });
 
+  it('are filed and decided with their record, or not at all', async () => {
+    const room = await openedRoom();
+    const { proposalId } = await passedProposal(room);
+    const { proposals } = room.treasury;
+    const setState = proposals.setChallengeState.bind(proposals);
+    const failing = async (act: () => Promise<unknown>) => {
+      proposals.setChallengeState = async () => {
+        throw new Error('lost');
+      };
+      await expect(act()).rejects.toThrow('lost');
+      proposals.setChallengeState = setState;
+    };
+    const entries = async () =>
+      (await room.treasury.governanceAudit.listChainedByRoom(ROOM)).length;
+    const before = await entries();
+    await failing(() => file(room, proposalId));
+    expect(await room.treasury.challenges.listByProposal(proposalId)).toEqual([]);
+    const first = await filed(room, proposalId);
+    await failing(() => resolve(room, first, 'dismissed'));
+    expect((await room.treasury.challenges.getById(first))?.state).toBe('open');
+    expect(await entries()).toBe(before + 1);
+  });
+
+  it('hold the enactment back even where the proposal does not say so', async () => {
+    const room = await openedRoom();
+    const { proposalId } = await passedProposal(room);
+    await filed(room, proposalId);
+    await room.treasury.proposals.setChallengeState(proposalId, 'none');
+    expect(await draft(room, VOTER, 'grant_payout', { proposalId })).toMatchObject({
+      ok: false,
+      code: 'POLICY_CONFLICT',
+    });
+  });
+
   it('stay upheld whatever happens to the others', async () => {
     const room = await openedRoom();
     const { proposalId } = await passedProposal(room);

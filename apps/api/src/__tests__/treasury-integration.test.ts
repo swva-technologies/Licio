@@ -653,7 +653,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       resolvedAt: null,
     };
     await stores.challenges.insert(record);
-    expect(await stores.challenges.countOpenByProposal(proposalId)).toBe(1);
 
     const upheld = await stores.challenges.transition(record.challengeId, 'open', 'upheld', {
       note: 'Confirmed.',
@@ -670,7 +669,6 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
         resolvedAt: NOW(),
       }),
     ).toBeNull();
-    expect(await stores.challenges.countOpenByProposal(proposalId)).toBe(0);
     expect((await stores.challenges.listByProposal(proposalId))[0]?.challengeId).toBe(
       record.challengeId,
     );

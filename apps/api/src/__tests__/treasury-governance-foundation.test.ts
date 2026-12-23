@@ -45,6 +45,7 @@ import {
 } from '../treasury/readiness.js';
 import {
   InMemoryAttestationStore,
+  InMemoryChallengeStore,
   InMemoryCharterStore,
   InMemoryGovernanceProfileStore,
   InMemoryTreasuryStore,
@@ -118,7 +119,12 @@ function buildDeps(overrides: Partial<WsmReadinessDeps> = {}): WsmReadinessDeps 
       return clock;
     },
     uuid: () => crypto.randomUUID(),
-    transact: (work) => work({ ...deps, proposals: new InMemoryGovernanceProposalStore() }),
+    transact: (work) =>
+      work({
+        ...deps,
+        proposals: new InMemoryGovernanceProposalStore(),
+        challenges: new InMemoryChallengeStore(),
+      }),
     ...overrides,
   };
   return Object.assign(deps, { mode });

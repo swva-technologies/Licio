@@ -458,6 +458,38 @@ describe('the charter and the officers', () => {
     expect((await room.treasury.charters.latestByRoom(ROOM))?.sections).toEqual(newSections);
   });
 
+  it('puts an older charter back in force as a new version, with its audit entry', async () => {
+    const room = await openedRoom();
+    const first = await room.treasury.charters.latestByRoom(ROOM);
+    const vote = async (change: typeof charterChange) => {
+      const { proposalId } = await passedProposal(room, change);
+      return () => act(room, VOTER, 'charter_update', { proposalId });
+    };
+    await (await vote(charterChange))();
+    const enact = await vote({
+      ...charterChange,
+      requested_action: { kind: 'charter_update', sections: first?.sections ?? newSections },
+    });
+    const { governanceAudit } = room.knomosis;
+    const append = governanceAudit.appendChained.bind(governanceAudit);
+    governanceAudit.appendChained = async () => {
+      throw new Error('lost');
+    };
+    await expect(enact()).rejects.toThrow('lost');
+    expect(await room.treasury.charters.listByRoom(ROOM)).toHaveLength(2);
+    governanceAudit.appendChained = append;
+    await deliver(room);
+    await deliver(room);
+    const versions = await room.treasury.charters.listByRoom(ROOM);
+    expect(versions.map((v) => v.contentHash === first?.contentHash)).toEqual([true, false, true]);
+    const profile = await room.treasury.profiles.get(ROOM);
+    expect(profile?.charterVersionId).toBe(versions[0]?.charterVersionId);
+    const chain = await governanceAudit.listChainedByRoom(ROOM);
+    expect(chain.map((entry) => entry.actionDetails['charter_version_id'])).toContain(
+      versions[0]?.charterVersionId,
+    );
+  });
+
   it('does not open a vote on a charter the room has moved on from', async () => {
     const room = await openedRoom();
     const [first, late] = [
