@@ -130,7 +130,7 @@ in `package.json` `packageManager`; engines require pnpm >= 11 — the
 security overrides live in `pnpm-workspace.yaml`, which pnpm 9 would
 silently ignore), TypeScript 7.0.2 (held at `~7.0.2`: 7.1 retires the
 `typescript/unstable/*` API the compiler-backed gates use — tracked in
-`docs/planning/01-repository-foundation.md` WS-0.6.2), Vite 8.1.5, Biome
+`docs/planning/01-repository-foundation.md` WS-0.6.2), Vite 8.4.4, Biome
 2.6.11, React 19.2 (held at `~19.2`: 19.3 overruns the initial-JS budget,
 same section).  pnpm 11's
 default supply-chain gate (24h `minimumReleaseAge`) vets every
@@ -678,10 +678,10 @@ finer than the line below would be stale before it was reviewed.
 | `tailwindcss` 4.x | web (dev) | utility-first CSS (static, zero JS runtime) |
 | `drizzle-orm` 0.45.x | db | type-safe SQL (parameterized queries only) |
 | `pino` 10.x | api | structured logging (redaction-aware) |
-| `ioredis` 5.x | api | Redis client (CSRF token store, sessions) |
-| `@simplewebauthn/server` 13.x | api | WebAuthn attestation/assertion verification (WS-D) |
+| `ioredis` 6.x | api | Redis client (CSRF token store, sessions) |
+| `@simplewebauthn/server` 14.x | api | WebAuthn attestation/assertion verification (WS-D) |
 | `viem` 2.x | api | EIP-4361 / SIWE signature verification (WS-D wallet sign-in) |
-| `@anthropic-ai/sdk` 0.115.x | api | WS-U ADR-9 governance LLM provider, Anthropic backend (explicit operator opt-in; production DEFAULTS to the loopback-local backend instead, which uses plain fetch; every governed surface fails closed per call to its deterministic path) |
+| `@anthropic-ai/sdk` 0.122.x | api | WS-U ADR-9 governance LLM provider, Anthropic backend (explicit operator opt-in; production DEFAULTS to the loopback-local backend instead, which uses plain fetch; every governed surface fails closed per call to its deterministic path) |
 
 No Lean or Rust toolchains.  This is a pure TypeScript monorepo.
 

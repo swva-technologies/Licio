@@ -299,7 +299,7 @@ adapter.
 | Implementation plan | [`docs/planning/00-index.md`](docs/planning/00-index.md) `v4.10`, ~994 atomic tasks across 22 workstreams; the active plan is [`docs/planning/23-remediation-plan.md`](docs/planning/23-remediation-plan.md) |
 | Runtime | Node.js `>=22`, pinned for local development in [`.nvmrc`](.nvmrc) |
 | Package manager | pnpm `11.15.1`, pinned by `packageManager`; the pnpm 11 supply-chain gate (24h `minimumReleaseAge`) vets every resolution |
-| Language/tooling | TypeScript `7.0.2`, Vite `8`, Vitest `4`, Biome `2.5` |
+| Language/tooling | TypeScript `7.0.2`, Vite `8`, Vitest `4`, Biome `2.6` |
 | Database/cache | PostgreSQL 16 with pgvector; Redis 7 for sessions, replay/rate-limit, leases, and realtime stores |
 | AI backend | Loopback-local LLM lanes by default (vLLM serving `Qwen/Qwen3Guard-Gen-4B` for moderation + `Qwen/Qwen3.6-27B` for adjudication; Ollama/llama.cpp/LM Studio alternatives); hosted Anthropic as explicit opt-in; deterministic fallbacks everywhere |
 | Test posture | Vitest projects are in-memory by default; integration legs run when Postgres/Redis are reachable (as in CI) |
