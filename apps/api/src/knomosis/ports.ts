@@ -17,7 +17,16 @@
 // cannot leak private attention data to a chain-analytics provider.  A unit
 // test asserts the field lists stay clean.
 
-import type { CryptoFeatureCell, ReviewSubject, WalletRiskState } from '@licio/shared';
+import {
+  type CryptoFeatureCell,
+  type KnomosisReasonCode,
+  LEDGER_VOTE_CHOICES,
+  type LedgerVoteChoice,
+  type ReviewSubject,
+  type RoomActionType,
+  type WalletRiskState,
+} from '@licio/shared';
+import type { GatewayEvent } from './gateway.js';
 
 /** Sanctions screening verdict for an address (WS-N.2.2a seam). */
 export type SanctionsVerdict = 'clear' | 'blocked' | 'unavailable';
@@ -75,20 +84,17 @@ export interface CompliancePort {
    *
    * `reviewSubject` names WHO the review is about, which is not always the
    * caller: a disbursement from a room treasury belongs to the ROOM, not to
-   * whichever steward happened to authorize it (the same rule the room-owned
-   * payout intent already states about itself).  Attributing it to the actor
-   * would open a separate review per steward for ONE payout, and leave that
-   * review unfindable from the fraud queue — which knows the intent and its
-   * room, never which steward pressed the button.  `null` = the actor is the
+   * whichever member happened to enact it.  Attributing it to the actor would
+   * open a separate review per member for ONE payout.  `null` = the actor is the
    * subject (a personal pay-in).  Use `reviewSubjectForAction` rather than deciding
    * per call site.
    *
    * `userId` stays the ACTOR, and it is the actor's REGION that resolves from
    * it: a room does not declare a jurisdiction, the human authorizing the
    * movement does.  The velocity window, though, follows the `reviewSubject` —
-   * a room's payout stream is the room's, so per-steward buckets would hand
-   * each steward a fresh window over the same stream (rotate stewards, walk
-   * through the limit) and spend the steward's personal budget on the room's
+   * a room's payout stream is the room's, so per-member buckets would hand
+   * each member a fresh window over the same stream (take turns, walk
+   * through the limit) and spend a member's personal budget on the room's
    * money besides.
    *
    * All three are REQUIRED, not optional: a caller that forgets one would
@@ -152,14 +158,14 @@ export const defaultCompliancePort: CompliancePort = {
 
 /** One blocking obligation surfaced by the unlink check (WS-L.2.5b). */
 export interface ExternalObligation {
-  type: 'pending_grant' | 'pending_payment';
+  type: 'pending_payment';
   ref: string;
   description: string;
 }
 
-/** WS-M seam: pending grants / payment intents that block an unlink.  WS-L's
- *  own obligation sources (open signed actions, open proposal signatures) are
- *  computed from its stores; the boot wires the LIVE WS-M port
+/** WS-M seam: payment intents that block an unlink.  WS-L's
+ *  own obligation source (open signed actions) is
+ *  computed from its store; the boot wires the LIVE WS-M port
  *  (`buildTreasuryObligationsPort`) over the treasury container.  The empty
  *  default remains only for surfaces without a WS-M container (tests, the
  *  bare sim boot). */
@@ -178,10 +184,83 @@ export interface RoomTreasuryPort {
     roomId: string,
     deploymentId: string,
   ): Promise<{ treasuryId: string; account: string } | null>;
+  /** What the ledger has paid out of it, in minor units.  It asks the ledger
+   *  itself while what Licio has read of its log comes to less than `atLeast`,
+   *  and is null when the ledger cannot say. */
+  paidOut(roomId: string, asset: string, atLeast: string): Promise<string | null>;
 }
 
 /** FAIL-CLOSED default: no treasury container, so no ledger action can be built. */
-export const defaultRoomTreasuryPort: RoomTreasuryPort = { treasuryFor: async () => null };
+export const defaultRoomTreasuryPort: RoomTreasuryPort = {
+  treasuryFor: async () => null,
+  paidOut: async () => null,
+};
+
+export type RoomActionDraft =
+  | { ok: true; message: Record<string, string> }
+  | { ok: false; code: KnomosisReasonCode; message: string };
+
+/** WS-M seam: what a member may sign about their room, and what the ledger did. */
+export interface RoomLedgerPort {
+  /**
+   * The whole message for a member's action on their room's ledger, or why they
+   * may not take it now.  Every check of the room, the proposal and the member
+   * is in here, so preflight and submission ask it again and compare: a message
+   * is accepted only while the server would still write the same one.
+   */
+  draft(input: {
+    actionType: RoomActionType;
+    roomId: string;
+    userId: string;
+    deploymentId: string;
+    /** The wallet that signs. */
+    actor: string;
+    proposalId: string | null;
+    choice: LedgerVoteChoice | null;
+    exitAddress: string | null;
+  }): Promise<RoomActionDraft>;
+  /** Take in an event of the ledger's log; taking one in twice changes nothing. */
+  onEvent(deploymentId: string, event: Pick<GatewayEvent, 'type' | 'payload'>): Promise<void>;
+}
+
+/** FAIL-CLOSED default: no treasury container, so nobody can act on a room. */
+export const defaultRoomLedgerPort: RoomLedgerPort = {
+  draft: async () => ({
+    ok: false,
+    code: 'GOVERNANCE_MODE_INVALID',
+    message: 'This room does not vote on the ledger.',
+  }),
+  onEvent: async () => {},
+};
+
+/** Why a signed message is not the one the server would write now, or null. */
+export async function roomActionObjection(
+  port: RoomLedgerPort,
+  actionType: RoomActionType,
+  input: { roomId: string; userId: string; deploymentId: string },
+  signed: Readonly<Record<string, string>>,
+): Promise<{ code: KnomosisReasonCode; message: string } | null> {
+  const choice = signed['choice'];
+  const draft = await port.draft({
+    ...input,
+    actionType,
+    actor: signed['actor'] ?? '',
+    proposalId: signed['proposalId'] ?? null,
+    choice: LEDGER_VOTE_CHOICES.find((known) => known === choice) ?? null,
+    exitAddress: signed['exitAddress'] ?? null,
+  });
+  if (!draft.ok) return draft;
+  const fields = Object.entries(draft.message);
+  const same =
+    fields.length === Object.keys(signed).length &&
+    fields.every(([name, value]) => signed[name] === value);
+  return same
+    ? null
+    : {
+        code: 'PAYLOAD_MISMATCH',
+        message: 'Something changed since this was written; review and sign again.',
+      };
+}
 
 /** §19.1-safe region resolution: the account's self-declared locale region. */
 export interface RegionResolverPort {

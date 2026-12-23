@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { collectPinProblems } from './knomosis-pin-checks.js';
+import { collectPinProblems, KNOMOSIS_SIGNED_ACTION_TYPES } from './knomosis-pin-checks.js';
 
 type Deployment = Parameters<typeof collectPinProblems>[0][number];
 
-const ADDR = `0x${'a'.repeat(40)}`;
 const BRIDGE = `0x${'b'.repeat(40)}`;
 
 function deployment(over: Partial<Deployment> = {}): Deployment {
@@ -14,21 +13,12 @@ function deployment(over: Partial<Deployment> = {}): Deployment {
     chain_id: 31337,
     chain_name: 'local',
     l1_bridge_address: BRIDGE,
-    verifying_contract_address: ADDR,
     runtime_endpoint_ref: 'ref',
     contract_manifest_hash: `0x${'0'.repeat(64)}`,
     abi_manifest_hash: `0x${'0'.repeat(64)}`,
     pinned_knomosis_commit: '0'.repeat(40),
-    eip712_domain_version: '1',
     confirmation_depth: 0,
-    reversibility: {
-      proposal_sign: 'x',
-      treasury_deposit: 'x',
-      grant_payout: 'x',
-      charter_update: 'x',
-      bounty_contribution: 'x',
-      steward_rotation: 'x',
-    },
+    reversibility: Object.fromEntries(KNOMOSIS_SIGNED_ACTION_TYPES.map((type) => [type, 'x'])),
     status: 'active',
     ...over,
   } as Deployment;

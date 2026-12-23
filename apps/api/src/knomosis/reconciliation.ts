@@ -16,15 +16,13 @@ import { decCompare } from '@licio/governance';
 import type { KnomosisGateway } from './gateway.js';
 import { pinnedDeployment } from './pin.js';
 import type { RoomTreasuryPort } from './ports.js';
-import {
-  inFlightActions,
-  type KnomosisActionRecordEntity,
-  type KnomosisActionStore,
-  type KnomosisReceiptStore,
-  type OnChainEventStore,
-  type ReconciliationResultRecord,
-  type ReconciliationStore,
-  UNCONFIRMED_RECEIPT_STATE,
+import type {
+  KnomosisActionRecordEntity,
+  KnomosisActionStore,
+  KnomosisReceiptStore,
+  OnChainEventStore,
+  ReconciliationResultRecord,
+  ReconciliationStore,
 } from './stores.js';
 
 export interface ReconciliationDeps {
@@ -196,26 +194,19 @@ export async function reconcileDeployment(
   return { matched, mismatched, inFlight, halted: false };
 }
 
-/** What each fund-moving action does to its room's treasury. */
-const TREASURY_SIGN: Readonly<Record<string, 1n | -1n>> = {
-  treasury_deposit: 1n,
-  bounty_contribution: 1n,
-  grant_payout: -1n,
-};
+/** The actions that pay into their room's treasury. */
+const DEPOSITS: ReadonlySet<string> = new Set(['treasury_deposit', 'bounty_contribution']);
 
-/** A treasury's position in one asset, as Licio's own records have it. */
-interface TreasuryPosition {
+/** What Licio's receipts say was paid into a treasury, in one asset. */
+interface TreasuryDeposits {
   roomId: string;
   asset: string;
-  /** Finalized deposits less finalized payouts. */
-  expected: bigint;
-  /** Payouts in flight or never confirmed: the account may be this much lower. */
-  leaving: bigint;
+  deposited: bigint;
 }
 
 /**
- * Compare each room's treasury account with the finalized deposits and payouts
- * Licio knows of.  Anyone may pay into a treasury on the ledger directly, so
+ * Compare each room's treasury account with the finalized deposits Licio knows
+ * of and the payouts the ledger made.  Anyone may pay into a treasury on the ledger directly, so
  * only a SHORTFALL is a divergence.  A recorded one is not recorded again until
  * it changes, and a match supersedes it once it is gone.  Returns the number of
  * newly recorded divergences.
@@ -229,37 +220,17 @@ async function reconcileTreasuries(
   const gateway = deps.gateway();
   const resources = pinnedDeployment(deploymentId)?.resources;
   if (gateway === null || resources === undefined) return 0;
-  const positions = new Map<string, TreasuryPosition>();
-  const position = (roomId: string, asset: string): TreasuryPosition => {
+  const deposits = new Map<string, TreasuryDeposits>();
+  for (const { roomId, actionType, asset, total } of await deps.receipts.sumFinalized()) {
+    if (!DEPOSITS.has(actionType)) continue;
     const key = `${roomId}:${asset}`;
-    const found = positions.get(key) ?? { roomId, asset, expected: 0n, leaving: 0n };
-    positions.set(key, found);
-    return found;
-  };
-  for (const { roomId, actionType, asset, total } of await deps.receipts.sumMovements(
-    'finalized',
-  )) {
-    const sign = TREASURY_SIGN[actionType];
-    if (sign !== undefined) position(roomId, asset).expected += sign * BigInt(total);
-  }
-  // …and payouts whose account was erased before their entry was read.
-  for (const { roomId, asset, total } of await deps.receipts.sumMovements(
-    UNCONFIRMED_RECEIPT_STATE,
-  )) {
-    position(roomId, asset).leaving += BigInt(total);
-  }
-  for await (const { actionType, roomId, signedAction } of inFlightActions(
-    deps.actions,
-    deploymentId,
-  )) {
-    const { asset, amount } = signedAction.message;
-    if (actionType !== 'grant_payout' || asset === undefined || amount === undefined) continue;
-    position(roomId, asset).leaving += BigInt(amount);
+    const { deposited } = deposits.get(key) ?? { deposited: 0n };
+    deposits.set(key, { roomId, asset, deposited: deposited + BigInt(total) });
   }
 
   const threshold = deps.config().divergenceCriticalThresholdMinorUnits;
   let recorded = 0;
-  for (const { roomId, asset, expected, leaving } of positions.values()) {
+  for (const { roomId, asset, deposited } of deposits.values()) {
     const treasury = await deps.roomTreasuries.treasuryFor(roomId, deploymentId);
     if (treasury === null) continue; // the room's money is on another deployment
     const read = await gateway.getBalances(treasury.account);
@@ -268,7 +239,9 @@ async function reconcileTreasuries(
     // counts: wait until it has caught up (WS-L.3.4a).
     if (lowWatermarkSeq !== null && BigInt(read.value.seq) < BigInt(lowWatermarkSeq)) continue;
     const actual = BigInt(read.value.balances[resources[asset] ?? ''] ?? '0');
-    const missing = expected - leaving - actual;
+    const paid = await deps.roomTreasuries.paidOut(roomId, asset, `${deposited - actual}`);
+    if (paid === null) continue; // the ledger went away: retried next tick
+    const missing = deposited - BigInt(paid) - actual;
     // The DEPLOYMENT is part of the ref: `latestForEntity` has no such filter.
     const entityRef = `${deploymentId}:${treasury.treasuryId}:${asset}`;
     const latest = await deps.reconciliation.latestForEntity('treasury', entityRef);
@@ -286,8 +259,8 @@ async function reconcileTreasuries(
       severity: short ? classifyDivergence(missing.toString(), threshold) : null,
       details: {
         asset,
-        expected: expected.toString(),
-        in_flight: leaving.toString(),
+        deposited: deposited.toString(),
+        paid_out: paid,
         actual: actual.toString(),
         ...(short ? { missing: missing.toString() } : {}),
       },

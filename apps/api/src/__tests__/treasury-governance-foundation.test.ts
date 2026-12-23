@@ -17,7 +17,11 @@ import { InMemoryAuditStore } from '../identity/audit.js';
 import { DEFAULT_KNOMOSIS_CONFIG } from '../knomosis/config.js';
 import { defaultCompliancePort, defaultRegionResolverPort } from '../knomosis/ports.js';
 import type { RoomModePort } from '../knomosis/readiness.js';
-import { InMemoryComprehensionStore, InMemoryGovernanceAuditStore } from '../knomosis/stores.js';
+import {
+  InMemoryComprehensionStore,
+  InMemoryGovernanceAuditStore,
+  InMemoryGovernanceProposalStore,
+} from '../knomosis/stores.js';
 import { appendChainedAudit, computeEntryHash, verifyAuditChain } from '../treasury/audit-chain.js';
 import { charterContentHash, createCharterVersion } from '../treasury/charter.js';
 import {
@@ -40,11 +44,14 @@ import {
   type WsmReadinessDeps,
 } from '../treasury/readiness.js';
 import {
+  InMemoryActionBudgetStore,
   InMemoryAttestationStore,
+  InMemoryChallengeStore,
   InMemoryCharterStore,
   InMemoryGovernanceProfileStore,
   InMemoryTreasuryStore,
 } from '../treasury/stores.js';
+import { corpusFor, lawPackDocument } from './treasury-test-helpers.js';
 
 const ROOM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const STEWARD = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -61,118 +68,6 @@ const SECTIONS = {
   safety_override_acknowledgment: SECTION,
   appeals_path: SECTION,
 };
-
-/** A complete WS-M law-pack document + covering fixture corpus. */
-const fullLawPackDocument = (): Record<string, unknown> => ({
-  lawPackId: 'placeholder',
-  version: '1.0.0',
-  allowedProposalTypes: ['capped_grant'],
-  permittedCapabilities: ['treasury.grant'],
-  treasury: {
-    caps: [
-      { category: 'grant', perActionMax: '1000', perWindowMax: '5000', windowSeconds: 86_400 },
-    ],
-    minIntervalSeconds: 0,
-    timelockSeconds: 3_600,
-    materialThreshold: '500',
-    requireCoiFor: ['grant'],
-    investment: null,
-  },
-  election: {
-    weightModel: 'one_civic_account_one_vote',
-    perAccountCap: 1,
-    minQuorum: 1,
-    minTurnout: 0,
-    termSeconds: 31_536_000,
-  },
-  humanSummary: 'Grants up to 1000 minor units with COI review.',
-  quorumRules: { capped_grant: { basis: 'eligible_voters', minFraction: 0.2 } },
-  thresholdRules: { capped_grant: { minAffirmativeFraction: 0.5 } },
-  timelockRules: { capped_grant: { seconds: 172_800 } },
-  weightModel: 'one_civic_account_one_vote',
-  maxVotingWeightPerAccount: 1,
-  eligibility: {
-    minMembershipDays: 0,
-    minContributions: 0,
-    requireVerifiedIdentity: false,
-    newWalletCoolingOffDays: 7,
-  },
-  coiRequirements: {
-    disclosureTriggers: ['financial relationship'],
-    recusalRequired: true,
-    independentReviewFor: ['capped_grant'],
-  },
-  appealRules: {
-    whoCanAppeal: ['any_member'],
-    timelineSeconds: 604_800,
-    process: 'Platform floor.',
-  },
-  forkExitRules: {
-    conditions: 'Supermajority.',
-    process: 'Fork.',
-    fundHandling: 'Return deposits.',
-  },
-  emergencyConstraints: { freezeTriggers: ['divergence'], escalation: 'Platform security.' },
-  actionBudgetRules: {
-    costs: { proposal_submission: 5 },
-    refill: { periodSeconds: 86_400, units: 10, max: 100 },
-  },
-  testFixtureCorpusRef: 'corpus-1',
-});
-
-const fixtureCorpus = (): Record<string, unknown> => ({
-  fixtures: [
-    {
-      kind: 'treasury_action',
-      label: 'grant within caps accepts',
-      action: {
-        category: 'grant',
-        amount: '900',
-        asset: 'USDC',
-        coiDeclared: true,
-        proposedAt: '2026-07-01T00:00:00.000Z',
-        targetAllocation: null,
-      },
-      history: [],
-      now: '2026-07-02T00:00:00.000Z',
-      expect: 'accepted',
-    },
-    {
-      kind: 'proposal_tally',
-      label: 'grant passes majority',
-      proposalType: 'capped_grant',
-      votes: [
-        { voterUserId: 'a', choice: 'approve', weightSnapshot: 1 },
-        { voterUserId: 'b', choice: 'approve', weightSnapshot: 1 },
-        { voterUserId: 'c', choice: 'reject', weightSnapshot: 1 },
-      ],
-      eligibleCount: 10,
-      deadlinePassed: true,
-      expect: 'passed',
-    },
-    {
-      kind: 'eligibility',
-      label: 'cooling-off recusal',
-      facts: {
-        userId: 'v1',
-        membershipDays: 60,
-        contributionCount: 10,
-        verifiedIdentity: true,
-        newestWalletAgeDays: 2,
-        walletClusterId: null,
-        hasDisclosedConflict: false,
-        roleClasses: [],
-        reputationScore: 0,
-        tokenVoteUnits: 0,
-        isDesignatedSigner: false,
-      },
-      treasuryControlling: true,
-      recusalRequired: false,
-      clustersAlreadyVoted: [],
-      expect: 'wallet_cooling_off',
-    },
-  ],
-});
 
 function buildDeps(overrides: Partial<WsmReadinessDeps> = {}): WsmReadinessDeps & {
   mode: { value: GovernanceMode };
@@ -225,6 +120,13 @@ function buildDeps(overrides: Partial<WsmReadinessDeps> = {}): WsmReadinessDeps 
       return clock;
     },
     uuid: () => crypto.randomUUID(),
+    transact: (work) =>
+      work({
+        ...deps,
+        proposals: new InMemoryGovernanceProposalStore(),
+        challenges: new InMemoryChallengeStore(),
+        budgets: new InMemoryActionBudgetStore(),
+      }),
     ...overrides,
   };
   return Object.assign(deps, { mode });
@@ -244,8 +146,8 @@ async function makeTestnetReady(deps: WsmReadinessDeps & { mode: { value: Govern
   });
   const registered = await registerLawPack(deps, {
     roomId: ROOM,
-    document: fullLawPackDocument(),
-    fixtures: fixtureCorpus(),
+    document: lawPackDocument(),
+    fixtures: corpusFor(lawPackDocument()),
     actorUserId: STEWARD,
   });
   if (!('ok' in registered) || registered.ok !== true) throw new Error('law pack should register');
@@ -461,8 +363,8 @@ describe('law-pack registration + adoption (WS-M.1.3)', () => {
     const deps = buildDeps();
     const result = await registerLawPack(deps, {
       roomId: ROOM,
-      document: fullLawPackDocument(),
-      fixtures: fixtureCorpus(),
+      document: lawPackDocument(),
+      fixtures: corpusFor(lawPackDocument()),
       actorUserId: STEWARD,
     });
     expect(result).toMatchObject({ ok: true });
@@ -475,7 +377,7 @@ describe('law-pack registration + adoption (WS-M.1.3)', () => {
 
   it('rejects structural problems and fixture failures fail-closed', async () => {
     const deps = buildDeps();
-    const overlapping = fullLawPackDocument();
+    const overlapping = lawPackDocument();
     overlapping['disallowedProposalTypes'] = ['capped_grant'];
     expect(
       await registerLawPack(deps, {
@@ -486,15 +388,15 @@ describe('law-pack registration + adoption (WS-M.1.3)', () => {
       }),
     ).toMatchObject({ ok: false, code: 'law_pack_invalid' });
 
-    const badCorpus = fixtureCorpus();
-    (badCorpus['fixtures'] as Record<string, unknown>[])[0] = {
-      ...(badCorpus['fixtures'] as Record<string, unknown>[])[0],
-      expect: 'per_window_cap_exceeded',
-    } as Record<string, unknown>;
+    const badCorpus = corpusFor(lawPackDocument());
+    const spend = (badCorpus['fixtures'] as Record<string, unknown>[]).find(
+      (fixture) => fixture['kind'] === 'treasury_action',
+    );
+    Object.assign(spend ?? {}, { expect: 'per_window_cap_exceeded' });
     expect(
       await registerLawPack(deps, {
         roomId: ROOM,
-        document: fullLawPackDocument(),
+        document: lawPackDocument(),
         fixtures: badCorpus,
         actorUserId: STEWARD,
       }),
@@ -505,8 +407,8 @@ describe('law-pack registration + adoption (WS-M.1.3)', () => {
     const deps = buildDeps();
     const registered = await registerLawPack(deps, {
       roomId: ROOM,
-      document: fullLawPackDocument(),
-      fixtures: fixtureCorpus(),
+      document: lawPackDocument(),
+      fixtures: corpusFor(lawPackDocument()),
       actorUserId: STEWARD,
     });
     if (!('record' in registered)) throw new Error('expected record');

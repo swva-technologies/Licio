@@ -4,24 +4,26 @@
 // account the Knomosis ledger keeps for the matching ledger room.  No key can
 // sign for it and it is nobody else's account, so there is no address to
 // provision and none to commingle; what is checked is that the ledger room
-// exists and that whoever attaches it is its steward THERE.  Accepted assets
+// exists, that whoever attaches it is its steward THERE, and that it is the room
+// Licio would have opened: its registrar, its charter and its voting rules.  Accepted assets
 // are validated against the interim asset registry, and the dashboard view
-// serves ONLY last-reconciled balances plus the reservation headroom per
-// category (WS-M.2.3a-1).
+// serves ONLY last-reconciled balances.
 
-import { decSum } from '@licio/governance';
 import { ledgerTreasuryAccount, type RoomTreasuryWire } from '@licio/shared';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
 import { pinnedDeployment } from '../knomosis/pin.js';
 import { KNOMOSIS_ASSET_DECIMALS } from '../knomosis/preflight.js';
+import { canonicalText } from '../knomosis/room-events.js';
 import type { FinancialWalletStore } from '../knomosis/stores.js';
 import { appendChainedAudit } from './audit-chain.js';
-import { ensureProfile, type ProfileDeps, type TreasuryGovernanceError, tgErr } from './profile.js';
-import type { ReservationStore, TreasuryRecord } from './stores.js';
+import { type LedgerCharterDeps, ledgerCharterOf } from './ledger-charter.js';
+import { ensureProfile, type TreasuryGovernanceError, tgErr } from './profile.js';
+import type { Registrar } from './registrar.js';
+import type { TreasuryRecord } from './stores.js';
 
-export interface TreasuryServiceDeps extends ProfileDeps {
-  reservations: ReservationStore;
+export interface TreasuryServiceDeps extends LedgerCharterDeps {
+  registrar: Registrar;
   wallets: FinancialWalletStore;
   gateway: () => KnomosisGateway | null;
   masterSecret: string;
@@ -38,11 +40,12 @@ export interface CreateTreasuryInput {
 }
 
 /**
- * Does the user hold the key of the ledger room's steward?  Without this a
- * steward here could attach a ledger room someone else runs, and deposits
- * meant for this room would be that room's to spend.
+ * Is it a room of this steward's, and governed as Licio says?  Without the first
+ * a steward here could attach a ledger room someone else runs, and deposits meant
+ * for this room would be that room's to spend; without the second its members
+ * would vote under rules other than the ones they are shown.
  */
-async function assertLedgerSteward(
+async function ledgerRoomObjection(
   deps: TreasuryServiceDeps,
   input: CreateTreasuryInput,
 ): Promise<TreasuryGovernanceError | null> {
@@ -60,11 +63,28 @@ async function assertLedgerSteward(
   const hash =
     address === null ? null : hashFinancialWalletAddress(deps.masterSecret, address.toLowerCase());
   const wallets = await deps.wallets.listByUser(input.actorUserId, false);
-  if (wallets.some((w) => w.unlinkState === 'active' && w.addressHashHex === hash)) return null;
+  if (!wallets.some((w) => w.unlinkState === 'active' && w.addressHashHex === hash)) {
+    return tgErr(
+      403,
+      'not_ledger_steward',
+      'Only the wallet that is this ledger room’s steward can attach it.',
+    );
+  }
+  const registrar = await deps.registrar.account();
+  if (registrar === null) return unavailable;
+  const { charter } = room.value;
+  const own = await ledgerCharterOf(deps, input.roomId, charter.exitAddress);
+  if (
+    room.value.registrar === registrar &&
+    own !== null &&
+    canonicalText(charter) === canonicalText(own)
+  ) {
+    return null;
+  }
   return tgErr(
-    403,
-    'not_ledger_steward',
-    'Only the wallet that is this ledger room’s steward can attach it.',
+    409,
+    'ledger_room_mismatch',
+    'That ledger room does not have this room’s charter, voting rules and registrar.',
   );
 }
 
@@ -90,7 +110,7 @@ export async function createTreasury(
       return tgErr(400, 'asset_unsupported', `The ledger does not carry the asset "${asset}".`);
     }
   }
-  const refused = await assertLedgerSteward(deps, input);
+  const refused = await ledgerRoomObjection(deps, input);
   if (refused !== null) return refused;
   const record: TreasuryRecord = {
     treasuryId: deps.uuid(),
@@ -138,25 +158,13 @@ export async function createTreasury(
   return { ok: true, treasury: inserted };
 }
 
-/** The dashboard projection (WS-M.2.2c): last-RECONCILED balances only, plus
- *  live reservation headroom per category. */
+/** The dashboard projection (WS-M.2.2c): last-RECONCILED balances only. */
 export async function treasuryDashboard(
   deps: TreasuryServiceDeps,
   roomId: string,
 ): Promise<RoomTreasuryWire | null> {
   const treasury = await deps.treasuries.getByRoom(roomId);
   if (treasury === null) return null;
-  // Aggregate active reservations per category (the WS-M.2.3a-1 headroom view).
-  const reservedByCategory: Record<string, string> = {};
-  for (const category of await collectReservationCategories(
-    deps.reservations,
-    treasury.treasuryId,
-  )) {
-    const active = await deps.reservations.listActiveByTreasury(treasury.treasuryId, category);
-    if (active.length > 0) {
-      reservedByCategory[category] = decSum(active.map((r) => r.amount));
-    }
-  }
   return {
     treasury_id: treasury.treasuryId,
     room_id: treasury.roomId,
@@ -178,31 +186,6 @@ export async function treasuryDashboard(
     freeze_reason: treasury.freezeReason,
     pause_flags: treasury.pauseFlags,
     reconciliation_state: treasury.reconciliationState,
-    reserved_by_category: reservedByCategory,
     created_at: treasury.createdAt,
   };
-}
-
-/** The categories with ANY reservation for a treasury (active or settled). */
-async function collectReservationCategories(
-  reservations: ReservationStore,
-  treasuryId: string,
-): Promise<string[]> {
-  // The store interface is per-category; the known WS-M categories are the
-  // shipped treasury vocabulary — iterate it (bounded, no schema drift).
-  const categories = [
-    'transparency_report',
-    'member_distribution',
-    'grant',
-    'bounty',
-    'investment_rebalance',
-    'operational',
-    'steward_compensation',
-  ];
-  const present: string[] = [];
-  for (const category of categories) {
-    const active = await reservations.listActiveByTreasury(treasuryId, category);
-    if (active.length > 0) present.push(category);
-  }
-  return present;
 }

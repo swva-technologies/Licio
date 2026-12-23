@@ -12,7 +12,6 @@ import {
   InMemoryComprehensionStore,
   InMemoryFinancialWalletStore,
   InMemoryGovernanceProposalStore,
-  InMemoryGovernanceSignatureStore,
   InMemoryKnomosisActionStore,
   InMemoryKnomosisDeploymentStore,
   InMemoryKnomosisReceiptStore,
@@ -436,7 +435,7 @@ describe('InMemoryKnomosisActionStore', () => {
   });
 });
 
-describe('InMemoryGovernanceProposalStore + votes + signatures', () => {
+describe('InMemoryGovernanceProposalStore + votes', () => {
   it('lists executable + open-by-type and updates', async () => {
     const store = new InMemoryGovernanceProposalStore();
     const past = new Date(Date.now() - 1000).toISOString();
@@ -548,35 +547,6 @@ describe('InMemoryGovernanceProposalStore + votes + signatures', () => {
     expect(
       await store.cast({ proposalId: 'ghost', voterUserId: 'a', choice: 'approve', castAt: now() }),
     ).toBeNull();
-  });
-
-  it('signatures are insert-once per (proposal, wallet) and filter open', async () => {
-    const proposals = new InMemoryGovernanceProposalStore();
-    const openProposal = proposal({ votingState: 'open' });
-    await proposals.insert(openProposal);
-    const store = new InMemoryGovernanceSignatureStore(proposals);
-    const sig = {
-      signatureId: crypto.randomUUID(),
-      proposalId: openProposal.proposalId,
-      userId: 'u1',
-      walletAccountId: 'w1',
-      signatureType: 'eip712_ecdsa' as const,
-      typedDataHash: '0xh',
-      signatureRef: 'ref',
-      weightSnapshot: '1',
-      eligibilityReason: 'member',
-      createdAt: now(),
-    };
-    expect(await store.insert(sig)).toMatchObject({ ok: true });
-    // A duplicate is `duplicate_signature`, NOT the delegated-unit refusal: the two
-    // are different facts with different remedies, which is why `insert` reports a
-    // reason instead of one null.
-    expect(await store.insert({ ...sig, signatureId: crypto.randomUUID() })).toEqual({
-      ok: false,
-      reason: 'duplicate_signature',
-    });
-    expect(await store.listByProposal(openProposal.proposalId)).toHaveLength(1);
-    expect(await store.listOpenByWallet('w1')).toHaveLength(1);
   });
 });
 

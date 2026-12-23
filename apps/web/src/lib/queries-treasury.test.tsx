@@ -2,7 +2,7 @@
 //
 // The WS-M TanStack Query hooks: reads gate on `enabled` (nothing fetches for
 // a closed surface), every governance write invalidates the ONE room prefix
-// (profile + readiness + treasury + proposals + grants + audit all refresh),
+// (profile + readiness + treasury + proposals + audit all refresh),
 // and the null-id polling reads stay disabled until they have a target.
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,7 +12,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   useAuditChainQuery,
   useCreateProposalMutation,
-  useExecuteProposalMutation,
   useFileChallengeMutation,
   useGovernanceProfileQuery,
   useKnomosisDeploymentsQuery,
@@ -20,10 +19,10 @@ import {
   useModeTransitionMutation,
   usePaymentIntentQuery,
   useProposalListQuery,
-  useRoomGrantsQuery,
   useRoomReadinessQuery,
-  useSignProposalMutation,
   useTreasuryTabQuery,
+  useVoterMutation,
+  useVoterRegistrationQuery,
 } from './queries.js';
 
 vi.mock('./treasury-api.js', () => ({
@@ -34,12 +33,12 @@ vi.mock('./treasury-api.js', () => ({
   })),
   requestModeTransition: vi.fn(async () => ({ governance_mode: 'testnet' })),
   fetchTreasuryTab: vi.fn(async () => ({ treasury: null })),
-  fetchProposals: vi.fn(async () => []),
+  fetchProposals: vi.fn(async () => ({ proposals: [], budget: null })),
   createProductionProposal: vi.fn(async () => ({ proposal_id: 'p-1' })),
-  signProposal: vi.fn(async () => ({ weight_snapshot: '1' })),
-  executeProposal: vi.fn(async () => ({ execution_state: 'executed' })),
+  fetchVoterRegistration: vi.fn(async () => ({ state: 'none', ineligible_reason: null })),
+  registerVoter: vi.fn(async () => ({ state: 'registering', ineligible_reason: null })),
+  withdrawVoter: vi.fn(async () => ({ state: 'leaving', ineligible_reason: null })),
   fileChallenge: vi.fn(async () => ({ challenge_id: 'c-1' })),
-  fetchGrants: vi.fn(async () => []),
   fetchPaymentIntent: vi.fn(async () => ({ execution_state: 'pending' })),
   fetchAuditChainVerification: vi.fn(async () => ({
     valid: true,
@@ -74,19 +73,17 @@ afterEach(() => {
 });
 
 describe('WS-M read hooks (enabled-gated, zod-validated upstream)', () => {
-  it('fetches profile/treasury/proposals/grants/audit when enabled', async () => {
+  it('fetches profile/treasury/proposals/audit when enabled', async () => {
     const client = makeClient();
     const w = wrapper(client);
     const profile = renderHook(() => useGovernanceProfileQuery(ROOM, true), { wrapper: w });
     const treasury = renderHook(() => useTreasuryTabQuery(ROOM, true), { wrapper: w });
     const proposals = renderHook(() => useProposalListQuery(ROOM, true), { wrapper: w });
-    const grants = renderHook(() => useRoomGrantsQuery(ROOM, true), { wrapper: w });
     const audit = renderHook(() => useAuditChainQuery(ROOM, true), { wrapper: w });
     await waitFor(() => expect(profile.result.current.isSuccess).toBe(true));
     await waitFor(() => expect(audit.result.current.data?.valid).toBe(true));
     expect(treasury.result.current.data).toEqual({ treasury: null });
-    expect(proposals.result.current.data).toEqual([]);
-    expect(grants.result.current.data).toEqual([]);
+    expect(proposals.result.current.data).toEqual({ proposals: [], budget: null });
   });
 
   it('stays idle while disabled (fail-closed surfaces fetch nothing)', async () => {
@@ -139,11 +136,11 @@ describe('WS-M write hooks invalidate the room prefix', () => {
     const { result } = renderHook(useHook, { wrapper: wrapper(client) });
     await mutate(result.current);
     // ONE prefix invalidation covers profile/readiness/treasury/proposals/
-    // grants/audit — they are all ['room', roomId, …]-keyed.
+    // audit — they are all ['room', roomId, …]-keyed.
     expect(spy).toHaveBeenCalledWith({ queryKey: ['room', ROOM] });
   }
 
-  it('mode transition, create, sign, execute, and challenge all refresh the room', async () => {
+  it('mode transition, create, and challenge all refresh the room', async () => {
     await expectRoomInvalidation(
       (hook) => hook.mutateAsync({ target_mode: 'testnet', reason: 'go' } as never),
       () => useModeTransitionMutation(ROOM),
@@ -154,20 +151,30 @@ describe('WS-M write hooks invalidate the room prefix', () => {
     );
     await expectRoomInvalidation(
       (hook) => hook.mutateAsync({ proposalId: 'p-1', request: {} } as never),
-      () => useSignProposalMutation(ROOM),
-    );
-    await expectRoomInvalidation(
-      (hook) => hook.mutateAsync('p-1' as never),
-      () => useExecuteProposalMutation(ROOM),
-    );
-    await expectRoomInvalidation(
-      (hook) => hook.mutateAsync({ proposalId: 'p-1', request: {} } as never),
       () => useFileChallengeMutation(ROOM),
     );
     expect(treasuryApi.requestModeTransition).toHaveBeenCalledTimes(1);
     expect(treasuryApi.createProductionProposal).toHaveBeenCalledTimes(1);
-    expect(treasuryApi.signProposal).toHaveBeenCalledTimes(1);
-    expect(treasuryApi.executeProposal).toHaveBeenCalledTimes(1);
     expect(treasuryApi.fileChallenge).toHaveBeenCalledTimes(1);
+  });
+
+  it('joining and leaving the list of voters show the answer without another read', async () => {
+    const w = wrapper(makeClient());
+    const { result } = renderHook(
+      () => ({ mine: useVoterRegistrationQuery(ROOM, true), change: useVoterMutation(ROOM) }),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.mine.data?.state).toBe('none'));
+    const wallet = {
+      wallet_account_id: ROOM,
+      actor: `0x${'cd'.repeat(20)}`,
+      accepts_public_record: true as const,
+    };
+    await result.current.change.mutateAsync(wallet);
+    await waitFor(() => expect(result.current.mine.data?.state).toBe('registering'));
+    await result.current.change.mutateAsync(null);
+    await waitFor(() => expect(result.current.mine.data?.state).toBe('leaving'));
+    expect(treasuryApi.registerVoter).toHaveBeenCalledExactlyOnceWith(ROOM, wallet);
+    expect(treasuryApi.fetchVoterRegistration).toHaveBeenCalledTimes(1);
   });
 });

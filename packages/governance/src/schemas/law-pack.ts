@@ -96,33 +96,15 @@ export type ElectionRules = z.infer<typeof electionRulesSchema>;
 // layer (`validateLawPackBundle`) requires them for real-asset governance.
 // ---------------------------------------------------------------------------
 
-/** The seven permitted §17.5 voting weight models.  `one_civic_account_one_vote`
- *  is the shipped WS-U identifier ("one verified civic account, one vote"). */
-export const WEIGHT_MODELS = [
-  'one_civic_account_one_vote',
-  'reputation_bounded',
-  'role_based_quorum',
-  'capped_token',
-  'quadratic_capped',
-  'delegated',
-  'multisig_steward',
-] as const;
-export const weightModelSchema = z.enum(WEIGHT_MODELS);
-export type WeightModel = z.infer<typeof weightModelSchema>;
-
-/** §17.5 token-denominated models require Sybil controls + anti-bribery
- *  monitoring + legal review before a room may enable them (fail-closed). */
-export const GATED_WEIGHT_MODELS: ReadonlySet<WeightModel> = new Set([
-  'capped_token',
-  'quadratic_capped',
-]);
+/** How votes weigh in a room with real money.  The ledger gives each voter one,
+ *  and its quorum counts abstentions, so no pack can ask for N approvals. */
+export const weightModelSchema = z.literal('one_civic_account_one_vote');
 
 const proposalTypeKeySchema = z.string().min(1).max(64);
 
-/** Per-proposal-type quorum rule: the minimum participating fraction of the
- *  basis population for a vote to be valid. */
+/** Per-proposal-type quorum rule: the share of the room's voters who must vote
+ *  for the vote to be valid. */
 export const quorumRuleSchema = z.object({
-  basis: z.enum(['eligible_voters', 'role_class']),
   minFraction: z.number().min(0).max(1),
 });
 export type QuorumRule = z.infer<typeof quorumRuleSchema>;
@@ -157,7 +139,6 @@ export type EligibilityRules = z.infer<typeof eligibilityRulesSchema>;
 /** §16.5/§17.5 conflict-of-interest requirements for proposals. */
 export const coiRequirementsSchema = z.object({
   disclosureTriggers: z.array(z.string().min(1).max(200)).max(16),
-  recusalRequired: z.boolean(),
   /** Proposal types requiring at least one reviewer with no disclosed COI. */
   independentReviewFor: z.array(proposalTypeKeySchema).max(32),
 });
@@ -196,24 +177,6 @@ export const actionBudgetRulesSchema = z.object({
 });
 export type ActionBudgetRules = z.infer<typeof actionBudgetRulesSchema>;
 
-/** Multisig-steward execution policy (§17.5 "several independent stewards"). */
-export const multisigPolicySchema = z
-  .object({
-    /** Opaque signer references (user ids); independence-checked by WS-M.1.2b. */
-    signers: z.array(z.string().min(1).max(128)).min(2).max(32),
-    /** Required signatures (n of m). */
-    required: z.number().int().min(2),
-  })
-  .refine((p) => new Set(p.signers).size === p.signers.length, {
-    // Execution counts DISTINCT signer approvals: `[u1, u1], required: 2`
-    // would publish a policy no proposal could ever satisfy.
-    message: 'multisig signers must be distinct',
-  })
-  .refine((p) => p.required <= p.signers.length, {
-    message: 'required signatures cannot exceed the signer count',
-  });
-export type MultisigPolicy = z.infer<typeof multisigPolicySchema>;
-
 export const lawPackSchema = z.object({
   lawPackId: z.string().min(1).max(128),
   version: z.string().min(1).max(64),
@@ -243,17 +206,14 @@ export const lawPackSchema = z.object({
   quorumRules: z.record(proposalTypeKeySchema, quorumRuleSchema).optional(),
   thresholdRules: z.record(proposalTypeKeySchema, thresholdRuleSchema).optional(),
   timelockRules: z.record(proposalTypeKeySchema, timelockRuleSchema).optional(),
-  /** The §17.5 weight model for PROPOSAL votes (elections use `election.weightModel`). */
+  /** Who may be a voter on proposals (elections use `election.weightModel`). */
   weightModel: weightModelSchema.optional(),
-  /** Anti-capture: the per-account (and per-cluster) voting-weight ceiling. */
-  maxVotingWeightPerAccount: z.number().positive().optional(),
   eligibility: eligibilityRulesSchema.optional(),
   coiRequirements: coiRequirementsSchema.optional(),
   appealRules: appealRulesSchema.optional(),
   forkExitRules: forkExitRulesSchema.optional(),
   emergencyConstraints: emergencyConstraintsSchema.optional(),
   actionBudgetRules: actionBudgetRulesSchema.optional(),
-  multisig: multisigPolicySchema.optional(),
   /** Reference to the fixture corpus proving this pack's behavior (WS-M.1.3c). */
   testFixtureCorpusRef: z.string().min(1).max(256).optional(),
   /** SHA-256 hex of the canonical bundle EXCLUDING this field (WS-M.1.3a). */

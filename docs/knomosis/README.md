@@ -66,9 +66,7 @@ social product is unaffected and every WS-L endpoint withholds (`503`).
   prior `normal` and losing the fail-closed fund restriction.
 - **Idempotent + replay-resistant.**  A ledger action names its signer's
   account and that account's next nonce, in a domain that names the ledger; the
-  ledger applies one action per nonce.  A governance signature that Licio itself
-  verifies binds a per-(user, deployment) nonce, a chain id, an expiration and a
-  `deploymentId`.  Submissions require a single-use preflight token + an
+  ledger applies one action per nonce.  Submissions require a single-use preflight token + an
   idempotency key.
 - **Mathematically sound money.**  The `@licio/governance` kernel and every
   WS-L amount comparison use exact decimal arithmetic
@@ -85,18 +83,19 @@ Server (`apps/api/src/knomosis/`):
 | `config.ts` | fail-closed `knomosis.*` runtime config (the single crypto-flag source) |
 | `stores.ts` | store interfaces + in-memory adapters (the same surface the Drizzle adapters bind) |
 | `drizzle-knomosis-stores.ts` | gated Postgres adapters (`DATABASE_URL`) |
-| `signatures.ts` | EIP-712 digests of ledger actions and governance signatures; ECDSA (low-s), and EIP-1271 for the governance ones (viem) |
+| `signatures.ts` | EIP-712 digest of a ledger action and its ECDSA signature (low-s, viem) |
 | `killswitch.ts` | WS-L.3.5f substrate: 5 switches, scope precedence, two-person deactivation |
 | `ports.ts` | fail-closed WS-N compliance + region + WS-M obligation seams |
 | `gateway.ts` | the `knomosis-gateway` seam (refuses a gateway whose `/v1/info` `contractVersion` differs from the pin): `HttpKnomosisGateway` + in-memory ledger `FakeKnomosisGateway`; `gateway-schemas.ts` holds what it answers |
 | `wallet.ts` | WS-L.2.3a/2.5 link lifecycle, abuse limits, risk state |
 | `preflight.ts` | WS-L.3.1a-c ordered pipeline + single-use token |
 | `submission.ts` | WS-L.3.2a/b/c submit + §23.5 state machine + lost verdicts |
+| `room-events.ts` | the one ledger event each room action makes, built from the action (GL.7) |
 | `ingest.ts` | WS-L.3.3a/b ledger-event ingestion by signer and nonce + fail-closed gap halt and rebuild |
 | `reconciliation.ts` | WS-L.3.4a/b three-source reconciliation + divergence severity + expansion gate |
 | `receipts.ts` | WS-L.3.4c public/private receipts + hash pairing |
 | `standing.ts` | WS-L.3.6a ranking-firewalled balances/budget reads |
-| `data-rights.ts` | WS-D DSAR export + hard-deletion purge of the wallet footprint (wallets/actions/signatures/private receipts) |
+| `data-rights.ts` | WS-D DSAR export + hard-deletion purge of the wallet footprint (wallets/actions/private receipts) |
 | `simulation.ts` | WS-L.4 proposals/treasury/voting/execution/comprehension (structurally separate from real execution) |
 | `readiness.ts` | WS-L.4.1g room-readiness gate + mode transitions |
 | `services.ts` / `scheduler.ts` / `wiring.ts` | container + lease-guarded tick + boot wiring |
@@ -201,10 +200,4 @@ production-deployment prerequisite.
    unconfigured deployment degrades closed (submission rejected, standing
    unavailable).  The `Knomosis Contract` CI job runs the client against the
    real gateway in demo mode.  **Closure:** the same run against the Sepolia
-   stack (Knomosis plan unit LI.4).
-
-6. **Three governance actions are not ledger actions yet.**  Deposits, bounty
-   contributions and grant payouts are signed and submitted as the ledger's own
-   actions.  `proposal_sign`, `charter_update` and `steward_rotation` are still
-   Licio's own typed data, verified by Licio and never forwarded.  **Closure:**
-   Knomosis plan unit GL.7.
+   stack, with a room opened, voted in and paid out of (Knomosis plan unit LI.4).

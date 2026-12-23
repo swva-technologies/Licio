@@ -77,8 +77,13 @@ Knomosis `docs/planning/licio_action_mapping.md`.
 | Licio action | Ledger action |
 |---|---|
 | `treasury_deposit`, `bounty_contribution` | `transfer` to the room's treasury account, `2^63 + room` |
-| `grant_payout` | `enact` of a passed payout proposal |
-| `proposal_sign`, `charter_update`, `steward_rotation` | none yet (Knomosis plan unit GL.7): Licio's own typed data, never forwarded |
+| `room_open` | `openRoom` |
+| `payout_proposal`, `charter_proposal`, `officers_proposal` | `propose`, which opens the vote on that effect |
+| `proposal_vote`, `proposal_cancel` | `castVote`, `cancelProposal` |
+| `grant_payout`, `charter_update`, `steward_rotation` | `enact` of the passed proposal with that effect |
+
+Licio's registrar signs `setRole`, which puts an account on a room's list of
+voters or takes it off (`apps/api/src/treasury/registrar.ts`).
 
 `POST /v1/actions` carries the signed action in the ledger's binary encoding
 (`encodeLedgerSignedAction`), base64 under `encoding: "cbe"`.  The encoder is
@@ -151,9 +156,9 @@ gateway_index)`, and the cursor moves only past a whole entry.
 sources: Licio's action records, the receipts written for them, and the
 ledger (the event that settled each action, and what each room's treasury
 account holds).  A treasury may hold more than Licio knows of, because anyone
-can pay into it; only a shortfall is a divergence.  A payout whose account is
-erased before the ledger's entry for it is read leaves a public receipt in the
-state `unconfirmed`, which explains that amount and no more.  A snapshot older than the
+can pay into it; only a shortfall is a divergence.  What left it are the payouts
+of the room's proposals, whoever enacted them; while money is missing, the ledger
+is asked about those whose event has not been read.  A snapshot older than the
 event cursor is not judged.  Any unexplained divergence blocks treasury
 expansion (`canExpandTreasury`), and a critical one raises an un-silenceable
 alert and asks a human for a treasury freeze review.
@@ -163,8 +168,9 @@ alert and asks a human for a treasury freeze review.
 - **Bearer-token service auth.** The token is loaded from a file at boot
   (`KNOMOSIS_GATEWAY_TOKEN_FILE`; an unreadable file disables the gateway) and
   never logged.  It authorizes no user action.  mTLS is residual R2.
-- **No key custody.** Neither the gateway nor the BFF holds user keys or
-  constructs signatures.
+- **No key custody.** Neither the gateway nor the BFF holds user keys or signs
+  for a user.  The BFF holds one key of its own, the registrar's
+  (`KNOMOSIS_REGISTRAR_KEY_FILE`), which signs `setRole` alone.
 - **Replay.** The ledger's nonce is what makes a replay harmless.  On top of
   it, the web-facing submit carries an `idempotency_key` unique per account
   (`knomosis_action_idem_idx`), and a preflight token is single use and bound

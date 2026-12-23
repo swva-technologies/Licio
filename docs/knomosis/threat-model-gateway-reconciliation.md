@@ -50,7 +50,7 @@ in scope as potentially compromised or faulty.
   Events are the only path by which `settled`/`finalized` reach the product
   DB.
 - **Assets at risk:** treasury funds (deposits, grant payouts, bounty
-  contributions), governance integrity (proposal signatures, charter
+  contributions), governance integrity (votes, charter
   updates, steward rotations), the accuracy of the product-side financial
   ledger, and the §17.1 hard boundaries (no pay-to-rank; enforced
   structurally by `packages/db/src/isolation.ts` wallet↔ranking isolation —
@@ -201,10 +201,8 @@ cross-chain replay of §25.6 and the WS-L.1.2d task card.
   not carry sentinel pins, and one `(environment, chainId)` pair is unique
   per deployment (`knomosis_deployment_env_chain_idx`,
   `knomosis-gateway.ts`).
-- Contract-wallet (EIP-1271) signatures are refused for ledger actions. For
-  the governance signatures Licio itself verifies, the verifier is
-  chain-scoped: a chain with no endpoint, or any RPC error, verifies as
-  **false** (`createContractTypedDataVerifier`, `signatures.ts`).
+- Contract-wallet (EIP-1271) signatures are refused, because the ledger
+  verifies keys only.
 
 **Residual.** Two ledgers started with the same deployment id would share a
 domain. Knomosis derives the id at deployment; review of `pin.config.json`
@@ -333,9 +331,10 @@ as in-flight timing, or by omitting an asset/entity from the comparison.
   is a mismatch (covers the V5 residual). A missing or disagreeing receipt is
   a mismatch too.
 - **Each room's treasury account is compared with the ledger's own balance**:
-  finalized deposits less finalized payouts, less the payouts still in
-  flight and those erased with their account before they were confirmed
-  (public receipts in the state `unconfirmed`, with no owner). Only a *shortfall* is a divergence, because anyone may pay into a
+  finalized deposits less the payouts the ledger made. The room's proposals
+  say which those are, because anyone may enact one without Licio, and the
+  ledger is asked about any whose event has not been read. Only a *shortfall*
+  is a divergence, because anyone may pay into a
   treasury on the ledger directly; money that arrives unannounced is a gift,
   not a loss.
 - **Classification cannot round a material delta to zero**:
@@ -374,7 +373,7 @@ Each scenario must exist as an automated test before the K2 exit
 3. **Same-deployment replay:** submit the same signed action twice with two
    fresh idempotency keys. Expect the second to fail `NONCE_REUSED`.
 4. **Malleable twin:** flip s → n−s on a captured signature. Expect a refusal
-   before recovery (`classifyEcdsaSignature`).
+   before recovery (`ledgerSignatureFailure`).
 5. **A nonce spent elsewhere:** the log shows the nonce spent without the
    action's money moving. Expect the record to fail, not settle.
 6. **Retired/frozen deployment:** replay against a pinned deployment with

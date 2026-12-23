@@ -11,7 +11,6 @@
 import { randomUUID } from 'node:crypto';
 import {
   agentActionLogs,
-  agentTreasuryActions,
   createDbClient,
   migrationsFolder,
   modelRatifications,
@@ -24,7 +23,7 @@ import {
   stewardElections,
   users,
 } from '@licio/db';
-import type { GovernancePolicyBundle, Verdict } from '@licio/governance';
+import type { GovernancePolicyBundle } from '@licio/governance';
 import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
@@ -40,7 +39,6 @@ import {
   DrizzleRatificationBallotStore,
   DrizzleRatificationVoteStore,
   DrizzleSeatStore,
-  DrizzleTreasuryActionStore,
   DrizzleVoteStore,
 } from '../governance/drizzle-governance-stores.js';
 import { defaultModerationLawPack } from '../governance/service.js';
@@ -91,7 +89,6 @@ describe.skipIf(!DB_URL)('WS-U governance Drizzle adapters (live Postgres)', () 
   let lawPacks: DrizzleLawPackStore;
   let bindings: DrizzleBindingStore;
   let agentActions: DrizzleAgentActionStore;
-  let treasury: DrizzleTreasuryActionStore;
   let ratifications: DrizzleRatificationVoteStore;
   let ratificationBallots: DrizzleRatificationBallotStore;
   let pendingRemoderation: DrizzlePendingRemoderationStore;
@@ -107,7 +104,6 @@ describe.skipIf(!DB_URL)('WS-U governance Drizzle adapters (live Postgres)', () 
     lawPacks = new DrizzleLawPackStore(db);
     bindings = new DrizzleBindingStore(db);
     agentActions = new DrizzleAgentActionStore(db);
-    treasury = new DrizzleTreasuryActionStore(db);
     ratifications = new DrizzleRatificationVoteStore(db);
     ratificationBallots = new DrizzleRatificationBallotStore(db);
     pendingRemoderation = new DrizzlePendingRemoderationStore(db);
@@ -119,7 +115,6 @@ describe.skipIf(!DB_URL)('WS-U governance Drizzle adapters (live Postgres)', () 
   afterAll(async () => {
     // FK-safe order: bindings (restrict→model) before models; elections cascade votes;
     // ratification ballots cascade from the vote, votes before models.
-    await db.delete(agentTreasuryActions).where(eq(agentTreasuryActions.roomId, roomId));
     await db.delete(roomPendingRemoderations).where(eq(roomPendingRemoderations.roomId, roomId));
     await db.delete(agentActionLogs).where(eq(agentActionLogs.roomId, roomId));
     await db.delete(roomAgentBindings).where(eq(roomAgentBindings.roomId, roomId));
@@ -372,7 +367,7 @@ describe.skipIf(!DB_URL)('WS-U governance Drizzle adapters (live Postgres)', () 
     expect((await bindings.get(roomId))?.floorFrozen).toBe(true);
   });
 
-  it('appends agent actions newest-first and filters accepted treasury actions', async () => {
+  it('appends agent actions newest-first', async () => {
     const base = Date.now();
     for (const [i, type] of ['moderate.flag', 'moderate.remove'].entries()) {
       await agentActions.append({
@@ -391,38 +386,6 @@ describe.skipIf(!DB_URL)('WS-U governance Drizzle adapters (live Postgres)', () 
     const recent = await agentActions.listByRoom(roomId, 10);
     expect(recent).toHaveLength(2);
     expect(recent[0]?.actionType).toBe('moderate.remove'); // newest first
-
-    const accepted: Verdict = { accepted: true, evidence: { checks: [] } };
-    const rejected: Verdict = {
-      accepted: false,
-      code: 'crypto_disabled',
-      reason: 'Crypto features are disabled.',
-    };
-    await treasury.append({
-      actionId: randomUUID(),
-      roomId,
-      category: 'grant',
-      amount: 10,
-      asset: null,
-      targetAllocation: null,
-      accepted: true,
-      verdict: accepted,
-      executedAt: new Date(base).toISOString(),
-    });
-    await treasury.append({
-      actionId: randomUUID(),
-      roomId,
-      category: 'grant',
-      amount: 5,
-      asset: null,
-      targetAllocation: null,
-      accepted: false,
-      verdict: rejected,
-      executedAt: new Date(base + 1_000).toISOString(),
-    });
-    const acceptedRows = await treasury.acceptedByRoom(roomId);
-    expect(acceptedRows).toHaveLength(1);
-    expect(acceptedRows[0]?.amount).toBe(10);
   });
 
   it('deferred re-moderation queue: idempotent enqueue (refs only, no content), FIFO list, attempt bump, remove', async () => {

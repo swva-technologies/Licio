@@ -41,7 +41,11 @@ vi.mock('../../lib/queries.js', () => ({
   useTreasuryTabQuery: () => ({ isLoading: true, isError: false, data: undefined }),
   useRoomGrantsQuery: () => ({ data: [] }),
   usePaymentIntentQuery: () => ({ data: undefined }),
-  useProposalListQuery: () => ({ isLoading: false, isError: false, data: [] }),
+  useProposalListQuery: () => ({
+    isLoading: false,
+    isError: false,
+    data: { proposals: [], budget: null },
+  }),
   useTreasuryDashboardQuery: () => ({ data: undefined }),
   useKnomosisDeploymentsQuery: () => ({ data: undefined }),
   useKnomosisManifestQuery: () => ({ data: undefined }),

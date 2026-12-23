@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-M.4 — the mode-aware proposal surface.  Simulated rooms keep the practice
-// lifecycle (rendered read-only here; the sim surfaces own their votes);
-// real-asset rooms get the PRODUCTION lifecycle: the create form (plain-
-// language summary + risk + COI required for spends), the wallet-signed vote
-// (EIP-712 over the shared `proposal_sign` struct, previewed with the WS-L.2.6
-// full-disclosure card), the challenge window, and the steward execute
-// trigger.  Every count shown is a governance tally — no applause primitives.
+// lifecycle (rendered read-only here; the sim surfaces own their votes).  In a
+// real-asset room a proposal is written and discussed on Licio, and its vote is
+// on the ledger (GL.7): a registered voter opens it, voters sign their ballots,
+// and once it has passed any member puts it into effect.  Every count shown is a
+// governance tally — no applause primitives.
 
 import {
-  assembleTransactionPreview,
-  buildTypedDataPayload,
   CHARTER_SECTIONS,
   type GovernanceProposal,
-  type KnomosisEip712Domain,
-  type KnomosisTypedDataPayload,
+  LEDGER_VOTE_CHOICES,
   PROPOSAL_CHALLENGE_TYPES,
   PROPOSAL_TYPES,
   type ProductionProposal,
-  type TransactionPreview,
+  type ProductionProposalState,
+  type ProposalBudget,
+  type RoomActionType,
 } from '@licio/shared';
 import { useRef, useState } from 'react';
 import { useT } from '../../i18n/index.js';
@@ -26,23 +24,11 @@ import { ApiClientError } from '../../lib/api.js';
 import {
   useCreateProposalMutation,
   useCreateSimProposalMutation,
-  useExecuteProposalMutation,
   useFileChallengeMutation,
-  useKnomosisDeploymentsQuery,
-  useKnomosisManifestQuery,
   useProposalListQuery,
-  useSignProposalMutation,
   useTreasuryTabQuery,
-  useWalletsQuery,
 } from '../../lib/queries.js';
 import { isProductionProposal, isSimTreasury } from '../../lib/treasury-api.js';
-import {
-  discoverProviders,
-  freshNonce,
-  requestAccount,
-  signatureExpiration,
-  signTypedData,
-} from '../../lib/wallet-signing.js';
 import { Badge } from '../ui/Badge/index.js';
 import { Button } from '../ui/Button/index.js';
 import { EmptyState } from '../ui/EmptyState/index.js';
@@ -51,9 +37,10 @@ import { Input } from '../ui/Input/index.js';
 import { LoadingState } from '../ui/LoadingState/index.js';
 import { Select } from '../ui/Select/index.js';
 import { TextArea } from '../ui/TextArea/index.js';
-import { TransactionPreviewCard } from '../wallet/TransactionPreview.js';
+import { type LedgerRoomContext, useRoomAction } from './useRoomAction.js';
+import { VoterRegistrationCard } from './VoterRegistration.js';
 
-/** Spend-bearing types mirror the server's SPEND_CATEGORY map (UI hint only —
+/** Spend-bearing types mirror the server's PAYOUT_CATEGORY map (UI hint only —
  *  the server is authoritative and rejects a mismatch). */
 const SPEND_TYPES: ReadonlySet<string> = new Set(['capped_grant', 'bounty']);
 
@@ -72,23 +59,50 @@ const ACTION_KIND_FOR_TYPE: Readonly<Record<string, string>> = {
 /** Types whose execution adopts a registered law-pack by id. */
 const LAW_PACK_TYPES: ReadonlySet<string> = new Set(['law_pack_upgrade', 'treasury_policy_update']);
 
-const VOTING_TONE: Record<string, 'success' | 'warning' | 'error' | 'info' | 'neutral'> = {
-  draft: 'neutral',
-  deliberation: 'info',
-  open: 'info',
-  passed: 'success',
+type Tone = 'success' | 'warning' | 'error' | 'info' | 'neutral';
+
+const STATE_TONE: Readonly<Record<ProductionProposalState, Tone>> = {
+  deliberating: 'info',
+  ready: 'info',
+  unavailable: 'warning',
+  voting: 'info',
   rejected: 'error',
-  quorum_not_met: 'warning',
-  settled: 'neutral',
+  waiting: 'success',
+  enactable: 'success',
+  lapsed: 'neutral',
+  enacted: 'success',
+  cancelled: 'neutral',
 };
+
+const STATE_LABEL: Readonly<Record<ProductionProposalState, string>> = {
+  deliberating: 'In discussion',
+  ready: 'Ready for a vote',
+  unavailable: 'Ledger unavailable',
+  voting: 'Voting',
+  rejected: 'Not passed',
+  waiting: 'Passed, waiting',
+  enactable: 'Passed, can be enacted',
+  lapsed: 'Passed, not enacted in time',
+  enacted: 'Enacted',
+  cancelled: 'Cancelled',
+};
+
+/** Each type's two actions on the ledger: open its vote, and enact it. */
+function ledgerActions(type: string): { open: RoomActionType; enact: RoomActionType } {
+  if (SPEND_TYPES.has(type)) return { open: 'payout_proposal', enact: 'grant_payout' };
+  if (type === 'steward_rotation') {
+    return { open: 'officers_proposal', enact: 'steward_rotation' };
+  }
+  return { open: 'charter_proposal', enact: 'charter_update' };
+}
 
 function StateBadges({ proposal }: { proposal: ProductionProposal }): React.ReactElement {
   const t = useT();
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Badge tone="neutral">{proposal.proposal_type.replaceAll('_', ' ')}</Badge>
-      <Badge tone={VOTING_TONE[proposal.voting_state] ?? 'neutral'}>
-        {proposal.voting_state.replaceAll('_', ' ')}
+      <Badge tone={STATE_TONE[proposal.state]}>
+        {t(`room.proposals.state.${proposal.state}`, STATE_LABEL[proposal.state])}
       </Badge>
       {proposal.challenge_state !== 'none' ? (
         <Badge tone="warning">
@@ -97,19 +111,118 @@ function StateBadges({ proposal }: { proposal: ProductionProposal }): React.Reac
           })}
         </Badge>
       ) : null}
-      {proposal.execution_state !== 'not_executed' ? (
-        <Badge tone={proposal.execution_state === 'executed' ? 'success' : 'neutral'}>
-          {proposal.execution_state.replaceAll('_', ' ')}
-        </Badge>
-      ) : null}
     </div>
   );
 }
 
-interface VoteContext {
-  deploymentId: string;
-  domain: KnomosisEip712Domain;
-  walletAccountId: string;
+const percent = (bps: string): string => `${Number(bps) / 100}%`;
+
+/** The ledger's counts, its rule, and what the next moment is. */
+function VoteLine({ proposal }: { proposal: ProductionProposal }): React.ReactElement | null {
+  const t = useT();
+  const { state, vote } = proposal;
+  if (vote === null) return null;
+  const when = (iso: string) => ({ when: new Date(iso).toLocaleString() });
+  const next =
+    state === 'voting'
+      ? t('room.proposals.votingEnds', 'Voting ends about {when}.', when(vote.voting_ends_at))
+      : state === 'waiting'
+        ? t('room.proposals.enactFrom', 'It can be enacted from about {when}.', {
+            ...when(vote.enactable_from),
+          })
+        : state === 'enactable'
+          ? t('room.proposals.enactUntil', 'It must be enacted before about {when}.', {
+              ...when(vote.enactable_until),
+            })
+          : null;
+  return (
+    <p className="text-xs text-ink-muted">
+      {t(
+        'room.proposals.tally',
+        'Approve {approve}, reject {reject}, abstain {abstain}, of {electorate} voters. It needs votes from {quorum} of them and more than {threshold} approval.',
+        {
+          approve: vote.approve,
+          reject: vote.reject,
+          abstain: vote.abstain,
+          electorate: vote.electorate,
+          quorum: percent(vote.quorum_bps),
+          threshold: percent(vote.threshold_bps),
+        },
+      )}{' '}
+      {next}
+    </p>
+  );
+}
+
+const CHOICE_LABEL = {
+  approve: 'Vote approve',
+  reject: 'Vote reject',
+  abstain: 'Abstain',
+} as const;
+
+function LedgerActions({
+  proposal,
+  isRoomSteward,
+  room,
+}: {
+  proposal: ProductionProposal;
+  isRoomSteward: boolean;
+  room: LedgerRoomContext;
+}): React.ReactElement {
+  const t = useT();
+  const action = useRoomAction(room);
+  const { state } = proposal;
+  const { open, enact } = ledgerActions(proposal.proposal_type);
+  const start = (type: RoomActionType, choice?: (typeof LEDGER_VOTE_CHOICES)[number]) =>
+    action.start(type, {
+      proposalId: proposal.proposal_id,
+      ...(choice === undefined ? {} : { choice }),
+    });
+  const pending = state === 'voting' || state === 'waiting' || state === 'enactable';
+  return (
+    <div className="flex flex-col gap-2">
+      {action.preview ?? (
+        <div className="flex flex-wrap gap-2">
+          {state === 'ready' ? (
+            <Button disabled={action.busy} onClick={() => start(open)}>
+              {t('room.proposals.openVote', 'Open the vote')}
+            </Button>
+          ) : null}
+          {state === 'voting' && !proposal.viewer_conflicted
+            ? LEDGER_VOTE_CHOICES.map((choice) => (
+                <Button
+                  key={choice}
+                  variant="ghost"
+                  disabled={action.busy}
+                  onClick={() => start('proposal_vote', choice)}
+                >
+                  {t(`room.proposals.vote.${choice}`, CHOICE_LABEL[choice])}
+                </Button>
+              ))
+            : null}
+          {state === 'enactable' ? (
+            <Button disabled={action.busy} onClick={() => start(enact)}>
+              {t('room.proposals.enact', 'Put into effect')}
+            </Button>
+          ) : null}
+          {pending && isRoomSteward && proposal.proposal_type !== 'steward_rotation' ? (
+            <Button variant="ghost" disabled={action.busy} onClick={() => start('proposal_cancel')}>
+              {t('room.proposals.cancel', 'Cancel the proposal')}
+            </Button>
+          ) : null}
+        </div>
+      )}
+      {state === 'voting' && proposal.viewer_conflicted ? (
+        <p className="text-xs text-ink-muted">
+          {t(
+            'room.proposals.conflicted',
+            'You have no vote here: you are paid by this proposal, or disclosed a conflict of interest.',
+          )}
+        </p>
+      ) : null}
+      {action.status}
+    </div>
+  );
 }
 
 function ProductionProposalCard({
@@ -117,151 +230,28 @@ function ProductionProposalCard({
   proposal,
   joined,
   isRoomSteward,
-  voteContext,
-  roomName,
+  room,
 }: {
   roomId: string;
   proposal: ProductionProposal;
   joined: boolean;
   isRoomSteward: boolean;
-  voteContext: VoteContext | null;
-  roomName?: string | undefined;
+  room: LedgerRoomContext | null;
 }): React.ReactElement {
   const t = useT();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pendingVote, setPendingVote] = useState<{
-    purpose: 'vote' | 'approval';
-    choice: 'approve' | 'reject' | 'abstain' | null;
-    preview: TransactionPreview;
-    payload: KnomosisTypedDataPayload;
-    address: string;
-  } | null>(null);
   const [challengeOpen, setChallengeOpen] = useState(false);
   const [challengeType, setChallengeType] = useState<string>(
     PROPOSAL_CHALLENGE_TYPES[0] ?? 'procedural',
   );
   const [challengeText, setChallengeText] = useState('');
-  const sign = useSignProposalMutation(roomId);
-  const execute = useExecuteProposalMutation(roomId);
   const challenge = useFileChallengeMutation(roomId);
 
-  function surface(e: unknown, fallback: string): void {
-    setError(e instanceof ApiClientError ? e.message : fallback);
-  }
-
-  async function prepareSignature(
-    purpose: 'vote' | 'approval',
-    choice: 'approve' | 'reject' | 'abstain' | null,
-  ): Promise<void> {
-    setError(null);
-    if (voteContext === null) {
-      setError(
-        t(
-          'room.proposals.vote.noWallet',
-          'Voting needs an active linked wallet on this deployment (Profile → Security).',
-        ),
-      );
-      return;
-    }
-    const providers = await discoverProviders();
-    const provider = providers[0];
-    const address = provider ? await requestAccount(provider.provider) : null;
-    if (provider === undefined || address === null) {
-      setError(t('room.proposals.vote.noProvider', 'No browser wallet is available.'));
-      return;
-    }
-    const message: Record<string, string> = {
-      roomId,
-      proposalId: proposal.proposal_id,
-      // Registry v2: the BALLOT is part of the signed struct — the wallet
-      // shows exactly the choice being recorded.  An execution APPROVAL is
-      // choice-neutral by contract ('none'): it can never read as a ballot.
-      purpose,
-      choice: choice ?? 'none',
-      actor: address,
-      nonce: freshNonce(),
-      expiration: signatureExpiration(),
-      deploymentId: voteContext.deploymentId,
-    };
-    const payload = buildTypedDataPayload('proposal_sign', voteContext.domain, message);
-    const preview = assembleTransactionPreview('proposal_sign', payload, message, {
-      roomName: roomName ?? roomId,
-      estimatedFee: t('room.proposals.vote.fee', 'None (off-chain signature)'),
-      reversibilityStatement: t(
-        'room.proposals.vote.reversibility',
-        'Your recorded vote is final for this proposal.',
-      ),
-      timelock: null,
-      jurisdictionStatus: t('room.deposit.jurisdiction', 'Checked at preflight'),
-      riskLabel: 'normal',
-      chainName: voteContext.domain.name,
-      relatedLink: null,
-      supportContact: 'https://licio.app/help',
-      displayAmount: null,
-    });
-    setPendingVote({ purpose, choice, preview, payload, address });
-  }
-
-  async function submitVote(): Promise<void> {
-    if (pendingVote === null || voteContext === null) return;
-    setError(null);
-    try {
-      const providers = await discoverProviders();
-      const provider = providers[0];
-      if (provider === undefined) {
-        setError(t('room.proposals.vote.noProvider', 'No browser wallet is available.'));
-        return;
-      }
-      const signature = await signTypedData({
-        provider: provider.provider,
-        address: pendingVote.address,
-        payload: pendingVote.payload,
-      });
-      if (signature === null) {
-        setError(t('room.proposals.vote.rejected', 'The wallet did not sign the ballot.'));
-        return;
-      }
-      const result = await sign.mutateAsync({
-        proposalId: proposal.proposal_id,
-        request: {
-          purpose: pendingVote.purpose,
-          choice: pendingVote.choice,
-          deployment_id: voteContext.deploymentId,
-          wallet_account_id: voteContext.walletAccountId,
-          typed_data_message: pendingVote.payload.message,
-          signature,
-        },
-      });
-      setPendingVote(null);
-      setNotice(
-        pendingVote.purpose === 'approval'
-          ? t('room.proposals.approve.recorded', 'Execution approval recorded.')
-          : t('room.proposals.vote.recorded', 'Vote recorded with weight {weight}.', {
-              weight: result.weight_snapshot,
-            }),
-      );
-    } catch (e) {
-      surface(e, t('room.proposals.vote.error', 'The vote could not be recorded.'));
-    }
-  }
-
-  const canVote = joined && proposal.voting_state === 'open';
   const canChallenge =
     joined &&
     proposal.challenge_state === 'none' &&
-    (proposal.voting_state === 'passed' || proposal.voting_state === 'open');
-  const canExecute =
-    isRoomSteward &&
-    proposal.voting_state === 'passed' &&
-    (proposal.execution_state === 'not_executed' || proposal.execution_state === 'timelocked');
-  // Multisig packs need designated-signer approvals before execution; the
-  // co-sign affordance rides every passed proposal (harmless where no
-  // multisig policy applies — the signature simply never gates anything).
-  const canCoSign =
-    joined &&
-    proposal.voting_state === 'passed' &&
-    (proposal.execution_state === 'not_executed' || proposal.execution_state === 'timelocked');
+    (proposal.state === 'waiting' || proposal.state === 'enactable');
 
   return (
     <li className="neu-inset flex flex-col gap-2 rounded-lg p-3">
@@ -276,85 +266,25 @@ function ProductionProposalCard({
           })}
         </p>
       ) : null}
-      {proposal.tally !== null ? (
-        <p className="text-xs text-ink-muted">
+      {proposal.opened_elsewhere ? (
+        <p className="text-sm text-warning-on-soft">
           {t(
-            'room.proposals.tally',
-            'Outcome {outcome} — approve {approve}, reject {reject}, abstain {abstain} ({voters} voters)',
-            {
-              outcome: proposal.tally.outcome,
-              approve: proposal.tally.approve,
-              reject: proposal.tally.reject,
-              abstain: proposal.tally.abstain,
-              voters: proposal.tally.distinct_voters,
-            },
+            'room.proposals.elsewhere',
+            'This vote was opened outside Licio. None of Licio’s checks were made on it.',
           )}
         </p>
       ) : null}
-      {proposal.voting_ends_at !== null && proposal.voting_state === 'open' ? (
-        <p className="text-xs text-ink-muted">
-          {t('room.proposals.votingEnds', 'Voting ends {when}', {
-            when: new Date(proposal.voting_ends_at).toLocaleString(),
-          })}
-        </p>
+      <VoteLine proposal={proposal} />
+      {joined && room !== null ? (
+        <LedgerActions proposal={proposal} isRoomSteward={isRoomSteward} room={room} />
       ) : null}
-
-      {pendingVote !== null ? (
-        <TransactionPreviewCard
-          preview={pendingVote.preview}
-          onSign={() => void submitVote()}
-          onCancel={() => setPendingVote(null)}
-          signing={sign.isPending}
-        />
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {canVote ? (
-            <>
-              <Button variant="ghost" onClick={() => void prepareSignature('vote', 'approve')}>
-                {t('room.proposals.vote.approve', 'Vote approve')}
-              </Button>
-              <Button variant="ghost" onClick={() => void prepareSignature('vote', 'reject')}>
-                {t('room.proposals.vote.reject', 'Vote reject')}
-              </Button>
-              <Button variant="ghost" onClick={() => void prepareSignature('vote', 'abstain')}>
-                {t('room.proposals.vote.abstain', 'Abstain')}
-              </Button>
-            </>
-          ) : null}
-          {canCoSign ? (
-            <Button variant="ghost" onClick={() => void prepareSignature('approval', null)}>
-              {t('room.proposals.approve.button', 'Co-sign execution')}
-            </Button>
-          ) : null}
-          {canChallenge ? (
-            <Button variant="ghost" onClick={() => setChallengeOpen((open) => !open)}>
-              {t('room.proposals.challenge.button', 'Challenge')}
-            </Button>
-          ) : null}
-          {canExecute ? (
-            <Button
-              disabled={execute.isPending}
-              onClick={() => {
-                setError(null);
-                execute
-                  .mutateAsync(proposal.proposal_id)
-                  .then((updated) =>
-                    setNotice(
-                      t('room.proposals.execute.state', 'Execution: {state}', {
-                        state: updated.execution_state.replaceAll('_', ' '),
-                      }),
-                    ),
-                  )
-                  .catch((e: unknown) =>
-                    surface(e, t('room.proposals.execute.error', 'Execution failed.')),
-                  );
-              }}
-            >
-              {t('room.proposals.execute.button', 'Execute')}
-            </Button>
-          ) : null}
+      {canChallenge ? (
+        <div>
+          <Button variant="ghost" onClick={() => setChallengeOpen((open) => !open)}>
+            {t('room.proposals.challenge.button', 'Challenge')}
+          </Button>
         </div>
-      )}
+      ) : null}
 
       {challengeOpen ? (
         <form
@@ -377,7 +307,11 @@ function ProductionProposalCard({
                 setNotice(t('room.proposals.challenge.filed', 'Challenge filed for review.'));
               })
               .catch((e: unknown) =>
-                surface(e, t('room.proposals.challenge.error', 'The challenge was not filed.')),
+                setError(
+                  e instanceof ApiClientError
+                    ? e.message
+                    : t('room.proposals.challenge.error', 'The challenge was not filed.'),
+                ),
               );
           }}
         >
@@ -420,12 +354,18 @@ function ProductionProposalCard({
   );
 }
 
+const SIM_TONE: Readonly<Record<string, Tone>> = {
+  open: 'info',
+  passed: 'success',
+  rejected: 'error',
+};
+
 function SimProposalCard({ proposal }: { proposal: GovernanceProposal }): React.ReactElement {
   return (
     <li className="neu-inset flex flex-col gap-1 rounded-lg p-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="info">simulation</Badge>
-        <Badge tone={VOTING_TONE[proposal.voting_state] ?? 'neutral'}>
+        <Badge tone={SIM_TONE[proposal.voting_state] ?? 'neutral'}>
           {proposal.voting_state.replaceAll('_', ' ')}
         </Badge>
       </div>
@@ -438,11 +378,13 @@ function SimProposalCard({ proposal }: { proposal: GovernanceProposal }): React.
 function CreateProposalForm({
   roomId,
   simulated,
+  budget,
   onCreated,
 }: {
   roomId: string;
   /** Simulated rooms post the WS-L.4 template shape (no production fields). */
   simulated: boolean;
+  budget: ProposalBudget | null;
   onCreated: () => void;
 }): React.ReactElement {
   const t = useT();
@@ -458,11 +400,14 @@ function CreateProposalForm({
   const [recipient, setRecipient] = useState('');
   const [coi, setCoi] = useState('');
   const [lawPackId, setLawPackId] = useState('');
+  const [steward, setSteward] = useState('');
   const [charterSections, setCharterSections] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const spend = SPEND_TYPES.has(proposalType);
   const needsLawPack = LAW_PACK_TYPES.has(proposalType);
   const isCharter = proposalType === 'charter_update';
+  /** Only a real room has an officer on the ledger to name. */
+  const needsSteward = !simulated && proposalType === 'steward_rotation';
 
   /** The classifier-allowlisted action payload the EXECUTION step consumes:
    *  the kind for every type, the target law-pack id for upgrades, and the
@@ -473,6 +418,7 @@ function CreateProposalForm({
     };
     if (needsLawPack) action['law_pack_id'] = lawPackId.trim();
     if (isCharter) action['sections'] = charterSections;
+    if (needsSteward) action['steward'] = steward.trim();
     return action;
   }
 
@@ -517,6 +463,7 @@ function CreateProposalForm({
       setRecipient('');
       setCoi('');
       setLawPackId('');
+      setSteward('');
       setCharterSections({});
       onCreated();
     } catch (e) {
@@ -534,6 +481,7 @@ function CreateProposalForm({
     risk.trim() !== '' &&
     deliverable.trim() !== '' &&
     (!needsLawPack || lawPackId.trim() !== '') &&
+    (!needsSteward || steward.trim() !== '') &&
     (!isCharter ||
       CHARTER_SECTIONS.every((section) => (charterSections[section] ?? '').trim().length >= 20));
 
@@ -609,7 +557,11 @@ function CreateProposalForm({
             />
           </div>
           <Input
-            label={t('room.proposals.create.recipient', 'Recipient reference')}
+            label={
+              simulated
+                ? t('room.proposals.create.recipient', 'Recipient reference')
+                : t('room.proposals.create.payee', 'Recipient’s wallet address')
+            }
             value={recipient}
             onChange={(event) => setRecipient(event.target.value)}
             maxLength={128}
@@ -627,6 +579,19 @@ function CreateProposalForm({
             required
           />
         </>
+      ) : null}
+      {needsSteward ? (
+        <Input
+          label={t('room.proposals.create.steward', 'Your wallet that acts as steward')}
+          value={steward}
+          onChange={(event) => setSteward(event.target.value)}
+          helperText={t(
+            'room.proposals.create.steward.help',
+            'The members confirm the steward they elected: one of your linked wallets.',
+          )}
+          maxLength={42}
+          required
+        />
       ) : null}
       {needsLawPack ? (
         <Input
@@ -664,6 +629,15 @@ function CreateProposalForm({
             />
           ))
         : null}
+      {budget !== null ? (
+        <p className="text-sm text-ink-muted">
+          {t(
+            'room.proposals.create.budget',
+            'Opening it uses {cost} of your {available} action units in this room.',
+            { cost: budget.cost, available: budget.available_units },
+          )}
+        </p>
+      ) : null}
       <div>
         <Button type="submit" disabled={create.isPending || createSim.isPending || !complete}>
           {t('room.proposals.create.submit', 'Open proposal')}
@@ -701,35 +675,19 @@ export function ProposalsPanel({
   const [showCreate, setShowCreate] = useState(false);
   const proposals = useProposalListQuery(roomId, enabled);
   const treasuryTab = useTreasuryTabQuery(roomId, enabled);
-  const deployments = useKnomosisDeploymentsQuery(enabled && joined);
-  const wallets = useWalletsQuery(enabled && joined);
-
-  // Signing context: the room treasury's deployment, else the first active one.
-  const deploymentId =
-    treasuryTab.data !== undefined &&
-    !isSimTreasury(treasuryTab.data) &&
-    treasuryTab.data.treasury !== null
-      ? treasuryTab.data.treasury.deployment_id
-      : (deployments.data?.deployments[0]?.deployment_id ?? null);
-  const manifest = useKnomosisManifestQuery(deploymentId);
-  const activeWallet = (wallets.data?.items ?? []).find(
-    (wallet) =>
-      wallet.unlink_state === 'active' &&
-      (manifest.data === undefined || wallet.chain_id === manifest.data.chain_id),
-  );
-  const voteContext: VoteContext | null =
-    deploymentId !== null && manifest.data !== undefined && activeWallet !== undefined
-      ? {
-          deploymentId,
-          domain: {
-            name: 'Licio',
-            version: manifest.data.eip712_domain_version,
-            chainId: manifest.data.chain_id,
-            verifyingContract: manifest.data.verifying_contract_address,
-          },
-          walletAccountId: activeWallet.wallet_account_id,
-        }
-      : null;
+  const treasury =
+    treasuryTab.data === undefined || isSimTreasury(treasuryTab.data)
+      ? null
+      : treasuryTab.data.treasury;
+  const room: LedgerRoomContext | null =
+    treasury === null
+      ? null
+      : {
+          roomId,
+          roomName,
+          deploymentId: treasury.deployment_id,
+          treasuryAccount: treasury.treasury_account,
+        };
 
   if (proposals.isLoading) {
     return <LoadingState label={t('room.proposals.loading', 'Loading proposals')} />;
@@ -745,6 +703,9 @@ export function ProposalsPanel({
 
   return (
     <div className="flex flex-col gap-4">
+      {joined && room !== null ? (
+        <VoterRegistrationCard roomId={roomId} deploymentId={room.deploymentId} />
+      ) : null}
       {joined ? (
         <div>
           <Button variant="ghost" onClick={() => setShowCreate((open) => !open)}>
@@ -758,11 +719,12 @@ export function ProposalsPanel({
         <CreateProposalForm
           roomId={roomId}
           simulated={governanceMode === 'simulated'}
+          budget={proposals.data.budget}
           onCreated={() => setShowCreate(false)}
         />
       ) : null}
 
-      {proposals.data.length === 0 ? (
+      {proposals.data.proposals.length === 0 ? (
         <EmptyState
           title={t('room.proposals.none.title', 'No proposals yet')}
           description={t(
@@ -775,7 +737,7 @@ export function ProposalsPanel({
           className="flex flex-col gap-3"
           aria-label={t('room.proposals.list.label', 'Governance proposals')}
         >
-          {proposals.data.map((item) =>
+          {proposals.data.proposals.map((item) =>
             isProductionProposal(item) ? (
               <ProductionProposalCard
                 key={item.proposal_id}
@@ -783,8 +745,7 @@ export function ProposalsPanel({
                 proposal={item}
                 joined={joined}
                 isRoomSteward={isRoomSteward}
-                voteContext={voteContext}
-                roomName={roomName}
+                room={room}
               />
             ) : (
               <SimProposalCard key={item.proposal_id} proposal={item} />

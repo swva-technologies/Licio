@@ -1,26 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-L.2.4d — the canonical EIP-712 typed-data struct registry for every
-// wallet-signed Licio action (SPEC §17.3.1, §17.8, §25.6).  This is the SINGLE
-// shared definition: the client builds the `eth_signTypedData_v4` payload and
-// renders the transaction preview from it, and the server validates against it
-// — there is no divergent second definition, so a user can never sign one thing
-// while the server validates another.
+// WS-L.2.4d — the registry of wallet-signed Licio actions (SPEC §17.3.1, §17.8,
+// §25.6).  The wallet signs the LEDGER's own action (`ledger-action.ts`); what
+// is here is Licio's message for it: the same facts, and the ones only Licio
+// knows (the room, the treasury, the grant, the proposal's text).  The client
+// and the server build the ledger action from the message with one function
+// (`ledger-binding.ts`), so nobody can be shown one thing and sign another.
 //
-// There are two sorts.  An action Licio itself verifies carries the quartet
-// `nonce`, `expiration`, `deploymentId` and `actor`, and its struct is what the
-// wallet signs: replay on another chain is defeated by the EIP-712 domain's
-// `chainId` and `verifyingContract` (WS-L.2.4c), and on this one by the nonce.
-// An action the LEDGER carries (`LEDGER_SIGNED_ACTION_TYPES`) is signed as the
-// ledger's own action, so its struct is the context around it: `signer` and
-// `nonce` are the ledger account and its next nonce.  This module is PURE DATA + string math (no crypto): digests and
-// signature verification happen server-side via viem (apps/api), and the wallet
-// itself hashes the client payload — `@licio/shared` never needs keccak.
+// Every message names the wallet, the ledger account it signs for and that
+// account's next nonce, which is what stops a replay.  The ledger has no expiry.
 //
-// Fail-closed: an action type absent from this registry has no struct, so
-// preflight/submission reject it (`ACTION_TYPE_UNKNOWN`).
+// Fail-closed: an action type absent from this registry has no message, so
+// preflight and submission reject it (`ACTION_TYPE_UNKNOWN`).
 
 import { z } from 'zod';
+import { LEDGER_VOTE_CHOICES, type LedgerActionKind } from './ledger-action.js';
 import {
   KNOMOSIS_SIGNED_ACTION_TYPES,
   type KnomosisSignedActionType,
@@ -30,21 +24,15 @@ import {
 // tuple itself lives in a zero-dependency module the CI pin gate can read.
 export { KNOMOSIS_SIGNED_ACTION_TYPES, type KnomosisSignedActionType };
 
-/** Registry version, pinned alongside the deployment (WS-L.2.4d). */
-export const KNOMOSIS_TYPED_DATA_REGISTRY_VERSION = '3' as const;
-
-/** EIP-712 domain `name` for every Licio signed action. */
-export const KNOMOSIS_EIP712_DOMAIN_NAME = 'Licio' as const;
-
 export const knomosisSignedActionTypeSchema = z.enum(KNOMOSIS_SIGNED_ACTION_TYPES);
 
-/** One EIP-712 struct field: solidity type + name + plain-language label. */
-export interface TypedDataField {
-  readonly name: string;
-  readonly type: 'string' | 'address' | 'uint256' | 'bytes32';
-  /** Plain-language label the transaction preview shows (WS-L.2.6a). */
-  readonly label: string;
-}
+/** What a member does in their room on the ledger.  The server writes these
+ *  messages (`POST …/governance/actions/draft`); a deposit is the client's. */
+export const roomActionTypeSchema = knomosisSignedActionTypeSchema.exclude([
+  'treasury_deposit',
+  'bounty_contribution',
+]);
+export type RoomActionType = z.infer<typeof roomActionTypeSchema>;
 
 /** A 0x-prefixed 20-byte hex address (case-insensitive; checksum is verified server-side). */
 export const hexAddressSchema = z
@@ -65,329 +53,131 @@ export const uint256StringSchema = z
   // digit-count regex cannot reject — enforce the exact ceiling with BigInt.
   .refine((s) => BigInt(s) <= UINT256_MAX, { message: 'exceeds the uint256 ceiling (2^256-1)' });
 
-const uuidStringSchema = z.string().uuid();
-const assetCodeSchema = z
-  .string()
-  .regex(/^[A-Z0-9-]{1,32}$/, { message: 'must be an upper-case asset code' });
-
-// ---------------------------------------------------------------------------
-// The anti-replay/domain-binding quartet shared by every struct (WS-L.2.4d).
-// ---------------------------------------------------------------------------
-
-const bindingFields: readonly TypedDataField[] = [
-  { name: 'actor', type: 'address', label: 'Signing wallet' },
-  { name: 'nonce', type: 'uint256', label: 'Anti-replay nonce' },
-  { name: 'expiration', type: 'uint256', label: 'Signature expires (unix seconds)' },
-  { name: 'deploymentId', type: 'string', label: 'Knomosis deployment' },
-] as const;
-
-/** An action the ledger carries: the account that signs it and that account's
- *  next nonce, which is what stops a replay.  The ledger has no expiry. */
-const ledgerBindingFields: readonly TypedDataField[] = [
-  { name: 'actor', type: 'address', label: 'Signing wallet' },
-  { name: 'signer', type: 'uint256', label: 'Signing account' },
-  { name: 'nonce', type: 'uint256', label: 'Account nonce' },
-  { name: 'deploymentId', type: 'string', label: 'Knomosis deployment' },
-] as const;
-
-const bindingShape = {
-  actor: hexAddressSchema,
-  nonce: uint256StringSchema,
-  expiration: uint256StringSchema,
-  deploymentId: uuidStringSchema,
-} as const;
-
 /** An unsigned 64-bit ledger number (account, nonce, proposal) in decimal. */
 export const uint64StringSchema = z
   .string()
   .regex(/^(0|[1-9]\d{0,19})$/, { message: 'must be a canonical uint64 decimal string' })
   .refine((s) => BigInt(s) < 1n << 64n, { message: 'exceeds the uint64 ceiling (2^64-1)' });
 
-const ledgerBindingShape = {
+const uuidStringSchema = z.string().uuid();
+const assetCodeSchema = z
+  .string()
+  .regex(/^[A-Z0-9-]{1,32}$/, { message: 'must be an upper-case asset code' });
+
+/** What every message carries. */
+const envelope = {
+  roomId: uuidStringSchema,
   actor: hexAddressSchema,
   signer: uint64StringSchema,
   nonce: uint64StringSchema,
   deploymentId: uuidStringSchema,
 } as const;
 
-// ---------------------------------------------------------------------------
-// Per-action structs.  Field ORDER is normative (it is hashed into the EIP-712
-// type hash); changing it is a registry-version bump reviewed with the pin.
-// ---------------------------------------------------------------------------
+const money = { asset: assetCodeSchema, amount: uint256StringSchema } as const;
 
-export const proposalSignatureMessageSchema = z
-  .object({
-    roomId: uuidStringSchema,
-    proposalId: uuidStringSchema,
-    /** What the signature authorizes (registry v2): the ballot purpose and
-     *  the vote choice ride INSIDE the signed struct, so a wallet-approved
-     *  payload can never be replayed as a different vote ('none' for
-     *  non-vote purposes — EIP-712 strings cannot be null). */
-    purpose: z.enum(['vote', 'approval', 'multisig']),
-    choice: z.enum(['approve', 'reject', 'abstain', 'none']),
-    ...bindingShape,
-  })
-  .strict();
-export type ProposalSignatureMessage = z.infer<typeof proposalSignatureMessageSchema>;
+const payee = {
+  recipient: hexAddressSchema,
+  /** The ledger account of that wallet: where the money goes. */
+  recipientAccount: uint64StringSchema,
+} as const;
 
-export const treasuryDepositMessageSchema = z
-  .object({
-    roomId: uuidStringSchema,
-    treasuryId: uuidStringSchema,
-    asset: assetCodeSchema,
-    amount: uint256StringSchema,
-    ...ledgerBindingShape,
-  })
-  .strict();
-export type TreasuryDepositMessage = z.infer<typeof treasuryDepositMessageSchema>;
+/** A proposal: Licio's record of it, and its number in the ledger room. */
+const proposal = { proposalId: uuidStringSchema, ledgerProposal: uint64StringSchema } as const;
 
-export const grantPayoutMessageSchema = z
-  .object({
-    roomId: uuidStringSchema,
-    grantId: uuidStringSchema,
-    /** The passed payout proposal this pays, by its number in the room. */
-    ledgerProposal: uint64StringSchema,
-    recipient: hexAddressSchema,
-    /** The ledger account of that wallet: where the money goes. */
-    recipientAccount: uint64StringSchema,
-    asset: assetCodeSchema,
-    amount: uint256StringSchema,
-    ...ledgerBindingShape,
-  })
-  .strict();
-export type GrantPayoutMessage = z.infer<typeof grantPayoutMessageSchema>;
+/** A charter as the ledger holds it: one hash over the room's charter text and
+ *  law pack, where the money goes if the ledger stops, and the voting rules. */
+const charter = {
+  charterHash: hexBytes32Schema,
+  exitAddress: hexAddressSchema,
+  charterQuorumBps: uint64StringSchema,
+  charterThresholdBps: uint64StringSchema,
+  charterWindow: uint64StringSchema,
+  charterDelay: uint64StringSchema,
+  charterGrace: uint64StringSchema,
+  payoutQuorumBps: uint64StringSchema,
+  payoutThresholdBps: uint64StringSchema,
+  payoutWindow: uint64StringSchema,
+  payoutDelay: uint64StringSchema,
+  payoutGrace: uint64StringSchema,
+} as const;
 
-export const charterUpdateMessageSchema = z
-  .object({
-    roomId: uuidStringSchema,
-    charterVersionId: uuidStringSchema,
-    /** keccak/sha-256 commitment to the charter text (off-chain record, §19.5). */
-    contentHash: hexBytes32Schema,
-    ...bindingShape,
-  })
-  .strict();
-export type CharterUpdateMessage = z.infer<typeof charterUpdateMessageSchema>;
+const officers = { registrar: uint64StringSchema, steward: uint64StringSchema } as const;
 
-export const bountyContributionMessageSchema = z
-  .object({
-    roomId: uuidStringSchema,
-    bountyId: uuidStringSchema,
-    asset: assetCodeSchema,
-    amount: uint256StringSchema,
-    ...ledgerBindingShape,
-  })
-  .strict();
-export type BountyContributionMessage = z.infer<typeof bountyContributionMessageSchema>;
+const message = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shape, ...envelope }).strict();
 
-export const stewardRotationMessageSchema = z
-  .object({
-    roomId: uuidStringSchema,
-    incomingUserId: uuidStringSchema,
-    outgoingUserId: uuidStringSchema,
-    ...bindingShape,
-  })
-  .strict();
-export type StewardRotationMessage = z.infer<typeof stewardRotationMessageSchema>;
-
-export type KnomosisTypedDataMessage =
-  | ProposalSignatureMessage
-  | TreasuryDepositMessage
-  | GrantPayoutMessage
-  | CharterUpdateMessage
-  | BountyContributionMessage
-  | StewardRotationMessage;
-
-/** One registry entry: primary type, ordered fields, message validator, naming. */
-export interface KnomosisTypedDataStruct {
-  readonly actionType: KnomosisSignedActionType;
-  readonly primaryType: string;
-  readonly fields: readonly TypedDataField[];
-  /** Strict zod validator for the message object of this struct. */
+/** One registry entry: the ledger action it is, its message, and its name. */
+export interface KnomosisSignedAction {
+  readonly kind: LedgerActionKind;
   readonly messageSchema: z.ZodType<Record<string, string>>;
-  /** Plain-language action name template (WS-L.2.6a; never a function signature). */
+  /** Plain-language action name (WS-L.2.6a; never a function signature). */
   readonly actionName: string;
 }
 
-const structFields = (own: readonly TypedDataField[]): readonly TypedDataField[] => [
-  ...own,
-  ...bindingFields,
-];
-const ledgerFields = (own: readonly TypedDataField[]): readonly TypedDataField[] => [
-  ...own,
-  ...ledgerBindingFields,
-];
-
-/**
- * THE registry (WS-L.2.4d).  Exactly one struct per signed action type; adding a
- * new action type means adding a struct here (fail-closed everywhere else).
- */
-export const KNOMOSIS_TYPED_DATA_REGISTRY: Readonly<
-  Record<KnomosisSignedActionType, KnomosisTypedDataStruct>
+/** THE registry (WS-L.2.4d): exactly one entry per signed action type. */
+export const KNOMOSIS_SIGNED_ACTIONS: Readonly<
+  Record<KnomosisSignedActionType, KnomosisSignedAction>
 > = {
-  proposal_sign: {
-    actionType: 'proposal_sign',
-    primaryType: 'ProposalSignature',
-    fields: structFields([
-      { name: 'roomId', type: 'string', label: 'Room' },
-      { name: 'proposalId', type: 'string', label: 'Proposal' },
-      { name: 'purpose', type: 'string', label: 'Signature purpose' },
-      { name: 'choice', type: 'string', label: 'Vote choice' },
-    ]),
-    messageSchema: proposalSignatureMessageSchema,
-    actionName: 'Sign governance proposal',
-  },
   treasury_deposit: {
-    actionType: 'treasury_deposit',
-    primaryType: 'TreasuryDeposit',
-    fields: ledgerFields([
-      { name: 'roomId', type: 'string', label: 'Room' },
-      { name: 'treasuryId', type: 'string', label: 'Room treasury' },
-      { name: 'asset', type: 'string', label: 'Asset' },
-      { name: 'amount', type: 'uint256', label: 'Amount (minor units)' },
-    ]),
-    messageSchema: treasuryDepositMessageSchema,
+    kind: 'transfer',
+    messageSchema: message({ treasuryId: uuidStringSchema, ...money }),
     actionName: 'Contribute to the room treasury',
   },
-  grant_payout: {
-    actionType: 'grant_payout',
-    primaryType: 'GrantPayout',
-    fields: ledgerFields([
-      { name: 'roomId', type: 'string', label: 'Room' },
-      { name: 'grantId', type: 'string', label: 'Grant' },
-      { name: 'ledgerProposal', type: 'uint256', label: 'Ledger proposal' },
-      { name: 'recipient', type: 'address', label: 'Recipient wallet' },
-      { name: 'recipientAccount', type: 'uint256', label: 'Recipient account' },
-      { name: 'asset', type: 'string', label: 'Asset' },
-      { name: 'amount', type: 'uint256', label: 'Amount (minor units)' },
-    ]),
-    messageSchema: grantPayoutMessageSchema,
-    actionName: 'Execute grant payout',
-  },
-  charter_update: {
-    actionType: 'charter_update',
-    primaryType: 'CharterUpdate',
-    fields: structFields([
-      { name: 'roomId', type: 'string', label: 'Room' },
-      { name: 'charterVersionId', type: 'string', label: 'Charter version' },
-      { name: 'contentHash', type: 'bytes32', label: 'Charter content commitment' },
-    ]),
-    messageSchema: charterUpdateMessageSchema,
-    actionName: 'Approve charter update',
-  },
   bounty_contribution: {
-    actionType: 'bounty_contribution',
-    primaryType: 'BountyContribution',
-    fields: ledgerFields([
-      { name: 'roomId', type: 'string', label: 'Room' },
-      { name: 'bountyId', type: 'string', label: 'Evidence bounty' },
-      { name: 'asset', type: 'string', label: 'Asset' },
-      { name: 'amount', type: 'uint256', label: 'Amount (minor units)' },
-    ]),
-    messageSchema: bountyContributionMessageSchema,
+    kind: 'transfer',
+    messageSchema: message({ bountyId: uuidStringSchema, ...money }),
     actionName: 'Contribute to evidence bounty',
   },
+  room_open: {
+    kind: 'openRoom',
+    messageSchema: message({ ledgerRoom: uint64StringSchema, ...officers, ...charter }),
+    actionName: 'Open the room on the ledger',
+  },
+  payout_proposal: {
+    kind: 'proposePayout',
+    messageSchema: message({ ...proposal, ...payee, ...money }),
+    actionName: 'Open the vote on a payout',
+  },
+  charter_proposal: {
+    kind: 'proposeCharter',
+    messageSchema: message({ ...proposal, ...charter }),
+    actionName: 'Open the vote on a new charter',
+  },
+  officers_proposal: {
+    kind: 'proposeOfficers',
+    messageSchema: message({ ...proposal, ...officers }),
+    actionName: 'Open the vote on the room’s officers',
+  },
+  proposal_vote: {
+    kind: 'castVote',
+    messageSchema: message({ ...proposal, choice: z.enum(LEDGER_VOTE_CHOICES) }),
+    actionName: 'Vote on a proposal',
+  },
+  proposal_cancel: {
+    kind: 'cancelProposal',
+    messageSchema: message(proposal),
+    actionName: 'Cancel a proposal',
+  },
+  grant_payout: {
+    kind: 'enactPayout',
+    messageSchema: message({ ...proposal, ...payee, ...money }),
+    actionName: 'Execute the payout',
+  },
+  charter_update: {
+    kind: 'enactCharter',
+    messageSchema: message({ ...proposal, ...charter }),
+    actionName: 'Put the new charter into force',
+  },
   steward_rotation: {
-    actionType: 'steward_rotation',
-    primaryType: 'StewardRotation',
-    fields: structFields([
-      { name: 'roomId', type: 'string', label: 'Room' },
-      { name: 'incomingUserId', type: 'string', label: 'Incoming steward' },
-      { name: 'outgoingUserId', type: 'string', label: 'Outgoing steward' },
-    ]),
-    messageSchema: stewardRotationMessageSchema,
-    actionName: 'Approve steward rotation',
+    kind: 'enactOfficers',
+    messageSchema: message({ ...proposal, ...officers }),
+    actionName: 'Put the new officers in place',
   },
 };
 
-/**
- * The actions the ledger carries.  What a wallet signs for one of these is the
- * ledger's own action (`ledger-binding.ts`); the struct above is what Licio
- * knows about it (the room, the treasury, the grant) and is never signed.
- */
-export const LEDGER_SIGNED_ACTION_TYPES = [
-  'treasury_deposit',
-  'bounty_contribution',
-  'grant_payout',
-] as const satisfies readonly KnomosisSignedActionType[];
-export type LedgerSignedActionType = (typeof LEDGER_SIGNED_ACTION_TYPES)[number];
-
-export function isLedgerSignedActionType(value: string): value is LedgerSignedActionType {
-  return (LEDGER_SIGNED_ACTION_TYPES as readonly string[]).includes(value);
+export function isKnomosisSignedActionType(value: string): value is KnomosisSignedActionType {
+  return knomosisSignedActionTypeSchema.safeParse(value).success;
 }
 
-/** Fail-closed lookup: `undefined` for anything not in the registry. */
-export function getTypedDataStruct(actionType: string): KnomosisTypedDataStruct | undefined {
-  return knomosisSignedActionTypeSchema.safeParse(actionType).success
-    ? KNOMOSIS_TYPED_DATA_REGISTRY[actionType as KnomosisSignedActionType]
-    : undefined;
-}
-
-// ---------------------------------------------------------------------------
-// EIP-712 assembly (pure — the wallet and the server do the hashing).
-// ---------------------------------------------------------------------------
-
-/** The EIP-712 domain for a pinned deployment (WS-L.2.4c). */
-export interface KnomosisEip712Domain {
-  readonly name: typeof KNOMOSIS_EIP712_DOMAIN_NAME;
-  readonly version: string;
-  readonly chainId: number;
-  readonly verifyingContract: string;
-}
-
-export const knomosisEip712DomainSchema = z
-  .object({
-    name: z.literal(KNOMOSIS_EIP712_DOMAIN_NAME),
-    version: z.string().min(1).max(16),
-    chainId: z.number().int().positive(),
-    verifyingContract: hexAddressSchema,
-  })
-  .strict();
-
-/** The exact JSON payload for `eth_signTypedData_v4` (client) / viem (server). */
-export interface KnomosisTypedDataPayload {
-  readonly domain: KnomosisEip712Domain;
-  readonly primaryType: string;
-  readonly types: Record<string, Array<{ name: string; type: string }>>;
-  readonly message: Record<string, string>;
-}
-
-/**
- * Build the full typed-data payload for an action Licio verifies itself (one
- * the ledger carries is signed as a ledger action instead).  Throws on an unregistered
- * action type or a message that fails the struct's strict schema (fail-closed).
- */
-export function buildTypedDataPayload(
-  actionType: Exclude<KnomosisSignedActionType, LedgerSignedActionType>,
-  domain: KnomosisEip712Domain,
-  message: Record<string, string>,
-): KnomosisTypedDataPayload {
-  const struct = KNOMOSIS_TYPED_DATA_REGISTRY[actionType];
-  const parsedDomain = knomosisEip712DomainSchema.parse(domain);
-  const parsedMessage = struct.messageSchema.parse(message);
-  return {
-    domain: parsedDomain,
-    primaryType: struct.primaryType,
-    types: {
-      EIP712Domain: [
-        { name: 'name', type: 'string' },
-        { name: 'version', type: 'string' },
-        { name: 'chainId', type: 'uint256' },
-        { name: 'verifyingContract', type: 'address' },
-      ],
-      [struct.primaryType]: struct.fields.map(({ name, type }) => ({ name, type })),
-    },
-    message: parsedMessage,
-  };
-}
-
-/**
- * The EIP-712 `encodeType` string for a struct (e.g.
- * `ProposalSignature(string roomId,…,uint256 nonce,…)`) — the normative,
- * snapshot-tested serialization whose keccak is the struct's type hash.  Our
- * structs are flat (no nested struct types), so no referenced-type suffix is
- * ever appended.
- */
-export function encodeStructType(struct: KnomosisTypedDataStruct): string {
-  const fields = struct.fields.map((f) => `${f.type} ${f.name}`).join(',');
-  return `${struct.primaryType}(${fields})`;
+export function isRoomActionType(value: string): value is RoomActionType {
+  return roomActionTypeSchema.safeParse(value).success;
 }

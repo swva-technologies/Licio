@@ -4,9 +4,8 @@
 // docs/planning/14-treasury-and-governance.md).  The PRODUCTION-only paths:
 // charters, law-pack registration/validation/adoption, readiness attestations,
 // freeze/pause, the governance profile, the real-asset treasury (creation,
-// dashboard, payment intents), grants, delegations, budgets, proposal signing/
-// challenges, and the accounting export.  The mode-aware EXTENSIONS of the
-// shipped WS-L.4 paths (readiness, mode transitions, proposal create/execute,
+// dashboard, payment intents), the room's votes on the ledger, challenges, and
+// the accounting export.  The mode-aware EXTENSIONS of the shipped WS-L.4 paths (readiness, mode transitions, proposal create/execute,
 // the treasury tab read) live in `room-governance.ts` — one path, one surface.
 //
 // Authorization: room membership/stewardship via the knomosis room port; the
@@ -21,22 +20,21 @@ import {
   challengeResolveRequestSchema,
   charterCreateRequestSchema,
   charterHistoryResponseSchema,
-  delegationCreateRequestSchema,
-  delegationListResponseSchema,
-  grantListResponseSchema,
-  grantMilestoneUpdateRequestSchema,
   lawPackHistoryResponseSchema,
   lawPackRegisterRequestSchema,
   paymentIntentCreateRequestSchema,
   proposalChallengeRequestSchema,
-  proposalSignRequestSchema,
   readinessAttestationRequestSchema,
+  roomActionDraftRequestSchema,
+  roomActionDraftResponseSchema,
   roomGovernanceProfileResponseSchema,
   treasuryCreateRequestSchema,
   treasuryDashboardResponseSchema,
   treasuryFreezeRequestSchema,
   treasuryPauseRequestSchema,
   uuidSchema,
+  voterRegisterRequestSchema,
+  voterRegistrationResponseSchema,
 } from '@licio/shared';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -72,9 +70,7 @@ import {
 } from '../moderation/authz.js';
 import { verifyAuditChain } from '../treasury/audit-chain.js';
 import { createCharterVersion } from '../treasury/charter.js';
-import { createDelegation, revokeDelegation } from '../treasury/delegations.js';
 import { buildAccountingExport } from '../treasury/export.js';
-import { markGrantClawedBack, setGrantReview, updateGrantMilestone } from '../treasury/grants.js';
 import {
   attachIntentSubmission,
   createPaymentIntent,
@@ -92,10 +88,12 @@ import {
   setGovernancePause,
   type TreasuryGovernanceError,
 } from '../treasury/profile.js';
-import { fileChallenge, resolveChallenge, signProposal } from '../treasury/proposals.js';
+import { fileChallenge, resolveChallenge } from '../treasury/proposals.js';
 import { recordReadinessAttestation } from '../treasury/readiness.js';
+import { draftRoomAction } from '../treasury/room-ledger.js';
 import { getTreasuryServices } from '../treasury/services.js';
 import { createTreasury, treasuryDashboard } from '../treasury/treasury.js';
+import { registerVoter, voterRegistration, withdrawVoter } from '../treasury/voters.js';
 
 const log = createLogger();
 const deny = (code: string, message: string) => ({ error: { code, message } });
@@ -682,20 +680,6 @@ export function createTreasuryGovernanceRoutes() {
             return c.json(notFound, 404);
           }
           const body = c.req.valid('json');
-          // The member-facing path CONTRIBUTES only: payout-class intents
-          // (grant_payout/steward_compensation) are minted exclusively by the
-          // grant-milestone service against an accepted milestone — a public
-          // payout intent with an arbitrary target/amount would become a
-          // disbursement the moment a matching signed action attaches.
-          if (
-            body.target_type !== 'treasury_deposit' &&
-            body.target_type !== 'bounty_contribution'
-          ) {
-            return c.json(
-              deny('target_not_allowed', 'Only deposit-class intents can be created here.'),
-              403,
-            );
-          }
           // Is this a RETRY of an intent that already exists?  `createPaymentIntent`
           // answers a replay from the idempotency key before its own gates —
           // "a replay of an ALREADY-CREATED intent has no new side effects" —
@@ -754,7 +738,6 @@ export function createTreasuryGovernanceRoutes() {
           }
           const result = await createPaymentIntent(services, {
             userId: auth.userId,
-            actorUserId: auth.userId,
             roomId,
             targetType: body.target_type,
             targetId: body.target_id,
@@ -938,176 +921,94 @@ export function createTreasuryGovernanceRoutes() {
         },
       )
 
-      // --- Grants (WS-M.5.1a) ------------------------------------------------------
-      .get('/rooms/:roomId/treasury/grants', authMiddleware(), roomParam, async (c) => {
+      // --- Voting on the ledger (GL.7) -------------------------------------------
+      .post(
+        '/rooms/:roomId/governance/actions/draft',
+        authMiddleware(),
+        requireVerifiedAccount(),
+        requireAdult(),
+        // Bot-prevention layer 3: every action drafted here is governance power.
+        requireGovernanceEligibility(),
+        roomParam,
+        zValidator('json', roomActionDraftRequestSchema),
+        async (c) => {
+          const auth = requireAuth(c);
+          const gate = flagGate('crypto');
+          if (gate) return c.json(deny(gate.code, gate.message), 503);
+          const body = c.req.valid('json');
+          const draft = await draftRoomAction(getTreasuryServices(), {
+            roomId: c.req.valid('param').roomId,
+            userId: auth.userId,
+            actionType: body.action_type,
+            deploymentId: body.deployment_id,
+            actor: body.actor,
+            proposalId: body.proposal_id,
+            choice: body.choice,
+            exitAddress: body.exit_address,
+          });
+          if (!draft.ok) return c.json(deny(draft.code, draft.message), 409);
+          return c.json(roomActionDraftResponseSchema.parse({ message: draft.message }));
+        },
+      )
+      .get('/rooms/:roomId/governance/voter', authMiddleware(), roomParam, async (c) => {
         const auth = requireAuth(c);
         const gate = flagGate('governance');
         if (gate) return c.json(deny(gate.code, gate.message), 503);
         const services = getTreasuryServices();
         const roomId = c.req.valid('param').roomId;
-        const rooms = getKnomosisServices().rooms;
-        if (rooms === null || !(await rooms.contentVisibleToUser(roomId, auth.userId))) {
-          return c.json(notFound, 404);
-        }
-        const grants = await services.grants.listByRoom(roomId, 100);
+        if (!(await services.rooms.isMember(roomId, auth.userId))) return c.json(notFound, 404);
         return c.json(
-          grantListResponseSchema.parse({
-            grants: grants.map((g) => ({
-              grant_id: g.grantId,
-              room_id: g.roomId,
-              treasury_id: g.treasuryId,
-              proposal_id: g.proposalId,
-              recipient_ref: g.recipientRef,
-              purpose: g.purpose,
-              amount: g.amount,
-              asset: g.asset,
-              milestones: g.milestones.map((m) => ({
-                milestone_id: m.milestoneId,
-                description: m.description,
-                amount: m.amount,
-                state: m.state,
-                payment_intent_id: m.paymentIntentId,
-              })),
-              milestone_state: g.milestoneState,
-              review_state: g.reviewState,
-              payout_state: g.payoutState,
-              audit_summary: g.auditSummary,
-              created_at: g.createdAt,
-            })),
+          voterRegistrationResponseSchema.parse({
+            registration: await voterRegistration(services, roomId, auth.userId),
           }),
         );
       })
       .post(
-        '/rooms/:roomId/treasury/grants/:grantId/review',
+        '/rooms/:roomId/governance/voter',
         authMiddleware(),
-        // Review clearance is the payout prerequisite — the same verified+
-        // adult bar as the milestone route it unlocks (sweep).
         requireVerifiedAccount(),
         requireAdult(),
-        zValidator('param', z.object({ roomId: uuidSchema, grantId: uuidSchema })),
-        zValidator(
-          'json',
-          z.object({ review_state: z.enum(['independent_review', 'cleared', 'flagged']) }).strict(),
-        ),
-        async (c) => {
-          const auth = requireAuth(c);
-          const gate = flagGate('governance');
-          if (gate) return c.json(deny(gate.code, gate.message), 503);
-          const services = getTreasuryServices();
-          const { roomId, grantId } = c.req.valid('param');
-          // Review CLEARANCE gates disbursement (milestone acceptance requires
-          // it) — a reviewer authority, not mere membership: room stewards or
-          // platform staff (the service still blocks proposer/recipient COI).
-          if (!isPlatformStaff(auth) && !(await services.rooms.isSteward(roomId, auth.userId))) {
-            return c.json(notFound, 404);
-          }
-          const result = await setGrantReview(services, {
-            roomId,
-            grantId,
-            reviewState: c.req.valid('json').review_state,
-            reviewerUserId: auth.userId,
-          });
-          if ('code' in result) return tgError(c, result);
-          return c.json({ review_state: result.grant.reviewState });
-        },
-      )
-      .post(
-        '/rooms/:roomId/treasury/grants/:grantId/milestones/:milestoneId',
-        authMiddleware(),
-        // Milestone transitions mutate DISBURSEMENT state (acceptance mints
-        // the payout intent): the same verified+adult bar as every other
-        // fund-moving treasury action (W12).
-        requireVerifiedAccount(),
-        requireAdult(),
-        zValidator(
-          'param',
-          z.object({ roomId: uuidSchema, grantId: uuidSchema, milestoneId: uuidSchema }),
-        ),
-        zValidator('json', grantMilestoneUpdateRequestSchema),
-        async (c) => {
-          const auth = requireAuth(c);
-          const gate = flagGate('crypto');
-          if (gate) return c.json(deny(gate.code, gate.message), 503);
-          const services = getTreasuryServices();
-          const { roomId, grantId, milestoneId } = c.req.valid('param');
-          if (!(await services.rooms.isSteward(roomId, auth.userId))) {
-            return c.json(notFound, 404);
-          }
-          const result = await updateGrantMilestone(services, {
-            roomId,
-            grantId,
-            milestoneId,
-            state: c.req.valid('json').state,
-            actorUserId: auth.userId,
-          });
-          if ('code' in result) return tgError(c, result);
-          return c.json({ milestone_state: result.grant.milestoneState });
-        },
-      )
-      .post(
-        '/rooms/:roomId/treasury/grants/:grantId/clawback',
-        authMiddleware(),
-        zValidator('param', z.object({ roomId: uuidSchema, grantId: uuidSchema })),
-        zValidator('json', z.object({ note: z.string().trim().min(1).max(2_000) }).strict()),
-        async (c) => {
-          const auth = requireAuth(c);
-          const gate = flagGate('crypto');
-          if (gate) return c.json(deny(gate.code, gate.message), 503);
-          if (!isPlatformStaff(auth)) {
-            return c.json(deny('platform_review_required', 'Clawback needs platform review.'), 403);
-          }
-          const services = getTreasuryServices();
-          const { roomId, grantId } = c.req.valid('param');
-          const result = await markGrantClawedBack(services, {
-            roomId,
-            grantId,
-            actorUserId: auth.userId,
-            note: c.req.valid('json').note,
-          });
-          if ('code' in result) return tgError(c, result);
-          return c.json({ payout_state: result.grant.payoutState });
-        },
-      )
-
-      // --- Proposal signing / challenges (WS-M.2.3b-1 + 4.3a) --------------------
-      .post(
-        '/rooms/:roomId/governance/proposals/:proposalId/sign',
-        authMiddleware(),
-        // Parity with the WS-L signed-action routes: a wallet signature is a
-        // real-asset governance act — verified account + adult gate required.
-        requireVerifiedAccount(),
-        requireAdult(),
-        // Bot-prevention layer 3: the wallet-signed vote IS governance power.
+        // Bot-prevention layer 3: a place on the voter list is governance power.
         requireGovernanceEligibility(),
-        zValidator('param', z.object({ roomId: uuidSchema, proposalId: uuidSchema })),
-        zValidator('json', proposalSignRequestSchema),
+        roomParam,
+        zValidator('json', voterRegisterRequestSchema),
         async (c) => {
           const auth = requireAuth(c);
-          const gate = flagGate('governance');
+          const gate = flagGate('crypto');
           if (gate) return c.json(deny(gate.code, gate.message), 503);
           const services = getTreasuryServices();
-          const { roomId, proposalId } = c.req.valid('param');
+          const roomId = c.req.valid('param').roomId;
+          if (!(await services.rooms.isMember(roomId, auth.userId))) return c.json(notFound, 404);
           const body = c.req.valid('json');
-          const result = await signProposal(services, {
+          const result = await registerVoter(services, {
             roomId,
-            proposalId,
             userId: auth.userId,
-            purpose: body.purpose,
-            choice: body.choice,
-            deploymentId: body.deployment_id,
             walletAccountId: body.wallet_account_id,
-            typedDataMessage: body.typed_data_message,
-            signature: body.signature,
+            actor: body.actor,
           });
           if ('code' in result) return tgError(c, result);
-          return c.json({
-            signature_id: result.signature.signatureId,
-            weight_snapshot: result.signature.weightSnapshot,
-            eligibility_reason: result.signature.eligibilityReason,
-            tally: result.tally,
-          });
+          return c.json(
+            voterRegistrationResponseSchema.parse({
+              registration: await voterRegistration(services, roomId, auth.userId),
+            }),
+            202,
+          );
         },
       )
+      // Leaving is always open: no flag, and no membership, is asked for it.
+      .delete('/rooms/:roomId/governance/voter', authMiddleware(), roomParam, async (c) => {
+        const auth = requireAuth(c);
+        const services = getTreasuryServices();
+        const roomId = c.req.valid('param').roomId;
+        await withdrawVoter(services, { roomId, userId: auth.userId });
+        return c.json(
+          voterRegistrationResponseSchema.parse({
+            registration: await voterRegistration(services, roomId, auth.userId),
+          }),
+        );
+      })
+
+      // --- Challenges (WS-M.4.3a) ------------------------------------------------
       .post(
         '/rooms/:roomId/governance/proposals/:proposalId/challenge',
         authMiddleware(),
@@ -1143,7 +1044,7 @@ export function createTreasuryGovernanceRoutes() {
         '/rooms/:roomId/governance/challenges/:challengeId/resolve',
         authMiddleware(),
         // Resolution CLEARS the execution blocker on a real-asset proposal —
-        // the same verified+adult bar as signing/delegation/execution applies
+        // the same verified+adult bar as voting applies
         // (a teen or unverified steward must not dismiss the last blocker and
         // hand another steward a clear execute) (W14).
         requireVerifiedAccount(),
@@ -1176,95 +1077,6 @@ export function createTreasuryGovernanceRoutes() {
           return c.json({ state: result.challenge.state });
         },
       )
-
-      // --- Delegation (WS-M.4.2c-3) ------------------------------------------------
-      .post(
-        '/rooms/:roomId/governance/delegations',
-        authMiddleware(),
-        // Bot-prevention layer 3: delegating voting power is governance power
-        // (the delegate's own exercise of it is gated again at /sign).
-        requireGovernanceEligibility(),
-        roomParam,
-        zValidator('json', delegationCreateRequestSchema),
-        async (c) => {
-          const auth = requireAuth(c);
-          const gate = flagGate('governance');
-          if (gate) return c.json(deny(gate.code, gate.message), 503);
-          // Delegation SHIFTS production voting power: the same verified +
-          // adult bar as casting the ballot directly, or an account that
-          // cannot vote treasury-controlling proposals could still route its
-          // unit through an adult delegate (PR #144 W11).
-          if (!auth.accountVerified) {
-            return c.json(deny('verification_required', 'Verify your account to continue'), 403);
-          }
-          if (auth.ageBand !== 'adult') {
-            return c.json(deny('adult_required', 'This feature is not available'), 403);
-          }
-          const services = getTreasuryServices();
-          const roomId = c.req.valid('param').roomId;
-          const body = c.req.valid('json');
-          if (
-            !(await services.rooms.isMember(roomId, auth.userId)) ||
-            !(await services.rooms.isMember(roomId, body.delegate_user_id))
-          ) {
-            return c.json(notFound, 404);
-          }
-          const result = await createDelegation(services, {
-            roomId,
-            delegatorUserId: auth.userId,
-            delegateUserId: body.delegate_user_id,
-            scope: body.scope,
-          });
-          if ('code' in result) return tgError(c, result);
-          return c.json({ delegation_id: result.delegation.delegationId }, 201);
-        },
-      )
-      .post(
-        '/rooms/:roomId/governance/delegations/:delegationId/revoke',
-        authMiddleware(),
-        zValidator('param', z.object({ roomId: uuidSchema, delegationId: uuidSchema })),
-        async (c) => {
-          const auth = requireAuth(c);
-          const gate = flagGate('governance');
-          if (gate) return c.json(deny(gate.code, gate.message), 503);
-          const services = getTreasuryServices();
-          const { roomId, delegationId } = c.req.valid('param');
-          const result = await revokeDelegation(services, {
-            roomId,
-            delegationId,
-            actorUserId: auth.userId,
-            isPlatformStaff: isPlatformStaff(auth),
-          });
-          if ('code' in result) return tgError(c, result);
-          return c.json({ state: result.delegation.state });
-        },
-      )
-      .get('/rooms/:roomId/governance/delegations', authMiddleware(), roomParam, async (c) => {
-        const auth = requireAuth(c);
-        const gate = flagGate('governance');
-        if (gate) return c.json(deny(gate.code, gate.message), 503);
-        const services = getTreasuryServices();
-        const roomId = c.req.valid('param').roomId;
-        const rooms = getKnomosisServices().rooms;
-        if (rooms === null || !(await rooms.contentVisibleToUser(roomId, auth.userId))) {
-          return c.json(notFound, 404);
-        }
-        const delegations = await services.delegations.listByRoom(roomId, 200);
-        return c.json(
-          delegationListResponseSchema.parse({
-            delegations: delegations.map((d) => ({
-              delegation_id: d.delegationId,
-              room_id: d.roomId,
-              delegator_user_id: d.delegatorUserId,
-              delegate_user_id: d.delegateUserId,
-              scope: d.scope,
-              state: d.state,
-              created_at: d.createdAt,
-              revoked_at: d.revokedAt,
-            })),
-          }),
-        );
-      })
 
       // --- Accounting export (WS-M.5.2b) + audit-chain verification --------------
       .get(

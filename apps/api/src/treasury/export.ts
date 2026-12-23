@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-M.5.2b — the accounting/tax export.  Rows are generated ONLY from
-// settled intent history (finalized deposits/disbursements, post-submission
-// reversals); assets whose LATEST reconciliation snapshot is divergent are
+// settled history (finalized deposits, payouts the ledger made,
+// post-submission reversals); assets whose LATEST reconciliation snapshot is divergent are
 // EXCLUDED and counted in `excluded_unreconciled` — flagged, never silently
 // included.  Values are event-time records (the quote captured on the intent),
 // never live rates; USD equivalents are null until a rate oracle ships (an
@@ -10,6 +10,7 @@
 // authorized finance/compliance staff) is enforced at the route.
 
 import type { AccountingExportResponse, AccountingExportRow } from '@licio/shared';
+import type { GovernanceProposalStore } from '../knomosis/stores.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { PaymentIntentStore, SnapshotStore, TreasuryStore } from './stores.js';
 import { allIntentsForTreasury } from './treasury-reconciliation.js';
@@ -18,10 +19,10 @@ export interface ExportDeps {
   treasuries: TreasuryStore;
   intents: PaymentIntentStore;
   snapshots: SnapshotStore;
+  proposals: GovernanceProposalStore;
   now: () => number;
 }
 
-const DEPOSIT_TARGETS = new Set(['treasury_deposit', 'bounty_contribution']);
 /** Post-submission states that represent a reversal for accounting purposes. */
 const REVERSAL_STATES = new Set(['reverted', 'reorged']);
 
@@ -43,7 +44,10 @@ export async function buildAccountingExport(
   // rows from older export periods on busy treasuries (tax records must be
   // complete or explicitly excluded, never truncated).
   const intents = await allIntentsForTreasury(deps.intents, treasury.treasuryId);
-  for (const asset of new Set(intents.map((intent) => intent.asset))) {
+  const payouts = (
+    await deps.proposals.listLedgerPayouts(input.roomId, input.periodStartIso)
+  ).filter((row) => row.executedAt !== null);
+  for (const asset of new Set([...intents, ...payouts].map((row) => row.asset ?? ''))) {
     const latest = await deps.snapshots.latestByTreasuryAsset(treasury.treasuryId, asset);
     // NO snapshot yet ⇒ the asset has never passed zero-or-explained
     // reconciliation: its rows are EXCLUDED + counted, never exported on faith.
@@ -52,31 +56,39 @@ export async function buildAccountingExport(
 
   const rows: AccountingExportRow[] = [];
   let excluded = 0;
+  const add = (row: Omit<AccountingExportRow, 'reconciliation_result'>): void => {
+    const at = Date.parse(row.occurred_at);
+    if (at < startMs || at >= endMs) return;
+    const result = assetResult.get(row.asset) ?? 'divergent';
+    // Flagged via excluded_unreconciled, never silently included.
+    if (result === 'divergent') excluded += 1;
+    else rows.push({ ...row, reconciliation_result: result });
+  };
   for (const intent of intents) {
-    const occurredMs = Date.parse(intent.updatedAt);
-    if (occurredMs < startMs || occurredMs >= endMs) continue;
-    const isFinalized = intent.executionState === 'finalized';
     const isReversal = REVERSAL_STATES.has(intent.executionState);
-    if (!isFinalized && !isReversal) continue;
-    const result = assetResult.get(intent.asset) ?? 'explained';
-    if (result === 'divergent') {
-      excluded += 1;
-      continue; // flagged via excluded_unreconciled, never silently included
-    }
-    rows.push({
-      event_kind: isReversal
-        ? 'reversal'
-        : DEPOSIT_TARGETS.has(intent.targetType)
-          ? 'deposit'
-          : 'disbursement',
+    if (intent.executionState !== 'finalized' && !isReversal) continue;
+    add({
+      event_kind: isReversal ? 'reversal' : 'deposit',
       receipt_id: intent.receiptId,
       tx_hash: null, // populated once the indexer exposes per-intent hashes
       asset: intent.asset,
       amount: intent.amount,
       usd_equivalent_at_event: null,
-      category: DEPOSIT_TARGETS.has(intent.targetType) ? null : intent.targetType,
-      reconciliation_result: result,
+      category: null,
       occurred_at: intent.updatedAt,
+    });
+  }
+  for (const payout of payouts) {
+    add({
+      event_kind: 'disbursement',
+      receipt_id: null,
+      tx_hash: null,
+      // An asset Licio has no name for was never reconciled, so it is excluded.
+      asset: payout.asset ?? '',
+      amount: payout.requestedAmount ?? '0',
+      usd_equivalent_at_event: null,
+      category: payout.proposalType,
+      occurred_at: payout.executedAt ?? '',
     });
   }
   rows.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));

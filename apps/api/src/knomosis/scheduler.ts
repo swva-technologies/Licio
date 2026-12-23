@@ -109,7 +109,7 @@ export async function runKnomosisTick(
           // must also pause the matching resubmissions (WS-L.3.5c).
           const specific = ACTION_KILL_SWITCH[actionType];
           return (
-            specific !== undefined &&
+            specific !== null &&
             (await killSwitchDecision(services.configStore, specific, { roomId, region })).engaged
           );
         };

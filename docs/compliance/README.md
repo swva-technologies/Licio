@@ -63,9 +63,7 @@ modified** in their verdict semantics:
   about — and both legs used to derive them from their OWN local tables.
   `packages/shared/src/knomosis/compliance-mapping.ts` is now the only copy, and
   it lives in the package both contexts already import, so there is nowhere left
-  to put a second one. Every drift between those tables was a real defect: a
-  `steward_compensation` intent settles through a `grant_payout` action, so a
-  raw `targetType === actionType` comparison rejected a valid payout; a static
+  to put a second one. Every drift between those tables was a real defect: a static
   action→cell table asked for `production_payments` on a testnet deployment,
   where only `testnet_transactions` is enabled. The cell derivation is
   **environment-aware** for that reason, and a test walks the whole target enum
@@ -73,10 +71,8 @@ modified** in their verdict semantics:
 
   **`reviewSubject` — who the review is about, which is not always the caller.**
   A disbursement from a room treasury belongs to the **room**, not to whichever
-  steward authorized it (the same rule the room-owned payout intent already
-  states about itself). Attributed to the actor it would open a separate review
-  per steward for ONE payout, and leave that review unfindable from the fraud
-  queue — which knows the intent and its room, and never learns the steward.
+  member enacts it: the members decided it together. Attributed to the actor it
+  would open a separate review per member who tries for ONE payout.
   `reviewSubjectFor` derives it on the port both legs share, from the §22.2
   feature cell each already computes for its jurisdiction check
   (`ACTION_FEATURE_CELL` / `featureCellFor`): pay-in ⇒ the payer,
@@ -85,8 +81,8 @@ modified** in their verdict semantics:
   `userId` stays the **actor**, and the actor's **region** resolves from it (a
   room declares no jurisdiction; the human authorizing the movement does). The
   **velocity window follows the subject**: a room's payout stream is the room's,
-  so per-steward buckets would hand each steward a fresh window over the same
-  stream — rotate stewards, walk through the limit — and spend the steward's
+  so per-member buckets would hand each member a fresh window over the same
+  stream — take turns, walk through the limit — and spend a member's
   personal budget on the room's money besides.
 
   **ONE LIVE action per intent, at the database.**  Migration 0089 puts a
@@ -100,10 +96,8 @@ modified** in their verdict semantics:
   index, the in-memory adapter, the replay read, and the auto-attach lookup
   (`getByPaymentIntentId`, live-only) all use, because they must give the same
   answer. While an intent sits `signed`, a caller could otherwise mint a second
-  preflight and submit the same intent again under a different key; for a
-  room-owned payout *another steward* could, because the action idempotency
-  unique is `(actor_user_id, idempotency_key)` and deliberately actor-scoped (a
-  room-wide key would let one member squat another's). Each reservation forwarded
+  preflight and submit the same intent again under a different key, because the
+  action idempotency unique is `(actor_user_id, idempotency_key)`. Each reservation forwarded
   with its own gateway key and MOVED FUNDS, and only one could ever attach to the
   ledger. The exclusive resource is the intent, so the uniqueness lives on the
   reference to it, and the loser replays the winner whoever they are.
@@ -126,18 +120,12 @@ modified** in their verdict semantics:
   submit drop or swap the intent and re-run fraud against a different review.
 
   **Authorization is not a gate.**  A claimed intent's IDENTITY — is it the
-  caller's (or, for a room-owned payout with a null owner, is the caller a
-  STEWARD of the room), and is it this transfer — is checked on every request
-  that names one, retry or not.  Its STATE (in-flight, `signed`) is a gate on
-  minting a NEW action, so a retry skips it.  Conflating the two let a caller who
-  merely knew another member's intent id be treated as its retry: the check that
-  would have stopped them was skipped, the reservation collided on the intent
-  unique, and they were handed that member's action id and status.  The
-  stewardship leg is the same one `/actions/:id` and `submitAction` apply — a
-  room-owned payout has no owner to match, so without it any authenticated user
-  who named the intent id and payload replayed the steward's action id/status
-  (WS-N.2.3d tipping-off), because the retry replay runs before `submitAction`
-  re-checks the `role_permission` gate.
+  caller's, and is it this transfer — is checked on every request that names
+  one, retry or not.  Its STATE (in-flight, `signed`) is a gate on minting a NEW
+  action, so a retry skips it.  Conflating the two let a caller who merely knew
+  another member's intent id be treated as its retry: the check that would have
+  stopped them was skipped, the reservation collided on the intent unique, and
+  they were handed that member's action id and status.
 
   **A claimed `payment_intent_id` is a claim, not a fact.**  It buys the naming
   action a share of that intent's review, so unverified it is a clearance to
@@ -145,11 +133,11 @@ modified** in their verdict semantics:
   that id on ANY later signed transfer of X and skip manual review — the case
   key names the same subject and amount, so `createCase` would hand the new
   transfer the old cleared case. Both WS-L legs therefore verify the intent IS
-  this transfer: the caller's own (or their room's), this room, this asset, this
+  this transfer: the caller's own, this room, this asset, this
   amount, this **target** (`target_type` + `target_id` against the field the
-  signed message commits to — `treasuryId` / `grantId` / `bountyId`; without it
-  a cleared payout intent for grant A covers a same-room, same-asset,
-  same-amount payout to grant B, and B skips its own review), and still inside
+  signed message commits to — `treasuryId` / `bountyId`; without it
+  a cleared intent for bounty A covers a same-room, same-asset, same-amount
+  contribution to bounty B, and B skips its own review), and still inside
   `PAYMENT_INTENT_TIMED_STATES` (the pre-submission window — past it the
   intent's action already exists, so naming it would resurrect a spent
   clearance) and unexpired. A mismatch is **rejected**, never
@@ -182,7 +170,7 @@ modified** in their verdict semantics:
   on reject). There is no compensator: a chain fault leaves the intent `flagged`
   (held) — the safe direction — rather than moving it and racing to put it back.
   Blocking first was the same shape of bug as clearing first: the case-chain
-  write could fail AFTER the CAS while the expiry/clawback sweep terminalized the
+  write could fail AFTER the CAS while the expiry sweep terminalized the
   timed intent before a best-effort revert landed, leaving it blocked/abandoned
   with NO durable reviewer decision. A CAS miss after a recorded decision leaves
   the decision durable and the intent unchanged; a retry is idempotent. And a
@@ -194,7 +182,7 @@ modified** in their verdict semantics:
   (a policy can change during the token TTL — that is what the re-check is
   for), and the WS-M intent preflight. A policy is **per-cell**, so a region
   enabling payments while disabling `governance` answers `blocked` for a
-  `proposal_sign` (the region-wide reading would have said `allowed` off the
+  `proposal_vote` (the region-wide reading would have said `allowed` off the
   payments cells), and demanding *both* real-funds cells would wrongly reject
   a deposit in a deposits-only region. `asset_flags` gates the asset
   **independently**: a barred asset is `blocked` however open its cell is, and
@@ -491,13 +479,8 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
   the jurisdiction gate uses, not the locale subtag alone — so a regional incident
   pause covers a member VERIFIED in the paused region even when their account
   locale resolves elsewhere (a locale-only scope would have let them act).  And a
-  regional pause must resolve a region from the ACTOR, never `null`: a room-owned
-  payout intent has a null OWNER, so `createPaymentIntent` scopes its
-  `payment_intent_creation` kill switch by `userId ?? actorUserId` (the acting
-  steward).  Passing the null owner's region read as `null`, which
-  `killSwitchDecision` treats as inside EVERY regional scope — so one region's
-  incident would have halted ALL room-owned payout creation globally while
-  member deposits stayed correctly region-scoped.
+  regional pause resolves its region from the acting member, never `null`, which
+  `killSwitchDecision` treats as inside EVERY regional scope.
 - **Velocity counting reserves, never reconciles down.**  Each `fraudRisk`
   call reserves a check (preflight + submit ≈ 2 per action, and the limits
   carry that factor); a rejected action's reservation is deliberately kept.
@@ -722,7 +705,7 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
 - **A fund transfer screens EVERY counterparty.**  Both legs screened
   `recipient ?? actor`, which quietly means a deposit (no recipient) screens its
   actor at every action while a payout screens only its recipient and NEVER its
-  actor. A steward's wallet was therefore address-screened exactly once, at link
+  actor. A member's wallet was therefore address-screened exactly once, at link
   — so a link-time outage, or a match whose case could not be recorded, left an
   unscreened wallet authorizing real payouts for good. Sanctions apply to both
   counterparties, so `screeningTargetsFor` returns both (deduped) and
@@ -789,15 +772,7 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
   scan + rate limits), and the appeal edge (before the same scan):
 
   1. **Authorization and validation first** — is the caller who they say, is the
-     room theirs, does the claimed intent belong to them (a room-owned payout is
-     authorized by current stewardship OR by being the original actor of the
-     action already settling it — a retry of one's OWN submission survives a role
-     revocation).  That original-actor check reads the action in ANY state (the
-     caller's own idempotency-scoped row, else the newest for the intent) — a
-     LIVE-only lookup would miss a `failed`/`reverted` action, so a lost-response
-     retry of a payout that reached the gateway and failed, by a steward whose
-     role was since revoked, would be denied `intent_mismatch` before it could
-     replay its own status.  This applies to EVERY request, retry or not; a retry
+     room theirs, does the claimed intent belong to them?  This applies to EVERY request, retry or not; a retry
      is not exempt from proving whose work it is replaying.  (Conflating this with
      a gate is how a caller who merely knew another member's intent id got handed
      that member's action.)
@@ -821,27 +796,11 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
   stale corpse from a prior attempt never re-attaches in a loop.  The ordering
   rule is about answering the client truthfully; the ledger's guarantee is the
   sweep's, and it is stated with it below.
-- **A payout binds its recipient BEFORE the action forwards, not only at the
-  attach.**  A `grant_payout` / `steward_compensation` intent names a grant, and
-  the grant names who may be paid.  Matching the intent's TARGET (grant A),
-  amount, and asset only proves the action names grant A — a steward could sign a
-  payout under A's cleared intent, same amount/asset, to a DIFFERENT address.
-  The attach's recipient check would catch it, but that runs AFTER the WS-L
-  submit forwarded the transfer — the money already moved, outside the intent
-  ledger/export.  So the intent-claim gate (`verifyClaimedIntent`) runs the SAME
-  `bindPayoutRecipient` the attach does — ONE definition, so the pre-forward gate
-  and the attach can never disagree about who a payout may pay — at PREFLIGHT
-  (the mint path); the submit rides a token binding the exact typed-data hash
-  (recipient included), so it cannot swap the recipient after.  A REPLAY skips
-  it: the recipient is a MINT gate, not identity, and the action already
-  forwarded under a vetted recipient — re-checking would let a grant clawed back
-  SINCE strand the recovery.  A `user:<id>` grant recipient binds to one of that
-  member's linked wallets **on the payout's CHAIN** (the intent treasury's
-  deployment chain), never chain-agnostically: wallets are chain-scoped and the
-  actor path already enforces `wallet.chainId === deployment.chain_id`, so binding
-  across chains would let a payout on chain B settle to an address the recipient
-  only controls on chain A — where the same address may be a different or
-  uncontrolled contract.  An unresolvable deployment chain fails the bind CLOSED.
+- **A payout names its recipient before the vote.**  The proposal holds the
+  recipient's ledger account and the amount; the recipient is screened when it is
+  created, and the ledger pays exactly what was voted on.  A recipient who turns
+  up on a list after the vote is stopped by the steward's cancel and by nothing
+  else (`docs/planning/24-room-votes-on-the-ledger.md`, section 5).
 - **A claimed intent binds its DEPLOYMENT before the action forwards, too.**  The
   intent draws on its treasury, and every treasury is pinned to ONE deployment;
   the signed action moves funds on `body.deployment_id`.  Matching the intent's
@@ -864,10 +823,7 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
   2. no reaper may abandon an intent whose action exists.  The guard lives in
      `orphanActionFor` (one definition — the sweep that ATTACHES and the reapers
      that must not DESTROY have to agree about it exactly), and BOTH reapers ask
-     it: the expiry sweep AND `abandonOpenIntent`, the choke point a grant
-     clawback (`markGrantClawedBack`) and a user cancel both ride — a clawback
-     landing after a payout submitted but before it bound would otherwise reap
-     the intent `reconcileIntents` no longer scans;
+     it: the expiry sweep AND the allowance re-check that abandons a retry;
   3. the attach must be allowed to land on an expired intent.  It was not: the
      expiry guard refused every transition but `abandoned`, so the money could
      be reaped and never re-bound.  `submitted` is now exempt, because it is

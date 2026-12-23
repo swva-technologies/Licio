@@ -82,14 +82,18 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
     expect(await client().getAccountByAddress(`0x${'aa'.repeat(20)}`)).toEqual({ kind: 'missing' });
   });
 
-  it('reads balances, the action budget and a room', async () => {
+  it('reads balances, the action budget, a room and its proposal', async () => {
     expect(await client().getBalances('1')).toMatchObject({
       value: { balances: { '0': '900', '1': '25000' } },
     });
     expect(await client().getBudget('1')).toMatchObject({ value: { actorId: '1' } });
     expect(await client().getRoom('1')).toMatchObject({
-      value: { room: '1', steward: '3', treasury: ledgerTreasuryAccount('1') },
+      value: { room: '1', steward: '3', treasury: ledgerTreasuryAccount('1'), members: 1n },
     });
+    expect(await client().getProposal('1', '0')).toMatchObject({
+      value: { effect: { kind: 'payout', recipient: '1', amount: 5n }, outcome: 'pending' },
+    });
+    expect(await client().getProposal('1', '9')).toEqual({ kind: 'missing' });
     expect(await client().getRoom('9')).toEqual({ kind: 'missing' });
   });
 
