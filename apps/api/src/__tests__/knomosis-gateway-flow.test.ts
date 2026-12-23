@@ -7,7 +7,7 @@
 // FAIL-CLOSED gap halt and rebuild, three-source reconciliation, and the
 // treasury-expansion gate.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import { purgeFinancialWalletData } from '../knomosis/data-rights.js';
 import { type IngestDeps, ingestGatewayEvents, rebuildFromSnapshot } from '../knomosis/ingest.js';
@@ -693,6 +693,26 @@ describe('WS-L.3.3 ingestion', () => {
     expect(await receipts.getByAction(record.actionRecordId, 'public')).toMatchObject({
       finalState: 'finalized',
     });
+    expect(h.notified).toEqual(['settled', 'finalized']);
+  });
+
+  it('finalizes on the next pass an action whose receipts could not be written', async () => {
+    const h = await setup();
+    h.fixture.gateway.final = false;
+    const record = await submitted(h, await deposit(h));
+    await ingest(h);
+    h.fixture.gateway.final = true;
+    const { receipts } = h.fixture.knomosis;
+    const upsert = vi.spyOn(receipts, 'upsert').mockRejectedValueOnce(new Error('store down'));
+    await expect(ingest(h)).rejects.toThrow('store down');
+    upsert.mockRestore();
+    await ingest(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    for (const kind of ['public', 'private'] as const) {
+      expect(await receipts.getByAction(record.actionRecordId, kind)).toMatchObject({
+        finalState: 'finalized',
+      });
+    }
     expect(h.notified).toEqual(['settled', 'finalized']);
   });
 

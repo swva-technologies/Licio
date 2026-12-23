@@ -170,14 +170,16 @@ async function failSpent(deps: IngestDeps, record: KnomosisActionRecordEntity): 
 }
 
 /** Finalize what was settled while the ledger could still undo it.  Its entries
- *  are behind the cursor, so no event will come for them again. */
+ *  are behind the cursor, so no event will come for them again: the receipts
+ *  are written first, and an action whose receipts failed is still `settled`
+ *  for the next pass. */
 async function finalizeSettled(deps: IngestDeps, deploymentId: string): Promise<number> {
   let finalized = 0;
   for await (const record of inFlightActions(deps.actions, deploymentId)) {
     if (record.submissionState !== 'settled') continue;
+    await writeReceipts(deps, { ...record, submissionState: 'finalized' });
     const updated = await applyTransition(deps, record, 'finalized', null);
     if (updated === null) continue;
-    await writeReceipts(deps, updated);
     await deps.notifyActor(updated.actorUserId, updated.actionRecordId, 'finalized');
     finalized += 1;
   }
