@@ -31,8 +31,6 @@ export interface KnomosisRuntimeConfig {
   siweClockSkewMs: number;
   /** Preflight-token TTL (WS-L.3.1c, default 5 minutes). */
   preflightTokenTtlMs: number;
-  /** Signed-action expiration window the server will accept (seconds). */
-  actionExpirationMaxSeconds: number;
   /** Wallet abuse limits (WS-L.2.5d). */
   maxWalletsPerUser: number;
   relinkCooldownDays: number;
@@ -83,7 +81,6 @@ export const DEFAULT_KNOMOSIS_CONFIG: KnomosisRuntimeConfig = {
   siweNonceTtlMs: 5 * 60_000,
   siweClockSkewMs: 30_000,
   preflightTokenTtlMs: 5 * 60_000,
-  actionExpirationMaxSeconds: 15 * 60,
   maxWalletsPerUser: 5,
   relinkCooldownDays: 7,
   linkAttemptsPerHour: 10,
@@ -130,7 +127,6 @@ const VALIDATORS: Readonly<Record<keyof KnomosisRuntimeConfig, z.ZodType>> = {
   siweNonceTtlMs: z.number().int().min(10_000).max(3_600_000),
   siweClockSkewMs: z.number().int().min(0).max(300_000),
   preflightTokenTtlMs: z.number().int().min(10_000).max(3_600_000),
-  actionExpirationMaxSeconds: z.number().int().min(60).max(86_400),
   maxWalletsPerUser: z.number().int().min(1).max(100),
   relinkCooldownDays: z.number().int().min(0).max(365),
   linkAttemptsPerHour: z.number().int().min(1).max(1_000),

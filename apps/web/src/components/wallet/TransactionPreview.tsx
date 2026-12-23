@@ -100,7 +100,11 @@ export function TransactionPreviewCard({
         />
         <Field
           label={t('wallet.preview.chain', 'Chain')}
-          value={`${preview.chain_name} (${preview.chain_id})`}
+          value={
+            preview.chain_id === null
+              ? preview.chain_name
+              : `${preview.chain_name} (${preview.chain_id})`
+          }
         />
         <Field
           label={t('wallet.preview.contract', 'Contract domain')}
@@ -110,10 +114,12 @@ export function TransactionPreviewCard({
           label={t('wallet.preview.jurisdiction', 'Availability')}
           value={preview.jurisdiction_status}
         />
-        <Field
-          label={t('wallet.preview.expiration', 'Signature expires')}
-          value={preview.expiration}
-        />
+        {preview.expiration !== null ? (
+          <Field
+            label={t('wallet.preview.expiration', 'Signature expires')}
+            value={preview.expiration}
+          />
+        ) : null}
         <Field label={t('wallet.preview.nonce', 'Nonce')} value={preview.nonce} />
       </dl>
 

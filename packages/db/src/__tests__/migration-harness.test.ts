@@ -32,6 +32,8 @@ const COMMONS = 'c0000000-0000-4000-8000-000000000000';
  *  room-axes coherence constraints + the §8.3 no-p2p-content trigger this suite
  *  exercises) run against real data. */
 const WSQ_BOUNDARY = 14;
+/** The migration that retires `halted_unsupported_version`. */
+const HALT_RETIRED_IN = '0131_ledger_treasury_and_actions';
 
 interface JournalEntry {
   idx: number;
@@ -92,6 +94,8 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
   const storyRoomless = randomUUID();
   const storyNearA = randomUUID();
   const storyNearB = randomUUID();
+  const deployment = randomUUID();
+  const haltedAction = randomUUID();
 
   beforeAll(async () => {
     root = postgres(DB_URL as string, { max: 1 });
@@ -160,10 +164,37 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     // --- Phase 2: idx 14 → END (the WS-Q chain + every later migration) -------
     for (const tag of tags.slice(WSQ_BOUNDARY)) {
       applying = tag;
+      if (tag === HALT_RETIRED_IN) await seedRetiredHalts(userId);
       for (const stmt of await readStatements(tag)) await client.unsafe(stmt);
     }
     applying = '';
   }, 120_000);
+
+  /** An action and two recorded halts in the state that migration retires. */
+  async function seedRetiredHalts(userId: string): Promise<void> {
+    const wallet = randomUUID();
+    const hash = `0x${'ab'.repeat(32)}`;
+    await client.unsafe(
+      `INSERT INTO wallet.wallet_accounts (wallet_account_id, user_id, address_hash, address_truncated, chain_id, wallet_type)
+       VALUES ('${wallet}', '${userId}', '\\x${'12'.repeat(32)}'::bytea, '0x1212…1212', 11155111, 'eoa')`,
+    );
+    await client.unsafe(
+      `INSERT INTO knomosis.knomosis_deployment
+         (deployment_id, environment, chain_id, l1_bridge_address, runtime_endpoint_ref, contract_manifest_hash, pinned_knomosis_commit)
+       VALUES ('${deployment}', 'testnet', 11155111, '0x${'34'.repeat(20)}', 'ref', '${hash}', '${'cd'.repeat(20)}')`,
+    );
+    await client.unsafe(
+      `INSERT INTO knomosis.knomosis_action_record
+         (action_record_id, deployment_id, action_type, room_id, actor_wallet_account_id, actor_user_id, payload_hash, typed_data_hash, signed_action, reconciliation_state, idempotency_key)
+       VALUES ('${haltedAction}', '${deployment}', 'proposal_sign', '${roomPublic}', '${wallet}', '${userId}', '${hash}', '${hash}', '{}'::jsonb, 'halted_unsupported_version', '${randomUUID()}')`,
+    );
+    const halt = `('${deployment}', 'action', 'event:7.0', 'halted_unsupported_version', 'critical', '{"seq":"7"}'::jsonb, 7)`;
+    await client.unsafe(
+      `INSERT INTO knomosis.knomosis_reconciliation_result
+         (deployment_id, entity_type, entity_ref, outcome, severity, details, low_watermark_seq)
+       VALUES ${halt}, ${halt}`,
+    );
+  }
 
   afterAll(async () => {
     await client?.end({ timeout: 5 });
@@ -178,6 +209,18 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     const rows = await client.unsafe(`SELECT visibility FROM ${table} WHERE ${col} = '${id}'`);
     return (rows[0] as unknown as { visibility: string } | undefined)?.visibility ?? 'MISSING';
   };
+
+  it('carries records of the retired reconciliation halt over', async () => {
+    const [action] = await client.unsafe(
+      `SELECT reconciliation_state FROM knomosis.knomosis_action_record WHERE action_record_id = '${haltedAction}'`,
+    );
+    expect(action?.['reconciliation_state']).toBe('pending');
+    const results = await client.unsafe(
+      `SELECT outcome FROM knomosis.knomosis_reconciliation_result WHERE deployment_id = '${deployment}' ORDER BY seq`,
+    );
+    // Both halts stay on record; the match after them leaves nothing open.
+    expect(results.map((r) => r['outcome'])).toEqual(['mismatch', 'mismatch', 'match']);
+  });
 
   it('seeds the Commons room idempotently', async () => {
     const rows = await client.unsafe(

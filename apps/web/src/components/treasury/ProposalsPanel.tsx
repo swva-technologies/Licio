@@ -10,9 +10,11 @@
 
 import {
   assembleTransactionPreview,
+  buildTypedDataPayload,
   CHARTER_SECTIONS,
   type GovernanceProposal,
   type KnomosisEip712Domain,
+  type KnomosisTypedDataPayload,
   PROPOSAL_CHALLENGE_TYPES,
   PROPOSAL_TYPES,
   type ProductionProposal,
@@ -132,7 +134,7 @@ function ProductionProposalCard({
     purpose: 'vote' | 'approval';
     choice: 'approve' | 'reject' | 'abstain' | null;
     preview: TransactionPreview;
-    message: Record<string, string>;
+    payload: KnomosisTypedDataPayload;
     address: string;
   } | null>(null);
   const [challengeOpen, setChallengeOpen] = useState(false);
@@ -182,7 +184,8 @@ function ProductionProposalCard({
       expiration: signatureExpiration(),
       deploymentId: voteContext.deploymentId,
     };
-    const preview = assembleTransactionPreview('proposal_sign', voteContext.domain, message, {
+    const payload = buildTypedDataPayload('proposal_sign', voteContext.domain, message);
+    const preview = assembleTransactionPreview('proposal_sign', payload, message, {
       roomName: roomName ?? roomId,
       estimatedFee: t('room.proposals.vote.fee', 'None (off-chain signature)'),
       reversibilityStatement: t(
@@ -197,7 +200,7 @@ function ProductionProposalCard({
       supportContact: 'https://licio.app/help',
       displayAmount: null,
     });
-    setPendingVote({ purpose, choice, preview, message, address });
+    setPendingVote({ purpose, choice, preview, payload, address });
   }
 
   async function submitVote(): Promise<void> {
@@ -210,14 +213,12 @@ function ProductionProposalCard({
         setError(t('room.proposals.vote.noProvider', 'No browser wallet is available.'));
         return;
       }
-      const signed = await signTypedData({
+      const signature = await signTypedData({
         provider: provider.provider,
         address: pendingVote.address,
-        actionType: 'proposal_sign',
-        domain: voteContext.domain,
-        message: pendingVote.message,
+        payload: pendingVote.payload,
       });
-      if (signed === null) {
+      if (signature === null) {
         setError(t('room.proposals.vote.rejected', 'The wallet did not sign the ballot.'));
         return;
       }
@@ -228,8 +229,8 @@ function ProductionProposalCard({
           choice: pendingVote.choice,
           deployment_id: voteContext.deploymentId,
           wallet_account_id: voteContext.walletAccountId,
-          typed_data_message: signed.message,
-          signature: signed.signature,
+          typed_data_message: pendingVote.payload.message,
+          signature,
         },
       });
       setPendingVote(null);

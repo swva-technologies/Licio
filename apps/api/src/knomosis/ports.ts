@@ -171,6 +171,18 @@ export const defaultTreasuryObligationsPort: TreasuryObligationsPort = {
   obligationsForWallet: async () => [],
 };
 
+/** WS-M seam: the treasury a room's money is in, on one deployment. */
+export interface RoomTreasuryPort {
+  /** Null when the room has no treasury there. */
+  treasuryFor(
+    roomId: string,
+    deploymentId: string,
+  ): Promise<{ treasuryId: string; account: string } | null>;
+}
+
+/** FAIL-CLOSED default: no treasury container, so no ledger action can be built. */
+export const defaultRoomTreasuryPort: RoomTreasuryPort = { treasuryFor: async () => null };
+
 /** §19.1-safe region resolution: the account's self-declared locale region. */
 export interface RegionResolverPort {
   regionForUser(userId: string): Promise<string | null>;

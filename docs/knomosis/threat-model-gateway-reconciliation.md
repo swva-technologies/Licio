@@ -4,7 +4,7 @@
 |---|---|
 | Task | WS-L.1.2d |
 | Status | reviewed draft |
-| Date | 2026-07-06 |
+| Date | 2026-07-06, revised 2026-12-23 for gateway contract 0.14.22 |
 | Spec refs | SPEC §17 (hard boundaries), §19.5, §22.2, §23.4/§23.5, §25.6, §30.7 (K0/K2) |
 | Feeds | WS-L.3.1a–c (preflight/submit), WS-L.3.4a–b (reconciliation) |
 
@@ -23,9 +23,9 @@ as implemented in `apps/api/src/knomosis/`:
    (`stores.ts`, `drizzle-knomosis-stores.ts`,
    `packages/db/src/schema/knomosis-gateway.ts`, migration
    `packages/db/drizzle/0059_ws_l_knomosis_gateway_wallets.sql`).
-3. **Cross-chain replay** of signed actions on a different chain or
-   deployment, against the EIP-712 domain construction
-   (`packages/shared/src/knomosis/typed-data.ts`, `signatures.ts`,
+3. **Cross-ledger replay** of signed actions on a different deployment,
+   against the EIP-712 domain of a ledger action
+   (`packages/shared/src/knomosis/ledger-action.ts`, `signatures.ts`,
    `pin.ts`).
 
 Out of scope here (covered by sibling WS-L.1.2 documents): bridge/L1 runtime
@@ -38,17 +38,17 @@ in scope as potentially compromised or faulty.
 
 - **Boundary B1 — client → BFF.** The browser is untrusted. Everything it
   sends (typed-data message, signature, idempotency key, preflight token)
-  is re-validated server-side against the shared struct registry
-  (`packages/shared/src/knomosis/typed-data.ts` — the single definition the
-  client renders previews from and the server validates against).
+  is re-validated server-side: the server rebuilds the ledger action from the
+  message with the one function the client built the prompt with
+  (`ledgerActionFor`, `packages/shared/src/knomosis/ledger-binding.ts`).
 - **Boundary B2 — BFF → gateway.** The gateway is reached over HTTPS with a
   file-loaded bearer token (`HttpKnomosisGateway`, `gateway.ts`); the signed
-  action is forwarded as opaque bytes. Neither the gateway nor the BFF ever
+  action is forwarded in the ledger's binary encoding. Neither the gateway nor the BFF ever
   holds user keys (`gateway.ts` header contract; SPEC §25.6).
 - **Boundary B3 — gateway event stream → product DB.** Licio does not tail
-  L1; it consumes the gateway's already-decoded, already-post-reorg event
-  stream by cursor (`ingest.ts`). Events are the only path by which
-  `settled`/`finalized`/`reverted` reach the product DB.
+  L1; it reads the ledger's log of applied actions by cursor (`ingest.ts`).
+  Events are the only path by which `settled`/`finalized` reach the product
+  DB.
 - **Assets at risk:** treasury funds (deposits, grant payouts, bounty
   contributions), governance integrity (proposal signatures, charter
   updates, steward rotations), the accuracy of the product-side financial
@@ -60,9 +60,9 @@ in scope as potentially compromised or faulty.
 
 ### V1 — preflight bypass
 
-**Attack.** Submit a signed action without passing the nine-step preflight
+**Attack.** Submit a signed action without passing the seven-step preflight
 pipeline (action_type → governance_mode → signature → role_permission → caps
-→ policy_conflict → sanctions → fraud_risk → contract_allowlist), or pass
+→ sanctions → fraud_risk), or pass
 preflight with payload A and submit payload B (TOCTOU substitution), or replay
 one preflight pass for many submissions.
 
@@ -82,17 +82,16 @@ escalation (e.g. a member executing a steward-only `grant_payout`).
   `PREFLIGHT_EXPIRED` (401).
 - The token is **typed-data-hash bound** (anti-substitution): `submitAction`
   (`submission.ts`) recomputes the EIP-712 digest from the *submitted*
-  payload via `computeTypedDataDigest` and rejects with `PAYLOAD_MISMATCH`
+  payload via `buildLedgerPayload` and rejects with `PAYLOAD_MISMATCH`
   (409) unless it equals `binding.typedDataHash`. The binding also pins
   `userId`, `actionType`, `roomId`, `deploymentId`, and `walletAccountId`.
 - The pipeline itself fails closed at every step: unregistered action type
   (`ACTION_TYPE_UNKNOWN`), unknown/inactive deployment (`pin.ts`
   `pinnedDeployment`), frozen governance, wallet not active / not the
-  signer (financial-domain HMAC comparison against `address_hash`),
-  un-allowlisted verifying contract (`isContractAllowed`, exact lowercase
-  match, empty list rejects all), and — in real-funds environments —
-  *unavailable* sanctions screening or *unknown* jurisdiction both reject
-  (`preflight.ts` steps 7–8).
+  signer (financial-domain HMAC comparison against `address_hash`), a room
+  with no treasury on the deployment, a ledger that cannot be read, and — in
+  real-funds environments — *unavailable* sanctions screening or *unknown*
+  jurisdiction both reject (`preflight.ts` step 6).
 - The route layer adds the WS-L.3.5 kill switch: `POST /actions/submit`
   checks `killSwitchDecision(…, 'action_submission', …)` before any state is
   consumed (`apps/api/src/routes/knomosis.ts`), and the kill-switch registry
@@ -101,13 +100,9 @@ escalation (e.g. a member executing a steward-only `grant_payout`).
 - Every preflight outcome (pass or typed failure) is appended to the
   immutable audit log (`audited(...)` in `preflight.ts`; SPEC §23.5).
 
-**Residual.** The token binding covers the payload hash, not the signature
-bytes: a same-user submission could pair the preflighted message with
-different (invalid) signature bytes. This cannot move funds — the Knomosis
-kernel independently verifies the signature and the recomputed digest still
-must match — the worst case is a kernel-declined action recorded `failed`.
-Accepted; the kernel is the enforcement point of record for signatures at
-execution time.
+**Residual.** None identified. The token binds the payload hash rather than
+the signature bytes, so submission verifies the signature again before it
+forwards (`ledgerSignatureFailure`), and the kernel verifies it once more.
 
 ### V2 — idempotency-key collision
 
@@ -140,7 +135,10 @@ action.
   and the scheduler re-submits with the **same** key
   (`resubmitPendingActions`), so retry-after-timeout can never
   double-execute; the fake and HTTP gateways both replay the original
-  verdict for a seen key (`gateway.ts`).
+  verdict for a seen key (`gateway.ts`). A key the gateway has forgotten is
+  harmless too: the ledger applies one action per nonce (V3), and
+  `lostVerdictFromLedger` tells a refused retry apart from an action whose
+  first attempt was applied.
 
 **Residual.** None identified beyond UUID randomness assumptions.
 
@@ -151,82 +149,66 @@ execute it twice; or race two concurrent submissions of the same nonce.
 
 **Mitigations.**
 
-- Every registered struct carries the binding quartet `actor`, `nonce`,
-  `expiration`, `deploymentId` (`bindingFields`,
-  `packages/shared/src/knomosis/typed-data.ts`) — there is no signed action
-  without a nonce, by schema.
-- Nonces are **durable and atomically consumed per (user, deployment)**:
-  `primaryKey({ columns: [t.userId, t.deploymentId, t.nonce] })` on
-  `knomosis_action_nonce` (schema + migration 0059);
-  `DrizzleActionNonceStore.tryConsume` is `INSERT … ON CONFLICT DO NOTHING
-  RETURNING` (`drizzle-knomosis-stores.ts`), so exactly one of two racing
-  submissions wins. Consumption happens **before** the gateway call
-  (`submission.ts`, WS-L.3.2c) — a replayed action dies at the BFF, never
-  reaching the kernel twice. Gaps are permitted; reuse is not.
-- Preflight performs an advisory `isUsed` check (`NonceUsedPort`,
-  `preflight.ts` step 3) so users get a clean `NONCE_REUSED` failure early;
-  the *enforcement* point is the atomic consume at submission, closing the
-  preflight→submit TOCTOU window.
-- **Expiration bounds the replay window**: preflight rejects
-  `expiration ≤ now` and `expiration > now + actionExpirationMaxSeconds`
-  (default 15 min, `config.ts`), so a captured-but-unsubmitted signature is
-  short-lived even if its nonce is never burned.
+- **The ledger's nonce is the anti-replay mechanism.** Every ledger action
+  carries its signer's account and nonce as signed fields
+  (`ledgerTypedData`, `packages/shared/src/knomosis/ledger-action.ts`), and
+  the kernel admits an action only when the nonce is the account's next.
+  That no signed action is ever logged twice is a theorem of the ledger
+  (`Runtime.nonce_never_reused`, Knomosis `LegalKernel/Runtime/ReplayProtection.lean`).
+- **One live action per nonce in Licio**: the partial unique index
+  `knomosis_action_ledger_nonce_uq` over (deployment, signer, nonce) covers
+  every record that has not failed, so exactly one of two racing submissions
+  reserves the nonce.
+- Preflight asks the ledger for the account's next nonce and refuses any other
+  (`NONCE_REUSED`), so a user gets a clean failure before anything is reserved.
 - **Malleability twin replay** is closed independently of the nonce:
   `classifyEcdsaSignature` (`signatures.ts`) rejects any 65-byte signature
-  with s > n/2 before recovery, so the (r, n−s) twin of a captured signature
-  is not a distinct replayable artifact. (The twin has the same message and
-  nonce anyway; low-s is defense in depth and matters for any downstream
-  system keyed on signature bytes.)
+  with s > n/2, so the (r, n−s) twin of a captured signature is not a distinct
+  artifact. The twin has the same nonce anyway.
 
-**Residual.** The nonce table grows monotonically (one row per consumed
-nonce). Retention/pruning is a WS-N/data-retention concern; rows must never
-be pruned inside any window in which the corresponding signature could still
-be unexpired — tracked for WS-L.3 hardening.
+**Residual.** A ledger action has no expiry: a signature captured before it was
+submitted stays usable until the account spends that nonce on something else.
+The Knomosis plan adds a signed expiry with the sequencing work (unit SQ.8b);
+until then the user who wants to void a signature signs another action.
 
-### V4 — cross-chain / cross-deployment replay
+### V4 — cross-ledger / cross-deployment replay
 
 **Attack.** Take an action validly signed for deployment A (testnet, or
-capped production on chain X) and replay it against deployment B (mature
-production on chain Y), where the same wallet exists and the nonce is fresh —
-the classic cross-chain replay of §25.6 and the WS-L.1.2d task card.
+capped production) and replay it against deployment B (mature production),
+where the same wallet has an account and the nonce is next: the classic
+cross-chain replay of §25.6 and the WS-L.1.2d task card.
 
-**Mitigations (chain-ID binding confirmed).**
+**Mitigations.**
 
-- The EIP-712 **domain** binds `chainId` and `verifyingContract`:
-  `buildEip712Domain` (`preflight.ts`) constructs the domain exclusively
-  from the pinned deployment record (`pin.ts` — `chain_id`,
-  `verifying_contract_address`, `eip712_domain_version`, all validated by a
-  strict zod schema at import time; a malformed pin file throws at boot).
-  The digest is `keccak256(0x1901 ‖ domainSeparator ‖ hashStruct)` via viem
-  `hashTypedData` (`computeTypedDataDigest`, `signatures.ts`), so a
-  signature over deployment A's domain **cannot verify** under deployment
-  B's domain — the digests differ. This is the primary defeat of
-  cross-chain replay; it holds even if the nonce store were empty.
-- The **message** additionally carries `deploymentId` (uuid), and preflight
-  cross-checks `message['deploymentId'] === input.deploymentId`
-  (`preflight.ts` step 3, `DOMAIN_MISMATCH`), so the payload the user
-  previewed names the deployment in signer-visible plaintext, not only in
-  the domain separator.
-- The nonce scope is **per (user, deployment)** (V3), so nonce state on one
-  deployment says nothing about another — replay protection never depends
-  on cross-deployment nonce coordination.
+- The EIP-712 **domain of a ledger action names the ledger**: its salt is the
+  keccak-256 of the ledger's deployment id (`ledgerSalt`, `pin.ts`), read from
+  the pin and from nowhere else. The digest is
+  `keccak256(0x1901 ‖ domainSeparator ‖ hashStruct)`, so a signature for
+  ledger A **cannot verify** on ledger B. The kernel computes the same domain
+  from its own id; that one signed message names one action is a theorem
+  (`Authority.signingInputWith_injective`, Knomosis).
+- The domain carries no chain id, on purpose: the ledger is not an EVM chain,
+  and a made-up number would have the user add a network that does not exist.
+  The salt does the work a chain id would.
+- The gateway is asked which ledger it serves: `HttpKnomosisGateway` compares
+  `/v1/info`'s `deploymentId` with the pin before any call, so a gateway wired
+  to another ledger is refused.
+- The message carries Licio's own `deploymentId` and `roomId` too, and
+  `buildLedgerPayload` refuses a message that names another deployment, room
+  or treasury (`DOMAIN_MISMATCH`).
 - Deployments are closed-world: `pinnedDeployment()` returns `undefined` for
   any id not in `pin.config.json` (fail closed), non-local deployments may
   not carry sentinel pins, and one `(environment, chainId)` pair is unique
   per deployment (`knomosis_deployment_env_chain_idx`,
   `knomosis-gateway.ts`).
-- Contract-wallet (EIP-1271/6492) verification is chain-scoped too: the
-  injected verifier receives `chainId` and resolves a per-chain RPC; a chain
-  with no endpoint, or any RPC error, verifies as **false**
-  (`createContractTypedDataVerifier`, `signatures.ts`).
+- Contract-wallet (EIP-1271) signatures are refused for ledger actions. For
+  the governance signatures Licio itself verifies, the verifier is
+  chain-scoped: a chain with no endpoint, or any RPC error, verifies as
+  **false** (`createContractTypedDataVerifier`, `signatures.ts`).
 
-**Residual.** Two pinned deployments sharing both `chainId` and
-`verifyingContract` with compatible domain versions would collapse the
-domain separation; the pin schema's `(environment, chain_id)` uniqueness and
-review of `pin.config.json` changes (CI gate `scripts/check-knomosis-pins.ts`)
-are the controls. Tracked: add an explicit pin-schema refinement rejecting
-duplicate `(chain_id, verifying_contract_address)` pairs across active
-deployments.
+**Residual.** Two ledgers started with the same deployment id would share a
+domain. Knomosis derives the id at deployment; review of `pin.config.json`
+changes (CI gate `scripts/check-knomosis-pins.ts`) is the control here.
 
 ### V5 — unknown-verdict / gateway protocol violation
 
@@ -237,29 +219,28 @@ acceptance (optimistic failure mode).
 **Mitigations.**
 
 - `HttpKnomosisGateway.submitAction` (`gateway.ts`) parses the verdict with
-  a **strict, closed** schema
-  (`z.enum(['Ok','NotAdmissible','InsufficientBudget'])`, `.strict()` object);
-  any unknown shape, unparseable body, or a 400/413 is a typed
-  `protocol_error` — "fail closed, never optimistically accepted".
-- `forwardToGateway` (`submission.ts`) maps `protocol_error` to a terminal
-  `failed` state with reason `gateway protocol error: …` — the action is
-  recorded as **not executed** and surfaced as `GATEWAY_UNAVAILABLE`; it is
-  never advanced to `accepted`. Only an outage (`unavailable`) leaves the
-  record `submitted` for the idempotent re-submit (V2).
-- Standing reads are equally defensive: a missing/malformed `X-Knomosis-Seq`
-  header or an invalid body shape degrades to `unavailable`
-  (`#standingRead`, `gateway.ts`) — a poisoned snapshot never enters
-  reconciliation as data.
+  a **closed** schema (`gateway-schemas.ts`). An answer that cannot be read,
+  or whose `accepted` disagrees with its `verdict`, is **unknown, not
+  accepted**: the record stays `submitted` and the same bytes are forwarded
+  again.
+- Only an answer that says the request itself was unreadable (`ParseError`,
+  or 400, 413, 415, 422) and a gateway that serves another contract or ledger
+  are a `protocol_error`, which `forwardToGateway` (`submission.ts`) records
+  as `failed`; the action is never advanced to `accepted`.
+- Reads are equally defensive: an answer of the wrong shape is `unavailable`,
+  so it never enters reconciliation as data.
+- The contract is tested against the real gateway in CI (the `Knomosis
+  Contract` job), so a drift in shape is caught before it can be a run-time
+  surprise.
 - An **unconfigured gateway** (`deps.gateway() === null`) rejects with 503
   *before* the preflight token or nonce is consumed (`submitAction`), so
   nothing is burned when the surface is off.
 
 **Residual.** A `protocol_error` verdict marks the record `failed` even
-though the kernel may in fact have accepted the action (the response was
-mangled after execution). This is the safe direction — reconciliation (V8)
-detects the `failed`-record-with-settled-event case as a mismatch
-(`decideActionReconciliation`: "failed record but event settled" ⇒
-mismatch), so the discrepancy is caught rather than silently trusted.
+though a hostile gateway may have applied the action. This is the safe
+direction: when the log then shows it applied, `ingest.ts` ties the event to
+the record and reconciliation (V8) reports "failed record but the ledger
+applied it".
 
 ### V6 — gateway state desync
 
@@ -271,94 +252,92 @@ overlap replays events; standing snapshots are read at inconsistent seqs.
 
 - **The 409-gap rebuild-before-resume rule** (`ingest.ts`): a `gap` result
   (cursor behind the retained window — `GET /v1/events` 409 `{oldestSeq}`
-  in `gateway.ts`) records a **critical** `event_window_gap` divergence,
-  fires the `knomosis.ingest.gap` alert, and halts: "the cursor never
-  advances past a gap until the rebuild (`rebuildFromSnapshot`) has
-  re-anchored every consumer." `rebuildFromSnapshot` marks every
-  non-terminal action `reconciliationState: 'pending'` and audit-logs the
-  rebuild, forcing the reconciliation engine to re-derive state from
-  current standing reads rather than the lost range.
+  in `gateway.ts`) records a **critical** `halted_event_gap`, fires the
+  `knomosis.ingest.gap` alert, and halts; reconciliation halts with it.
+  `rebuildFromSnapshot` then judges every in-flight action by its account's
+  next nonce on the ledger. One whose nonce is unspent goes on; one whose
+  nonce is spent may have been applied in the lost range and is `frozen`, so
+  that no retry can mistake "spent" for "spent on something else". An account
+  that cannot be read leaves the deployment halted.
 - **Duplicate delivery is a no-op** by construction: event ingestion is
   idempotent over the partial unique key
   `(deployment_id, gateway_seq, gateway_index)`
   (`on_chain_event_gateway_key_idx`, `knomosis-gateway.ts`;
   `OnChainEventStore.ingest` returns `inserted: false` and `ingest.ts`
-  skips the state transition), so resume overlap can never double-apply a
-  `settled` or double-write receipts.
+  applies the same transition again, which is a no-op), so resume overlap can
+  never double-apply a `settled` or double-write receipts. The cursor moves
+  only past a whole log entry.
 - **State transitions are machine-checked**: events drive
   `applyTransition` through the §23.5 `VALID_SUBMISSION_TRANSITIONS` table
   (`submission.ts`); an out-of-order or contradictory event (e.g.
   `finalized` → `accepted`) is rejected and logged, never applied.
-- **Reverts arrive as events**, not as inference: a Knomosis-side revert
-  moves the action to `reverted` and refreshes receipts
-  (`ingest.ts`, `receipts.ts`), so post-reorg reality propagates on the
-  same idempotent path.
-- Standing reads carry their consistency cursor (`X-Knomosis-Seq` + weak
-  ETag, `gateway.ts`) so consumers know *at which seq* a snapshot was
-  taken — consumed by the common-low-watermark rule in V8.
+- **A spent nonce is not taken as proof of what was applied.** The entry that
+  spent it must also show the action's exact money moving (`appliedIn`,
+  `ingest.ts`); when it does not, the signer used the nonce elsewhere and the
+  action has `failed`.
+- Reads name the log position they reflect (`seq`), so consumers know *at
+  which entry* a snapshot was taken — consumed by the watermark rule in V8.
 
-**Residual.** `rebuildFromSnapshot` re-marks up to 10,000 open actions per
-call; deployments exceeding that need paging — tracked for WS-L.3.3
-hardening before capped production (bounded exposure at pilot caps).
+**Residual.** An action frozen by a rebuild moves again only if its event is
+still in the retained window; otherwise an operator settles it by hand from
+the ledger's log.
 
-### V7 — unknown-event-type handling
+### V7 — an event Licio cannot read
 
-**Attack.** The gateway ships a schema version emitting a new event type
-(e.g. a new freeze/challenge variant) that materially affects balances or
-governance; a permissive consumer skips it and the product DB silently
-diverges.
+**Attack.** The gateway ships a contract whose events mean something else (a
+renamed field, a new way to move a balance), a permissive consumer skips them,
+and the product DB silently diverges.
 
 **Mitigations.**
 
-- `KNOWN_GATEWAY_EVENT_TYPES` is an explicit **fail-closed set**
-  (`ingest.ts`): the six understood types map to §23.5 states; anything
-  else records a **critical** `halted_unsupported_version` reconciliation
-  result, fires `knomosis.ingest.unsupported_event`, and halts ingestion
-  for the deployment *without advancing the cursor* — "rather than silently
-  ignoring a possibly material event."
-- The halt is **sticky**: `reconcileDeployment` (`reconciliation.ts`)
-  refuses to run while an unresolved `halted_unsupported_version` result
-  exists — "reconciliation never silently resumes"; clearing it requires
-  the operator schema-update/resolution path.
-- The wire schema itself is strict (`gatewayEventSchema.strict()`,
-  `gateway.ts`), so shape-level novelty is rejected at parse time as
-  `unavailable` before type-level novelty is even considered.
+- **A new contract is refused as a whole**: the client checks the gateway's
+  `contractVersion` against the pin before every read (V5), so ingestion of a
+  release this build was not tested with does not start.
+- The two event types that settle an action, `nonceAdvanced` and
+  `balanceChanged`, are parsed with their exact schemas
+  (`gateway-schemas.ts`). One that does not fit stops ingestion where it is,
+  with the `knomosis.ingest.unreadable_event` alert and the cursor unchanged.
+- Events of other types are passed over deliberately: the log is everybody's,
+  and nothing in them can settle one of Licio's actions, which is found by its
+  signer's nonce alone.
+- What an unknown event could still have done to a room's money shows up in
+  the treasury comparison (V8), which reads the ledger's balance and not the
+  event history.
 
-**Residual.** A halted deployment stops *advancing* but users can still
-submit (verdicts are synchronous); their actions will sit `accepted` without
-`settled`/`finalized` until the halt clears. This is by design (verdict
-authority is the kernel), but operator runbooks must treat the halt alert as
-paging-severity — the §28.3 expansion gate (V8) already blocks treasury
-growth while any unresolved result exists.
+**Residual.** While ingestion is stopped users can still submit (verdicts are
+synchronous); their actions sit `accepted` until it resumes. This is by design
+(verdict authority is the kernel), but operator runbooks must treat the alert
+as paging severity.
 
 ### V8 — reconciliation false-negative (missed divergence)
 
-**Attack.** The three-source comparison (product DB, Knomosis receipts,
-gateway indexer views) reports "match" while state has actually diverged —
+**Attack.** The three-source comparison (product DB, Knomosis receipts, the
+ledger) reports "match" while state has actually diverged —
 by comparing snapshots taken at different seqs, by classifying a real loss
 as in-flight timing, or by omitting an asset/entity from the comparison.
 
 **Mitigations — completeness requirements as implemented.**
 
-- **The common-low-watermark rule** (`reconciliation.ts` header contract):
-  sources are reconciled "only up to a COMMON LOW-WATERMARK X-Knomosis-Seq
-  so mismatched per-entity snapshots cannot hide or falsely report a gap."
-  Every appended `ReconciliationResultRecord` carries `lowWatermarkSeq`
-  (the deployment's `latestGatewaySeq` at comparison time), so any result
-  is auditable against the exact cursor it was decided at.
+- **The watermark rule** (`reconciliation.ts`): a balance snapshot older than
+  the event cursor is not judged, so a deposit Licio already counts cannot
+  look like missing money. Every appended `ReconciliationResultRecord`
+  carries `lowWatermarkSeq`, so any result is auditable against the cursor it
+  was decided at.
 - **In-flight is a named outcome, not a match**: `decideActionReconciliation`
-  returns `in_flight` for `submitted/accepted/challenged/frozen` — these
+  returns `in_flight` for `submitted/accepted/settled/challenged/frozen` — these
   are excluded from both match and mismatch counts, so timing lag neither
   masks a loss (it is re-checked next sweep; the record stays
   unreconciled) nor spams false criticals.
-- **Both directions are checked.** For actions: a `finalized`/`reverted`
-  record with *no* indexed event is a mismatch, and a `failed` record with
-  a settled event is a mismatch (covers the V5 residual). For the ledger:
-  `compareActorLedger` unions assets from *both* sides
-  (`new Set([...expectedByAsset.keys(), ...Object.keys(gatewayBalances)])`),
-  with an absent cell reading "0" — an asset that exists only on the
-  gateway side (unexpected credit) diverges just as an expected-but-missing
-  balance does.
+- **Both directions are checked for actions**: a `finalized` record with *no*
+  indexed event is a mismatch, and a `failed` record that the ledger applied
+  is a mismatch (covers the V5 residual). A missing or disagreeing receipt is
+  a mismatch too.
+- **Each room's treasury account is compared with the ledger's own balance**:
+  finalized deposits less finalized payouts, less the payouts still in
+  flight and those erased with their account before they were confirmed
+  (public receipts in the state `unconfirmed`, with no owner). Only a *shortfall* is a divergence, because anyone may pay into a
+  treasury on the ledger directly; money that arrives unannounced is a gift,
+  not a loss.
 - **Classification cannot round a material delta to zero**:
   `classifyDivergence` uses exact decimal comparison (`decCompare`/`decSum`
   from `@licio/governance`, no floats), and the default critical threshold
@@ -371,82 +350,56 @@ as in-flight timing, or by omitting an asset/entity from the comparison.
   `canExpandTreasury` enforces §28.3 — treasury limits may expand only when
   `listUnresolvedMismatches` is empty ("the gap must be zero or explained
   before expansion").
-- Reorged chain events are excluded from the comparison stream
-  (`event.reorgState !== 'reorged'` filter), so a stale pre-reorg event
-  cannot vouch for a record.
 
 **Residuals (tracked).**
 
-1. Action-mismatch severity uses `message['amount'] ?? '0'` as the delta:
-   amount-less governance actions (`proposal_sign`, `charter_update`,
-   `steward_rotation`) classify as *warning*, not critical. Warning
-   mismatches still block §28.3 expansion and still surface in
-   `listUnresolvedMismatches`; promoting governance-action mismatches to a
-   dedicated severity rule is tracked for WS-L.3.4b hardening.
-2. `reconcileDeployment` loads up to 10,000 indexed events into a
-   per-typed-data-hash map; beyond that the comparison window truncates.
-   Acceptable at pilot caps; needs a windowed query before mature
-   production.
-3. The gateway's budget read is an honest lower bound until its
-   authoritative read path lands (`GatewayBudget.isLowerBound`,
-   `gateway.ts`, upstream item G6); budget-based reconciliation is
-   deferred until then. Similarly `verdict.seq` is null today (OQ-GW-6),
-   so verdict-to-event correlation is by `typed_data_hash`, which is
-   collision-resistant (keccak-256 digest) and unique per nonce.
+1. Action-mismatch severity uses `message['amount'] ?? '0'` as the delta. The
+   governance actions that will carry no amount (Knomosis plan unit GL.7)
+   would classify as *warning*. Warnings still block §28.3 expansion and still
+   surface in `listUnresolvedMismatches`; a dedicated severity rule comes with
+   those actions.
+2. Money paid into a treasury outside Licio is not shown to the room as a
+   deposit of anyone's; it only raises the balance.
 
-## 4. Cross-chain replay test scenarios (input to WS-L.3 test plans)
+## 4. Replay test scenarios (input to WS-L.3 test plans)
 
 Each scenario must exist as an automated test before the K2 exit
 (SPEC §30.7); several already have unit coverage in
 `apps/api/src/__tests__/` — the WS-L.3 suites must keep all of them green.
 
-1. **Domain swap:** sign `treasury_deposit` under deployment A's domain;
-   submit against deployment B (`deploymentId` B in the request). Expect
-   preflight `DOMAIN_MISMATCH`/`SIGNATURE_INVALID` — recovery under B's
-   domain yields a different digest/signer.
+1. **Domain swap:** sign a deposit for ledger A; submit against ledger B.
+   Expect `SIGNATURE_INVALID`: recovery under B's salt yields another signer.
 2. **Message/deployment mismatch:** message `deploymentId` = A, request
-   `deploymentId` = B, signature valid for A. Expect `DOMAIN_MISMATCH` at
-   preflight step 3 before any nonce/token state is touched.
-3. **Fresh-nonce cross-deployment replay:** consume nonce n on A, then
-   replay the identical signed bytes on B where (user, B, n) is unused.
-   Expect rejection by domain verification (scenario 1), proving replay
-   defeat does not depend on nonce coordination.
-4. **Same-deployment replay:** submit twice with the same signed action and
-   two fresh preflight tokens. Expect the second to fail `NONCE_REUSED`
-   (409) via the atomic `tryConsume` insert.
-5. **Malleable twin:** flip s → n−s on a captured signature. Expect
-   `signature_malleable` rejection before recovery
-   (`classifyEcdsaSignature`).
-6. **Expired capture:** replay a signature whose `expiration` passed, nonce
-   unused. Expect `EXPIRED` at preflight.
-7. **Retired/frozen deployment:** replay against a pinned deployment with
+   `deploymentId` = B. Expect `DOMAIN_MISMATCH` before any token is minted.
+3. **Same-deployment replay:** submit the same signed action twice with two
+   fresh idempotency keys. Expect the second to fail `NONCE_REUSED`.
+4. **Malleable twin:** flip s → n−s on a captured signature. Expect a refusal
+   before recovery (`classifyEcdsaSignature`).
+5. **A nonce spent elsewhere:** the log shows the nonce spent without the
+   action's money moving. Expect the record to fail, not settle.
+6. **Retired/frozen deployment:** replay against a pinned deployment with
    `status ≠ active`. Expect `DEPLOYMENT_UNKNOWN`.
-8. **Contract-wallet chain scoping:** EIP-1271 signature valid on chain X;
-   verify against chain Y with no configured RPC. Expect fail-closed
-   `false` (`createContractTypedDataVerifier`).
-9. **Gateway idempotent re-submit across an outage:** force `unavailable`,
-   re-run `resubmitPendingActions`, then restore the gateway. Expect
-   exactly one kernel execution (same `actionRecordId` idempotency key,
-   verdict replayed).
-10. **Gap-then-resume:** truncate the event window
-    (`FakeKnomosisGateway.truncateWindow`), ingest, expect `halted`/`gap`,
-    a critical `event_window_gap` result, cursor unchanged; then
-    `rebuildFromSnapshot` and verify all open actions re-enter `pending`
-    reconciliation before the cursor advances.
-11. **Unknown event type:** inject a novel event type; expect
-    `halted_unsupported_version`, sticky halt in `reconcileDeployment`,
-    and `canExpandTreasury.allowed === false`.
+7. **Contract wallet:** an EIP-1271 signature on a ledger action. Expect a
+   refusal at preflight.
+8. **Lost verdict:** the ledger applies the action and the answer is lost;
+   re-run `resubmitPendingActions`. Expect exactly one application, and the
+   record settled by its log entry rather than `failed`.
+9. **Gap-then-resume:** truncate the event window, ingest, expect
+   `halted`/`gap`, a critical `halted_event_gap` and the cursor unchanged;
+   then `rebuildFromSnapshot`, and expect in-flight actions with a spent nonce
+   to be `frozen`.
+10. **Unreadable event:** a `nonceAdvanced` of another shape. Expect
+    `halted`/`unreadable_event` and the cursor unchanged.
+11. **Another contract:** a gateway whose `/v1/info` names another version or
+    ledger. Expect every call to be refused.
 
 ## 5. Summary of residual risks
 
 | # | Residual | Severity | Tracking |
 |---|----------|----------|----------|
-| R1 | Preflight token binds payload hash, not signature bytes (kernel re-verifies) | low | accepted (documented above) |
-| R2 | Nonce-table retention/pruning policy undefined | low | WS-N retention pass |
-| R3 | No pin-schema refinement rejecting duplicate `(chain_id, verifying_contract)` across active deployments | medium | WS-L.3 follow-up on `pin.ts` + `scripts/check-knomosis-pins.ts` |
-| R4 | `rebuildFromSnapshot` / `reconcileDeployment` 10k row/event windows | low at pilot caps | WS-L.3.3/3.4 hardening before mature production |
-| R5 | Governance-action mismatches classify as warning (amount-less delta) | medium | WS-L.3.4b severity rule |
-| R6 | Gateway `seq` null (OQ-GW-6) and budget lower-bound (G6) limit correlation/budget reconciliation | low | upstream gateway contract items, re-review on contract bump |
+| R1 | A ledger action has no expiry; a captured signature is usable until its nonce is spent | medium | Knomosis plan unit SQ.8b |
+| R2 | An action frozen by a gap rebuild whose event is gone needs an operator | low | accepted; the retained window is the operator's to size |
+| R3 | Actions without an amount would classify as warning | low | Knomosis plan unit GL.7, with those actions |
 
 ## 6. Review status
 

@@ -2,7 +2,7 @@
 //
 // WS-L.1.1a/1.1a-1 — the pinned-deployment loader.  `pin.config.json` is the
 // SINGLE source of truth for every Knomosis deployment fact (commit, chain,
-// contract addresses, manifest hashes, allowlist, confirmation depth,
+// contract addresses, manifest hashes, confirmation depth,
 // reversibility wording); this module validates it with a strict zod schema at
 // import time and FAILS CLOSED: a malformed pin file throws at boot rather than
 // serving unverifiable deployment facts.  Sentinel (all-zero) commit/hash
@@ -13,12 +13,15 @@ import {
   KNOMOSIS_SIGNED_ACTION_TYPES,
   KNOMOSIS_TYPED_DATA_REGISTRY_VERSION,
   knomosisEnvironmentSchema,
+  type LedgerBinding,
 } from '@licio/shared';
+import { keccak256 } from 'viem';
 import { z } from 'zod';
 import rawPinConfig from './pin.config.json' with { type: 'json' };
 
 const lowercaseAddress = z.string().regex(/^0x[0-9a-f]{40}$/);
 const hash32 = z.string().regex(/^0x[0-9a-f]{64}$/);
+const ledgerDeploymentId = z.string().regex(/^([0-9a-f]{2}){1,64}$/);
 const commitHash = z.string().regex(/^[0-9a-f]{40}$/);
 
 const SENTINEL_COMMIT = '0'.repeat(40);
@@ -28,13 +31,19 @@ export const pinnedDeploymentSchema = z
   .object({
     deployment_id: z.string().uuid(),
     environment: knomosisEnvironmentSchema,
-    /** The Knomosis L2 chain id — where actions execute + the EIP-712 / SIWE
-     *  wallet-link domain is scoped (WS-L.1.1a). */
+    /** The L1 the ledger settles to: a wallet is linked on it, and it is the
+     *  chain in the domain of the signatures Licio itself verifies.  A ledger
+     *  action names no chain; its domain is the ledger's own id. */
     chain_id: z.number().int().positive(),
     chain_name: z.string().min(1).max(64),
-    /** The L1 the L2 settles to (bridge deposits/withdrawals live here); a wallet
-     *  may also be linked on this chain, so it joins the SIWE chain allowlist. */
-    l1_chain_id: z.number().int().positive(),
+    /** The ledger's `--deployment-id`, as hex: the gateway reports it, and the
+     *  salt of every ledger signature is its keccak-256. */
+    ledger_deployment_id: ledgerDeploymentId,
+    /** The ledger's number for each asset Licio accepts. */
+    resources: z.record(
+      z.string().regex(/^[A-Z0-9-]{1,32}$/),
+      z.string().regex(/^(0|[1-9]\d{0,19})$/),
+    ),
     l1_bridge_address: lowercaseAddress,
     verifying_contract_address: lowercaseAddress,
     runtime_endpoint_ref: z.string().min(1).max(128),
@@ -42,7 +51,6 @@ export const pinnedDeploymentSchema = z
     abi_manifest_hash: hash32,
     pinned_knomosis_commit: commitHash,
     eip712_domain_version: z.string().min(1).max(16),
-    contract_allowlist: z.array(lowercaseAddress).min(1).max(256),
     confirmation_depth: z.number().int().min(0),
     /** Per-action reversibility statements (WS-L.1.1b-1 → WS-L.2.6a). */
     reversibility: z.record(z.enum(KNOMOSIS_SIGNED_ACTION_TYPES), z.string().min(1).max(500)),
@@ -60,6 +68,9 @@ export const pinConfigSchema = z
     /** The Knomosis release whose gateway contract this build speaks: equal to
      *  the gateway's `/v1/info` `contractVersion` (checked per call). */
     gateway_contract_version: z.string().regex(/^\d+\.\d+\.\d+$/),
+    /** The Knomosis commit of that release: CI takes the signing corpus and the
+     *  gateway of the contract test from it. */
+    knomosis_commit: z.string().regex(/^[0-9a-f]{40}$/),
     toolchains: z
       .object({
         lean: z.string().min(1).max(64),
@@ -67,7 +78,6 @@ export const pinConfigSchema = z
         rust: z.string().min(1).max(64),
       })
       .strict(),
-    fixture_corpus_ref: z.string().min(1).max(256),
     deployments: z.array(pinnedDeploymentSchema).min(1).max(16),
   })
   .strict()
@@ -136,17 +146,6 @@ export const pinConfigSchema = z
           });
         }
       }
-      // The verifying contract and bridge must both be allowlisted — the
-      // allowlist is the complete set of permitted contract interactions.
-      for (const addr of [d.l1_bridge_address, d.verifying_contract_address]) {
-        if (!d.contract_allowlist.includes(addr)) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['deployments', i, 'contract_allowlist'],
-            message: `address ${addr} is pinned but not allowlisted`,
-          });
-        }
-      }
     }
   });
 export type PinConfig = z.infer<typeof pinConfigSchema>;
@@ -164,12 +163,15 @@ export function pinnedDeployment(deploymentId: string): PinnedDeployment | undef
   return KNOMOSIS_PIN.deployments.find((d) => d.deployment_id === deploymentId);
 }
 
-/**
- * The environment-specific contract allowlist (WS-L.3.1b-1).  Exact-match on
- * the LOWERCASED address; an empty/missing allowlist rejects everything.
- */
-export function isContractAllowed(deploymentId: string, address: string): boolean {
-  const deployment = pinnedDeployment(deploymentId);
-  if (!deployment) return false;
-  return deployment.contract_allowlist.includes(address.toLowerCase());
+/** What turns one of Licio's messages into the action this ledger takes. */
+export function ledgerBinding(
+  deployment: PinnedDeployment,
+  treasuryAccount: string,
+): LedgerBinding & { salt: `0x${string}` } {
+  return { resources: deployment.resources, treasuryAccount, salt: ledgerSalt(deployment) };
+}
+
+/** The salt of the ledger's EIP-712 domain: the keccak-256 of its id. */
+export function ledgerSalt(deployment: PinnedDeployment): `0x${string}` {
+  return keccak256(`0x${deployment.ledger_deployment_id}`);
 }

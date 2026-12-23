@@ -30,6 +30,8 @@ import {
   knomosisPreflightResponseSchema,
   knomosisSubmitRequestSchema,
   knomosisSubmitResponseSchema,
+  ledgerAccountRequestSchema,
+  ledgerAccountResponseSchema,
   TARGET_ID_FIELD_FOR_ACTION,
   uuidSchema,
 } from '@licio/shared';
@@ -41,6 +43,7 @@ import {
   complianceServicesConfigured,
   getComplianceServices,
 } from '../compliance/services.js';
+import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import {
   ACTION_KILL_SWITCH,
   activateKillSwitch,
@@ -50,15 +53,10 @@ import {
   readKillSwitchRegistry,
   requestKillSwitchDeactivation,
 } from '../knomosis/killswitch.js';
-import { KNOMOSIS_PIN, pinnedDeployment } from '../knomosis/pin.js';
+import { KNOMOSIS_PIN, ledgerSalt, pinnedDeployment } from '../knomosis/pin.js';
 import { FUND_TRANSFER_ACTIONS, type PreflightDeps, runPreflight } from '../knomosis/preflight.js';
 import { getKnomosisServices, type KnomosisServices } from '../knomosis/services.js';
-import {
-  composeStandingEtag,
-  ensureActorMapping,
-  readBalances,
-  readBudget,
-} from '../knomosis/standing.js';
+import { composeStandingEtag, readBalances, readBudget } from '../knomosis/standing.js';
 import { type SubmissionDeps, submitAction } from '../knomosis/submission.js';
 import { zValidator } from '../lib/validate.js';
 import {
@@ -275,16 +273,14 @@ function preflightDeps(services: KnomosisServices): PreflightDeps | null {
   if (services.rooms === null) return null;
   return {
     wallets: services.wallets,
-    actions: services.actions,
-    proposals: services.proposals,
     rooms: services.rooms,
     lawPacks: services.lawPacks,
-    nonces: services.nonces,
+    roomTreasuries: services.roomTreasuries,
+    gateway: services.gateway,
     compliance: services.compliance,
     ephemeral: services.ephemeral,
     audit: services.audit,
     masterSecret: services.masterSecret,
-    contractVerifier: services.contractTypedDataVerifier,
     config: services.config,
     now: services.now,
     log: services.log,
@@ -298,12 +294,11 @@ function submissionDeps(services: KnomosisServices): SubmissionDeps | null {
     actions: services.actions,
     wallets: services.wallets,
     rooms: services.rooms,
-    proposals: services.proposals,
+    roomTreasuries: services.roomTreasuries,
+    actorMappings: services.actorMappings,
     compliance: services.compliance,
     regionForUser: (userId) => services.regionResolver.regionForUser(userId),
     lawPacks: services.lawPacks,
-    signatures: services.proposalSignatures,
-    nonces: services.nonces,
     gateway: services.gateway,
     ephemeral: services.ephemeral,
     audit: services.audit,
@@ -311,9 +306,6 @@ function submissionDeps(services: KnomosisServices): SubmissionDeps | null {
     now: services.now,
     uuid: services.uuid,
     log: services.log,
-    ...(services.contractTypedDataVerifier
-      ? { contractVerifier: services.contractTypedDataVerifier }
-      : {}),
   };
 }
 
@@ -380,8 +372,66 @@ export function createKnomosisRoutes() {
               pinned_knomosis_commit: pin.pinned_knomosis_commit,
               eip712_domain_version: pin.eip712_domain_version,
               typed_data_registry_version: KNOMOSIS_PIN.typed_data_registry_version,
-              contract_allowlist: pin.contract_allowlist,
+              ledger_salt: ledgerSalt(pin),
+              resources: pin.resources,
               confirmation_depth: pin.confirmation_depth,
+            }),
+          );
+        },
+      )
+
+      // --- POST /accounts/lookup -------------------------------------------
+      // The ledger account of one of the caller's own wallets, which is what a
+      // signature has to name.  The address comes from the wallet itself and is
+      // checked against the linked account, so nobody else's can be looked up.
+      .post(
+        '/accounts/lookup',
+        authMiddleware(),
+        requireVerifiedAccount(),
+        requireAdult(),
+        zValidator('json', ledgerAccountRequestSchema),
+        async (c) => {
+          const auth = requireAuth(c);
+          const services = getKnomosisServices();
+          if (!services.config().cryptoEnabled) {
+            return c.json(deny('crypto_disabled', 'Crypto features are not enabled.'), 503);
+          }
+          const body = c.req.valid('json');
+          const wallet = await services.wallets.getById(body.wallet_account_id);
+          if (
+            wallet === null ||
+            wallet.userId !== auth.userId ||
+            wallet.unlinkState !== 'active' ||
+            wallet.addressHashHex !==
+              hashFinancialWalletAddress(services.masterSecret, body.address.toLowerCase())
+          ) {
+            return c.json(
+              deny(
+                'wallet_mismatch',
+                'The connected wallet is not the one linked to your account.',
+              ),
+              404,
+            );
+          }
+          const gateway = services.gateway();
+          if (gateway === null || pinnedDeployment(body.deployment_id)?.status !== 'active') {
+            return c.json(deny('unavailable', 'The ledger is unavailable.'), 503);
+          }
+          const account = await gateway.getAccountByAddress(body.address);
+          if (account.kind === 'unavailable') {
+            services.log('knomosis.account.unavailable', { detail: account.detail });
+            return c.json(deny('unavailable', 'The ledger is unavailable.'), 503);
+          }
+          if (account.kind === 'missing') {
+            return c.json(
+              deny('ledger_account_missing', 'This wallet has no account on the ledger yet.'),
+              404,
+            );
+          }
+          return c.json(
+            ledgerAccountResponseSchema.parse({
+              signer: account.value.actorId,
+              nonce: account.value.nextNonce,
             }),
           );
         },
@@ -490,8 +540,7 @@ export function createKnomosisRoutes() {
           // original action id, leaving the client unable to learn what
           // happened and the intent stranded.  Gates decide whether a NEW
           // action may be minted, so they are skipped here — and `submitAction`
-          // still owns the replay itself (it re-reads the record AND repairs a
-          // lost actor mapping; a second replay path here would drift from it).
+          // still owns the replay itself.
           // A claimed intent is AUTHORIZED FIRST, before it is trusted for
           // anything — including as evidence that this is a retry.  Otherwise a
           // caller who merely knows another member's intent id is treated as
@@ -645,45 +694,6 @@ export function createKnomosisRoutes() {
             signature: body.signature,
           });
           if (!outcome.ok) return c.json(deny(outcome.code, outcome.message), outcome.status);
-          // Record the wallet→actor mapping for the standing reads (G1 seam).  On a
-          // validated NEW submission, use the request body.  On an idempotency-key
-          // REPLAY, NEVER trust the unvalidated replay body (a different owned
-          // wallet + arbitrary actor must not remap standing) — instead rebuild the
-          // mapping from the STORED (validated) signed action, so a mapping lost to
-          // an error/crash on the original submit is restored (ensureActorMapping is
-          // idempotent, so this never double-writes).
-          if (!outcome.replayed) {
-            const actor = body.typed_data_message['actor'];
-            if (actor !== undefined) {
-              await ensureActorMapping(services, {
-                walletAccountId: body.wallet_account_id,
-                deploymentId: body.deployment_id,
-                actorLower: actor.toLowerCase(),
-              });
-            }
-          } else {
-            // Rebuild the mapping ONLY from a record that COMPLETED submit
-            // validation.  A `reserving` row (never validated) or a `failed` row
-            // (a pre-forward gate failure via failReserved carries the caller's
-            // UNVERIFIED `actor`, or a gateway decline that produced no standing)
-            // must NOT map a wallet to an arbitrary actor — `ensureActorMapping`
-            // is first-write-wins, so /standing would then read balances for that
-            // unverified actor.  Only a forwarded state (submitted/accepted/…)
-            // proves the actor↔wallet binding passed every gate (WS-L.3.2a).
-            const stored = await services.actions.getById(outcome.actionRecordId);
-            const storedActor = stored?.signedAction.message['actor'];
-            const validated =
-              stored != null &&
-              stored.submissionState !== 'reserving' &&
-              stored.submissionState !== 'failed';
-            if (validated && typeof storedActor === 'string') {
-              await ensureActorMapping(services, {
-                walletAccountId: stored.actorWalletAccountId,
-                deploymentId: stored.deploymentId,
-                actorLower: storedActor.toLowerCase(),
-              });
-            }
-          }
           return c.json(
             knomosisSubmitResponseSchema.parse({
               action_record_id: outcome.actionRecordId,
@@ -769,16 +779,8 @@ export function createKnomosisRoutes() {
             configStore: services.configStore,
             cryptoEnabled: () => services.config().cryptoEnabled,
             regionForUser: (userId: string) => services.regionResolver.regionForUser(userId),
-            now: services.now,
             log: services.log,
           };
-          // The response carries BOTH balances AND budget, so the conditional
-          // validator must cover both — a balances-only ETag would 304 a moved
-          // budget (WS-L.3.6a).  Read both views fully (do NOT forward the
-          // client's COMPOSITE ETag to the gateway's per-view conditional read;
-          // it would never match a single view's tag), then compose ONE weak
-          // validator and decide the 304 here.
-          const clientEtag = c.req.header('if-none-match') ?? null;
           const balances = await readBalances(standingDeps, {
             userId: auth.userId,
             walletAccountId: params.walletId,
@@ -800,25 +802,21 @@ export function createKnomosisRoutes() {
           // leak balances with `budget: null` during the pause.  A merely transient
           // gateway outage (`standing_unavailable`) still degrades to `budget: null`
           // since the already-read balances remain valid (WS-L.3.5a / O3).
-          if (
-            !budget.ok &&
-            budget.code !== 'standing_unavailable' &&
-            budget.code !== 'not_modified'
-          ) {
+          if (!budget.ok && budget.code !== 'standing_unavailable') {
             const status = budget.code === 'wallet_not_active' ? 404 : 503;
             return c.json(deny(budget.code, 'Standing is unavailable.'), status);
           }
-          const compositeEtag = composeStandingEtag(balances, budget);
-          if (clientEtag !== null && clientEtag === compositeEtag) return c.body(null, 304);
-          c.header('x-knomosis-seq', balances.knomosisSeq);
-          c.header('etag', compositeEtag);
-          return c.json({
-            balances: balances.value,
-            budget: budget.ok
-              ? { amount: budget.value.amount, is_lower_bound: budget.value.isLowerBound }
-              : null,
-            knomosis_seq: balances.knomosisSeq,
-          });
+          // ONE validator over both views, so a 304 never hides a moved budget
+          // (WS-L.3.6a).  The ledger position is left out: it moves with every
+          // action anyone takes.
+          const standing = {
+            balances: balances.value.balances,
+            budget: budget.ok ? { remaining: budget.value.remaining } : null,
+          };
+          const etag = composeStandingEtag(standing);
+          if (c.req.header('if-none-match') === etag) return c.body(null, 304);
+          c.header('etag', etag);
+          return c.json({ ...standing, knomosis_seq: balances.value.seq });
         },
       )
 

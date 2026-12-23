@@ -26,10 +26,11 @@
 
 import { canonicalJson, getTypedDataStruct } from '@licio/shared';
 import { pairSummaryToPayload } from './preflight.js';
-import type {
-  KnomosisActionRecordEntity,
-  KnomosisReceiptRecord,
-  KnomosisReceiptStore,
+import {
+  type KnomosisActionRecordEntity,
+  type KnomosisReceiptRecord,
+  type KnomosisReceiptStore,
+  UNCONFIRMED_RECEIPT_STATE,
 } from './stores.js';
 
 /** The COMPLETE public-receipt field allowlist (WS-L.3.4c). */
@@ -105,8 +106,8 @@ export function buildPrivateReceiptPayload(
     ...buildPublicReceiptPayload(record, finalState),
     action_record_id: record.actionRecordId,
     deployment_id: record.deploymentId,
+    signer: message['signer'] ?? null,
     nonce: message['nonce'] ?? null,
-    expiration: message['expiration'] ?? null,
     signed_fields: message,
     failure_reason: record.failureReason,
     updated_at: updatedAt,
@@ -131,6 +132,46 @@ function receiptSummary(record: KnomosisActionRecordEntity, finalState: string):
   return `${name} — ${finalState} (${record.typedDataHash.slice(0, 10)}…)`;
 }
 
+/** The public receipt of an action in a final state. */
+function publicReceiptOf(
+  deps: Pick<ReceiptDeps, 'uuid'>,
+  record: KnomosisActionRecordEntity,
+  finalState: string,
+  nowIso: string,
+): KnomosisReceiptRecord {
+  return {
+    receiptId: deps.uuid(),
+    actionRecordId: record.actionRecordId,
+    kind: 'public',
+    // Built THROUGH the allowlist (never as a free object literal): the
+    // projection is what actually enforces "no civic identity, no address, no
+    // §19.5 field" on the room's public audit log. The same builder is what
+    // verification re-derives from, so the two can never drift.
+    payload: buildPublicReceiptPayload(record, finalState),
+    summaryPayloadHash: pairSummaryToPayload(
+      receiptSummary(record, finalState),
+      record.typedDataHash,
+    ),
+    ownerUserId: null,
+    finalState,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+/** Before an account is erased: leave the ownerless public receipt of a payout
+ *  the ledger has not confirmed, so that the money it takes from the treasury
+ *  stays explained.  It holds the public fields alone. */
+export async function leaveUnconfirmedReceipt(
+  deps: ReceiptDeps,
+  record: KnomosisActionRecordEntity,
+): Promise<void> {
+  const nowIso = new Date(deps.now()).toISOString();
+  await deps.receipts.recordUnconfirmed(
+    publicReceiptOf(deps, record, UNCONFIRMED_RECEIPT_STATE, nowIso),
+  );
+}
+
 /** Produce/refresh BOTH receipts for an action's (new) stable state. */
 export async function writeReceipts(
   deps: ReceiptDeps,
@@ -138,38 +179,14 @@ export async function writeReceipts(
 ): Promise<{ publicReceipt: KnomosisReceiptRecord; privateReceipt: KnomosisReceiptRecord }> {
   const nowIso = new Date(deps.now()).toISOString();
   const finalState = record.submissionState;
-  const summary = receiptSummary(record, finalState);
-
-  // Built THROUGH the allowlist (never as a free object literal): the
-  // projection is what actually enforces "no civic identity, no address, no
-  // §19.5 field" on the room's public audit log. The same builders are what
-  // verification re-derives from, so the two can never drift.
-  const publicPayload = buildPublicReceiptPayload(record, finalState);
-  const privatePayload = buildPrivateReceiptPayload(record, finalState, nowIso);
-
-  const hash = pairSummaryToPayload(summary, record.typedDataHash);
-
-  const publicReceipt = await deps.receipts.upsert({
-    receiptId: deps.uuid(),
-    actionRecordId: record.actionRecordId,
-    kind: 'public',
-    payload: publicPayload,
-    summaryPayloadHash: hash,
-    ownerUserId: null,
-    finalState,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  });
+  const open = publicReceiptOf(deps, record, finalState, nowIso);
+  const publicReceipt = await deps.receipts.upsert(open);
   const privateReceipt = await deps.receipts.upsert({
+    ...open,
     receiptId: deps.uuid(),
-    actionRecordId: record.actionRecordId,
     kind: 'private',
-    payload: privatePayload,
-    summaryPayloadHash: hash,
+    payload: buildPrivateReceiptPayload(record, finalState, nowIso),
     ownerUserId: record.actorUserId,
-    finalState,
-    createdAt: nowIso,
-    updatedAt: nowIso,
   });
   return { publicReceipt, privateReceipt };
 }

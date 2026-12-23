@@ -23,9 +23,11 @@ vi.mock('../../lib/treasury-api.js', () => ({
   fetchPaymentIntent: (...args: unknown[]) => mockFetchIntent(...args),
 }));
 
+const mockLookup = vi.fn();
 const mockPreflightAction = vi.fn();
 const mockSubmitAction = vi.fn();
 vi.mock('../../lib/wallet-api.js', () => ({
+  lookupLedgerAccount: (...args: unknown[]) => mockLookup(...args),
   preflightKnomosisAction: (...args: unknown[]) => mockPreflightAction(...args),
   submitKnomosisAction: (...args: unknown[]) => mockSubmitAction(...args),
 }));
@@ -45,8 +47,6 @@ vi.mock('../compliance/index.js', () => ({
 vi.mock('../../lib/wallet-signing.js', () => ({
   discoverProviders: () => Promise.resolve([{ info: { rdns: 'io.test' }, provider: {} }]),
   requestAccount: () => Promise.resolve(`0x${'cd'.repeat(20)}`),
-  freshNonce: () => '42',
-  signatureExpiration: () => '9999999999',
   signTypedData: (...args: unknown[]) => mockSign(...args),
 }));
 
@@ -56,7 +56,7 @@ const TREASURY = {
   treasury_id: '11111111-1111-4111-8111-111111111111',
   room_id: '22222222-2222-4222-8222-222222222222',
   deployment_id: '33333333-3333-4333-8333-333333333333',
-  treasury_address: `0x${'ab'.repeat(20)}`,
+  treasury_account: '9223372036854775815',
   accepted_assets: ['USDC'],
   balances: [],
   balances_reconciled_at: null,
@@ -74,11 +74,13 @@ const TREASURY = {
   created_at: '2026-06-01T00:00:00.000Z',
 };
 
+const SIGNATURE = `0x${'11'.repeat(65)}`;
+
 const WALLET = {
   wallet_account_id: '44444444-4444-4444-8444-444444444444',
   label: 'Wallet 1',
   address_truncated: '0xcdcd…cdcd',
-  chain_id: 1337,
+  chain_id: 11155111,
   wallet_type: 'eoa',
   unlink_state: 'active',
   risk_state: 'normal',
@@ -88,15 +90,17 @@ const WALLET = {
 
 const MANIFEST = {
   deployment_id: TREASURY.deployment_id,
-  chain_id: 1337,
-  chain_name: 'Local Anvil',
+  chain_id: 11155111,
+  chain_name: 'Local ledger',
   eip712_domain_version: '1',
-  verifying_contract_address: `0x${'ef'.repeat(20)}`,
+  ledger_salt: `0x${'5a'.repeat(32)}`,
+  resources: { USDC: '2' },
 };
 
 function setup(): void {
   mockWallets.mockReturnValue({ data: { items: [WALLET], nextCursor: null } });
   mockManifest.mockReturnValue({ data: MANIFEST });
+  mockLookup.mockResolvedValue({ signer: '4', nonce: '0' });
 }
 
 beforeEach(() => {
@@ -166,10 +170,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
       existing: false,
     });
     mockAdvance.mockResolvedValue({ execution_state: 'ok' });
-    mockSign.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: TREASURY.room_id },
-    });
+    mockSign.mockResolvedValue(SIGNATURE);
     mockPreflightAction.mockResolvedValue({
       result: 'pass',
       preflight_token: 'token-1234567890abcdef',
@@ -197,8 +198,23 @@ describe('DepositFlow (WS-M.3.1)', () => {
     await waitFor(() =>
       expect(onIntentCreated).toHaveBeenCalledWith('55555555-5555-4555-8555-555555555555'),
     );
+    // The wallet signed the ledger's own action, from the account it names.
+    expect(mockSign.mock.calls[0]?.[0]).toMatchObject({
+      address: `0x${'cd'.repeat(20)}`,
+      payload: {
+        domain: { name: 'Knomosis', salt: MANIFEST.ledger_salt },
+        message: {
+          resource: '2',
+          sender: '4',
+          recipient: TREASURY.treasury_account,
+          amount: '2000000',
+          signer: '4',
+          nonce: '0',
+        },
+      },
+    });
     expect(mockPreflightAction).toHaveBeenCalledWith(
-      expect.objectContaining({ action_type: 'treasury_deposit' }),
+      expect.objectContaining({ action_type: 'treasury_deposit', signature: SIGNATURE }),
     );
     expect(mockSubmitAction).toHaveBeenCalledWith(
       expect.objectContaining({ preflight_token: 'token-1234567890abcdef' }),
@@ -225,6 +241,18 @@ describe('DepositFlow (WS-M.3.1)', () => {
     expect(
       screen.queryByRole('region', { name: /review before signing/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it('mints no intent for a wallet the ledger does not know', async () => {
+    const { ApiClientError } = await import('../../lib/api.js');
+    mockLookup.mockRejectedValue(
+      new ApiClientError('ledger_account_missing', 'This wallet has no ledger account.', 404),
+    );
+    render(<DepositFlow roomId="r1" treasury={TREASURY} onIntentCreated={() => {}} />);
+    enterAmount('1');
+    fireEvent.click(screen.getByRole('button', { name: /review deposit/i }));
+    expect(await screen.findByText(/no ledger account/i)).toBeInTheDocument();
+    expect(mockCreateIntent).not.toHaveBeenCalled();
   });
 
   it('surfaces a wallet signing refusal at the preview stage', async () => {
@@ -254,10 +282,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
       existing: false,
     });
     mockAdvance.mockResolvedValue({ execution_state: 'ok' });
-    mockSign.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: TREASURY.room_id },
-    });
+    mockSign.mockResolvedValue(SIGNATURE);
     mockPreflightAction.mockResolvedValue({
       result: 'fail',
       human_message: 'This region cannot move real funds.',
@@ -282,10 +307,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
       existing: false,
     });
     mockAdvance.mockResolvedValue({ execution_state: 'ok' });
-    mockSign.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: TREASURY.room_id },
-    });
+    mockSign.mockResolvedValue(SIGNATURE);
     // The WS-L preflight now runs the disclosure gate too (a token outlives a
     // disclosure bump), so the gate can land AFTER the preview is up.
     mockPreflightAction.mockRejectedValueOnce(
@@ -316,10 +338,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
       existing: false,
     });
     mockAdvance.mockResolvedValue({ execution_state: 'ok' });
-    mockSign.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: TREASURY.room_id },
-    });
+    mockSign.mockResolvedValue(SIGNATURE);
     // The gate lands at SUBMIT — after the flow has already advanced the intent
     // `quoted → signed`.
     mockPreflightAction.mockResolvedValue({ result: 'pass', preflight_token: 'tok' });
@@ -455,10 +474,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
       existing: false,
     });
     mockAdvance.mockResolvedValue({ execution_state: 'ok' }); // preflight/quote/signed all succeed
-    mockSign.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: TREASURY.room_id },
-    });
+    mockSign.mockResolvedValue(SIGNATURE);
     mockPreflightAction.mockResolvedValue({
       result: 'pass',
       preflight_token: 'token-1234567890abcdef',
@@ -496,10 +512,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
       payment_intent_id: '55555555-5555-4555-8555-555555555555',
       existing: false,
     });
-    mockSign.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: TREASURY.room_id },
-    });
+    mockSign.mockResolvedValue(SIGNATURE);
     mockPreflightAction.mockResolvedValue({ result: 'pass', preflight_token: 'tok-abc' });
     mockSubmitAction.mockResolvedValue({
       action_record_id: '66666666-6666-4666-8666-666666666666',
@@ -571,10 +584,7 @@ describe('DepositFlow (WS-M.3.1)', () => {
       payment_intent_id: '55555555-5555-4555-8555-555555555555',
       existing: false,
     });
-    mockSign.mockResolvedValue({
-      signature: `0x${'11'.repeat(65)}`,
-      message: { roomId: TREASURY.room_id },
-    });
+    mockSign.mockResolvedValue(SIGNATURE);
     mockPreflightAction.mockResolvedValue({ result: 'pass', preflight_token: 'tok-xyz' });
     mockSubmitAction.mockResolvedValue({
       action_record_id: '66666666-6666-4666-8666-666666666666',

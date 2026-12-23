@@ -237,13 +237,13 @@ import {
 } from './knomosis/services.js';
 import { createContractTypedDataVerifier } from './knomosis/signatures.js';
 import {
-  assertSingleActiveGatewayDeployment,
   buildGovernanceKillSwitchGuards,
   buildLawPackPort,
   buildReadinessChecklistPort,
   buildRegionResolver,
   buildRoomGovernancePort,
   buildRoomModePort,
+  gatewayDeployment,
   syncPinnedDeployments,
 } from './knomosis/wiring.js';
 import { LCAP_SCHEDULER_INTERVAL_MS, startLcapScheduler } from './lcap/scheduler.js';
@@ -335,6 +335,7 @@ import { createDrizzleTreasuryStores } from './treasury/drizzle-treasury-stores.
 import { buildWsmReadinessChecklistPort } from './treasury/readiness.js';
 import {
   buildMembershipFactsPort,
+  buildRoomTreasuryPort,
   buildStewardElectionPort,
   buildTreasuryExecutorPort,
   buildTreasuryObligationsPort,
@@ -1585,7 +1586,7 @@ if (env.KNOMOSIS_GATEWAY_URL !== undefined && env.KNOMOSIS_GATEWAY_TOKEN_FILE !=
   // gateway (bound to the one KNOMOSIS_GATEWAY_URL) cannot correctly serve more than
   // one active deployment, so refuse to start rather than silently corrupt
   // cross-deployment state (WS-L.3).
-  assertSingleActiveGatewayDeployment(KNOMOSIS_PIN.deployments);
+  const activeLedger = gatewayDeployment(KNOMOSIS_PIN.deployments);
   // The gateway is CONFIGURED (both env values set) — an unreadable/empty token
   // file is a fatal MISCONFIGURATION of a financial surface, not a soft
   // degradation.  Failing here (rather than logging and leaving the gateway
@@ -1611,7 +1612,10 @@ if (env.KNOMOSIS_GATEWAY_URL !== undefined && env.KNOMOSIS_GATEWAY_TOKEN_FILE !=
     new HttpKnomosisGateway({
       baseUrl: env.KNOMOSIS_GATEWAY_URL,
       bearerToken,
-      expectedContractVersion: KNOMOSIS_PIN.gateway_contract_version,
+      expected: {
+        contractVersion: KNOMOSIS_PIN.gateway_contract_version,
+        deploymentId: activeLedger.ledger_deployment_id,
+      },
     }),
   );
 } else if (env.NODE_ENV !== 'production') {
@@ -2242,6 +2246,7 @@ knomosisServices.readinessChecklist = buildWsmReadinessChecklistPort(treasurySer
 // WS-L.2.5b: wallet unlink now sees the LIVE WS-M obligations (unsettled
 // user: grants + in-flight intents), replacing the empty default (W12).
 knomosisServices.treasuryObligations = buildTreasuryObligationsPort(treasuryServices);
+knomosisServices.roomTreasuries = buildRoomTreasuryPort(treasuryServices);
 // The forum contribution path consults the in-room agent (subordinate to the
 // platform floor) for any room with an active community-approved binding. The
 // agent's author-history signals are read from the real identity + forum +

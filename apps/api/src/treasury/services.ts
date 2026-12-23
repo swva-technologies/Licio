@@ -16,6 +16,7 @@
 //  - `elections` adapts scheduleElection(force) for community-voted rotations.
 
 import type { GovernanceAdvisory } from '@licio/ai-governance';
+import { ledgerTreasuryAccount } from '@licio/shared';
 import {
   detectScamPatterns,
   highlightConflictOfInterest,
@@ -31,7 +32,11 @@ import { hasVerifiedCredential } from '../identity/auth-methods.js';
 import { accountRef } from '../identity/crypto.js';
 import type { IdentityServices } from '../identity/services.js';
 import { authMethodInventory } from '../identity/services.js';
-import type { ExternalObligation, TreasuryObligationsPort } from '../knomosis/ports.js';
+import type {
+  ExternalObligation,
+  RoomTreasuryPort,
+  TreasuryObligationsPort,
+} from '../knomosis/ports.js';
 import { canExpandForRoom } from '../knomosis/reconciliation.js';
 import type { KnomosisServices } from '../knomosis/services.js';
 import {
@@ -310,6 +315,22 @@ export function buildMembershipFactsPort(
   return port;
 }
 
+/** Where a room's money is: the ledger account of its treasury. */
+export function buildRoomTreasuryPort(
+  services: Pick<TreasuryServices, 'treasuries'>,
+): RoomTreasuryPort {
+  return {
+    treasuryFor: async (roomId, deploymentId) => {
+      const treasury = await services.treasuries.getByRoom(roomId);
+      if (treasury?.deploymentId !== deploymentId) return null;
+      return {
+        treasuryId: treasury.treasuryId,
+        account: ledgerTreasuryAccount(treasury.ledgerRoom),
+      };
+    },
+  };
+}
+
 /** WS-L.2.5b: LIVE WS-M obligations for the wallet-unlink check (W12) — a
  *  grant recipient must not unlink their LAST active wallet while an
  *  unsettled `user:<id>` grant needs it for the payout binding, and an owner
@@ -538,6 +559,7 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
         }
       }
     },
+    gateway: knomosis.gateway,
     masterSecret: knomosis.masterSecret,
     contractVerifier: knomosis.contractTypedDataVerifier,
     membership: inputs.membership,

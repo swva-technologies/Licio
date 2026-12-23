@@ -25,7 +25,7 @@ const TREASURY = {
   treasury_id: '11111111-1111-4111-8111-111111111111',
   room_id: '22222222-2222-4222-8222-222222222222',
   deployment_id: '33333333-3333-4333-8333-333333333333',
-  treasury_address: `0x${'ab'.repeat(20)}`,
+  treasury_account: '9223372036854775815',
   accepted_assets: ['USDC'],
   balances: [{ asset: 'USDC', amount: '1500000' }],
   balances_reconciled_at: '2026-07-01T00:00:00.000Z',

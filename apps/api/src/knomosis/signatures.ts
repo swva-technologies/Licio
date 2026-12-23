@@ -16,19 +16,31 @@
 // normalizes).  EIP-1271 signatures (arbitrary bytes for multisigs) are
 // exempt from the 65-byte parse, but only reach the contract path after the
 // EOA path has failed.
+//
+// An action the LEDGER carries is signed as the ledger's own typed data, and
+// the ledger recovers one ECDSA key from a 65-byte low-s signature.  So those
+// verify by EOA recovery alone: a contract wallet acts on the ledger through
+// its L1 queue, never by a signature.
 
 import {
   buildTypedDataPayload,
   type KnomosisEip712Domain,
   type KnomosisSignedActionType,
+  type LedgerActionMessage,
+  type LedgerBinding,
+  type LedgerSignedActionType,
+  ledgerActionFor,
+  ledgerTypedData,
 } from '@licio/shared';
 import {
   createPublicClient,
   hashTypedData,
   hexToBigInt,
+  hexToBytes,
   http,
   parseSignature,
   recoverAddress,
+  serializeSignature,
 } from 'viem';
 
 /** secp256k1 group order n and its half (low-s boundary). */
@@ -116,7 +128,7 @@ export function createContractTypedDataVerifier(
  * callers treat a throw as `message_invalid` (fail closed).
  */
 export function computeTypedDataDigest(
-  actionType: KnomosisSignedActionType,
+  actionType: Exclude<KnomosisSignedActionType, LedgerSignedActionType>,
   domain: KnomosisEip712Domain,
   message: Record<string, string>,
 ): `0x${string}` {
@@ -136,7 +148,7 @@ export function computeTypedDataDigest(
 }
 
 export interface VerifyActionSignatureInput {
-  actionType: KnomosisSignedActionType;
+  actionType: Exclude<KnomosisSignedActionType, LedgerSignedActionType>;
   domain: KnomosisEip712Domain;
   message: Record<string, string>;
   signature: string;
@@ -208,4 +220,51 @@ export async function verifyActionSignature(
     ok: false,
     reason: ecdsaClass === 'malleable' ? 'signature_malleable' : 'signature_invalid',
   };
+}
+
+/**
+ * What the wallet signs for a ledger action, rebuilt from Licio's message for
+ * it, and its digest.  Throws on a message that fails its schema.
+ */
+export function ledgerPayload(
+  actionType: LedgerSignedActionType,
+  message: Readonly<Record<string, string>>,
+  binding: LedgerBinding & { readonly salt: `0x${string}` },
+): { ledger: LedgerActionMessage; typedDataHash: `0x${string}` } {
+  const { action, signer, nonce } = ledgerActionFor(actionType, message, binding);
+  const typedData = ledgerTypedData(action, signer, nonce, binding.salt);
+  return {
+    ledger: { kind: action.kind, message: typedData.message },
+    typedDataHash: hashTypedData({
+      domain: { ...typedData.domain, salt: binding.salt },
+      types: { [typedData.primaryType]: typedData.types[typedData.primaryType] ?? [] },
+      primaryType: typedData.primaryType,
+      message: typedData.message,
+    }),
+  };
+}
+
+/** Why `signature` is not `actor`'s low-s ECDSA signature of the digest, or null. */
+export async function ledgerSignatureFailure(
+  typedDataHash: `0x${string}`,
+  signature: string,
+  actor: string,
+): Promise<SignatureFailureReason | null> {
+  const form = classifyEcdsaSignature(signature);
+  if (form !== 'ok') return form === 'malleable' ? 'signature_malleable' : 'signature_malformed';
+  try {
+    const recovered = await recoverAddress({
+      hash: typedDataHash,
+      signature: signature as `0x${string}`,
+    });
+    return recovered.toLowerCase() === actor.toLowerCase() ? null : 'signature_invalid';
+  } catch {
+    return 'signature_invalid';
+  }
+}
+
+/** A verified signature as the ledger takes it: `r ‖ s ‖ v` with v 27 or 28
+ *  (a wallet may also write the parity as 0 or 1). */
+export function ledgerSignatureBytes(signature: string): Uint8Array {
+  return hexToBytes(serializeSignature(parseSignature(signature as `0x${string}`)));
 }

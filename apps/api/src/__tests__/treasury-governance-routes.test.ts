@@ -26,11 +26,12 @@ import {
   freshKnomosisServices,
   type KnomosisFixture,
   LOCAL_DEPLOYMENT,
+  linkLedgerSteward,
   resetKnomosisFixture,
+  TEST_TREASURY_ACCOUNT,
 } from './knomosis-test-helpers.js';
 
 const ROOM = '77777777-7777-4777-8777-777777777777';
-const ADDRESS = `0x${'ab'.repeat(20)}`;
 
 function app() {
   return new Hono().route('/v1', createV1Routes());
@@ -310,10 +311,11 @@ describe('WS-M freeze + attestations', () => {
 describe('WS-M treasury + payment intents', () => {
   it('provisions the treasury, serves the dashboard, and creates idempotent intents', async () => {
     const fixture = await wsmFixture();
-    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    await linkLedgerSteward(fixture.knomosis, userId);
     const created = await req('POST', `/rooms/${ROOM}/treasury`, cookie, {
       deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      treasury_address: ADDRESS,
+      ledger_room: '7',
       accepted_assets: ['USDC'],
       deposit_limits: {
         per_user_per_period: '1000000',
@@ -327,9 +329,9 @@ describe('WS-M treasury + payment intents', () => {
     const dashboard = await req('GET', `/rooms/${ROOM}/treasury/dashboard`, cookie);
     expect(dashboard.status).toBe(200);
     const dashboardBody = (await dashboard.json()) as {
-      treasury: { treasury_address: string; reconciliation_state: string };
+      treasury: { treasury_account: string; reconciliation_state: string };
     };
-    expect(dashboardBody.treasury.treasury_address).toBe(ADDRESS);
+    expect(dashboardBody.treasury.treasury_account).toBe(TEST_TREASURY_ACCOUNT);
     expect(dashboardBody.treasury.reconciliation_state).toBe('pending');
 
     const key = crypto.randomUUID();
@@ -682,7 +684,7 @@ describe('WS-M treasury + payment intents', () => {
       treasuryId: crypto.randomUUID(),
       roomId: ROOM,
       deploymentId: LOCAL_DEPLOYMENT.deployment_id,
-      treasuryAddress: ADDRESS,
+      ledgerRoom: '7',
       acceptedAssets: ['USDC'],
       balanceSnapshot: null,
       balancesReconciledAt: null,
@@ -743,7 +745,7 @@ describe('WS-M treasury + payment intents', () => {
       treasuryId: crypto.randomUUID(),
       roomId: ROOM,
       deploymentId: LOCAL_DEPLOYMENT.deployment_id,
-      treasuryAddress: ADDRESS,
+      ledgerRoom: '7',
       acceptedAssets: ['USDC'],
       balanceSnapshot: null,
       balancesReconciledAt: null,
@@ -797,10 +799,11 @@ describe('WS-M treasury + payment intents', () => {
 
   it('the public intent path is deposit-class only (PR #144 review)', async () => {
     const fixture = await wsmFixture();
-    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    await linkLedgerSteward(fixture.knomosis, userId);
     await req('POST', `/rooms/${ROOM}/treasury`, cookie, {
       deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      treasury_address: ADDRESS,
+      ledger_room: '7',
       accepted_assets: ['USDC'],
       deposit_limits: {
         per_user_per_period: '1000000',
@@ -1207,7 +1210,8 @@ describe('WS-M treasury + payment intents', () => {
 
   it('a frozen room cannot provision a treasury (PR #144 review)', async () => {
     const fixture = await wsmFixture();
-    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    await linkLedgerSteward(fixture.knomosis, userId);
     const frozen = await req('POST', `/rooms/${ROOM}/governance/freeze`, cookie, {
       action: 'freeze',
       scope: 'room',
@@ -1217,7 +1221,7 @@ describe('WS-M treasury + payment intents', () => {
     expect(frozen.status).toBe(200);
     const blocked = await req('POST', `/rooms/${ROOM}/treasury`, cookie, {
       deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      treasury_address: ADDRESS,
+      ledger_room: '7',
       accepted_assets: ['USDC'],
       deposit_limits: {
         per_user_per_period: '1000000',
@@ -1234,10 +1238,11 @@ describe('WS-M treasury + payment intents', () => {
 
   it('the accounting export is steward-gated and versioned', async () => {
     const fixture = await wsmFixture();
-    const { cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    const { userId, cookie } = await seedUserWithSession(fixture.identity, { steward: true });
+    await linkLedgerSteward(fixture.knomosis, userId);
     await req('POST', `/rooms/${ROOM}/treasury`, cookie, {
       deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      treasury_address: ADDRESS,
+      ledger_room: '7',
       accepted_assets: ['USDC'],
       deposit_limits: {
         per_user_per_period: '1000000',

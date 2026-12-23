@@ -523,7 +523,7 @@ covered in detail in Section 16.
 | `EMBEDDING_*` group | A deterministic **lexical** embedding provider is used (fine for dedup; not a real semantic model) |
 | `GOVERNANCE_LLM_*` group | **Development:** resolves the SAME local vLLM lane defaults as production, probes each lane at boot, prefers any real runtime serving its model, and auto-starts the DEV-ONLY simulated loopback LLM runtime per absent lane so the three governed AI surfaces (lawmaking summary, in-room moderation, debate adjudication) are always live — disable the stand-in with `LICIO_LLM_SIM=off` (prod-identical fail-closed posture), or pick its port with `LICIO_LLM_SIM_PORT`. **Production:** defaults to the loopback-`local` backend with TWO role lanes served by vLLM — moderation `Qwen/Qwen3Guard-Gen-4B` @ `:8001` (guard-native dialect), adjudication `Qwen/Qwen3.6-27B` @ `:8002` (debate + summaries); each governed surface fails closed per call to its deterministic path until its lane responds. Per-lane keys (`GOVERNANCE_LLM_MODERATION_*` / `GOVERNANCE_LLM_ADJUDICATION_*`) override lane-by-lane; the legacy `GOVERNANCE_LLM_MODEL`/`GOVERNANCE_LLM_LOCAL_URL` pair runs BOTH lanes on one runtime (the Ollama posture). `GOVERNANCE_LLM_PROVIDER=deterministic` opts out anywhere; `anthropic` (+ `ANTHROPIC_API_KEY`) is an explicit hosted opt-in. Provision + verify real runtimes with `pnpm setup:llm [--docker] [--runtime ollama]`. Details: Section 16 |
 | `GOVERNANCE_MODEL_HUB` / `HF_TOKEN` | The WS-U model-hub candidacy surface (member model search + revision-pinned verification via server-side huggingface.co METADATA reads) is ON by default; `GOVERNANCE_MODEL_HUB=off` disables `/v1/model-hub` AND rejects hub-referencing bundles at propose time (fail-closed — for air-gapped deployments). `HF_TOKEN` adds hub rate-limit headroom only; gated models are never selectable candidates. Details: Section 16 |
-| `KNOMOSIS_GATEWAY_URL` + `KNOMOSIS_GATEWAY_TOKEN_FILE` group | The WS-L Knomosis gateway uses the deterministic in-memory `FakeKnomosisGateway` (fine for dev; no real substrate). Both must be set together to bind the real `HttpKnomosisGateway` (bearer token read from the file); if the pin declares more than one **active** deployment the server refuses to boot, since one gateway URL cannot route multiple deployments. The `knomosis.cryptoEnabled` / `knomosis.governanceEnabled` runtime-config keys gate every WS-L endpoint and both default `false` + fail closed in **production**. For developer convenience a non-production (`pnpm dev`) boot DEFAULTS both keys **`true`** (so the wallet + governance-simulation surface is reachable out of the box) — but only when the key is not already explicitly set, so a durable (Redis-backed) dev config or an admin write still wins and can force fail-closed testing. Production is untouched: the flags stay `false` unless an operator flips them through the admin surface. The dev deployment is scoped to the **Knomosis L2 (chain `8357`)**, settling to its **Sepolia L1 (`11155111`)** — the SIWE wallet-link allowlist is both. The web client binds the link message to the Knomosis chain (`8357`) regardless of the extension's active network — override with `VITE_WALLET_CHAIN_ID` — so a dev wallet never signs a mainnet-scoped message. A non-production box also scopes the WS-D wallet **sign-in** allowlist to `[8357, 11155111]` (never mainnet); production keeps the multi-chain default |
+| `KNOMOSIS_GATEWAY_URL` + `KNOMOSIS_GATEWAY_TOKEN_FILE` group | The WS-L Knomosis gateway uses the in-memory ledger of `FakeKnomosisGateway` (fine for dev; no real substrate). Both must be set together to bind the real `HttpKnomosisGateway` (bearer token read from the file); if the pin declares more than one **active** deployment the server refuses to boot, since one gateway URL cannot route multiple deployments. The `knomosis.cryptoEnabled` / `knomosis.governanceEnabled` runtime-config keys gate every WS-L endpoint and both default `false` + fail closed in **production**. For developer convenience a non-production (`pnpm dev`) boot DEFAULTS both keys **`true`** (so the wallet + governance-simulation surface is reachable out of the box) — but only when the key is not already explicitly set, so a durable (Redis-backed) dev config or an admin write still wins and can force fail-closed testing. Production is untouched: the flags stay `false` unless an operator flips them through the admin surface. The dev ledger settles to **Sepolia (`11155111`)**, so that is the one chain a wallet is linked on; the ledger itself has no chain id and the user adds no network. The web client binds the link message to that chain regardless of the extension's active network — override with `VITE_WALLET_CHAIN_ID` — so a dev wallet never signs a mainnet-scoped message. A non-production box also scopes the WS-D wallet **sign-in** allowlist to `[11155111]` (never mainnet); production keeps the multi-chain default |
 | `SIGNUP_POW_MAX_NUMBER` | The sign-up proof-of-work CAPTCHA (bot-prevention layer 1) runs at the built-in work factor (40 000 — the browser auto-solves in a Web Worker while you fill the create-account form; no interaction, sub-second on a desktop). Set a smaller number to speed up repeated manual sign-up testing, or `0` to disable the gate entirely (the API warns loudly at boot, like `ALLOW_INSECURE_NULL_MAILER`). Tests pin a tiny factor and run the real flow |
 | `LCAP_NETWORK_ID` | The WS-R LCAP network id defaults to `licio` (it scopes COSE domain separation + the acceptance log). Set it only to run a distinct LCAP network |
 | `LCAP_IPFS_GATEWAY_URL` + `LCAP_IPFS_PINNING_URL` group | The Gate-19 LCAP public-block → IPFS bridge (WS-R.15.7) is **off**: no publisher exists and the steward `public-bridge` publish/republish routes return 503 (fail-closed). Set **both** (all-or-none — a partial pair fails env validation at boot) to run the opt-in bridge; it also needs `DATABASE_URL` (always present in production) for the live takedown-oracle + §22.7 review-gate reads |
@@ -1528,7 +1528,7 @@ violation still blocks the merge.
 ### What CI enforces
 
 The CI pipeline ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-runs nine jobs on every PR: **Lint & Format** (Biome, `lint:security`, and the
+runs ten jobs on every PR: **Lint & Format** (Biome, `lint:security`, and the
 doctrine scans including `check:no-applause` / `check:no-raw-egress` /
 `check:prod-parity` — the dev↔prod parity gate: every in-memory adapter needs
 a boot-wired production counterpart, every env key must be schema-validated or
@@ -1542,9 +1542,11 @@ neutrality gate), **Build & Size Check** (production build, bundle-size gate,
 and the signed update-manifest verification), **E2E Tests** (the frontend-only
 and BFF-in-the-loop Playwright suites), **Security Audit** (dependency audit,
 SBOM, workspace-boundary and build-output validation — including the service
-worker scan — AGPL header scan, secret scan, install-script detection), and
+worker scan — AGPL header scan, secret scan, install-script detection),
 **Native Courier APK** (builds the debug APK from the unchanged web build
-behind the byte-identity no-fork gate). All must pass before merge. See
+behind the byte-identity no-fork gate), and **Knomosis Contract** (compares the
+signing corpus with the pinned Knomosis commit and runs the gateway client
+against the gateway built from it). All must pass before merge. See
 `CONTRIBUTING.md` for the branch-protection details.
 
 ---
@@ -2404,8 +2406,8 @@ substrate:
 - `apps/api/src/knomosis/pin.config.json` is the version-controlled pin file.
   Any non-`local` deployment (`testnet` / `capped_production` /
   `mature_production`) must pin **real** finality values — the Knomosis commit
-  hash, the contract + ABI manifest hashes, and bridge/verifier addresses that
-  appear in the contract allowlist. The all-zero sentinel values are valid
+  hash, the contract + ABI manifest hashes, the bridge/verifier addresses, and the
+  ledger's id and resource numbers. The all-zero sentinel values are valid
   **only** for `environment: local`; both the boot-time loader and the
   `pnpm check:knomosis-pins` CI gate reject a sentinel anywhere else, so an
   unpinned deployment can never reach production. Changing a pinned value

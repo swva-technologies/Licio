@@ -5,7 +5,12 @@
 // the primary button states the exact outcome, cancel is present, and the risk
 // label is announced.  Accessible (axe).
 
-import { assembleTransactionPreview, type KnomosisEip712Domain } from '@licio/shared';
+import {
+  assembleTransactionPreview,
+  buildTypedDataPayload,
+  type KnomosisEip712Domain,
+  ledgerTypedDataFor,
+} from '@licio/shared';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { checkA11y } from '../../test/axe.js';
@@ -14,7 +19,7 @@ import { TransactionPreviewCard } from './TransactionPreview.js';
 const DOMAIN: KnomosisEip712Domain = {
   name: 'Licio',
   version: '1',
-  chainId: 31337,
+  chainId: 11155111,
   verifyingContract: '0x0000000000000000000000000000000000000002',
 };
 const MESSAGE = {
@@ -23,10 +28,15 @@ const MESSAGE = {
   asset: 'USDC',
   amount: '10000000',
   actor: '0x1111111111111111111111111111111111111111',
+  signer: '4',
   nonce: '7',
-  expiration: '1799999999',
   deploymentId: '22222222-2222-4222-8222-222222222222',
 };
+const SIGNED = ledgerTypedDataFor('treasury_deposit', MESSAGE, {
+  resources: { USDC: '2' },
+  treasuryAccount: '9223372036854775815',
+  salt: `0x${'5a'.repeat(32)}`,
+});
 const CONTEXT = {
   roomName: 'Water Quality',
   estimatedFee: '~0.0001 ETH',
@@ -41,7 +51,7 @@ const CONTEXT = {
 };
 
 function preview(riskLabel: 'normal' | 'elevated' | 'high' = 'normal') {
-  return assembleTransactionPreview('treasury_deposit', DOMAIN, MESSAGE, {
+  return assembleTransactionPreview('treasury_deposit', SIGNED, MESSAGE, {
     ...CONTEXT,
     riskLabel,
   });
@@ -50,10 +60,9 @@ function preview(riskLabel: 'normal' | 'elevated' | 'high' = 'normal') {
 describe('TransactionPreviewCard', () => {
   it('discloses every signed field value and the durability warning', () => {
     render(<TransactionPreviewCard preview={preview()} onSign={vi.fn()} onCancel={vi.fn()} />);
-    // The nonce and expiration exactly match the signed message (they appear in the
-    // friendly summary AND the authoritative signed-fields disclosure).
-    expect(screen.getAllByText('7').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('1799999999').length).toBeGreaterThan(0);
+    for (const value of Object.values(SIGNED.message)) {
+      expect(screen.getAllByText(String(value)).length, String(value)).toBeGreaterThan(0);
+    }
     // §19.5 durability disclosure is always present.
     expect(screen.getByText(/cannot be erased/i)).toBeInTheDocument();
     expect(screen.getByText(/final once settled/i)).toBeInTheDocument();
@@ -70,10 +79,15 @@ describe('TransactionPreviewCard', () => {
       expiration: '1799999999',
       deploymentId: '22222222-2222-4222-8222-222222222222',
     };
-    const proposalPreview = assembleTransactionPreview('proposal_sign', DOMAIN, PROPOSAL_MESSAGE, {
-      ...CONTEXT,
-      displayAmount: null,
-    });
+    const proposalPreview = assembleTransactionPreview(
+      'proposal_sign',
+      buildTypedDataPayload('proposal_sign', DOMAIN, PROPOSAL_MESSAGE),
+      PROPOSAL_MESSAGE,
+      {
+        ...CONTEXT,
+        displayAmount: null,
+      },
+    );
     render(
       <TransactionPreviewCard preview={proposalPreview} onSign={vi.fn()} onCancel={vi.fn()} />,
     );

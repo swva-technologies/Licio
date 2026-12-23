@@ -275,7 +275,7 @@ licio/
 │                              gate shares
 ├── docs/                   -- SPEC.md, OFFLINE_SPEC.md, PRIVATE_SPEC.md, planning/
 │                               (00-index.md), per-workstream + policy references
-└── .github/workflows/      -- ci.yml (9 jobs), codeql.yml, advisories.yml
+└── .github/workflows/      -- ci.yml (10 jobs), codeql.yml, advisories.yml
                             (weekly advisory audit of main; dependabot
                             RAISES update PRs but never auto-merges them)
 ```
@@ -692,9 +692,11 @@ The core specification defines 18 workstreams (WS-0 through WS-Q); WS-T
 (conversation as comments) and the cross-cutting **WS-U** (AI-governed-rooms
 redesign) extend it, and two **extension workstreams** — WS-R (LCAP v0.2)
 and WS-S (Private P2P rooms) — derive from `docs/OFFLINE_SPEC.md` and
-`docs/PRIVATE_SPEC.md`.  Both extensions ship WITH the core product, not
-deferred: WS-R is P1 (native courier + browser P2P/WebTransport/IPFS), and
-**WS-S is LAUNCH-BLOCKING** — its §29 launch gates are part of the GA bar.
+`docs/PRIVATE_SPEC.md`.  **WS-S and the WS-R native Android courier are
+FROZEN and outside the launch bar** (maintainer decision, December 2026,
+`docs/planning/23-remediation-plan.md`, decision 9; it replaces the 2026-06
+decision that made WS-S launch-blocking): their CI stays green, no new work
+starts on them, and their launch gates do not gate the launch.
 WS-U is the maintainer's binding redesign of AI's role (SPEC §16.6/§24.6):
 any **governance-eligible member** proposes a member-downloadable AI
 **model + prompt** (optionally selecting revision-pinned huggingface.co
@@ -901,11 +903,11 @@ preview; `playwright.bff.config.ts` (`pnpm --filter web test:e2e:bff`,
 `*.bff.spec.ts`) is the BFF-in-the-loop harness driving REAL authenticated
 flows against the in-memory `e2e-server`.  Both run in CI.
 
-**CI.**  `.github/workflows/ci.yml` runs 9 jobs on every PR (lint/format +
+**CI.**  `.github/workflows/ci.yml` runs 10 jobs on every PR (lint/format +
 static gates, type check, lockfile, dep budget, test & coverage incl.
 `check:neutrality` + `check:lcap-scheduler`, build & size, E2E, security
-audit, native courier APK).  CodeQL (`codeql.yml`) runs `security-extended`
-on push to main, PRs, and weekly.  `advisories.yml` runs the advisory gate
+audit, native courier APK, Knomosis contract).  CodeQL (`codeql.yml`) runs
+`security-extended` on push to main, PRs, and weekly.  `advisories.yml` runs the advisory gate
 against `main` every Monday, because an advisory can be published against an
 unchanged lockfile; the triage routine is in `docs/DEVELOPMENT.md` §12.
 

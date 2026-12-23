@@ -17,6 +17,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -212,9 +213,9 @@ export const roomTreasuries = knomosisSchema.table(
     deploymentId: uuid('deployment_id')
       .notNull()
       .references(() => knomosisDeployments.deploymentId, { onDelete: 'restrict' }),
-    /** Unique on-chain address; disjointness from platform operating addresses
-     *  is enforced at insert time by the service (WS-M.2.1b). */
-    treasuryAddress: text('treasury_address').notNull(),
+    /** The room's number on the ledger; its treasury is account 2^63 + room.
+     *  The service checks the ledger's steward of it (WS-M.2.1b). */
+    ledgerRoom: bigint('ledger_room', { mode: 'bigint' }).notNull(),
     acceptedAssets: jsonb('accepted_assets').notNull(), // string[]
     /** Latest RECONCILED balances (asset → minor-unit string); never live. */
     balanceSnapshot: jsonb('balance_snapshot'),
@@ -236,7 +237,8 @@ export const roomTreasuries = knomosisSchema.table(
   },
   (t) => [
     uniqueIndex('room_treasury_room_uq').on(t.roomId),
-    uniqueIndex('room_treasury_address_uq').on(t.treasuryAddress),
+    uniqueIndex('room_treasury_ledger_room_uq').on(t.deploymentId, t.ledgerRoom),
+    check('room_treasury_ledger_room_check', sql`${t.ledgerRoom} >= 0`),
   ],
 );
 export type RoomTreasuryRow = typeof roomTreasuries.$inferSelect;

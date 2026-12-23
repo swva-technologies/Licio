@@ -66,7 +66,8 @@ export interface TreasuryRecord {
   treasuryId: string;
   roomId: string;
   deploymentId: string;
-  treasuryAddress: string;
+  /** The room's number on the ledger; its treasury is the account above it. */
+  ledgerRoom: string;
   acceptedAssets: string[];
   /** asset → minor-unit string; from the LAST RECONCILED snapshot only. */
   balanceSnapshot: Record<string, string> | null;
@@ -710,7 +711,9 @@ export class InMemoryTreasuryStore implements TreasuryStore {
   async insert(record: TreasuryRecord): Promise<TreasuryRecord | null> {
     for (const row of this.#rows.values()) {
       if (row.roomId === record.roomId) return null; // one treasury per room
-      if (row.treasuryAddress === record.treasuryAddress) return null; // unique address
+      if (row.deploymentId === record.deploymentId && row.ledgerRoom === record.ledgerRoom) {
+        return null; // one Licio room per ledger room
+      }
     }
     this.#rows.set(record.treasuryId, clone(record));
     return clone(record);
