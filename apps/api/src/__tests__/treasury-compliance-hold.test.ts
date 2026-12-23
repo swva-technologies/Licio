@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryPwattConfigStore } from '../events/stores.js';
 import { DEFAULT_KNOMOSIS_CONFIG } from '../knomosis/config.js';
+import { FakeKnomosisGateway } from '../knomosis/gateway.js';
 import { KNOMOSIS_PIN } from '../knomosis/pin.js';
 import {
   type CompliancePort,
@@ -37,17 +38,19 @@ import {
   InMemoryTreasuryStore,
 } from '../treasury/stores.js';
 import { createTreasury, type TreasuryServiceDeps } from '../treasury/treasury.js';
+import { linkLedgerSteward } from './knomosis-test-helpers.js';
 
 type TestDeps = IntentDeps & TreasuryServiceDeps;
 
 const ROOM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const USER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const DEPLOYMENT = KNOMOSIS_PIN.deployments[0]?.deployment_id ?? '';
-const ADDRESS = `0x${'ab'.repeat(20)}`;
 
 function buildDeps(compliance: CompliancePort): TestDeps {
   let clock = Date.parse('2026-07-15T00:00:00.000Z');
+  const gateway = new FakeKnomosisGateway();
   return {
+    gateway: () => gateway,
     profiles: new InMemoryGovernanceProfileStore(),
     treasuries: new InMemoryTreasuryStore(),
     reservations: new InMemoryReservationStore(),
@@ -73,10 +76,11 @@ function buildDeps(compliance: CompliancePort): TestDeps {
 }
 
 async function provision(deps: TestDeps): Promise<string> {
+  await linkLedgerSteward(deps, USER);
   const created = await createTreasury(deps, {
     roomId: ROOM,
     deploymentId: DEPLOYMENT,
-    treasuryAddress: ADDRESS,
+    ledgerRoom: '7',
     acceptedAssets: ['USDC'],
     depositLimits: {
       perUserPerPeriod: '1000',

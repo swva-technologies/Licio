@@ -9,25 +9,24 @@
 // only — NEVER the financial-domain address hash — mirroring the owner-facing
 // wallet projection.  Reporter/counterparty identities are never included.
 
+import { leaveUnconfirmedReceipt, type ReceiptDeps } from './receipts.js';
 import type { ActionNonceStore } from './services.js';
-import type {
-  ComprehensionStore,
-  FinancialWalletStore,
-  GovernanceAuditStore,
-  GovernanceProposalStore,
-  GovernanceSignatureStore,
-  KnomosisActionStore,
-  KnomosisReceiptStore,
-  ProposalVoteStore,
-  ReconciliationStore,
-  SimTreasuryStore,
+import {
+  type ComprehensionStore,
+  type FinancialWalletStore,
+  type GovernanceAuditStore,
+  type GovernanceProposalStore,
+  type GovernanceSignatureStore,
+  type KnomosisActionStore,
+  type ProposalVoteStore,
+  type SimTreasuryStore,
+  TERMINAL_SUBMISSION_STATES,
 } from './stores.js';
 
-export interface WalletDataRightsDeps {
+export interface WalletDataRightsDeps extends ReceiptDeps {
   wallets: FinancialWalletStore;
   actions: KnomosisActionStore;
   proposalSignatures: GovernanceSignatureStore;
-  receipts: KnomosisReceiptStore;
   // WS-L.4 simulated-governance personal rows (WS-D tombstones users, so the DB
   // ON DELETE clauses never fire — these are purged/anonymized explicitly).
   proposals: GovernanceProposalStore;
@@ -36,16 +35,10 @@ export interface WalletDataRightsDeps {
   governanceAudit: GovernanceAuditStore;
   comprehension: ComprehensionStore;
   nonces: ActionNonceStore;
-  // Purging an in-flight action must not orphan its future gateway events — a
-  // "purged" reconciliation marker is recorded for each so ingestion skips the
-  // blocking orphan divergence (WS-L.3.3b).
-  reconciliation: ReconciliationStore;
-  uuid: () => string;
-  now: () => number;
 }
 
-/** A high ceiling that covers realistic per-user receipt volume, so a DSAR
- *  export is COMPLETE rather than silently truncated (the store returns all
+/** A high ceiling that covers realistic per-user volume, so a DSAR export or an
+ *  erasure is COMPLETE rather than silently truncated (the store returns all
  *  rows up to this bound). */
 const MAX_EXPORT_ROWS = 1_000_000;
 
@@ -131,35 +124,22 @@ export async function exportFinancialWalletData(
  * WS-L hard deletion: purge every personal financial row for a user — private
  * receipts, signed actions, proposal signatures, and the wallet links
  * themselves.  Public receipts (no owner) are the public ledger and are left
- * intact.  Idempotent (each purge is a filtered delete).
+ * intact.  A payout the ledger has not confirmed leaves one too: the treasury
+ * still has to account for its money, and the event that would have settled it
+ * finds no action any more.  Idempotent (each purge is a filtered delete).
  */
 export async function purgeFinancialWalletData(
   deps: WalletDataRightsDeps,
   userId: string,
 ): Promise<void> {
   await deps.receipts.purgeByUser(userId);
-  // A NON-TERMINAL (in-flight) action can still receive gateway events AFTER it is
-  // deleted; ingestion would then record a CRITICAL orphan divergence for its
-  // typed-data hash and block treasury expansion for the deployment forever (the
-  // action is gone, so it never reconciles).  Record a "purged" reconciliation
-  // marker for each in-flight action's hash FIRST, so ingestion recognises the event
-  // as legitimately-deleted (not lost) and skips the blocking mismatch (WS-L.3.3b).
-  const nowIso = new Date(deps.now()).toISOString();
-  // UNCAPPED over EVERY in-flight action — a capped `listByActor` could leave later
-  // in-flight rows (behind ≥limit terminal rows) unmarked, so a subsequent gateway
-  // event would still block treasury expansion as a critical orphan (WS-L.3.3b / O1).
-  for (const action of await deps.actions.listInFlightByActor(userId)) {
-    await deps.reconciliation.append({
-      resultId: deps.uuid(),
-      deploymentId: action.deploymentId,
-      entityType: 'action',
-      entityRef: `event-orphan:${action.typedDataHash}`,
-      outcome: 'match',
-      severity: null,
-      details: { kind: 'purged_action', typed_data_hash: action.typedDataHash },
-      lowWatermarkSeq: null,
-      createdAt: nowIso,
-    });
+  for (const record of await deps.actions.listByActor(userId, MAX_EXPORT_ROWS)) {
+    // A `reserving` action was never sent, so no money can have moved.
+    const sent = record.submissionState !== 'reserving';
+    if (record.actionType !== 'grant_payout' || !sent) continue;
+    if (!TERMINAL_SUBMISSION_STATES.has(record.submissionState)) {
+      await leaveUnconfirmedReceipt(deps, record);
+    }
   }
   await deps.actions.purgeByUser(userId);
   await deps.proposalSignatures.purgeByUser(userId);

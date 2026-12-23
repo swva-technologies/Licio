@@ -22,7 +22,11 @@ import {
 } from '../knomosis/wiring.js';
 import { seedUserWithSession } from './event-test-helpers.js';
 import { freshForumServices } from './forum-test-helpers.js';
-import { freshKnomosisServices, resetKnomosisFixture } from './knomosis-test-helpers.js';
+import {
+  freshKnomosisServices,
+  resetKnomosisFixture,
+  storedAction,
+} from './knomosis-test-helpers.js';
 
 afterEach(() => resetKnomosisFixture());
 
@@ -289,7 +293,7 @@ describe('WS-L wiring ports over real in-memory services', () => {
       actorUserId: randomUUID(),
       payloadHash: '0x',
       typedDataHash: `0x${'ab'.repeat(32)}`,
-      signedAction: { message: {}, signature: '0x' },
+      signedAction: storedAction(),
       submissionState: 'reserving',
       failureReason: null,
       indexedEventRef: null,

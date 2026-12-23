@@ -1520,7 +1520,7 @@ These live in a separate bounded context from feed ranking and ordinary social a
               machine_spec_ref, hash_commitment, fixture_corpus_ref, audit_state,
               effective_at }
 
-    RoomTreasury { treasury_id, room_id, deployment_id, treasury_address,
+    RoomTreasury { treasury_id, room_id, deployment_id, ledger_room,
                    accepted_assets, balance_snapshot_ref, deposit_limits_ref,
                    spend_limits_ref, freeze_state, reconciliation_state }
 

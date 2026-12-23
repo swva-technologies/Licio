@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { InMemoryPwattConfigStore } from '../events/stores.js';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import { DEFAULT_KNOMOSIS_CONFIG } from '../knomosis/config.js';
+import { FakeKnomosisGateway } from '../knomosis/gateway.js';
 import { activateKillSwitch } from '../knomosis/killswitch.js';
 import { KNOMOSIS_PIN } from '../knomosis/pin.js';
 import { defaultCompliancePort, defaultRegionResolverPort } from '../knomosis/ports.js';
@@ -57,8 +58,8 @@ import {
   type PaymentIntentRecord,
 } from '../treasury/stores.js';
 import {
+  type CreateTreasuryInput,
   createTreasury,
-  platformOperatingAddresses,
   type TreasuryServiceDeps,
   treasuryDashboard,
 } from '../treasury/treasury.js';
@@ -67,12 +68,12 @@ import {
   reconcileTreasury,
   type TreasuryReconciliationDeps,
 } from '../treasury/treasury-reconciliation.js';
+import { linkLedgerSteward, storedAction } from './knomosis-test-helpers.js';
 
 const ROOM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const USER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const DEPLOYMENT = KNOMOSIS_PIN.deployments[0]?.deployment_id ?? '';
-const ADDRESS = `0x${'ab'.repeat(20)}`;
 
 const LIMITS = {
   perUserPerPeriod: '1000',
@@ -89,7 +90,9 @@ function buildDeps(): TestDeps & {
 } {
   let clock = Date.parse('2026-07-13T00:00:00.000Z');
   const alerts: string[] = [];
+  const gateway = new FakeKnomosisGateway();
   const deps: TestDeps = {
+    gateway: () => gateway,
     profiles: new InMemoryGovernanceProfileStore(),
     treasuries: new InMemoryTreasuryStore(),
     reservations: new InMemoryReservationStore(),
@@ -126,10 +129,11 @@ function buildDeps(): TestDeps & {
 }
 
 async function provisionTreasury(deps: TestDeps) {
+  await linkLedgerSteward(deps, USER);
   const created = await createTreasury(deps, {
     roomId: ROOM,
     deploymentId: DEPLOYMENT,
-    treasuryAddress: ADDRESS,
+    ledgerRoom: '7',
     acceptedAssets: ['USDC'],
     depositLimits: LIMITS,
     actorUserId: USER,
@@ -148,62 +152,58 @@ const bounds: TreasuryBounds = {
 };
 
 describe('treasury provisioning (WS-M.2.1a/b)', () => {
-  it('creates one treasury per room with a platform-disjoint address', async () => {
+  const attach = (deps: TestDeps, over: Partial<CreateTreasuryInput> = {}) =>
+    createTreasury(deps, {
+      roomId: ROOM,
+      deploymentId: DEPLOYMENT,
+      ledgerRoom: '7',
+      acceptedAssets: ['USDC'],
+      depositLimits: LIMITS,
+      actorUserId: USER,
+      ...over,
+    });
+
+  it('binds one treasury per room, and one room per ledger room', async () => {
     const deps = buildDeps();
     const treasury = await provisionTreasury(deps);
-    expect(treasury.treasuryAddress).toBe(ADDRESS);
-    // Second treasury for the same room collides.
-    expect(
-      await createTreasury(deps, {
-        roomId: ROOM,
-        deploymentId: DEPLOYMENT,
-        treasuryAddress: `0x${'cd'.repeat(20)}`,
-        acceptedAssets: ['USDC'],
-        depositLimits: LIMITS,
-        actorUserId: USER,
-      }),
-    ).toMatchObject({ ok: false, code: 'treasury_exists' });
-    // Address reuse across rooms collides too.
-    expect(
-      await createTreasury(deps, {
-        roomId: OTHER,
-        deploymentId: DEPLOYMENT,
-        treasuryAddress: ADDRESS,
-        acceptedAssets: ['USDC'],
-        depositLimits: LIMITS,
-        actorUserId: USER,
-      }),
-    ).toMatchObject({ ok: false, code: 'treasury_exists' });
+    expect(treasury.ledgerRoom).toBe('7');
+    await linkLedgerSteward(deps, USER, '8');
+    for (const over of [{ ledgerRoom: '8' }, { roomId: OTHER }]) {
+      expect(await attach(deps, over)).toMatchObject({ ok: false, code: 'treasury_exists' });
+    }
   });
 
-  it('rejects platform operating addresses (no commingling)', async () => {
+  it('only the ledger room’s own steward attaches it', async () => {
     const deps = buildDeps();
-    const platform = [...platformOperatingAddresses(DEPLOYMENT)][0];
-    expect(platform).toBeDefined();
-    expect(
-      await createTreasury(deps, {
-        roomId: ROOM,
-        deploymentId: DEPLOYMENT,
-        treasuryAddress: platform ?? '',
-        acceptedAssets: ['USDC'],
-        depositLimits: LIMITS,
-        actorUserId: USER,
-      }),
-    ).toMatchObject({ ok: false, code: 'address_not_disjoint' });
+    expect(await attach(deps)).toMatchObject({ ok: false, code: 'ledger_room_unknown' });
+    await linkLedgerSteward(deps, OTHER);
+    expect(await attach(deps)).toMatchObject({ ok: false, code: 'not_ledger_steward' });
+    expect(await attach(deps, { actorUserId: OTHER })).toHaveProperty('treasury');
   });
 
-  it('rejects assets without validated precision', async () => {
+  it('refuses while the ledger cannot be asked', async () => {
     const deps = buildDeps();
-    expect(
-      await createTreasury(deps, {
-        roomId: ROOM,
-        deploymentId: DEPLOYMENT,
-        treasuryAddress: ADDRESS,
-        acceptedAssets: ['MYSTERYCOIN'],
-        depositLimits: LIMITS,
-        actorUserId: USER,
-      }),
-    ).toMatchObject({ ok: false, code: 'asset_unsupported' });
+    await linkLedgerSteward(deps, USER);
+    const gateway = deps.gateway() as FakeKnomosisGateway;
+    gateway.offline = true;
+    expect(await attach(deps)).toMatchObject({ ok: false, code: 'gateway_unavailable' });
+    gateway.offline = false;
+    gateway.getAccount = async () => ({ kind: 'unavailable', detail: 'away' });
+    expect(await attach(deps)).toMatchObject({ ok: false, code: 'gateway_unavailable' });
+    expect(await attach({ ...deps, gateway: () => null })).toMatchObject({
+      ok: false,
+      code: 'gateway_unavailable',
+    });
+  });
+
+  it.each([
+    ['without validated precision', 'MYSTERYCOIN'],
+    ['the ledger does not carry', 'SIM-USDC'],
+  ])('rejects assets %s', async (_name, asset) => {
+    expect(await attach(buildDeps(), { acceptedAssets: [asset] })).toMatchObject({
+      ok: false,
+      code: 'asset_unsupported',
+    });
   });
 
   it('the dashboard serves reconciled balances + reservation headroom only', async () => {
@@ -545,15 +545,10 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
 
   it('deposit limits are PER-ASSET — a full USDC window does not exhaust the DAI allowance (codex: separate deposit limits by asset)', async () => {
     const deps = buildDeps();
-    const created = await createTreasury(deps, {
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      treasuryAddress: ADDRESS,
-      acceptedAssets: ['USDC', 'SIM-USDC'],
-      depositLimits: LIMITS,
-      actorUserId: USER,
-    });
-    if (!('treasury' in created)) throw new Error('treasury should provision');
+    // The pinned ledger carries one asset, so the second is written in here.
+    const treasury = await provisionTreasury(deps);
+    await deps.treasuries.clear();
+    await deps.treasuries.insert({ ...treasury, acceptedAssets: ['USDC', 'SIM-USDC'] });
     // Fill the USER's USDC window (perUserPerPeriod 1000, perDepositMax 600).
     expect(await create(deps, { asset: 'USDC', amount: '600' })).toMatchObject({ ok: true });
     expect(await create(deps, { asset: 'USDC', amount: '400' })).toMatchObject({ ok: true });
@@ -668,7 +663,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: { message: { amount: '100', asset: 'USDC', treasuryId }, signature: '0xsig' },
+      signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -730,7 +725,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
         actorUserId: USER,
         payloadHash: `0x${'1'.repeat(64)}`,
         typedDataHash: `0x${'2'.repeat(64)}`,
-        signedAction: { message: { amount: '100', asset: 'USDC', treasuryId }, signature: '0xsig' },
+        signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
         submissionState: 'submitted' as SubmissionState,
         failureReason: null,
         indexedEventRef: null,
@@ -791,7 +786,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: { message: { amount: '100', asset: 'USDC', treasuryId }, signature: '0xsig' },
+      signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -965,7 +960,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: { message: { amount: '100', asset: 'USDC', treasuryId }, signature: '0xsig' },
+      signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -1022,10 +1017,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: { amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -1133,10 +1125,7 @@ describe('treasury reconciliation (WS-M.5.2a) + export (WS-M.5.2b)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: { amount: opts.amount, asset: 'USDC', treasuryId },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({ amount: opts.amount, asset: 'USDC', treasuryId }),
       submissionState: 'finalized' as SubmissionState,
       failureReason: null,
       indexedEventRef: opts.withEvent ? crypto.randomUUID() : null,
@@ -1259,7 +1248,7 @@ describe('treasury reconciliation (WS-M.5.2a) + export (WS-M.5.2b)', () => {
         actorUserId: USER,
         payloadHash: `0x${'1'.repeat(64)}`,
         typedDataHash: `0x${'2'.repeat(64)}`,
-        signedAction: { message: {}, signature: '0xsig' },
+        signedAction: storedAction(),
         submissionState: 'finalized' as SubmissionState,
         failureReason: null,
         indexedEventRef: null, // the event linkage NEVER landed
@@ -1344,7 +1333,7 @@ describe('treasury reconciliation (WS-M.5.2a) + export (WS-M.5.2b)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: { message: {}, signature: '0xsig' },
+      signedAction: storedAction(),
       submissionState: 'finalized' as SubmissionState,
       failureReason: null,
       indexedEventRef: 'evt-1',
@@ -1405,7 +1394,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
     actorUserId: USER,
     payloadHash: `0x${'1'.repeat(64)}`,
     typedDataHash: `0x${'2'.repeat(64)}`,
-    signedAction: { message: { amount: '100', asset: 'USDC', treasuryId }, signature: '0xsig' },
+    signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
     submissionState: 'submitted' as SubmissionState,
     failureReason: null,
     indexedEventRef: null,
@@ -1544,18 +1533,19 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       { actorUserId: OTHER }, // foreign actor
       { actionType: 'grant_payout' as KnomosisSignedActionType }, // wrong type
       {
-        signedAction: { message: { amount: '999', asset: 'USDC', treasuryId }, signature: '0xsig' },
+        signedAction: storedAction({ amount: '999', asset: 'USDC', treasuryId }),
       },
       {
-        signedAction: { message: { amount: '100', asset: 'DOGE', treasuryId }, signature: '0xsig' },
+        signedAction: storedAction({ amount: '100', asset: 'DOGE', treasuryId }),
       },
       {
         // The signed TARGET is a different treasury: the P1 cross-intent
         // mirroring vector — amount/asset agree but the money goes elsewhere.
-        signedAction: {
-          message: { amount: '100', asset: 'USDC', treasuryId: crypto.randomUUID() },
-          signature: '0xsig',
-        },
+        signedAction: storedAction({
+          amount: '100',
+          asset: 'USDC',
+          treasuryId: crypto.randomUUID(),
+        }),
       },
       // A different DEPLOYMENT: a same-shape action from another chain must
       // not settle this treasury's intent (W11).
@@ -1623,10 +1613,12 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: { amount: '100', asset: 'USDC', grantId: grant.grantId, recipient },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({
+        amount: '100',
+        asset: 'USDC',
+        grantId: grant.grantId,
+        recipient,
+      }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -1720,10 +1712,12 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: { amount: '100', asset: 'USDC', grantId: grant.grantId, recipient },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({
+        amount: '100',
+        asset: 'USDC',
+        grantId: grant.grantId,
+        recipient,
+      }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -1825,10 +1819,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: { amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -1885,10 +1876,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: { amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -1935,7 +1923,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: { message: {}, signature: '0xsig' },
+      signedAction: storedAction(),
       submissionState: 'reverted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -2092,15 +2080,12 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: {
-          amount: '100',
-          asset: 'USDC',
-          grantId: grant.grantId,
-          recipient: approvedRecipient,
-        },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({
+        amount: '100',
+        asset: 'USDC',
+        grantId: grant.grantId,
+        recipient: approvedRecipient,
+      }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -2150,10 +2135,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actorUserId: USER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: { amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -2272,15 +2254,12 @@ describe('grant payout finality (PR #144 review: paid ⇐ reconciliation only)',
       actorUserId: OTHER,
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
-      signedAction: {
-        message: {
-          amount: '100',
-          asset: 'USDC',
-          grantId: inserted.grantId,
-          recipient: `0x${'aa'.repeat(20)}`,
-        },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({
+        amount: '100',
+        asset: 'USDC',
+        grantId: inserted.grantId,
+        recipient: `0x${'aa'.repeat(20)}`,
+      }),
       submissionState: 'finalized' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -2399,15 +2378,12 @@ describe('grant payout finality (PR #144 review: paid ⇐ reconciliation only)',
       actorUserId: USER,
       payloadHash: `0x${'4'.repeat(64)}`,
       typedDataHash: `0x${'5'.repeat(64)}`,
-      signedAction: {
-        message: {
-          amount: '100',
-          asset: 'USDC',
-          grantId: grantId,
-          recipient: recipientAddress,
-        },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({
+        amount: '100',
+        asset: 'USDC',
+        grantId: grantId,
+        recipient: recipientAddress,
+      }),
       submissionState: 'finalized' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,
@@ -2531,15 +2507,12 @@ describe('grant payout finality (PR #144 review: paid ⇐ reconciliation only)',
       actorUserId: USER,
       payloadHash: `0x${'4'.repeat(64)}`,
       typedDataHash: `0x${'5'.repeat(64)}`,
-      signedAction: {
-        message: {
-          amount: '100',
-          asset: 'USDC',
-          grantId: inserted.grantId,
-          recipient: recipientAddress,
-        },
-        signature: '0xsig',
-      },
+      signedAction: storedAction({
+        amount: '100',
+        asset: 'USDC',
+        grantId: inserted.grantId,
+        recipient: recipientAddress,
+      }),
       submissionState: 'finalized' as SubmissionState,
       failureReason: null,
       indexedEventRef: null,

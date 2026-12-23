@@ -298,7 +298,7 @@ function mapTreasury(row: typeof roomTreasuries.$inferSelect): TreasuryRecord {
     treasuryId: row.treasuryId,
     roomId: row.roomId,
     deploymentId: row.deploymentId,
-    treasuryAddress: row.treasuryAddress,
+    ledgerRoom: row.ledgerRoom.toString(),
     acceptedAssets: row.acceptedAssets as string[],
     balanceSnapshot: (row.balanceSnapshot as Record<string, string> | null) ?? null,
     balancesReconciledAt: isoOrNull(row.balancesReconciledAt),
@@ -339,7 +339,7 @@ export class DrizzleTreasuryStore implements TreasuryStore {
         treasuryId: record.treasuryId,
         roomId: record.roomId,
         deploymentId: record.deploymentId,
-        treasuryAddress: record.treasuryAddress,
+        ledgerRoom: BigInt(record.ledgerRoom),
         acceptedAssets: record.acceptedAssets,
         balanceSnapshot: record.balanceSnapshot,
         balancesReconciledAt: dateOrNull(record.balancesReconciledAt),
@@ -353,7 +353,7 @@ export class DrizzleTreasuryStore implements TreasuryStore {
       });
       return record;
     } catch (error) {
-      if (isUniqueViolation(error)) return null; // room or address collision
+      if (isUniqueViolation(error)) return null; // room or ledger-room collision
       throw error;
     }
   }

@@ -38,7 +38,11 @@ const deploymentSchema = z
     environment: z.enum(['local', 'testnet', 'capped_production', 'mature_production']),
     chain_id: z.number().int().positive(),
     chain_name: z.string().min(1).max(64),
-    l1_chain_id: z.number().int().positive(),
+    ledger_deployment_id: z.string().regex(/^([0-9a-f]{2}){1,64}$/),
+    resources: z.record(
+      z.string().regex(/^[A-Z0-9-]{1,32}$/),
+      z.string().regex(/^(0|[1-9]\d{0,19})$/),
+    ),
     l1_bridge_address: lowercaseAddress,
     verifying_contract_address: lowercaseAddress,
     runtime_endpoint_ref: z.string().min(1).max(128),
@@ -46,7 +50,6 @@ const deploymentSchema = z
     abi_manifest_hash: hash32,
     pinned_knomosis_commit: commitHash,
     eip712_domain_version: z.string().min(1).max(16),
-    contract_allowlist: z.array(lowercaseAddress).min(1).max(256),
     confirmation_depth: z.number().int().min(0),
     reversibility: z.record(z.enum(KNOMOSIS_SIGNED_ACTION_TYPES), z.string().min(1).max(500)),
     status: z.enum(['provisioning', 'active', 'frozen', 'retired']),
@@ -62,6 +65,9 @@ const pinSchema = z
     /** The Knomosis release whose gateway contract this build speaks: equal to
      *  the gateway's `/v1/info` `contractVersion` (checked per call). */
     gateway_contract_version: z.string().regex(/^\d+\.\d+\.\d+$/),
+    /** The Knomosis commit of that release: CI takes the signing corpus and the
+     *  gateway of the contract test from it. */
+    knomosis_commit: commitHash,
     toolchains: z
       .object({
         lean: z.string().min(1).max(64),
@@ -69,7 +75,6 @@ const pinSchema = z
         rust: z.string().min(1).max(64),
       })
       .strict(),
-    fixture_corpus_ref: z.string().min(1).max(256),
     deployments: z.array(deploymentSchema).min(1).max(16),
   })
   .strict();

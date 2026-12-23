@@ -116,7 +116,7 @@ proof-carrying *semantics*: an action is accepted **iff** it carries machine-che
 satisfies the room's `LawPack` preconditions (caps, intervals, categories, timelocks, COI), and the
 kernel returns a typed `Verdict` with that evidence or a typed rejection. The same `KnomosisGateway`
 **port** the kernel implements is the seam the real Lean/Solidity/Rust deployment plugs into later
-(the WS-L v0.4 `POST /v1/actions` contract). This is production logic, not throwaway: the law-pack
+(the WS-L `POST /v1/actions` contract). This is production logic, not throwaway: the law-pack
 interpreter, the bounded-execution semantics, the reconciliation, and the firewall all stay valid when
 the real kernel swaps in. Everything financial remains behind the **fail-closed crypto flag**; with the
 flag off, the treasury surface and the agent's treasury powers do not exist.

@@ -28,9 +28,10 @@ import {
 } from '@licio/shared';
 import type { PwattConfigStore } from '../events/stores.js';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
+import type { KnomosisGateway } from '../knomosis/gateway.js';
 import { killSwitchDecision } from '../knomosis/killswitch.js';
 import { pinnedDeployment } from '../knomosis/pin.js';
-import type { CompliancePort, RegionResolverPort } from '../knomosis/ports.js';
+import type { CompliancePort, RegionResolverPort, SanctionsVerdict } from '../knomosis/ports.js';
 
 import type {
   FinancialWalletStore,
@@ -45,7 +46,12 @@ import {
   type TreasuryGovernanceError,
   tgErr,
 } from './profile.js';
-import type { GrantStore, PaymentIntentRecord, PaymentIntentStore } from './stores.js';
+import type {
+  GrantStore,
+  PaymentIntentRecord,
+  PaymentIntentStore,
+  TreasuryRecord,
+} from './stores.js';
 
 export interface IntentDeps extends ProfileDeps {
   intents: PaymentIntentStore;
@@ -57,6 +63,7 @@ export interface IntentDeps extends ProfileDeps {
    *  attach (hashed comparison — addresses are never stored raw) (W11). */
   wallets: FinancialWalletStore;
   masterSecret: string;
+  gateway: () => KnomosisGateway | null;
   compliance: CompliancePort;
   regionResolver: RegionResolverPort;
   configStore: PwattConfigStore;
@@ -381,6 +388,21 @@ async function transitionIntent(
   return updated;
 }
 
+/** Screen where the treasury's money can end up on L1: the exit address in
+ *  the ledger room's charter.  The treasury itself is a ledger account, which
+ *  no list knows.  A ledger that cannot be read screens nothing. */
+async function screenTreasury(
+  deps: IntentDeps,
+  treasury: TreasuryRecord,
+): Promise<SanctionsVerdict> {
+  const room = await deps.gateway()?.getRoom(treasury.ledgerRoom);
+  if (room?.kind !== 'ok') return 'unavailable';
+  return deps.compliance.screenAddress({
+    addressLower: room.value.charter.exitAddress.toLowerCase(),
+    deploymentId: treasury.deploymentId,
+  });
+}
+
 /**
  * WS-M.3.1b `created → preflighted`: jurisdiction + sanctions through the
  * fail-closed WS-N seams.  Real-funds deployments reject on `unknown`/
@@ -457,10 +479,7 @@ export async function preflightIntent(
       'Your region could not be verified; real-fund actions are unavailable.',
     );
   }
-  const sanctions = await deps.compliance.screenAddress({
-    addressLower: treasury.treasuryAddress,
-    deploymentId: treasury.deploymentId,
-  });
+  const sanctions = await screenTreasury(deps, treasury);
   if (sanctions === 'blocked') {
     return tgErr(403, 'sanctions_blocked', 'This action cannot be completed.');
   }
@@ -859,6 +878,7 @@ function mapActionState(
       }
       return null;
     case 'pending':
+      if (actionState === 'failed') return 'failed';
       if (actionState === 'reverted') return 'reverted';
       if (actionState === 'settled' || actionState === 'finalized') return 'confirmed';
       return null;

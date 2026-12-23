@@ -7,11 +7,7 @@
 // discovered provider.  No parallel message definition exists — a divergent
 // shape is a zod failure here before the wallet ever opens.
 
-import {
-  buildTypedDataPayload,
-  type KnomosisEip712Domain,
-  type KnomosisSignedActionType,
-} from '@licio/shared';
+import type { SignableTypedData } from '@licio/shared';
 import { startProviderDiscovery } from '../wallet/discovery.js';
 import type { Eip1193Provider, Eip6963ProviderDetail } from '../wallet/eip1193.js';
 
@@ -57,41 +53,25 @@ export async function requestAccount(provider: Eip1193Provider): Promise<string 
   }
 }
 
-export interface SignTypedDataInput {
+/**
+ * Sign typed data with `eth_signTypedData_v4`.  `payload` is the object the
+ * preview was assembled from, handed on as it stands.  Returns null when the
+ * wallet rejects or answers with something that is not a signature.
+ */
+export async function signTypedData(input: {
   provider: Eip1193Provider;
   /** The signing account (lowercased 0x address from {@link requestAccount}). */
   address: string;
-  actionType: KnomosisSignedActionType;
-  domain: KnomosisEip712Domain;
-  /** The message WITHOUT its binding quartet is invalid — callers pass the
-   *  complete registry-shaped message including actor/nonce/expiration/
-   *  deploymentId; `buildTypedDataPayload` rejects anything else. */
-  message: Record<string, string>;
-}
-
-export interface SignTypedDataResult {
-  signature: string;
-  message: Record<string, string>;
-}
-
-/**
- * Build the registry payload and sign it with `eth_signTypedData_v4`.
- * Throws on schema mismatch (fail-closed before the wallet opens); returns
- * null when the wallet rejects or returns a malformed signature.
- */
-export async function signTypedData(
-  input: SignTypedDataInput,
-): Promise<SignTypedDataResult | null> {
-  const payload = buildTypedDataPayload(input.actionType, input.domain, input.message);
+  payload: SignableTypedData;
+}): Promise<string | null> {
   try {
     const signature = (await input.provider.request({
       method: 'eth_signTypedData_v4',
-      params: [input.address, JSON.stringify(payload)],
+      params: [input.address, JSON.stringify(input.payload)],
     })) as unknown;
-    if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130,4096}$/.test(signature)) {
-      return null;
-    }
-    return { signature, message: payload.message };
+    return typeof signature === 'string' && /^0x[0-9a-fA-F]{130,4096}$/.test(signature)
+      ? signature
+      : null;
   } catch {
     return null;
   }

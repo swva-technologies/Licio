@@ -1,119 +1,122 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-L.3.1-3.4 end-to-end over REAL crypto + the fake gateway: preflight
-// (pipeline steps + fail-closed reasons + single-use token), submission
-// (token binding, idempotency, anti-replay nonce, §23.5 state machine),
-// event ingestion driving accepted→settled→finalized, the gap/unsupported
-// FAIL-CLOSED halt, reorg → reverted + receipt update, three-source
-// reconciliation, and the treasury-expansion gate.
+// WS-L.3.1-3.4 end-to-end over REAL crypto + the in-memory ledger: preflight
+// (pipeline steps + fail-closed reasons + single-use token), submission (token
+// binding, idempotency, one live action per ledger nonce, §23.5 state machine),
+// lost verdicts, event ingestion driving an action to its settlement, the
+// FAIL-CLOSED gap halt and rebuild, three-source reconciliation, and the
+// treasury-expansion gate.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import { purgeFinancialWalletData } from '../knomosis/data-rights.js';
-import type { KnomosisGateway } from '../knomosis/gateway.js';
-import { ingestGatewayEvents, rebuildFromSnapshot } from '../knomosis/ingest.js';
+import { type IngestDeps, ingestGatewayEvents, rebuildFromSnapshot } from '../knomosis/ingest.js';
 import type { CompliancePort } from '../knomosis/ports.js';
-import type { PreflightDeps, PreflightRequestInput } from '../knomosis/preflight.js';
-import { runPreflight } from '../knomosis/preflight.js';
+import {
+  type PreflightDeps,
+  type PreflightRequestInput,
+  type RoomGovernancePort,
+  runPreflight,
+} from '../knomosis/preflight.js';
 import { canExpandTreasury, reconcileDeployment } from '../knomosis/reconciliation.js';
+import { runKnomosisTick } from '../knomosis/scheduler.js';
 import type { KnomosisActionRecordEntity } from '../knomosis/stores.js';
-import { type SubmissionDeps, submitAction } from '../knomosis/submission.js';
+import {
+  resubmitPendingActions,
+  type SubmissionDeps,
+  type SubmitActionInput,
+  type SubmitActionOutcome,
+  submitAction,
+} from '../knomosis/submission.js';
 import { seedUserWithSession } from './event-test-helpers.js';
 import type { KnomosisFixture } from './knomosis-test-helpers.js';
 import {
+  actionRecord,
+  depositMessage,
   freshKnomosisServices,
   LOCAL_DEPLOYMENT,
   resetKnomosisFixture,
-  signedTypedData,
+  signedLedgerAction,
+  TEST_TREASURY_ACCOUNT,
   testAccount,
   testAccount2,
+  USDC,
 } from './knomosis-test-helpers.js';
 
 const ROOM = '33333333-3333-4333-8333-333333333333';
 const DEPLOYMENT = LOCAL_DEPLOYMENT.deployment_id;
+const CHAIN = LOCAL_DEPLOYMENT.chain_id;
 
-function preflightDeps(fixture: KnomosisFixture): PreflightDeps {
-  const s = fixture.knomosis;
-  if (s.rooms === null) throw new Error('rooms port required');
+const clearCompliance: CompliancePort = {
+  screenAddress: async () => 'clear',
+  fraudRisk: async () => 'normal',
+  jurisdiction: async () => 'allowed',
+  walletRisk: async () => ({ state: 'normal', explanation: 'cleared', nextStep: null }),
+};
+
+function room(
+  mode: 'testnet' | 'frozen' = 'testnet',
+  roles: { member?: boolean; steward?: boolean } = {},
+): RoomGovernancePort {
   return {
-    wallets: s.wallets,
-    actions: s.actions,
-    proposals: s.proposals,
-    rooms: s.rooms,
-    lawPacks: s.lawPacks,
-    nonces: s.nonces,
-    compliance: s.compliance,
-    ephemeral: s.ephemeral,
-    audit: s.audit,
-    masterSecret: s.masterSecret,
-    config: s.config,
-    now: s.now,
-    log: s.log,
-    regionForUser: (userId) => s.regionResolver.regionForUser(userId),
+    roomGovernance: async () => ({ mode, name: 'Test Room' }),
+    isMember: async () => roles.member ?? true,
+    isSteward: async () => roles.steward ?? false,
+    contentVisibleToUser: async () => true,
   };
 }
 
-function submissionDeps(fixture: KnomosisFixture): SubmissionDeps {
-  const s = fixture.knomosis;
-  if (s.rooms === null) throw new Error('rooms port required');
-  return {
-    actions: s.actions,
-    wallets: s.wallets,
-    rooms: s.rooms,
-    proposals: s.proposals,
-    lawPacks: s.lawPacks,
-    compliance: s.compliance,
-    regionForUser: (userId: string) => s.regionResolver.regionForUser(userId),
-    signatures: s.proposalSignatures,
-    nonces: s.nonces,
-    gateway: s.gateway,
-    ephemeral: s.ephemeral,
-    audit: s.audit,
-    config: s.config,
-    now: s.now,
-    uuid: s.uuid,
-    log: s.log,
-  };
+const grantCap = (perActionMax: () => string) => ({
+  treasuryBounds: async () => ({
+    caps: [
+      {
+        category: 'grant' as const,
+        perActionMax: perActionMax(),
+        perWindowMax: '100000000',
+        windowSeconds: 3600,
+      },
+    ],
+    minIntervalSeconds: 0,
+    timelockSeconds: 0,
+    materialThreshold: '100000000',
+    requireCoiFor: [],
+    investment: null,
+  }),
+});
+
+interface Harness {
+  fixture: KnomosisFixture;
+  userId: string;
+  walletAccountId: string;
+  deps: PreflightDeps & SubmissionDeps;
+  ingestDeps: IngestDeps;
+  notified: string[];
+  alerts: string[];
 }
 
-function ingestDeps(fixture: KnomosisFixture) {
-  const s = fixture.knomosis;
-  return {
-    actions: s.actions,
-    proposalSignatures: s.proposalSignatures,
-    proposals: s.proposals,
-    actorMappings: s.actorMappings,
-    events: s.events,
-    reconciliation: s.reconciliation,
-    receipts: s.receipts,
-    audit: s.audit,
-    gateway: s.gateway,
-    now: s.now,
-    uuid: s.uuid,
-    log: s.log,
-    alert: s.alert,
-    notifyActor: async () => {},
-  };
+interface SetupOptions {
+  risk?: 'pending' | 'normal' | 'high';
+  rooms?: RoomGovernancePort;
+  compliance?: Partial<CompliancePort>;
 }
 
-async function linkWalletDirectly(
-  fixture: KnomosisFixture,
-  userId: string,
-  riskState: 'pending' | 'normal' | 'elevated' | 'high' = 'normal',
-): Promise<string> {
-  const walletAccountId = fixture.knomosis.uuid();
-  await fixture.knomosis.wallets.insert({
+/** A member with a linked wallet, in a room with a treasury on the ledger. */
+async function setup(options: SetupOptions = {}): Promise<Harness> {
+  const fixture = await freshKnomosisServices();
+  const { userId } = await seedUserWithSession(fixture.identity);
+  const s = fixture.knomosis;
+  s.rooms = options.rooms ?? room();
+  if (options.compliance) s.compliance = { ...s.compliance, ...options.compliance };
+  const walletAccountId = s.uuid();
+  await s.wallets.insert({
     walletAccountId,
     userId,
-    addressHashHex: hashFinancialWalletAddress(
-      fixture.knomosis.masterSecret,
-      testAccount.address.toLowerCase(),
-    ),
+    addressHashHex: hashFinancialWalletAddress(s.masterSecret, testAccount.address.toLowerCase()),
     addressTruncated: '0x1234…5678',
-    chainId: LOCAL_DEPLOYMENT.chain_id,
+    chainId: CHAIN,
     walletType: 'eoa',
     unlinkState: 'active',
-    riskState,
+    riskState: options.risk ?? 'normal',
     label: null,
     linkedAt: new Date().toISOString(),
     lastUsedAt: null,
@@ -121,2079 +124,876 @@ async function linkWalletDirectly(
     unlinkFinalizeAfter: null,
     unlinkedAt: null,
   });
-  return walletAccountId;
+  const alerts: string[] = [];
+  s.alert = (event) => alerts.push(event);
+  const notified: string[] = [];
+  const deps = Object.assign(Object.create(s) as typeof s, {
+    rooms: {
+      roomGovernance: (id: string) => (s.rooms as RoomGovernancePort).roomGovernance(id),
+      isMember: (id: string, u: string) => (s.rooms as RoomGovernancePort).isMember(id, u),
+      isSteward: (id: string, u: string) => (s.rooms as RoomGovernancePort).isSteward(id, u),
+      contentVisibleToUser: async () => true,
+    },
+    regionForUser: (id: string) => s.regionResolver.regionForUser(id),
+  });
+  const ingestDeps = Object.assign(Object.create(s) as typeof s, {
+    notifyActor: async (_user: string, _id: string, state: string) => {
+      notified.push(state);
+    },
+  });
+  return { fixture, userId, walletAccountId, deps, ingestDeps, notified, alerts };
 }
 
-function depositMessage(nonce: string): Record<string, string> {
-  return {
-    roomId: ROOM,
-    treasuryId: '44444444-4444-4444-8444-444444444444',
-    asset: 'USDC',
-    amount: '1000000',
-    actor: testAccount.address,
-    nonce,
-    expiration: String(Math.floor(Date.now() / 1000) + 600),
-    deploymentId: DEPLOYMENT,
-  };
-}
+type Signed = PreflightRequestInput & { actionType: 'treasury_deposit' | 'grant_payout' };
 
-/** Build a signed, preflight-ready request for a treasury deposit. */
-async function buildDeposit(
-  userId: string,
-  walletAccountId: string,
-  nonce = '1',
-): Promise<PreflightRequestInput> {
-  const message = depositMessage(nonce);
-  const signature = await signedTypedData('treasury_deposit', message);
+/** A signed deposit; `overrides` are signed too. */
+async function deposit(h: Harness, overrides: Record<string, string> = {}): Promise<Signed> {
+  const message = await depositMessage(h.fixture.gateway, overrides);
   return {
-    userId,
+    userId: h.userId,
     actionType: 'treasury_deposit',
     roomId: ROOM,
     deploymentId: DEPLOYMENT,
-    walletAccountId,
+    walletAccountId: h.walletAccountId,
     typedDataMessage: message,
-    signature,
+    signature: await signedLedgerAction('treasury_deposit', message),
   };
 }
+
+/** A signed payout of ledger proposal 0 to the second test account. */
+async function payout(h: Harness, overrides: Record<string, string> = {}): Promise<Signed> {
+  const { treasuryId: _, ...common } = await depositMessage(h.fixture.gateway, { amount: '5000' });
+  const paid = await h.fixture.gateway.getAccountByAddress(testAccount2.address);
+  if (paid.kind !== 'ok') throw new Error('no recipient account');
+  const message = {
+    ...common,
+    grantId: '55555555-5555-4555-8555-555555555555',
+    ledgerProposal: '0',
+    recipient: testAccount2.address,
+    recipientAccount: paid.value.actorId,
+    ...overrides,
+  };
+  return {
+    userId: h.userId,
+    actionType: 'grant_payout',
+    roomId: ROOM,
+    deploymentId: DEPLOYMENT,
+    walletAccountId: h.walletAccountId,
+    typedDataMessage: message,
+    signature: await signedLedgerAction('grant_payout', message),
+  };
+}
+
+async function preflighted(h: Harness, request: Signed): Promise<SubmitActionInput> {
+  const pre = await runPreflight(h.deps, request);
+  if (pre.result !== 'pass') throw new Error(`preflight failed: ${JSON.stringify(pre)}`);
+  return {
+    ...request,
+    preflightToken: pre.preflight_token,
+    idempotencyKey: crypto.randomUUID(),
+  };
+}
+
+async function submitted(h: Harness, request: Signed): Promise<KnomosisActionRecordEntity> {
+  const outcome = await submitAction(h.deps, await preflighted(h, request));
+  if (!outcome.ok) throw new Error(`submit failed: ${JSON.stringify(outcome)}`);
+  return stored(h, outcome.actionRecordId);
+}
+
+async function stored(h: Harness, id: string): Promise<KnomosisActionRecordEntity> {
+  const record = await h.fixture.knomosis.actions.getById(id);
+  if (record === null) throw new Error('no such record');
+  return record;
+}
+
+const ingest = (h: Harness, limit?: number) =>
+  ingestGatewayEvents(h.ingestDeps, DEPLOYMENT, CHAIN, limit);
+
+const refusal = (outcome: SubmitActionOutcome): string | null => (outcome.ok ? null : outcome.code);
 
 afterEach(() => resetKnomosisFixture());
 
 describe('WS-L.3.1 preflight pipeline', () => {
   it('passes a valid deposit and mints a single-use token bound to the hash', async () => {
-    const fixture = await freshKnomosisServices({ rooms: { members: new Set() } });
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const req = await buildDeposit(userId, walletAccountId);
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('pass');
-    if (result.result === 'pass') {
-      expect(result.preflight_token).toBeTruthy();
-      expect(result.typed_data_hash).toMatch(/^0x[0-9a-f]{64}$/);
+    const h = await setup();
+    const result = await runPreflight(h.deps, await deposit(h));
+    expect(result).toMatchObject({
+      result: 'pass',
+      preflight_token: expect.stringMatching(/.+/),
+      typed_data_hash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
       // The human summary and machine payload are paired by hash (§23.5).
-      expect(result.summary_payload_hash).toMatch(/^0x[0-9a-f]{64}$/);
-      // A modest amount under the default threshold is NOT flagged high-value.
-      expect(result.high_value_step_up_required).toBe(false);
-    }
+      summary_payload_hash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+      human_summary:
+        'Contribute to the room treasury of 1 USDC in room "Test Room" (account 100, nonce 0)',
+      high_value_step_up_required: false,
+    });
   });
 
   it('flags a high-value amount as requiring a fresh step-up, driven by the threshold (WS-L.2.6e)', async () => {
-    const fixture = await freshKnomosisServices({ rooms: { members: new Set() } });
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
+    const h = await setup();
+    const config = h.fixture.knomosis.config();
+    const flagged = async (highValueThresholdMinorUnits: string) => {
+      const deps = { ...h.deps, ...h.fixture.knomosis, rooms: h.deps.rooms };
+      const result = await runPreflight(
+        {
+          ...deps,
+          regionForUser: h.deps.regionForUser,
+          config: () => ({ ...config, highValueThresholdMinorUnits }),
+        },
+        await deposit(h),
+      );
+      return result.result === 'pass' && result.high_value_step_up_required;
     };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const baseDeps = preflightDeps(fixture);
-    const withThreshold = (t: string) => ({
-      ...baseDeps,
-      config: () => ({ ...fixture.knomosis.config(), highValueThresholdMinorUnits: t }),
+    expect(await flagged('100000000')).toBe(false);
+    expect(await flagged('1')).toBe(true);
+  });
+
+  // Each row is one gate, tried by a request that passes all the others.
+  it.each<[string, SetupOptions, Partial<PreflightRequestInput>, string]>([
+    ['an unregistered action type', {}, { actionType: 'pay_to_rank' }, 'ACTION_TYPE_UNKNOWN'],
+    [
+      'a vote, which the ledger does not take',
+      {},
+      { actionType: 'proposal_sign' },
+      'ACTION_TYPE_UNKNOWN',
+    ],
+    ['a frozen room', { rooms: room('frozen') }, {}, 'GOVERNANCE_FROZEN'],
+    ['a non-member', { rooms: room('testnet', { member: false }) }, {}, 'ROLE_INSUFFICIENT'],
+    ['a wallet never screened', { risk: 'pending' }, {}, 'RISK_BLOCKED'],
+    [
+      'a sanctioned counterparty',
+      { compliance: { screenAddress: async () => 'blocked' } },
+      {},
+      'SANCTIONS_BLOCKED',
+    ],
+    ['a fraud signal', { compliance: { fraudRisk: async () => 'blocked' } }, {}, 'FRAUD_RISK'],
+    [
+      'a blocked region',
+      { compliance: { jurisdiction: async () => 'blocked' } },
+      {},
+      'JURISDICTION_BLOCKED',
+    ],
+    ['another deployment', {}, { deploymentId: crypto.randomUUID() }, 'DEPLOYMENT_UNKNOWN'],
+    ['someone else’s wallet', {}, { userId: crypto.randomUUID() }, 'WALLET_NOT_ACTIVE'],
+  ])('refuses %s', async (_name, options, change, code) => {
+    const h = await setup(options);
+    const result = await runPreflight(h.deps, { ...(await deposit(h)), ...change });
+    expect(result).toMatchObject({ result: 'fail', reason_code: code });
+  });
+
+  // Signed as they stand: what is refused is what the message says.
+  it.each([
+    ['a spent nonce', { nonce: '7' }, 'NONCE_REUSED'],
+    ['another account’s number', { signer: '999' }, 'SIGNATURE_INVALID'],
+    ['another room', { roomId: crypto.randomUUID() }, 'DOMAIN_MISMATCH'],
+    ['another treasury', { treasuryId: crypto.randomUUID() }, 'DOMAIN_MISMATCH'],
+    ['another wallet’s address', { actor: testAccount2.address }, 'SIGNATURE_INVALID'],
+  ])('refuses a message that names %s', async (_name, change, code) => {
+    const h = await setup();
+    const result = await runPreflight(h.deps, await deposit(h, change));
+    expect(result).toMatchObject({ result: 'fail', reason_code: code, failed_step: 'signature' });
+  });
+
+  it('refuses a message edited after it was signed', async () => {
+    const h = await setup();
+    const request = await deposit(h);
+    request.typedDataMessage = { ...request.typedDataMessage, amount: '2000000' };
+    const result = await runPreflight(h.deps, request);
+    expect(result).toMatchObject({ result: 'fail', reason_code: 'SIGNATURE_INVALID' });
+  });
+
+  it.each(['not-a-number', '-1', '1.5'])(
+    'refuses the amount %s without throwing',
+    async (amount) => {
+      const h = await setup();
+      const request = await deposit(h);
+      request.typedDataMessage = { ...request.typedDataMessage, amount };
+      const result = await runPreflight(h.deps, request);
+      expect(result).toMatchObject({ result: 'fail', reason_code: 'DOMAIN_MISMATCH' });
+    },
+  );
+
+  it('refuses a wallet the ledger does not know, and everything while it is away', async () => {
+    const h = await setup();
+    const request = await deposit(h);
+    h.fixture.gateway.offline = true;
+    expect(await runPreflight(h.deps, request)).toMatchObject({
+      reason_code: 'GATEWAY_UNAVAILABLE',
     });
-
-    // Same deposit amount (1_000_000): a HIGH threshold does not flag it…
-    const below = await runPreflight(
-      withThreshold('100000000'),
-      await buildDeposit(userId, walletAccountId, '10'),
-    );
-    expect(below.result).toBe('pass');
-    if (below.result === 'pass') expect(below.high_value_step_up_required).toBe(false);
-
-    // …but LOWERING the threshold below the amount flags the fresh-step-up need.
-    const above = await runPreflight(
-      withThreshold('1'),
-      await buildDeposit(userId, walletAccountId, '11'),
-    );
-    expect(above.result).toBe('pass');
-    if (above.result === 'pass') expect(above.high_value_step_up_required).toBe(true);
+    const other = await setup();
+    other.fixture.gateway.createOnLookup = false;
+    expect(await runPreflight(other.deps, request)).toMatchObject({
+      reason_code: 'WALLET_NOT_ACTIVE', // the first user's wallet
+    });
+    expect(
+      await runPreflight(other.deps, {
+        ...request,
+        userId: other.userId,
+        walletAccountId: other.walletAccountId,
+      }),
+    ).toMatchObject({ reason_code: 'LEDGER_ACCOUNT_MISSING' });
   });
 
-  it('handles a malformed amount gracefully — a clean fail, never a 500 (WS-L.3.1)', async () => {
-    const fixture = await freshKnomosisServices({ rooms: { members: new Set() } });
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    // The wire schema permits any string amount; a non-decimal must never throw
-    // the exact-decimal comparator (or the typed-data hasher) into a 500.  A real
-    // signer cannot sign a non-numeric amount, so this uses a syntactically-valid
-    // stand-in signature — the request is rejected as a clean fail, not a crash.
-    const message = { ...depositMessage('42'), amount: 'not-a-number' };
-    const req: PreflightRequestInput = {
-      userId,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature: `0x${'ab'.repeat(65)}`,
-    };
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('fail');
+  it('refuses a payout to an account that is not the recipient’s', async () => {
+    const h = await setup({ rooms: room('testnet', { steward: true }) });
+    h.fixture.knomosis.lawPacks = grantCap(() => '1000000');
+    const result = await runPreflight(h.deps, await payout(h, { recipientAccount: '100' }));
+    expect(result).toMatchObject({ result: 'fail', reason_code: 'PAYLOAD_MISMATCH' });
   });
 
-  it('blocks a fund transfer from a pending-risk (unassessed) wallet (RISK_BLOCKED)', async () => {
-    const fixture = await freshKnomosisServices({ rooms: {} });
-    const { userId } = await seedUserWithSession(fixture.identity);
-    // A freshly linked wallet is `pending` until its first compliance assessment.
-    const walletAccountId = await linkWalletDirectly(fixture, userId, 'pending');
-    const req = await buildDeposit(userId, walletAccountId);
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') {
-      expect(result.reason_code).toBe('RISK_BLOCKED');
-      expect(result.failed_step).toBe('signature');
-    }
+  it('holds a payout to the steward role and the room’s spending cap', async () => {
+    const h = await setup();
+    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({
+      reason_code: 'ROLE_INSUFFICIENT',
+    });
+    h.fixture.knomosis.rooms = room('testnet', { steward: true });
+    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({
+      reason_code: 'CAP_EXCEEDED', // no law pack, no spending
+    });
+    h.fixture.knomosis.lawPacks = grantCap(() => '4999');
+    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({
+      reason_code: 'CAP_EXCEEDED',
+      failed_step: 'caps',
+    });
+    h.fixture.knomosis.lawPacks = grantCap(() => '5000');
+    expect(await runPreflight(h.deps, await payout(h))).toMatchObject({ result: 'pass' });
   });
-
-  const clearCompliance: CompliancePort = {
-    screenAddress: async () => 'clear',
-    fraudRisk: async () => 'normal',
-    jurisdiction: async () => 'allowed',
-    walletRisk: async () => ({ state: 'normal', explanation: 'cleared', nextStep: null }),
-  };
 
   it('does NOT clear a pending wallet from an absence-of-signal read-through; a genuinely cleared wallet passes (G3, thread-Y)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    // An UNSCREENED `pending` wallet: the link-time screening was unavailable, so
-    // no clearance was ever recorded.
-    const walletAccountId = await linkWalletDirectly(fixture, userId, 'pending');
-    // The WS-N engine reports `normal` — but that is derived from the ABSENCE of
-    // pins/cases, which is equally true of a wallet that was NEVER screened.  It
-    // must NOT clear `pending`, so the fund transfer stays RISK_BLOCKED.
-    fixture.knomosis.compliance = clearCompliance;
-    const req = await buildDeposit(userId, walletAccountId);
-    const blocked = await runPreflight(preflightDeps(fixture), req);
-    expect(blocked.result).toBe('fail');
-    if (blocked.result === 'fail') expect(blocked.reason_code).toBe('RISK_BLOCKED');
-    // Nothing here certified it — the wallet stays fail-closed `pending`.
-    expect((await fixture.knomosis.wallets.getById(walletAccountId))?.riskState).toBe('pending');
-
-    // A GENUINE clearance — what a link-time `clear` screening records — lifts the
-    // wallet to `normal`; the SAME deposit then passes the preflight risk gate.
-    await fixture.knomosis.wallets.updateRiskState(walletAccountId, 'normal', 'pending');
-    const passed = await runPreflight(preflightDeps(fixture), req);
-    expect(passed.result).toBe('pass');
+    // The engine reports `normal`, but from the ABSENCE of pins and cases, which
+    // is equally true of a wallet that was NEVER screened.
+    const h = await setup({ risk: 'pending', compliance: clearCompliance });
+    const request = await deposit(h);
+    expect(await runPreflight(h.deps, request)).toMatchObject({ reason_code: 'RISK_BLOCKED' });
+    const { wallets } = h.fixture.knomosis;
+    expect((await wallets.getById(h.walletAccountId))?.riskState).toBe('pending');
+    // What a link-time `clear` screening records lifts it.
+    await wallets.updateRiskState(h.walletAccountId, 'normal', 'pending');
+    expect(await runPreflight(h.deps, request)).toMatchObject({ result: 'pass' });
   });
 
   it('RE-ASSESSES a NON-pending wallet risk for a fund transfer — a since-HIGH wallet blocks (M6)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    // The wallet was already assessed `normal` (NOT pending).
-    const walletAccountId = await linkWalletDirectly(fixture, userId, 'normal');
-    // The WS-N engine now escalates to `high` on a new risk signal.
-    fixture.knomosis.compliance = {
-      ...clearCompliance,
-      walletRisk: async () => ({ state: 'high', explanation: 'new signal', nextStep: null }),
-    };
-    const req = await buildDeposit(userId, walletAccountId);
-    const result = await runPreflight(preflightDeps(fixture), req);
-    // A fund transfer re-assesses even a non-pending wallet, so the escalation blocks it
-    // (a stale `normal` clearance can no longer forward a transfer).
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('RISK_BLOCKED');
-    // The escalated state is persisted for the submit gate + the wallet UI.
-    expect((await fixture.knomosis.wallets.getById(walletAccountId))?.riskState).toBe('high');
-  });
-
-  it('re-runs compliance at submit — a jurisdiction blocked after preflight is rejected (G4)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    fixture.knomosis.compliance = clearCompliance;
-    const req = await buildDeposit(userId, walletAccountId);
-    const pre = await runPreflight(preflightDeps(fixture), req);
-    if (pre.result !== 'pass') throw new Error(`preflight should pass: ${JSON.stringify(pre)}`);
-    // The user's region becomes BLOCKED during the preflight-token TTL.
-    fixture.knomosis.compliance = { ...clearCompliance, jurisdiction: async () => 'blocked' };
-    const idem = crypto.randomUUID();
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: idem,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
+    const h = await setup({
+      compliance: {
+        ...clearCompliance,
+        walletRisk: async () => ({ state: 'high', explanation: 'new signal', nextStep: null }),
+      },
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('JURISDICTION_BLOCKED');
-    // The compliance gate runs PRE-reservation, so no action row was inserted.
-    expect(await fixture.knomosis.actions.getByIdempotencyKey(userId, idem)).toBeNull();
-  });
-
-  it('rejects an unregistered action type (ACTION_TYPE_UNKNOWN, fail closed)', async () => {
-    const fixture = await freshKnomosisServices({ rooms: {} });
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'pay_to_rank',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: {},
-      signature: '0x',
+    expect(await runPreflight(h.deps, await deposit(h))).toMatchObject({
+      reason_code: 'RISK_BLOCKED',
     });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('ACTION_TYPE_UNKNOWN');
-  });
-
-  it('rejects a frozen room (GOVERNANCE_FROZEN)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'frozen', name: 'Frozen Room' }),
-      isMember: async () => true,
-      isSteward: async () => true,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const req = await buildDeposit(userId, walletAccountId);
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') {
-      expect(result.reason_code).toBe('GOVERNANCE_FROZEN');
-      expect(result.failed_step).toBe('governance_mode');
-    }
-  });
-
-  it('rejects a non-member for a grant payout (ROLE_INSUFFICIENT)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => false,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const message = {
-      roomId: ROOM,
-      grantId: '55555555-5555-4555-8555-555555555555',
-      recipient: testAccount.address,
-      asset: 'USDC',
-      amount: '1',
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('grant_payout', message);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'grant_payout',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('ROLE_INSUFFICIENT');
-  });
-
-  it('rejects an expired signature (EXPIRED)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const message = { ...depositMessage('1'), expiration: '1' }; // long past
-    const signature = await signedTypedData('treasury_deposit', message);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('EXPIRED');
-  });
-
-  it('rejects a used nonce (NONCE_REUSED)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    await fixture.knomosis.nonces.tryConsume(userId, DEPLOYMENT, '9');
-    const req = await buildDeposit(userId, walletAccountId, '9');
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('NONCE_REUSED');
-  });
-
-  it('real-fund environments fail closed on unavailable sanctions screening', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    // A capped_production deployment is not in the local pin, so simulate the
-    // fail-closed jurisdiction path via the default (unavailable) compliance
-    // port on the testnet deployment being treated as non-real: instead assert
-    // the default port yields 'unknown' jurisdiction is tolerated on testnet.
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const req = await buildDeposit(userId, walletAccountId);
-    // On testnet (non-real) the default unavailable/unknown compliance passes.
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('pass');
-  });
-
-  it('a sanctions-blocked recipient halts with SANCTIONS_BLOCKED', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    fixture.knomosis.compliance = {
-      ...fixture.knomosis.compliance,
-      screenAddress: async () => 'blocked',
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const req = await buildDeposit(userId, walletAccountId);
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('SANCTIONS_BLOCKED');
-  });
-
-  it('a fraud-blocked action halts with FRAUD_RISK', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    fixture.knomosis.compliance = {
-      ...fixture.knomosis.compliance,
-      screenAddress: async () => 'clear',
-      jurisdiction: async () => 'allowed',
-      fraudRisk: async () => 'blocked',
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const req = await buildDeposit(userId, walletAccountId);
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('FRAUD_RISK');
-  });
-
-  it('a blocked jurisdiction halts with JURISDICTION_BLOCKED', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    fixture.knomosis.compliance = {
-      ...fixture.knomosis.compliance,
-      screenAddress: async () => 'clear',
-      jurisdiction: async () => 'blocked',
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const req = await buildDeposit(userId, walletAccountId);
-    const result = await runPreflight(preflightDeps(fixture), req);
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('JURISDICTION_BLOCKED');
-  });
-
-  it('proposal_sign against a non-open proposal is a POLICY_CONFLICT', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const message = {
-      roomId: ROOM,
-      proposalId: '88888888-8888-4888-8888-888888888888', // no such open proposal
-      purpose: 'vote',
-      choice: 'approve',
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('proposal_sign', message);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('POLICY_CONFLICT');
-  });
-
-  it('rejects signing a SIMULATED proposal for real submission (WS-L review fix)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    // The room has moved to a real mode but still holds an OPEN simulated proposal.
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const proposalId = crypto.randomUUID();
-    await fixture.knomosis.proposals.insert({
-      proposalId,
-      roomId: ROOM,
-      proposerUserId: userId,
-      proposalType: 'charter_update',
-      title: 't',
-      plainLanguageSummary: 's',
-      requestedAmount: null,
-      asset: null,
-      recipientRef: null,
-      conflictDisclosures: null,
-      riskAssessment: 'r',
-      requestedAction: {},
-      expectedDeliverable: 'd',
-      preflightState: 'passed',
-      votingState: 'open',
-      challengeState: 'none',
-      executionState: 'not_executed',
-      simulationMode: true, // an educational simulated proposal
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-    });
-    const message = {
-      roomId: ROOM,
-      proposalId,
-      purpose: 'vote',
-      choice: 'approve',
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('proposal_sign', message);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('POLICY_CONFLICT');
-  });
-
-  it('a grant payout above the law-pack cap fails with CAP_EXCEEDED', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => true,
-      contentVisibleToUser: async () => true,
-    };
-    // Wire a law-pack port with a small grant cap.
-    fixture.knomosis.lawPacks = {
-      treasuryBounds: async () => ({
-        caps: [
-          { category: 'grant', perActionMax: '100', perWindowMax: '1000', windowSeconds: 3600 },
-        ],
-        minIntervalSeconds: 0,
-        timelockSeconds: 0,
-        materialThreshold: '1000000',
-        requireCoiFor: [],
-        investment: null,
-      }),
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const message = {
-      roomId: ROOM,
-      grantId: '55555555-5555-4555-8555-555555555555',
-      recipient: testAccount.address,
-      asset: 'USDC',
-      amount: '99999999', // > cap 100
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('grant_payout', message);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'grant_payout',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') {
-      expect(result.reason_code).toBe('CAP_EXCEEDED');
-      expect(result.failed_step).toBe('caps');
-    }
-  });
-
-  it('re-checks the law-pack cap at SUBMIT — a cap lowered during the token TTL blocks (H7)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => true,
-      contentVisibleToUser: async () => true,
-    };
-    fixture.knomosis.compliance = clearCompliance;
-    // The grant cap starts HIGH — the payout preflights cleanly at 5,000.
-    let perActionMax = '1000000';
-    fixture.knomosis.lawPacks = {
-      treasuryBounds: async () => ({
-        caps: [{ category: 'grant', perActionMax, perWindowMax: '100000000', windowSeconds: 3600 }],
-        minIntervalSeconds: 0,
-        timelockSeconds: 0,
-        materialThreshold: '100000000',
-        requireCoiFor: [],
-        investment: null,
-      }),
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const message = {
-      roomId: ROOM,
-      grantId: '55555555-5555-4555-8555-555555555555',
-      recipient: testAccount.address,
-      asset: 'USDC',
-      amount: '5000',
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('grant_payout', message);
-    const pre = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'grant_payout',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    if (pre.result !== 'pass') throw new Error(`preflight should pass: ${JSON.stringify(pre)}`);
-    // The room LOWERS the per-action grant cap below the amount during the token TTL.
-    perActionMax = '100';
-    const idem = crypto.randomUUID();
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: idem,
-      actionType: 'grant_payout',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('CAP_EXCEEDED');
-    // The cap re-check runs PRE-reservation, so no action row was inserted/forwarded.
-    expect(await fixture.knomosis.actions.getByIdempotencyKey(userId, idem)).toBeNull();
-  });
-
-  it('a charter_update with a concurrent open charter proposal is a POLICY_CONFLICT', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => true,
-      contentVisibleToUser: async () => true,
-    };
-    // Seed an already-open charter proposal in the room.
-    await fixture.knomosis.proposals.insert({
-      proposalId: crypto.randomUUID(),
-      roomId: ROOM,
-      proposerUserId: userId,
-      proposalType: 'charter_update',
-      title: 't',
-      plainLanguageSummary: 's',
-      requestedAmount: null,
-      asset: null,
-      recipientRef: null,
-      conflictDisclosures: null,
-      riskAssessment: 'r',
-      requestedAction: {},
-      expectedDeliverable: 'd',
-      preflightState: 'passed',
-      votingState: 'open',
-      challengeState: 'none',
-      executionState: 'not_executed',
-      simulationMode: false,
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-    });
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const message = {
-      roomId: ROOM,
-      charterVersionId: crypto.randomUUID(),
-      contentHash: `0x${'ab'.repeat(32)}`,
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('charter_update', message);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'charter_update',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('POLICY_CONFLICT');
-  });
-
-  it('a leftover SIMULATED charter proposal does NOT block a real charter_update (R7-5)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => true,
-      contentVisibleToUser: async () => true,
-    };
-    // An open charter proposal from the room's SIMULATED practice phase.
-    await fixture.knomosis.proposals.insert({
-      proposalId: crypto.randomUUID(),
-      roomId: ROOM,
-      proposerUserId: userId,
-      proposalType: 'charter_update',
-      title: 't',
-      plainLanguageSummary: 's',
-      requestedAmount: null,
-      asset: null,
-      recipientRef: null,
-      conflictDisclosures: null,
-      riskAssessment: 'r',
-      requestedAction: {},
-      expectedDeliverable: 'd',
-      preflightState: 'passed',
-      votingState: 'open',
-      challengeState: 'none',
-      executionState: 'not_executed',
-      simulationMode: true, // practice — must NOT conflict with a real submission
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-    });
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const message = {
-      roomId: ROOM,
-      charterVersionId: crypto.randomUUID(),
-      contentHash: `0x${'cd'.repeat(32)}`,
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('charter_update', message);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'charter_update',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    // The simulated proposal is filtered out, so no charter conflict is raised.
-    if (result.result === 'fail') expect(result.reason_code).not.toBe('POLICY_CONFLICT');
-  });
-
-  it('a wallet whose signer differs from the selected wallet is rejected', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    // Sign with a DIFFERENT key than the linked wallet's hash.
-    const message = depositMessage('1');
-    message['actor'] = testAccount2.address;
-    const signature = await signedTypedData('treasury_deposit', message, testAccount2);
-    const result = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.result).toBe('fail');
-    if (result.result === 'fail') expect(result.reason_code).toBe('SIGNATURE_INVALID');
+    // Persisted for the submit gate + the wallet UI.
+    expect((await h.fixture.knomosis.wallets.getById(h.walletAccountId))?.riskState).toBe('high');
   });
 });
 
 describe('WS-L.3.2 submission + state machine', () => {
-  async function preflightPass(
-    fixture: KnomosisFixture,
-    userId: string,
-    walletAccountId: string,
-    nonce = '1',
-  ) {
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const req = await buildDeposit(userId, walletAccountId, nonce);
-    const pre = await runPreflight(preflightDeps(fixture), req);
-    if (pre.result !== 'pass') throw new Error(`preflight failed: ${JSON.stringify(pre)}`);
-    return { pre, req };
-  }
+  it('forwards the ledger’s own action, and maps the wallet to its account', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    expect(record).toMatchObject({
+      submissionState: 'accepted',
+      signedAction: {
+        ledger: {
+          kind: 'transfer',
+          message: {
+            resource: USDC,
+            sender: '100',
+            recipient: TEST_TREASURY_ACCOUNT,
+            amount: '1000000',
+            signer: '100',
+            nonce: '0',
+          },
+        },
+      },
+    });
+    const { actorMappings } = h.fixture.knomosis;
+    expect((await actorMappings.get(h.walletAccountId, DEPLOYMENT))?.actorId).toBe('100');
+    const held = await h.fixture.gateway.getBalances(TEST_TREASURY_ACCOUNT);
+    expect(held).toMatchObject({ value: { balances: { [USDC]: '1000000' } } });
+  });
 
-  it('submits with a valid token; the fake gateway accepts', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
+  it('forwards nothing whose account it could not record', async () => {
+    const h = await setup();
+    const signed = await deposit(h);
+    const { actorMappings, actions } = h.fixture.knomosis;
+    actorMappings.put = async () => {
+      throw new Error('store away');
+    };
+    await expect(submitted(h, signed)).rejects.toThrow('store away');
+    // Left `reserving`: the scheduler forwards `submitted` actions only.
+    expect(await actions.listSubmittedRetryable(DEPLOYMENT, 10)).toEqual([]);
+    expect(await actions.listByActor(h.userId, 10)).toMatchObject([
+      { submissionState: 'reserving' },
+    ]);
+  });
+
+  // What was true at preflight is asked again, and no row is left behind.
+  it.each([
+    [
+      'the wallet went inactive',
+      'WALLET_NOT_ACTIVE',
+      async (h: Harness) => {
+        const { wallets } = h.fixture.knomosis;
+        const wallet = await wallets.getById(h.walletAccountId);
+        if (wallet) await wallets.update({ ...wallet, unlinkState: 'pending_unlink' });
+      },
+    ],
+    [
+      'the room froze',
+      'GOVERNANCE_FROZEN',
+      async (h: Harness) => {
+        h.fixture.knomosis.rooms = room('frozen');
+      },
+    ],
+    [
+      'the member left',
+      'ROLE_INSUFFICIENT',
+      async (h: Harness) => {
+        h.fixture.knomosis.rooms = room('testnet', { member: false });
+      },
+    ],
+    [
+      'the region was blocked',
+      'JURISDICTION_BLOCKED',
+      async (h: Harness) => {
+        h.fixture.knomosis.compliance = { ...clearCompliance, jurisdiction: async () => 'blocked' };
+      },
+    ],
+    [
+      'the wallet’s risk rose',
+      'RISK_BLOCKED',
+      async (h: Harness) => {
+        h.fixture.knomosis.compliance = {
+          ...clearCompliance,
+          walletRisk: async () => ({ state: 'high', explanation: 'x', nextStep: null }),
+        };
+      },
+    ],
+    [
+      'the ledger is unconfigured',
+      'GATEWAY_UNAVAILABLE',
+      async (h: Harness) => {
+        h.fixture.knomosis.gateway = () => null;
+      },
+    ],
+  ] as const)('refuses when, since preflight, %s', async (_name, code, change) => {
+    const h = await setup({ compliance: clearCompliance });
+    const input = await preflighted(h, await deposit(h));
+    await change(h);
+    expect(refusal(await submitAction(h.deps, input))).toBe(code);
+    const { actions } = h.fixture.knomosis;
+    expect(await actions.getByIdempotencyKey(h.userId, input.idempotencyKey)).toBeNull();
+  });
+
+  it('re-checks the law-pack cap at SUBMIT — a cap lowered during the token TTL blocks (H7)', async () => {
+    const h = await setup({ rooms: room('testnet', { steward: true }) });
+    let cap = '1000000';
+    h.fixture.knomosis.lawPacks = grantCap(() => cap);
+    const input = await preflighted(h, await payout(h));
+    cap = '100';
+    expect(refusal(await submitAction(h.deps, input))).toBe('CAP_EXCEEDED');
+  });
+
+  it('a token serves one submission, for exactly what was preflighted', async () => {
+    const h = await setup();
+    const input = await preflighted(h, await deposit(h));
+    const substituted = {
+      ...input,
       idempotencyKey: crypto.randomUUID(),
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.submissionState).toBe('accepted');
-  });
-
-  it('REJECTS submit when the wallet went inactive after preflight (R9-4)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    // Between preflight and submit, the wallet moves to pending_unlink.
-    const w = await fixture.knomosis.wallets.getById(walletAccountId);
-    if (w === null) throw new Error('wallet missing');
-    await fixture.knomosis.wallets.update({ ...w, unlinkState: 'pending_unlink' });
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: crypto.randomUUID(),
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('WALLET_NOT_ACTIVE');
-  });
-
-  it('REJECTS submit when the room FROZE after preflight (R10-2)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    // The room FREEZES between preflight and submit.
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'frozen', name: 'Frozen Room' }),
-      isMember: async () => true,
-      isSteward: async () => true,
-      contentVisibleToUser: async () => true,
+      typedDataMessage: { ...input.typedDataMessage, amount: '99999999' },
     };
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: crypto.randomUUID(),
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('GOVERNANCE_FROZEN');
+    expect(refusal(await submitAction(h.deps, substituted))).toBe('PAYLOAD_MISMATCH');
+    // The refused attempt spent it.
+    expect(refusal(await submitAction(h.deps, input))).toBe('PREFLIGHT_EXPIRED');
   });
 
-  it('a same-token/same-key duplicate REPLAYS, never PREFLIGHT_EXPIRED (R10-1)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    const idem = crypto.randomUUID();
-    // Two concurrent submits sharing the SAME preflight token, nonce, AND
-    // idempotency key (a true double-click).  The idempotency key is reserved
-    // before the single-use token is consumed, so the loser REPLAYS.
-    const submit = () =>
-      submitAction(submissionDeps(fixture), {
-        userId,
-        preflightToken: pre.preflight_token,
-        idempotencyKey: idem,
-        actionType: 'treasury_deposit',
-        roomId: ROOM,
-        deploymentId: DEPLOYMENT,
-        walletAccountId,
-        typedDataMessage: req.typedDataMessage,
-        signature: req.signature,
-      });
-    const [r1, r2] = await Promise.all([submit(), submit()]);
-    expect(r1.ok).toBe(true);
-    expect(r2.ok).toBe(true);
-    if (r1.ok && r2.ok) {
-      expect(r1.actionRecordId).toBe(r2.actionRecordId); // same reserved action
-      expect(r1.replayed).not.toBe(r2.replayed); // exactly one replay
-    }
-    expect(await fixture.knomosis.actions.listByRoom(ROOM, 100)).toHaveLength(1);
-  });
-
-  it('a `reserving` idempotency-key replay returns a RETRYABLE error, never an attachable dead reservation (thread submission.ts:237)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    const idem = crypto.randomUUID();
-    // A prior submit crashed AFTER reserving the idempotency key but BEFORE the
-    // reserving→submitted promotion — the row is stuck `reserving`, and the retry
-    // sweep is submitted-only, so it never forwarded and never will.
-    await fixture.knomosis.actions.insert({
-      actionRecordId: crypto.randomUUID(),
-      deploymentId: DEPLOYMENT,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      actorWalletAccountId: walletAccountId,
-      actorUserId: userId,
-      payloadHash: `0x${'11'.repeat(32)}`,
-      typedDataHash: `0x${'22'.repeat(32)}`,
-      signedAction: { message: req.typedDataMessage, signature: req.signature },
-      submissionState: 'reserving',
-      failureReason: null,
-      indexedEventRef: null,
-      reconciliationState: 'pending',
-      idempotencyKey: idem,
-      paymentIntentId: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-    // The retry with the SAME key must NOT return an ok replay (which the deposit
-    // flow treats as attachable and binds to the intent) — it is a retryable error.
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: idem,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.status).toBe(503);
-    // The dead reservation was left untouched for the stale-reservation sweep —
-    // never advanced, never replayed as complete.
-    const rows = await fixture.knomosis.actions.listByRoom(ROOM, 100);
-    expect(rows.filter((r) => r.idempotencyKey === idem)).toHaveLength(1);
-    expect(rows.find((r) => r.idempotencyKey === idem)?.submissionState).toBe('reserving');
-  });
-
-  it('a production proposal_sign submit records the ACTION but no ledger row (W14)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const proposalId = crypto.randomUUID();
-    await fixture.knomosis.proposals.insert({
-      proposalId,
-      roomId: ROOM,
-      proposerUserId: userId,
-      proposalType: 'charter_update',
-      title: 't',
-      plainLanguageSummary: 's',
-      requestedAmount: null,
-      asset: null,
-      recipientRef: null,
-      conflictDisclosures: null,
-      riskAssessment: 'r',
-      requestedAction: {},
-      expectedDeliverable: 'd',
-      preflightState: 'passed',
-      votingState: 'open',
-      challengeState: 'none',
-      executionState: 'not_executed',
-      // A REAL (non-simulated) open proposal — preflight rejects signing a
-      // simulated proposal for real submission (WS-L.4.1d).
-      simulationMode: false,
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-    });
-    const message = {
-      roomId: ROOM,
-      proposalId,
-      purpose: 'vote',
-      choice: 'approve',
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('proposal_sign', message);
-    const pre = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    if (pre.result !== 'pass') throw new Error(`preflight failed: ${JSON.stringify(pre)}`);
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: crypto.randomUUID(),
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.ok).toBe(true);
-    // W14: a PRODUCTION ballot's ledger lives on the WS-M sign surface — the
-    // generic WS-L acceptance records NO null-snapshot row here (it would
-    // occupy the (proposal, wallet, purpose) unique and BLOCK the same
-    // wallet's real WS-M vote).  The ballot that COUNTS — and carries the
-    // WS-L.2.5b unlink obligation — is the row `signProposal` inserts.
-    const sigs = await fixture.knomosis.proposalSignatures.listByProposal(proposalId);
-    expect(sigs).toHaveLength(0);
-    const open = await fixture.knomosis.proposalSignatures.listOpenByWallet(walletAccountId);
-    expect(open).toHaveLength(0);
-    // The DURABLE WS-L artifact remains the action record itself (WS-L.3.2a).
-    const actions = await fixture.knomosis.actions.listByRoom(ROOM, 10);
-    expect(
-      actions.some(
-        (a) => a.actionType === 'proposal_sign' && a.actorWalletAccountId === walletAccountId,
-      ),
-    ).toBe(true);
-  });
-
-  it('rejects a proposal_sign whose proposal CLOSED between preflight and submit (F9)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
-    };
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const proposalId = crypto.randomUUID();
-    const openProposal = {
-      proposalId,
-      roomId: ROOM,
-      proposerUserId: userId,
-      proposalType: 'charter_update' as const,
-      title: 't',
-      plainLanguageSummary: 's',
-      requestedAmount: null,
-      asset: null,
-      recipientRef: null,
-      conflictDisclosures: null,
-      riskAssessment: 'r',
-      requestedAction: {},
-      expectedDeliverable: 'd',
-      preflightState: 'passed' as const,
-      votingState: 'open' as const,
-      challengeState: 'none' as const,
-      executionState: 'not_executed' as const,
-      simulationMode: false,
-      executableAfter: null,
-      createdAt: new Date().toISOString(),
-      executedAt: null,
-      executionClaimedAt: null,
-    };
-    await fixture.knomosis.proposals.insert(openProposal);
-    const message = {
-      roomId: ROOM,
-      proposalId,
-      purpose: 'vote',
-      choice: 'approve',
-      actor: testAccount.address,
-      nonce: '1',
-      expiration: String(Math.floor(Date.now() / 1000) + 600),
-      deploymentId: DEPLOYMENT,
-    };
-    const signature = await signedTypedData('proposal_sign', message);
-    const pre = await runPreflight(preflightDeps(fixture), {
-      userId,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    if (pre.result !== 'pass') throw new Error(`preflight failed: ${JSON.stringify(pre)}`);
-    // The voting window CLOSES during the preflight-token TTL.
-    await fixture.knomosis.proposals.update({ ...openProposal, votingState: 'passed' });
-    const idem = crypto.randomUUID();
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: idem,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: message,
-      signature,
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('POLICY_CONFLICT');
-    // No signature recorded for the CLOSED proposal, and no reserved row.
-    expect(await fixture.knomosis.proposalSignatures.listByProposal(proposalId)).toHaveLength(0);
-    expect(await fixture.knomosis.actions.getByIdempotencyKey(userId, idem)).toBeNull();
-  });
-
-  it('rejects a reused preflight token (single-use)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    const idem = crypto.randomUUID();
-    await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: idem,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    const second = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token, // reused
-      idempotencyKey: crypto.randomUUID(),
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    expect(second.ok).toBe(false);
-    if (!second.ok) expect(second.code).toBe('PREFLIGHT_EXPIRED');
-  });
-
-  it('rejects payload substitution (typed-data hash mismatch)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    const substituted = { ...req.typedDataMessage, amount: '99999999' };
-    const result = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: crypto.randomUUID(),
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: substituted,
-      signature: req.signature,
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('PAYLOAD_MISMATCH');
+  it('refuses signature bytes swapped after preflight', async () => {
+    const h = await setup();
+    const input = await preflighted(h, await deposit(h));
+    const swapped = { ...input, signature: `0x${'11'.repeat(64)}1b` };
+    expect(refusal(await submitAction(h.deps, swapped))).toBe('SIGNATURE_INVALID');
   });
 
   it('a duplicate idempotency key returns the original record (no re-submit)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { pre, req } = await preflightPass(fixture, userId, walletAccountId);
-    const idem = crypto.randomUUID();
-    const first = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: idem,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    // Re-submit with the SAME idempotency key (fresh token unnecessary — the
-    // idempotency short-circuit fires first).
-    const dup = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: 'anything',
-      idempotencyKey: idem,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    expect(first.ok && dup.ok).toBe(true);
-    if (first.ok && dup.ok) expect(dup.actionRecordId).toBe(first.actionRecordId);
+    const h = await setup();
+    const input = await preflighted(h, await deposit(h));
+    const first = await submitAction(h.deps, input);
+    const again = await submitAction(h.deps, { ...input, preflightToken: 'anything' });
+    expect(first).toMatchObject({ ok: true, replayed: false });
+    expect(again).toMatchObject({ ok: true, replayed: true });
+    if (first.ok && again.ok) expect(again.actionRecordId).toBe(first.actionRecordId);
   });
 
-  it('CONCURRENT same-key submits stay idempotent — one action, one replay (R8-6)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const idem = crypto.randomUUID();
-    // Two independently-preflighted deposits (DIFFERENT nonces, so neither loses
-    // the nonce race) that share the SAME idempotency key.
-    const a = await preflightPass(fixture, userId, walletAccountId, '1');
-    const b = await preflightPass(fixture, userId, walletAccountId, '2');
-    const submit = (x: Awaited<ReturnType<typeof preflightPass>>) =>
-      submitAction(submissionDeps(fixture), {
-        userId,
-        preflightToken: x.pre.preflight_token,
-        idempotencyKey: idem,
-        actionType: 'treasury_deposit',
-        roomId: ROOM,
-        deploymentId: DEPLOYMENT,
-        walletAccountId,
-        typedDataMessage: x.req.typedDataMessage,
-        signature: x.req.signature,
-      });
-    const [r1, r2] = await Promise.all([submit(a), submit(b)]);
-    expect(r1.ok && r2.ok).toBe(true);
-    if (r1.ok && r2.ok) {
-      // Both resolve to the SAME action; exactly one is the replay (never a raw
-      // unique-key error to the loser).
-      expect(r1.actionRecordId).toBe(r2.actionRecordId);
-      expect(r1.replayed).not.toBe(r2.replayed);
+  it('CONCURRENT same-key submits stay idempotent — one action, one replay (R8-6, R10-1)', async () => {
+    const h = await setup();
+    const input = await preflighted(h, await deposit(h));
+    const [a, b] = await Promise.all([submitAction(h.deps, input), submitAction(h.deps, input)]);
+    if (!a.ok || !b.ok) throw new Error('both must succeed');
+    expect(a.actionRecordId).toBe(b.actionRecordId);
+    expect(a.replayed).not.toBe(b.replayed);
+    expect(await h.fixture.knomosis.actions.listByRoom(ROOM, 100)).toHaveLength(1);
+  });
+
+  it('lets one live action hold an account’s nonce, and a dead one release it', async () => {
+    const h = await setup();
+    const [first, second] = [
+      await preflighted(h, await deposit(h)),
+      await preflighted(h, await deposit(h, { amount: '2' })),
+    ];
+    h.fixture.gateway.offline = true;
+    const held = await submitAction(h.deps, first);
+    expect(held).toMatchObject({ ok: true, submissionState: 'submitted' });
+    expect(refusal(await submitAction(h.deps, second))).toBe('NONCE_REUSED');
+    if (!held.ok) return;
+    const { actions } = h.fixture.knomosis;
+    await actions.update({ ...(await stored(h, held.actionRecordId)), submissionState: 'failed' });
+    h.fixture.gateway.offline = false;
+    const third = await preflighted(h, await deposit(h, { amount: '3' }));
+    expect(await submitAction(h.deps, third)).toMatchObject({
+      ok: true,
+      submissionState: 'accepted',
+    });
+  });
+
+  it('a `reserving` idempotency-key replay returns a RETRYABLE error, never an attachable dead reservation', async () => {
+    const h = await setup();
+    const input = await preflighted(h, await deposit(h));
+    // A prior submit crashed between the reservation and its promotion: that row
+    // was never forwarded and never will be.
+    const { actions } = h.fixture.knomosis;
+    const dead = actionRecord(input.typedDataMessage, {
+      actorUserId: h.userId,
+      idempotencyKey: input.idempotencyKey,
+      submissionState: 'reserving',
+    });
+    await actions.insert(dead);
+    expect(await submitAction(h.deps, input)).toMatchObject({ ok: false, status: 503 });
+    // Left untouched for the stale-reservation sweep.
+    expect((await stored(h, dead.actionRecordId)).submissionState).toBe('reserving');
+  });
+
+  it('marks an action the ledger declines `failed`, with the ledger’s reason', async () => {
+    const h = await setup();
+    const input = await preflighted(h, await deposit(h));
+    h.fixture.gateway.declineNext('nonce mismatch');
+    const outcome = await submitAction(h.deps, input);
+    expect(outcome).toMatchObject({ ok: true, submissionState: 'failed' });
+    if (outcome.ok) {
+      expect((await stored(h, outcome.actionRecordId)).failureReason).toContain('nonce mismatch');
     }
-    // Exactly ONE action row was created.
-    expect(await fixture.knomosis.actions.listByRoom(ROOM, 100)).toHaveLength(1);
   });
 });
 
-describe('WS-L.3.3/3.4 ingestion, reorg, reconciliation', () => {
-  async function submitDeposit(
-    fixture: KnomosisFixture,
-    userId: string,
-    walletAccountId: string,
-    nonce: string,
-  ) {
-    fixture.knomosis.rooms = {
-      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
-      isMember: async () => true,
-      isSteward: async () => false,
-      contentVisibleToUser: async () => true,
+describe('WS-L.3.2a a verdict that never came back', () => {
+  const resubmit = (h: Harness) =>
+    resubmitPendingActions(
+      {
+        ...h.fixture.knomosis,
+        catchUp: async () => {
+          await ingest(h);
+          return h.fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT);
+        },
+      },
+      DEPLOYMENT,
+    );
+
+  /** Submit a deposit whose answer is lost; `applied` says whether it landed. */
+  async function lost(h: Harness, applied: boolean): Promise<KnomosisActionRecordEntity> {
+    const { gateway } = h.fixture;
+    const submit = gateway.submitAction.bind(gateway);
+    gateway.submitAction = async (args) => {
+      if (applied) await submit({ ...args, idempotencyKey: crypto.randomUUID() });
+      return { kind: 'unavailable', detail: 'the answer was lost' };
     };
-    const req = await buildDeposit(userId, walletAccountId, nonce);
-    const pre = await runPreflight(preflightDeps(fixture), req);
-    if (pre.result !== 'pass') throw new Error('preflight failed');
-    const submit = await submitAction(submissionDeps(fixture), {
-      userId,
-      preflightToken: pre.preflight_token,
-      idempotencyKey: crypto.randomUUID(),
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      deploymentId: DEPLOYMENT,
-      walletAccountId,
-      typedDataMessage: req.typedDataMessage,
-      signature: req.signature,
-    });
-    if (!submit.ok) throw new Error('submit failed');
-    return {
-      actionRecordId: submit.actionRecordId,
-      typedDataHash: pre.result === 'pass' ? pre.typed_data_hash : '',
-    };
+    const record = await submitted(h, await deposit(h));
+    gateway.submitAction = submit;
+    expect(record.submissionState).toBe('submitted');
+    return record;
   }
 
-  it('ingestion drives accepted → settled → finalized and writes receipts', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { actionRecordId } = await submitDeposit(fixture, userId, walletAccountId, '1');
-    const outcome = await ingestGatewayEvents(
-      ingestDeps(fixture),
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect(outcome.kind).toBe('ok');
-    const record = await fixture.knomosis.actions.getById(actionRecordId);
-    expect(record?.submissionState).toBe('finalized');
-    // Receipts: public (allowlist only) + private (owner-scoped).
-    const pub = await fixture.knomosis.receipts.getByAction(actionRecordId, 'public');
-    const priv = await fixture.knomosis.receipts.getByAction(actionRecordId, 'private');
-    expect(pub).toBeDefined();
-    expect(priv?.ownerUserId).toBe(userId);
-    // Public receipt carries ONLY allowlisted fields (no address, no signature).
-    const pubKeys = Object.keys(pub?.payload ?? {});
-    expect(pubKeys.sort()).toEqual(
-      ['action_type', 'amount', 'asset', 'created_at', 'room_id', 'state', 'tx_ref'].sort(),
-    );
+  it('sends an action that never arrived again', async () => {
+    const h = await setup();
+    const record = await lost(h, false);
+    await resubmit(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('accepted');
   });
 
-  it('idempotent ingestion: a second pass ingests nothing new', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    await submitDeposit(fixture, userId, walletAccountId, '1');
-    await ingestGatewayEvents(ingestDeps(fixture), DEPLOYMENT, LOCAL_DEPLOYMENT.chain_id);
-    const second = await ingestGatewayEvents(
-      ingestDeps(fixture),
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect(second.kind).toBe('ok');
-    if (second.kind === 'ok') expect(second.ingested).toBe(0);
+  it('finds an action that was applied in the log, though the retry is refused', async () => {
+    const h = await setup();
+    const record = await lost(h, true);
+    await resubmit(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
   });
 
-  it('ingest REPAIRS a missing wallet→actor mapping from the confirmed events (N4)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    // submitAction (NOT the HTTP route) forwards the action but never writes the
-    // wallet→actor mapping — modelling a crash after submit, before the post-submit
-    // mapping side effect ran.  /standing would then read `no_actor_mapping` forever.
-    const { actionRecordId } = await submitDeposit(fixture, userId, walletAccountId, '1');
-    expect(await fixture.knomosis.actorMappings.get(walletAccountId, DEPLOYMENT)).toBeNull();
-    // Ingesting the confirmed accepted/settled/finalized events rebuilds it.
-    await ingestGatewayEvents(ingestDeps(fixture), DEPLOYMENT, LOCAL_DEPLOYMENT.chain_id);
-    const mapping = await fixture.knomosis.actorMappings.get(walletAccountId, DEPLOYMENT);
-    expect(mapping).not.toBeNull();
-    const rec = await fixture.knomosis.actions.getById(actionRecordId);
-    expect(mapping?.actorId).toBe(String(rec?.signedAction.message['actor']).toLowerCase());
+  it('gives up an action whose nonce was spent on another', async () => {
+    const h = await setup();
+    const record = await lost(h, false);
+    await spendElsewhere(h);
+    await resubmit(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('failed');
   });
 
-  it('rebuildFromSnapshot re-anchors a MATCHED in-flight action after a gap (N5)', async () => {
-    const fixture = await freshKnomosisServices();
-    const actionRecordId = crypto.randomUUID();
-    // A forwarded, in-flight (accepted) action that PREVIOUSLY reconciled as matched.
-    // Its finalizing/reverting event fell in the lost retention window.
-    await fixture.knomosis.actions.insert({
-      actionRecordId,
-      deploymentId: DEPLOYMENT,
-      actionType: 'treasury_deposit',
-      roomId: crypto.randomUUID(),
-      actorWalletAccountId: crypto.randomUUID(),
-      actorUserId: crypto.randomUUID(),
-      payloadHash: '0x',
-      typedDataHash: `0x${'d5'.repeat(32)}`,
-      signedAction: { message: { asset: 'USDC', amount: '10' }, signature: '0x' },
-      submissionState: 'accepted',
-      failureReason: null,
-      indexedEventRef: null,
-      reconciliationState: 'matched',
-      idempotencyKey: crypto.randomUUID(),
-      paymentIntentId: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+  it('decides nothing while the ledger cannot be read', async () => {
+    const h = await setup();
+    const record = await lost(h, true);
+    h.fixture.gateway.getAccount = async () => ({ kind: 'unavailable', detail: 'down' });
+    await resubmit(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('submitted');
+  });
+});
+
+/** The member spends their nonce on a transfer Licio never saw. */
+async function spendElsewhere(h: Harness): Promise<void> {
+  const { gateway } = h.fixture;
+  const message = await depositMessage(gateway);
+  await gateway.submitAction({
+    signedAction: {
+      action: { kind: 'transfer', resource: BigInt(USDC), sender: 100n, recipient: 5n, amount: 9n },
+      signer: 100n,
+      nonce: BigInt(message['nonce'] ?? ''),
+      signature: new Uint8Array(65),
+    },
+    idempotencyKey: crypto.randomUUID(),
+  });
+}
+
+describe('WS-L.3.3 ingestion', () => {
+  it('finalizes an applied action, writes both receipts and tells the member once', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
+    const after = await stored(h, record.actionRecordId);
+    expect(after).toMatchObject({ submissionState: 'finalized', failureReason: null });
+    const { events, receipts } = h.fixture.knomosis;
+    // The one event kept is the one that spent the nonce.
+    expect(await events.listByDeployment(DEPLOYMENT, 10)).toMatchObject([
+      { eventId: after.indexedEventRef, eventType: 'nonceAdvanced' },
+    ]);
+    const open = await receipts.getByAction(record.actionRecordId, 'public');
+    expect(open).toMatchObject({ finalState: 'finalized', payload: { amount: '1000000' } });
+    const own = await receipts.getByAction(record.actionRecordId, 'private');
+    expect(own?.payload).toMatchObject({ signer: '100', nonce: '0' });
+    // A second pass takes in nothing.
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 0 });
+    expect(h.notified).toEqual(['finalized']);
+  });
+
+  it('settles, without finalizing, what a ledger can still undo', async () => {
+    const h = await setup();
+    h.fixture.gateway.final = false;
+    const record = await submitted(h, await deposit(h));
+    await ingest(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('settled');
+    // Its entry is behind the cursor by the time the ledger's word is final.
+    h.fixture.gateway.final = true;
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    const { receipts } = h.fixture.knomosis;
+    expect(await receipts.getByAction(record.actionRecordId, 'public')).toMatchObject({
+      finalState: 'finalized',
     });
-    const rebuilt = await rebuildFromSnapshot(ingestDeps(fixture), DEPLOYMENT);
-    const after = await fixture.knomosis.actions.getById(actionRecordId);
-    // `listUnreconciled` would have SKIPPED this matched row; the rebuild now uses
-    // `listInFlightByDeployment`, so it is reset to `pending` for re-reconciliation
-    // instead of being silently treated as clean forever (N5).
-    expect(after?.reconciliationState).toBe('pending');
-    expect(rebuilt.remarked).toBeGreaterThanOrEqual(1);
+    expect(h.notified).toEqual(['settled', 'finalized']);
   });
 
-  it('rebuildFromSnapshot pages the WHOLE in-flight set, not just the first 10k page (P3)', async () => {
-    const fixture = await freshKnomosisServices();
-    // One more than a single rebuild page (10_000): a matched in-flight action beyond
-    // the first page must ALSO be re-marked, or its lost terminal outcome is skipped.
-    const TOTAL = 10_001;
-    const nowIso = new Date().toISOString();
-    for (let i = 0; i < TOTAL; i += 1) {
-      await fixture.knomosis.actions.insert({
-        // Zero-padded id so ordering by actionRecordId is deterministic across pages.
-        actionRecordId: `act-${String(i).padStart(6, '0')}`,
-        deploymentId: DEPLOYMENT,
-        actionType: 'treasury_deposit',
-        roomId: 'r',
-        actorWalletAccountId: 'w',
-        actorUserId: 'u',
-        payloadHash: '0x',
-        typedDataHash: `0x${String(i)}`,
-        signedAction: { message: { asset: 'USDC', amount: '1' }, signature: '0x' },
+  it('finalizes on the next pass an action whose receipts could not be written', async () => {
+    const h = await setup();
+    h.fixture.gateway.final = false;
+    const record = await submitted(h, await deposit(h));
+    await ingest(h);
+    h.fixture.gateway.final = true;
+    const { receipts } = h.fixture.knomosis;
+    const upsert = vi.spyOn(receipts, 'upsert').mockRejectedValueOnce(new Error('store down'));
+    await expect(ingest(h)).rejects.toThrow('store down');
+    upsert.mockRestore();
+    await ingest(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    for (const kind of ['public', 'private'] as const) {
+      expect(await receipts.getByAction(record.actionRecordId, kind)).toMatchObject({
+        finalState: 'finalized',
+      });
+    }
+    expect(h.notified).toEqual(['settled', 'finalized']);
+  });
+
+  it('settles an action whose verdict lands while its event is taken in', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    const { actions, events } = h.fixture.knomosis;
+    await actions.update({ ...record, submissionState: 'submitted' });
+    const store = events.ingest.bind(events);
+    events.ingest = async (event) => {
+      await actions.updateIfState(record.actionRecordId, 'submitted', {
         submissionState: 'accepted',
         failureReason: null,
         indexedEventRef: null,
-        reconciliationState: 'matched',
-        idempotencyKey: `idem-${i}`,
-        paymentIntentId: null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
+        updatedAt: record.updatedAt,
       });
+      return store(event);
+    };
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    expect(h.notified).toEqual(['finalized']);
+  });
+
+  it('follows a payout out of the treasury', async () => {
+    const h = await setup({ rooms: room('testnet', { steward: true }) });
+    h.fixture.knomosis.lawPacks = grantCap(() => '1000000');
+    h.fixture.gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '6000');
+    const record = await submitted(h, await payout(h));
+    await ingest(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+  });
+
+  it('takes a long log in pages, whole entries at a time', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    let passes = 0;
+    while ((await stored(h, record.actionRecordId)).submissionState !== 'finalized') {
+      await ingest(h, 1);
+      passes += 1;
+      if (passes > 20) throw new Error('never settled');
     }
-    const rebuilt = await rebuildFromSnapshot(ingestDeps(fixture), DEPLOYMENT);
-    expect(rebuilt.remarked).toBe(TOTAL);
-    // EVERY row — including the one past the first page — is now `pending` (in the
-    // re-reconciliation set), so none is left silently skipped as clean.
-    const pending = await fixture.knomosis.actions.listUnreconciled(DEPLOYMENT, TOTAL + 10);
-    expect(pending).toHaveLength(TOTAL);
-    // 10_001 sequential in-memory inserts + a full multi-page rebuild is legitimately
-    // heavy, and V8 coverage instrumentation in CI pushes it past the 5s default —
-    // give it room (house convention for the large-dataset suites) rather than let a
-    // load-sensitive timeout flake the run.
-  }, 30_000);
-
-  it('a post-reorg revert event flips the action to reverted and updates receipts', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { actionRecordId, typedDataHash } = await submitDeposit(
-      fixture,
-      userId,
-      walletAccountId,
-      '1',
-    );
-    await ingestGatewayEvents(ingestDeps(fixture), DEPLOYMENT, LOCAL_DEPLOYMENT.chain_id);
-    // A Knomosis-side revert arrives AS AN EVENT.
-    fixture.gateway.emitRevert(typedDataHash, testAccount.address.toLowerCase());
-    // Move the action back to a non-terminal state so the revert transition is
-    // valid (finalized is terminal — a real revert precedes finalization).
-    const rec = await fixture.knomosis.actions.getById(actionRecordId);
-    if (rec)
-      await fixture.knomosis.actions.update({
-        ...rec,
-        submissionState: 'settled',
-        reconciliationState: 'pending',
-      });
-    await ingestGatewayEvents(ingestDeps(fixture), DEPLOYMENT, LOCAL_DEPLOYMENT.chain_id);
-    const after = await fixture.knomosis.actions.getById(actionRecordId);
-    expect(after?.submissionState).toBe('reverted');
-    const pub = await fixture.knomosis.receipts.getByAction(actionRecordId, 'public');
-    expect(pub?.finalState).toBe('reverted');
+    expect(passes).toBeGreaterThan(1);
   });
 
-  it('a gateway GAP halts ingestion fail-closed until rebuild', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    await submitDeposit(fixture, userId, walletAccountId, '1');
-    await ingestGatewayEvents(ingestDeps(fixture), DEPLOYMENT, LOCAL_DEPLOYMENT.chain_id);
-    // Drop the retained window BELOW our cursor.
-    fixture.gateway.truncateWindow('1000');
-    const halted = await ingestGatewayEvents(
-      ingestDeps(fixture),
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect(halted.kind).toBe('halted');
-    if (halted.kind === 'halted') expect(halted.reason).toBe('gap');
-    // A critical divergence was recorded, blocking treasury expansion.
-    const gate = await canExpandTreasury(fixture.knomosis, DEPLOYMENT);
-    expect(gate.allowed).toBe(false);
-    // The gap HALTS reconciliation (WS-L review fix): no tick reconciles actions
-    // against a stream known to have dropped an unknown range.
-    const duringHalt = await reconcileDeployment(fixture.knomosis, DEPLOYMENT);
-    expect(duringHalt.halted).toBe(true);
-    expect(duringHalt.matched).toBe(0);
-    // Rebuild re-marks open actions pending AND clears the gap halt, so the next
-    // reconciliation tick resumes (the recovery path).
-    const rebuilt = await rebuildFromSnapshot(ingestDeps(fixture), DEPLOYMENT);
-    expect(rebuilt.remarked).toBeGreaterThanOrEqual(0);
-    const afterRebuild = await reconcileDeployment(fixture.knomosis, DEPLOYMENT);
-    expect(afterRebuild.halted).toBe(false);
-    // The rebuild RE-ANCHORS the cursor to the retained-window start (1000 − 1),
-    // so the next tick no longer re-fetches the same gap (WS-L review fix).
-    expect(await fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBe('999');
+  it('fails an action whose nonce was spent on another', async () => {
+    const h = await setup();
+    const { actions } = h.fixture.knomosis;
+    const record = actionRecord(await depositMessage(h.fixture.gateway));
+    await actions.insert(record);
+    await spendElsewhere(h);
+    await ingest(h);
+    expect(await stored(h, record.actionRecordId)).toMatchObject({
+      submissionState: 'failed',
+      failureReason: 'its nonce was spent on another action',
+      indexedEventRef: null,
+    });
   });
 
-  it('does NOT advance the cursor past an incomplete seq group (WS-L review fix)', async () => {
-    const fixture = await freshKnomosisServices();
-    // A limit-full batch (3) that ENDS mid seq-6 group (index 1; index 2 exists
-    // beyond the limit).  The cursor advances by seq, so seq-6 must NOT be stored.
-    const batch = [
-      { seq: '5', index: 0, type: 'knomosis.action.accepted', payload: { typed_data_hash: '0x5' } },
+  it('writes a receipt that a crash lost, without notifying again', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    const { receipts, actions } = h.fixture.knomosis;
+    // The state landed; the receipts, and the cursor behind them, did not.
+    await actions.update({ ...record, submissionState: 'finalized' });
+    await ingest(h);
+    expect(await receipts.getByAction(record.actionRecordId, 'public')).not.toBeNull();
+    expect(h.notified).toEqual([]);
+  });
+
+  it('takes an entry in again when a step of it fails (F3)', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    const { events } = h.fixture.knomosis;
+    const notifyActor = h.ingestDeps.notifyActor;
+    h.ingestDeps.notifyActor = async () => {
+      throw new Error('crash');
+    };
+    await expect(ingest(h)).rejects.toThrow('crash');
+    const entry = (await h.fixture.gateway.getBalances('100')).kind === 'ok' ? 3n : 0n;
+    expect(BigInt((await events.latestGatewaySeq(DEPLOYMENT)) ?? '0')).toBeLessThan(entry);
+    h.ingestDeps.notifyActor = notifyActor;
+    expect(await ingest(h)).toMatchObject({ kind: 'ok' });
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+  });
+
+  it.each([
+    ['nonceAdvanced', { actor: '100' }],
+    ['balanceChanged', { resource: '2', actor: '100', oldValue: 'x', newValue: '1' }],
+  ])('halts, and stores nothing, on a %s that does not read (R9-1)', async (type, payload) => {
+    const h = await setup();
+    h.fixture.gateway.append({ type, payload });
+    expect(await ingest(h)).toMatchObject({ kind: 'halted', reason: 'unreadable_event' });
+    expect(h.alerts).toEqual(['knomosis.ingest.unreadable_event']);
+    expect(await h.fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBeNull();
+  });
+
+  it('passes over events that are not about its actions', async () => {
+    const h = await setup();
+    h.fixture.gateway.append({ type: 'somethingNew', payload: { any: 'thing' } });
+    await spendElsewhere(h);
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 0 });
+    expect(await h.fixture.knomosis.events.listByDeployment(DEPLOYMENT, 10)).toEqual([]);
+  });
+
+  it('is `unavailable` with no gateway, or one that is away', async () => {
+    const h = await setup();
+    h.fixture.gateway.offline = true;
+    expect(await ingest(h)).toEqual({ kind: 'unavailable' });
+    h.fixture.knomosis.gateway = () => null;
+    expect(await ingest(h)).toEqual({ kind: 'unavailable' });
+  });
+
+  it('an action purged with its account leaves nothing to trip over (M3)', async () => {
+    const h = await setup();
+    await submitted(h, await deposit(h));
+    await purgeFinancialWalletData(h.fixture.knomosis, h.userId);
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 0 });
+    await reconcileDeployment(h.fixture.knomosis, DEPLOYMENT);
+    expect((await canExpandTreasury(h.fixture.knomosis, DEPLOYMENT)).allowed).toBe(true);
+  });
+});
+
+describe('WS-L.3.3a a gap in the log', () => {
+  it('halts until a rebuild, which freezes only what the lost range can have touched', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    const spent = await submitted(h, await deposit(h));
+    const waiting = actionRecord(await depositMessage(gateway));
+    await knomosis.actions.insert(waiting);
+    gateway.truncateWindow('1000');
+
+    expect(await ingest(h)).toMatchObject({ kind: 'halted', reason: 'gap' });
+    expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(false);
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ halted: true });
+
+    // A rebuild that cannot see the ledger changes nothing.
+    gateway.offline = true;
+    await expect(rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT)).rejects.toThrow('unreadable');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ halted: true });
+    gateway.offline = false;
+
+    expect(await rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT)).toEqual({ frozen: 1 });
+    expect((await stored(h, spent.actionRecordId)).submissionState).toBe('frozen');
+    expect((await stored(h, waiting.actionRecordId)).submissionState).toBe('submitted');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ halted: false });
+    // The cursor sits just before the oldest entry retained.
+    expect(await knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBe('999');
+  });
+
+  it('settles a frozen action whose event was retained after all', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    const record = await submitted(h, await deposit(h));
+    gateway.truncateWindow('3'); // the deposit's own entry is the third
+    await ingest(h);
+    await rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT);
+    await ingest(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    expect(await knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBe('3');
+  });
+
+  it('judges the WHOLE in-flight set, not a first page of it (P3)', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    const message = await depositMessage(gateway);
+    for (let n = 0; n < 1_200; n += 1) {
+      await knomosis.actions.insert(actionRecord({ ...message, nonce: `${n}` }));
+    }
+    gateway.getAccount = async () => ({
+      kind: 'ok',
+      value: { actorId: '100', signerAddress: null, nextNonce: '1200', seq: '2' },
+    });
+    expect(await rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT)).toEqual({ frozen: 1_200 });
+  });
+});
+
+describe('WS-L.3.4 reconciliation', () => {
+  it('matches a finalized action against its event and its receipt', async () => {
+    const h = await setup();
+    const { knomosis } = h.fixture;
+    const record = await submitted(h, await deposit(h));
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ inFlight: 1 });
+    await ingest(h);
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toEqual({
+      matched: 1,
+      mismatched: 0,
+      inFlight: 0,
+      halted: false,
+    });
+    expect((await stored(h, record.actionRecordId)).reconciliationState).toBe('matched');
+    expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(true);
+  });
+
+  it('reports a record given up that the ledger applied (R11-6)', async () => {
+    const h = await setup();
+    const { knomosis } = h.fixture;
+    const record = await submitted(h, await deposit(h));
+    await knomosis.actions.update({
+      ...record,
+      submissionState: 'failed',
+      reconciliationState: 'matched',
+    });
+    await ingest(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('failed');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
+    expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(false);
+  });
+
+  it('reports money missing from a treasury once, and clears it when it is back', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    await submitted(h, await deposit(h));
+    await ingest(h);
+    // Paid in from elsewhere: more than Licio expects is no divergence.
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '1000005');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '999990');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
+    expect(await knomosis.reconciliation.listUnresolvedMismatches(DEPLOYMENT)).toMatchObject([
       {
-        seq: '6',
-        index: 0,
-        type: 'knomosis.action.accepted',
-        payload: { typed_data_hash: '0x6a' },
+        entityType: 'treasury',
+        severity: 'critical',
+        details: { expected: '1000000', actual: '999990', missing: '10' },
       },
-      {
-        seq: '6',
-        index: 1,
-        type: 'knomosis.action.accepted',
-        payload: { typed_data_hash: '0x6b' },
-      },
-    ];
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({ kind: 'events', events: batch, latestSeq: '6' }),
-    };
-    const outcome = await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-      3,
-    );
-    expect(outcome.kind).toBe('ok');
-    // Only the COMPLETE seq-5 group is stored; the derived cursor stays at 5, so
-    // the full seq-6 group (indexes 0..2) is re-fetched (idempotently) next tick.
-    expect(await fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBe('5');
+    ]);
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '1000000');
+    await reconcileDeployment(knomosis, DEPLOYMENT);
+    expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(true);
   });
 
-  it('halts WITHOUT storing an earlier supported event sharing a seq with an unsupported one (R6-4)', async () => {
-    const fixture = await freshKnomosisServices();
-    // Same gateway_seq 1, two indices: a SUPPORTED event (index 0) BEFORE an
-    // UNSUPPORTED one (index 1).  A seq-only cursor cannot page within seq 1, so
-    // storing index 0 would advance the cursor past index 1 and drop it forever.
-    const batch = [
-      { seq: '1', index: 0, type: 'knomosis.action.accepted', payload: { typed_data_hash: '0xh' } },
-      { seq: '1', index: 1, type: 'knomosis.action.some_future_type', payload: {} },
-    ];
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({ kind: 'events', events: batch, latestSeq: '1' }),
-    };
-    const outcome = await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect(outcome.kind).toBe('halted');
-    if (outcome.kind === 'halted') expect(outcome.reason).toBe('unsupported_event');
-    // NEITHER event from seq 1 was stored, so the cursor never advanced — the
-    // whole group is re-fetched once the schema learns the new type.
-    expect(await fixture.knomosis.events.listByDeployment(DEPLOYMENT, 100)).toHaveLength(0);
-    expect(await fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBeNull();
+  it('explains a shortfall by payouts still in flight, and outlives the depositor', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    await submitted(h, await deposit(h));
+    await ingest(h);
+    await purgeFinancialWalletData(knomosis, h.userId);
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '995000');
+    const { typedDataMessage } = await payout(h);
+    const leaving = actionRecord(typedDataMessage, { actionType: 'grant_payout' });
+    await knomosis.actions.insert(leaving);
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
+    await knomosis.actions.update({ ...leaving, submissionState: 'failed' });
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
   });
 
-  it('HALTS on a known action event with a malformed payload (no typed_data_hash) (R9-1)', async () => {
-    const fixture = await freshKnomosisServices();
-    // A KNOWN event type but a malformed payload — no string typed_data_hash to
-    // bind it to its action.  Storing+skipping it would advance the cursor and
-    // strand the action in-flight forever.
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [{ seq: '1', index: 0, type: 'knomosis.action.finalized', payload: {} }],
-        latestSeq: '1',
-      }),
-    };
-    const outcome = await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect(outcome.kind).toBe('halted');
-    if (outcome.kind === 'halted') expect(outcome.reason).toBe('malformed_event');
-    // Nothing stored, cursor not advanced → the event is re-delivered after a fix.
-    expect(await fixture.knomosis.events.listByDeployment(DEPLOYMENT, 100)).toHaveLength(0);
-    expect(await fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBeNull();
+  it('still explains a payout whose account was erased before its entry was read', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    await submitted(h, await deposit(h));
+    await ingest(h);
+    const { typedDataMessage } = await payout(h);
+    const leaving = actionRecord(typedDataMessage, { actionType: 'grant_payout' });
+    await knomosis.actions.insert(leaving);
+    await purgeFinancialWalletData(knomosis, leaving.actorUserId);
+    expect(await knomosis.actions.getById(leaving.actionRecordId)).toBeNull();
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '995000');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
+    // It explains its own amount and no more.
+    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '994999');
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
   });
 
-  it('a REVERTED proposal_sign removes its live governance signature (R8-1)', async () => {
-    const fixture = await freshKnomosisServices();
-    const proposalId = crypto.randomUUID();
-    const walletAccountId = crypto.randomUUID();
-    const actionRecordId = crypto.randomUUID();
-    const typedDataHash = `0x${'ef'.repeat(32)}`;
-    const nowIso = new Date().toISOString();
-    // An ACCEPTED proposal_sign action with a live recorded signature.
-    await fixture.knomosis.actions.insert({
-      actionRecordId,
-      deploymentId: DEPLOYMENT,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      actorWalletAccountId: walletAccountId,
-      actorUserId: crypto.randomUUID(),
-      payloadHash: '0x',
-      typedDataHash,
-      signedAction: { message: { proposalId }, signature: '0x' },
-      submissionState: 'accepted',
-      failureReason: null,
-      indexedEventRef: null,
-      reconciliationState: 'pending',
-      idempotencyKey: crypto.randomUUID(),
-      paymentIntentId: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    await fixture.knomosis.proposalSignatures.insert({
-      signatureId: crypto.randomUUID(),
-      proposalId,
-      userId: crypto.randomUUID(),
-      walletAccountId,
-      signatureType: 'eip712_ecdsa',
-      typedDataHash,
-      signatureRef: actionRecordId,
-      weightSnapshot: null,
-      eligibilityReason: 'x',
-      createdAt: nowIso,
-    });
-    expect(await fixture.knomosis.proposalSignatures.listByProposal(proposalId)).toHaveLength(1);
-    // The post-reorg stream REVERTS the action.
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.reverted',
-            payload: { typed_data_hash: typedDataHash },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect((await fixture.knomosis.actions.getById(actionRecordId))?.submissionState).toBe(
-      'reverted',
-    );
-    // The signature is gone — it no longer counts or blocks unlink.
-    expect(await fixture.knomosis.proposalSignatures.listByProposal(proposalId)).toHaveLength(0);
+  it('waits for a balance as recent as the events it has taken in', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    await submitted(h, await deposit(h));
+    await ingest(h);
+    gateway.getBalances = async () => ({ kind: 'ok', value: { balances: {}, seq: '1' } });
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
   });
 
-  it('records an accepted proposal_sign signature when INGESTION wins the accept race (R11-4)', async () => {
-    const fixture = await freshKnomosisServices();
-    const proposalId = crypto.randomUUID();
-    const walletAccountId = crypto.randomUUID();
-    const userId = crypto.randomUUID();
-    const actionRecordId = crypto.randomUUID();
-    const typedDataHash = `0x${'ab'.repeat(32)}`;
-    const nowIso = new Date().toISOString();
-    // A proposal_sign action STILL `submitted`: the submit path never got an
-    // acceptance verdict (gateway outage / lost the accept-CAS race), so NO
-    // signature was recorded yet.
-    await fixture.knomosis.actions.insert({
-      actionRecordId,
-      deploymentId: DEPLOYMENT,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      actorWalletAccountId: walletAccountId,
-      actorUserId: userId,
-      payloadHash: '0x',
-      typedDataHash,
-      signedAction: { message: { proposalId }, signature: `0x${'cd'.repeat(65)}` },
-      submissionState: 'submitted',
-      failureReason: null,
-      indexedEventRef: null,
-      reconciliationState: 'pending',
-      idempotencyKey: crypto.randomUUID(),
-      paymentIntentId: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    expect(await fixture.knomosis.proposalSignatures.listByProposal(proposalId)).toHaveLength(0);
-    // Ingestion sees the ACCEPTED event and WINS the submitted→accepted transition.
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.accepted',
-            payload: { typed_data_hash: typedDataHash },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect((await fixture.knomosis.actions.getById(actionRecordId))?.submissionState).toBe(
-      'accepted',
-    );
-    // The governance signature IS now recorded, even though the submit path's own
-    // accept-CAS lost the race — it counts in the tally + blocks unlink (R11-4).
-    const sigs = await fixture.knomosis.proposalSignatures.listByProposal(proposalId);
-    expect(sigs).toHaveLength(1);
-    expect(sigs[0]).toMatchObject({ proposalId, walletAccountId, signatureRef: actionRecordId });
-    // The recording is insert-once: a second ingest pass does not duplicate it.
-    await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    expect(await fixture.knomosis.proposalSignatures.listByProposal(proposalId)).toHaveLength(1);
-  });
-
-  it('repairs an accepted proposal_sign signature on a NO-OP replay (L1)', async () => {
-    const fixture = await freshKnomosisServices();
-    const proposalId = crypto.randomUUID();
-    const walletAccountId = crypto.randomUUID();
-    const actionRecordId = crypto.randomUUID();
-    const typedDataHash = `0x${'1a'.repeat(32)}`;
-    const nowIso = new Date().toISOString();
-    // forwardToGateway ALREADY advanced this proposal_sign submitted → ACCEPTED, but
-    // CRASHED before recordAcceptedProposalSignature — it sits `accepted` with NO
-    // signature.  (The submit path's own accept-CAS then finds it already accepted.)
-    await fixture.knomosis.actions.insert({
-      actionRecordId,
-      deploymentId: DEPLOYMENT,
-      actionType: 'proposal_sign',
-      roomId: ROOM,
-      actorWalletAccountId: walletAccountId,
-      actorUserId: crypto.randomUUID(),
-      payloadHash: '0x',
-      typedDataHash,
-      signedAction: { message: { proposalId }, signature: `0x${'cd'.repeat(65)}` },
-      submissionState: 'accepted',
-      failureReason: null,
-      indexedEventRef: null,
-      reconciliationState: 'pending',
-      idempotencyKey: crypto.randomUUID(),
-      paymentIntentId: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    expect(await fixture.knomosis.proposalSignatures.listByProposal(proposalId)).toHaveLength(0);
-    // The kernel's accepted event arrives; applyTransition(accepted → accepted) is a
-    // NO-OP, but the idempotent signature work still runs (repair on replay).
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.accepted',
-            payload: { typed_data_hash: typedDataHash },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    const sigs = await fixture.knomosis.proposalSignatures.listByProposal(proposalId);
-    expect(sigs).toHaveLength(1);
-    expect(sigs[0]).toMatchObject({ proposalId, walletAccountId, signatureRef: actionRecordId });
-  });
-
-  it('repairs a missing receipt on a NO-OP finalized replay (L1)', async () => {
-    const fixture = await freshKnomosisServices();
-    const actionRecordId = crypto.randomUUID();
-    const typedDataHash = `0x${'2b'.repeat(32)}`;
-    const nowIso = new Date().toISOString();
-    // Already FINALIZED, but the receipt write never happened (crash after the state
-    // transition, before writeReceipts).
-    await fixture.knomosis.actions.insert({
-      actionRecordId,
-      deploymentId: DEPLOYMENT,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      actorWalletAccountId: crypto.randomUUID(),
-      actorUserId: crypto.randomUUID(),
-      payloadHash: '0x',
-      typedDataHash,
-      signedAction: { message: { amount: '1', asset: 'USDC' }, signature: '0x' },
+  it('the scheduler carries a deposit from its forward to a match', async () => {
+    const h = await setup();
+    const record = await submitted(h, await deposit(h));
+    const errors: unknown[] = [];
+    await runKnomosisTick(h.fixture.knomosis, (error) => errors.push(error));
+    expect(errors).toEqual([]);
+    expect(await stored(h, record.actionRecordId)).toMatchObject({
       submissionState: 'finalized',
-      failureReason: null,
-      indexedEventRef: null,
-      reconciliationState: 'pending',
-      idempotencyKey: crypto.randomUUID(),
-      paymentIntentId: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
+      reconciliationState: 'matched',
     });
-    expect(await fixture.knomosis.receipts.getByAction(actionRecordId, 'public')).toBeNull();
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.finalized',
-            payload: { typed_data_hash: typedDataHash },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    // The receipt is now written even though finalized → finalized was a no-op.
-    expect(await fixture.knomosis.receipts.getByAction(actionRecordId, 'public')).not.toBeNull();
-  });
-
-  it('records a CRITICAL divergence for a known event matching NO action row (R11-6)', async () => {
-    const fixture = await freshKnomosisServices();
-    const orphanHash = `0x${'dd'.repeat(32)}`;
-    // A KNOWN, well-formed accepted event whose typed_data_hash matches NO action
-    // row — an unexpected governance event or an action lost before persistence.
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.accepted',
-            payload: { typed_data_hash: orphanHash },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    const outcome = await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    // Ingestion CONTINUES (the event is stored so a late-arriving action row still
-    // reconciles against it, and the cursor advances) — but the anomaly is NOT
-    // silently dropped: a CRITICAL divergence surfaces it for operator review.
-    expect(outcome.kind).toBe('ok');
-    const divergences = await fixture.knomosis.reconciliation.listUnresolvedMismatches(DEPLOYMENT);
-    const orphan = divergences.find(
-      (d) => (d.details as { kind?: string }).kind === 'event_without_action',
-    );
-    expect(orphan).toBeDefined();
-    expect(orphan?.severity).toBe('critical');
-    // Keyed by the ACTION IDENTITY (its typed_data_hash), NOT event:seq.index, so a
-    // late-arriving action row can supersede it on reconciliation (J5).
-    expect(orphan?.entityRef).toBe(`event-orphan:${orphanHash}`);
-  });
-
-  it('a DSAR purge of an in-flight action does NOT orphan its later gateway events (M3)', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const typedDataHash = `0x${'f3'.repeat(32)}`;
-    const actionRecordId = crypto.randomUUID();
-    const nowIso = new Date().toISOString();
-    // An in-flight (submitted) action the user signed — the gateway may still emit a
-    // finalized/reverted event for it.
-    await fixture.knomosis.actions.insert({
-      actionRecordId,
-      deploymentId: DEPLOYMENT,
-      actionType: 'treasury_deposit',
-      roomId: ROOM,
-      actorWalletAccountId: crypto.randomUUID(),
-      actorUserId: userId,
-      payloadHash: '0x',
-      typedDataHash,
-      signedAction: { message: { amount: '1', asset: 'USDC' }, signature: '0x' },
-      submissionState: 'submitted',
-      failureReason: null,
-      indexedEventRef: null,
-      reconciliationState: 'pending',
-      idempotencyKey: crypto.randomUUID(),
-      paymentIntentId: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    // Hard-delete the user's financial data: records a `purged_action` marker for the
-    // in-flight action's hash, then deletes the row.
-    await purgeFinancialWalletData(fixture.knomosis, userId);
-    expect(await fixture.knomosis.actions.getById(actionRecordId)).toBeNull();
-    // The gateway LATER emits a finalized event for the purged action's hash.
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.finalized',
-            payload: { typed_data_hash: typedDataHash },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    // The event is recognised as legitimately-purged (not lost): NO blocking orphan
-    // divergence, so treasury expansion is not wedged for the deployment.
-    expect((await canExpandTreasury(fixture.knomosis, DEPLOYMENT)).allowed).toBe(true);
-    const unresolved = await fixture.knomosis.reconciliation.listUnresolvedMismatches(DEPLOYMENT);
-    expect(
-      unresolved.some(
-        (d) => (d.details as { typed_data_hash?: string }).typed_data_hash === typedDataHash,
-      ),
-    ).toBe(false);
-  });
-
-  it('reconciliation matches a finalized action against the indexed stream', async () => {
-    const fixture = await freshKnomosisServices();
-    const { userId } = await seedUserWithSession(fixture.identity);
-    const walletAccountId = await linkWalletDirectly(fixture, userId);
-    const { actionRecordId } = await submitDeposit(fixture, userId, walletAccountId, '1');
-    await ingestGatewayEvents(ingestDeps(fixture), DEPLOYMENT, LOCAL_DEPLOYMENT.chain_id);
-    const summary = await reconcileDeployment(fixture.knomosis, DEPLOYMENT);
-    expect(summary.matched).toBe(1);
-    expect(summary.mismatched).toBe(0);
-    const record = await fixture.knomosis.actions.getById(actionRecordId);
-    expect(record?.reconciliationState).toBe('matched');
-    // Zero unexplained divergence ⇒ treasury may expand (§28.3).
-    const gate = await canExpandTreasury(fixture.knomosis, DEPLOYMENT);
-    expect(gate.allowed).toBe(true);
-  });
-
-  const dupAction = (
-    id: string,
-    hash: string,
-    state: KnomosisActionRecordEntity['submissionState'],
-    createdAt: string,
-    actorUserId = crypto.randomUUID(),
-  ): KnomosisActionRecordEntity => ({
-    actionRecordId: id,
-    deploymentId: DEPLOYMENT,
-    actionType: 'treasury_deposit',
-    roomId: ROOM,
-    actorWalletAccountId: crypto.randomUUID(),
-    actorUserId,
-    payloadHash: '0x',
-    typedDataHash: hash,
-    signedAction: { message: {}, signature: '0x' },
-    submissionState: state,
-    failureReason: null,
-    indexedEventRef: null,
-    reconciliationState: 'pending',
-    idempotencyKey: crypto.randomUUID(),
-    paymentIntentId: null,
-    createdAt,
-    updatedAt: createdAt,
-  });
-
-  it('a gateway event binds to the gateway-bound row, not a duplicate FAILED loser (F4)', async () => {
-    const fixture = await freshKnomosisServices();
-    const hash = `0x${'ab'.repeat(32)}`;
-    const winnerId = crypto.randomUUID();
-    const loserId = crypto.randomUUID();
-    // The loser FAILED (NONCE_REUSED), the winner forwarded + settled — both share
-    // the hash.  Insert the loser FIRST so a naive first-match would pick it.
-    await fixture.knomosis.actions.insert(
-      dupAction(loserId, hash, 'failed', '2026-07-01T00:00:00Z'),
-    );
-    await fixture.knomosis.actions.insert(
-      dupAction(winnerId, hash, 'settled', '2026-07-01T00:00:01Z'),
-    );
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.finalized',
-            payload: { typed_data_hash: hash },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    await ingestGatewayEvents(
-      { ...ingestDeps(fixture), gateway: () => stub },
-      DEPLOYMENT,
-      LOCAL_DEPLOYMENT.chain_id,
-    );
-    // The event advanced the WINNER; the failed loser is untouched (no invalid
-    // transition, no stranding the row that reached the gateway) (F4).
-    expect((await fixture.knomosis.actions.getById(winnerId))?.submissionState).toBe('finalized');
-    expect((await fixture.knomosis.actions.getById(loserId))?.submissionState).toBe('failed');
-  });
-
-  it('does NOT advance the resume cursor when a side effect throws mid seq-group (F3)', async () => {
-    const fixture = await freshKnomosisServices();
-    const hashA = `0x${'a1'.repeat(32)}`;
-    const hashB = `0x${'b2'.repeat(32)}`;
-    const actorB = crypto.randomUUID();
-    await fixture.knomosis.actions.insert(
-      dupAction(crypto.randomUUID(), hashA, 'settled', '2026-07-01T00:00:00Z'),
-    );
-    await fixture.knomosis.actions.insert(
-      dupAction(crypto.randomUUID(), hashB, 'settled', '2026-07-01T00:00:01Z', actorB),
-    );
-    // ONE seq (1) with TWO indexes — both finalized events, second binds to actor B.
-    const stub: KnomosisGateway = {
-      submitAction: async () => {
-        throw new Error('unused');
-      },
-      getBalances: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getBudget: async () => ({ kind: 'unavailable', detail: 'unused' }),
-      getEvents: async () => ({
-        kind: 'events',
-        events: [
-          {
-            seq: '1',
-            index: 0,
-            type: 'knomosis.action.finalized',
-            payload: { typed_data_hash: hashA },
-          },
-          {
-            seq: '1',
-            index: 1,
-            type: 'knomosis.action.finalized',
-            payload: { typed_data_hash: hashB },
-          },
-        ],
-        latestSeq: '1',
-      }),
-    };
-    // A crash while processing the SECOND index of the group.
-    const deps = {
-      ...ingestDeps(fixture),
-      gateway: () => stub,
-      notifyActor: async (userId: string) => {
-        if (userId === actorB) throw new Error('crash mid-group');
-      },
-    };
-    await expect(
-      ingestGatewayEvents(deps, DEPLOYMENT, LOCAL_DEPLOYMENT.chain_id),
-    ).rejects.toThrow();
-    // The resume cursor did NOT advance past the incomplete group — the whole seq-1
-    // group (both indexes) is re-fetched intact next tick, so no index is skipped (F3).
-    expect(await fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBeNull();
   });
 });

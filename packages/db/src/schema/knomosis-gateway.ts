@@ -163,7 +163,6 @@ export const reconciliationStateEnum = knomosisSchema.enum('knomosis_reconciliat
   'pending',
   'matched',
   'mismatch',
-  'halted_unsupported_version',
 ]);
 
 export const knomosisActionRecords = knomosisSchema.table(
@@ -223,6 +222,16 @@ export const knomosisActionRecords = knomosisSchema.table(
       .where(
         sql`${t.paymentIntentId} IS NOT NULL AND ${t.submissionState} NOT IN ('failed', 'reverted')`,
       ),
+    // ONE LIVE action per ledger nonce: a signer's nonce admits one action, so a
+    // second one signed over it could never be applied.  It is also how a ledger
+    // event finds its action.  A dead attempt never spent the nonce.
+    uniqueIndex('knomosis_action_ledger_nonce_uq')
+      .on(
+        t.deploymentId,
+        sql`(${t.signedAction} #>> '{ledger,message,signer}')`,
+        sql`(${t.signedAction} #>> '{ledger,message,nonce}')`,
+      )
+      .where(sql`${t.submissionState} NOT IN ('failed', 'reverted')`),
     index('knomosis_action_room_idx').on(t.roomId),
     index('knomosis_action_state_idx').on(t.submissionState, t.deploymentId),
   ],
@@ -429,7 +438,7 @@ export const governanceSignatures = knomosisSchema.table(
     signatureType: text('signature_type').notNull(), // eip712_ecdsa | eip712_eip1271
     typedDataHash: text('typed_data_hash').notNull(),
     signatureRef: text('signature_ref').notNull(),
-    weightSnapshot: numeric('weight_snapshot'),
+    weightSnapshot: numeric('weight_snapshot').notNull(),
     eligibilityReason: text('eligibility_reason').notNull(),
     createdAt: instant('created_at').notNull().defaultNow(),
     // --- WS-M.2.3b-1 (migration 0082; defaults cover the WS-L.4 rows).
@@ -475,8 +484,7 @@ export type GovernanceSignatureRow = typeof governanceSignatures.$inferSelect;
  * back whole rather than recording a weight it did not win.
  *
  * ON DELETE CASCADE from the signature is load-bearing, not tidiness: a ballot
- * reverted by `removeByAction` or erased by `purgeByUser` must RELEASE its claims,
- * or the delegator's unit is disenfranchised for that proposal for ever.  It is also
+ * erased by `purgeByUser` must RELEASE its claims, or the delegator's unit is disenfranchised for that proposal for ever.  It is also
  * the ONLY event that should free a unit, which is why the delegator column carries
  * no cascade of its own.
  */
@@ -605,9 +613,8 @@ export type GovernanceAuditLogRow = typeof governanceAuditLogs.$inferSelect;
 export const reconciliationOutcomeEnum = knomosisSchema.enum('knomosis_reconciliation_outcome', [
   'match',
   'mismatch',
-  'halted_unsupported_version',
   // A gateway event-retention gap: an unknown range was lost, so reconciliation
-  // HALTS (like an unsupported version) until `rebuildFromSnapshot` re-anchors.
+  // HALTS until `rebuildFromSnapshot` re-anchors.
   'halted_event_gap',
 ]);
 
@@ -631,7 +638,7 @@ export const reconciliationResults = knomosisSchema.table(
     severity: divergenceSeverityEnum('severity'),
     /** The three-source values + context for audit (WS-L.3.4b). */
     details: jsonb('details').notNull(),
-    /** The common low-watermark X-Knomosis-Seq the comparison was made at. */
+    /** The event cursor the comparison was made at. */
     lowWatermarkSeq: bigint('low_watermark_seq', { mode: 'bigint' }),
     createdAt: instant('created_at').notNull().defaultNow(),
     /** Monotonic INSERTION order — the strict tiebreaker for "latest per entity":

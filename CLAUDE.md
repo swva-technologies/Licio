@@ -275,7 +275,7 @@ licio/
 │                              gate shares
 ├── docs/                   -- SPEC.md, OFFLINE_SPEC.md, PRIVATE_SPEC.md, planning/
 │                               (00-index.md), per-workstream + policy references
-└── .github/workflows/      -- ci.yml (9 jobs), codeql.yml (dependabot RAISES
+└── .github/workflows/      -- ci.yml (10 jobs), codeql.yml (dependabot RAISES
                             update PRs but never auto-merges them)
 ```
 
@@ -902,10 +902,10 @@ preview; `playwright.bff.config.ts` (`pnpm --filter web test:e2e:bff`,
 `*.bff.spec.ts`) is the BFF-in-the-loop harness driving REAL authenticated
 flows against the in-memory `e2e-server`.  Both run in CI.
 
-**CI.**  `.github/workflows/ci.yml` runs 9 jobs on every PR (lint/format +
+**CI.**  `.github/workflows/ci.yml` runs 10 jobs on every PR (lint/format +
 static gates, type check, lockfile, dep budget, test & coverage incl.
 `check:neutrality` + `check:lcap-scheduler`, build & size, E2E, security
-audit, native courier APK).  CodeQL (`codeql.yml`) runs `security-extended`
+audit, native courier APK, Knomosis contract).  CodeQL (`codeql.yml`) runs `security-extended`
 on push to main, PRs, and weekly.
 
 ## Vulnerability reporting

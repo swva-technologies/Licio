@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-L.3.2a/b/c — action submission, the §23.5 state machine, and anti-replay
-// nonce consumption.  Submission requires a valid, unexpired, SINGLE-USE
-// preflight token whose bound typed-data hash equals the recomputed hash of
-// the submitted payload (no substitution), an idempotency key (duplicates
-// return the original result without re-processing), and an unused
-// per-(user, deployment) nonce consumed ATOMICALLY before the gateway call.
+// WS-L.3.2a/b/c — action submission, the §23.5 state machine, and replay.
+// Submission requires a valid, unexpired, SINGLE-USE preflight token whose bound
+// typed-data hash equals the recomputed hash of the submitted payload (no
+// substitution), and an idempotency key (duplicates return the original result
+// without re-processing).  What stops a replay is the signer's nonce: the ledger
+// applies one action per nonce, and `knomosis_action_ledger_nonce_uq` holds one
+// live action here per nonce.
 //
-// The gateway returns a synchronous verdict, not a chain receipt: acceptance
-// advances the record to `accepted`; `settled`/`finalized` arrive later from
-// the post-reorg event stream (ingest.ts).  A gateway PROTOCOL error fails
-// the action closed; a gateway OUTAGE leaves it `submitted` for the
-// scheduler's idempotent re-submit.
+// The gateway answers with the ledger's verdict: acceptance advances the record
+// to `accepted`; `settled`/`finalized` come from the event stream (ingest.ts),
+// which also decides an action whose verdict never arrived.  An OUTAGE leaves
+// the record `submitted` for the scheduler, which forwards the same bytes again:
+// the nonce makes that safe however far the first attempt got.
 
 import { decCompare } from '@licio/governance';
 import type { KnomosisReasonCode, KnomosisSignedActionType, SubmissionState } from '@licio/shared';
 import {
   featureCellForAction,
+  isLedgerSignedActionType,
+  parseLedgerAction,
   REAL_FUNDS_ENVIRONMENTS,
   reviewSubjectForAction,
   screeningTargetsFor,
@@ -26,11 +29,11 @@ import type { EphemeralStore } from '../identity/ephemeral-store.js';
 import type { KnomosisRuntimeConfig } from './config.js';
 import type { KnomosisGateway } from './gateway.js';
 import { pinnedDeployment } from './pin.js';
-import type { CompliancePort } from './ports.js';
+import type { CompliancePort, RoomTreasuryPort } from './ports.js';
 import { worstSanctionsVerdict } from './ports.js';
 import {
-  buildEip712Domain,
   buildHumanSummary,
+  buildLedgerPayload,
   buildPreflightBinding,
   CAP_CATEGORY,
   consumePreflightToken,
@@ -42,19 +45,14 @@ import {
   preflightBindingMismatch,
   type RoomGovernancePort,
 } from './preflight.js';
-import {
-  type ContractTypedDataVerifier,
-  classifyEcdsaSignature,
-  computeTypedDataDigest,
-  verifyActionSignature,
-} from './signatures.js';
+import { ledgerSignatureBytes, ledgerSignatureFailure } from './signatures.js';
 import type {
   FinancialWalletStore,
-  GovernanceProposalStore,
-  GovernanceSignatureStore,
   KnomosisActionRecordEntity,
   KnomosisActionStore,
+  WalletActorMappingStore,
 } from './stores.js';
+import { DEAD_ACTION_STATES } from './stores.js';
 import { resolveWalletRiskState } from './wallet-risk-resolve.js';
 
 // ---------------------------------------------------------------------------
@@ -69,8 +67,10 @@ export const VALID_SUBMISSION_TRANSITIONS: Readonly<
   // gate passes, or `failed` when a gate rejects / the reservation is swept
   // (WS-L.3.2a).  It is NEVER forwarded and NEVER reconciled.
   reserving: ['submitted', 'failed'],
-  submitted: ['accepted', 'failed', 'frozen'],
-  accepted: ['settled', 'challenged', 'reverted', 'frozen', 'failed'],
+  // An event can be the first news of an action: the log is read by its own
+  // loop, and a lost verdict leaves the record `submitted`.
+  submitted: ['accepted', 'settled', 'finalized', 'failed', 'frozen'],
+  accepted: ['settled', 'finalized', 'challenged', 'reverted', 'frozen', 'failed'],
   settled: ['finalized', 'challenged', 'reverted', 'frozen'],
   challenged: ['settled', 'reverted', 'frozen'],
   frozen: ['accepted', 'settled', 'finalized', 'challenged', 'reverted', 'failed'],
@@ -83,11 +83,6 @@ export function canTransitionSubmissionState(from: SubmissionState, to: Submissi
   return VALID_SUBMISSION_TRANSITIONS[from].includes(to);
 }
 
-export interface NonceConsumerPort {
-  /** Atomically consume (user, deployment, nonce); false ⇒ already used. */
-  tryConsume(userId: string, deploymentId: string, nonce: string): Promise<boolean>;
-}
-
 export interface SubmissionDeps {
   actions: KnomosisActionStore;
   /** Wallet store — RE-CHECKED at submit (ownership/active/risk) because the
@@ -97,11 +92,8 @@ export interface SubmissionDeps {
    *  are RE-RUN at submit (a room can freeze / a role be revoked during the token
    *  TTL) so a high-impact action never forwards on stale authorization. */
   rooms: RoomGovernancePort;
-  /** Governance proposals — the §23.5 step-6 proposal-policy gate is RE-RUN at
-   *  submit for `proposal_sign`/`charter_update` because the voting window can
-   *  close during the token TTL, so a late token must not forward or record a
-   *  signature for a proposal that is no longer open (WS-L.3.2a). */
-  proposals: GovernanceProposalStore;
+  /** Where the room's money is: half of what the signature covers. */
+  roomTreasuries: RoomTreasuryPort;
   /** Compliance seam — the §23.5 step-7/7b/8 sanctions/jurisdiction/fraud gates
    *  are RE-RUN at submit (a recipient can be sanctioned, a region blocked, or a
    *  fraud signal flip during the token TTL) so a stale token never forwards on a
@@ -114,11 +106,9 @@ export interface SubmissionDeps {
    *  (a room can lower/remove the grant/bounty cap during the token TTL) so a
    *  preflighted spend cannot forward over the new cap (WS-L.3.2a re-runs step 5). */
   lawPacks: LawPackPort;
-  /** Durable governance-signature ledger — a `proposal_sign` submit is
-   *  recorded here (insert-once per (proposal, wallet)) so the vote powers the
-   *  tally + the unlink-obligation check, not just the on-chain action row. */
-  signatures: GovernanceSignatureStore;
-  nonces: NonceConsumerPort;
+  /** Which ledger account each wallet signs for — recorded once a submission
+   *  has proven it, and read by the standing views (WS-L.3.6a). */
+  actorMappings: WalletActorMappingStore;
   gateway: () => KnomosisGateway | null;
   ephemeral: EphemeralStore;
   audit: AuditStore;
@@ -126,9 +116,6 @@ export interface SubmissionDeps {
   now: () => number;
   uuid: () => string;
   log: (event: string, meta: Record<string, unknown>) => void;
-  /** EIP-1271 contract-wallet verifier (shared with preflight) — needed to
-   *  RE-verify the signature at submit (the token binds the hash, not the sig). */
-  contractVerifier?: ContractTypedDataVerifier;
 }
 
 export interface SubmitActionInput {
@@ -153,9 +140,7 @@ export type SubmitActionOutcome =
       submissionState: SubmissionState;
       reasonCode: KnomosisReasonCode | null;
       humanMessage: string | null;
-      /** True when this was an idempotency-key REPLAY (the request body was NOT
-       *  re-validated) — the caller must not derive new side effects (e.g. a
-       *  wallet→actor mapping) from an unvalidated replay body. */
+      /** True when this answered an earlier submission; the body was not looked at. */
       replayed: boolean;
     }
   | { ok: false; status: 400 | 401 | 409 | 503; code: KnomosisReasonCode; message: string };
@@ -288,15 +273,11 @@ export async function submitAction(
       message: 'Unknown or inactive deployment.',
     };
   }
-  const actionType = input.actionType as KnomosisSignedActionType;
-  let typedDataHash: `0x${string}`;
-  try {
-    typedDataHash = computeTypedDataDigest(
-      actionType,
-      buildEip712Domain(deployment),
-      input.typedDataMessage,
-    );
-  } catch {
+  const { actionType, typedDataMessage: message } = input;
+  const payload = isLedgerSignedActionType(actionType)
+    ? await buildLedgerPayload(deps, deployment, input.roomId, actionType, message)
+    : null;
+  if (!isLedgerSignedActionType(actionType) || payload === null) {
     return {
       ok: false,
       status: 400,
@@ -304,6 +285,7 @@ export async function submitAction(
       message: 'The submitted payload is malformed.',
     };
   }
+  const { ledger, typedDataHash } = payload;
 
   // ---- PRE-RESERVATION GATES (pure, idempotent reads) -----------------------
   // Everything that does NOT consume a single-use token is validated BEFORE the
@@ -311,21 +293,8 @@ export async function submitAction(
   // particular a row whose `actorWalletAccountId` FK points at a wallet the
   // submitter does not own (which would otherwise block the victim's financial
   // purge, WS-L.3.2a), and (b) a concurrent duplicate re-runs the same
-  // deterministic checks harmlessly.  Only the single-use preflight token + nonce
-  // are consumed AFTER the reservation (see below).
-
-  // RE-CHECK the signed EXPIRATION: the preflight token can outlive the signed
-  // payload (it lives minutes), so a payload valid at preflight may have expired
-  // before submit — never reserve/forward an expired action (WS-L.3.2a).
-  const expirationSeconds = Number(input.typedDataMessage['expiration'] ?? '');
-  if (!Number.isFinite(expirationSeconds) || expirationSeconds * 1000 <= deps.now()) {
-    return {
-      ok: false,
-      status: 409,
-      code: 'EXPIRED',
-      message: 'The signed action has expired; re-sign and resubmit.',
-    };
-  }
+  // deterministic checks harmlessly.  Only the single-use preflight token is
+  // consumed AFTER the reservation (see below).
 
   // RE-CHECK the WALLET at submit BEFORE reserving: preflight's ownership/active/
   // risk gates can go stale, and — critically — the reserved row's FK must never
@@ -365,10 +334,7 @@ export async function submitAction(
       message: 'This wallet is currently restricted from this financial action.',
     };
   }
-  // BIND the wallet to the deployment's chain (mirrors the WS-L.3.1b preflight
-  // gate): a wallet linked on chain A must never submit an action for a deployment
-  // on chain B, since an EOA key signs a valid payload for any chainId and an
-  // EIP-1271 address may be a different contract on chain B (WS-L.3.2a).
+  // BIND the wallet to the deployment's chain (mirrors the WS-L.3.1b preflight gate).
   if (wallet.chainId !== deployment.chain_id) {
     return {
       ok: false,
@@ -400,10 +366,7 @@ export async function submitAction(
       message: 'This room’s governance mode no longer permits real actions on this deployment.',
     };
   }
-  const stewardOnly =
-    actionType === 'grant_payout' ||
-    actionType === 'charter_update' ||
-    actionType === 'steward_rotation';
+  const stewardOnly = actionType === 'grant_payout';
   const permitted = stewardOnly
     ? await deps.rooms.isSteward(input.roomId, input.userId)
     : await deps.rooms.isMember(input.roomId, input.userId);
@@ -425,7 +388,7 @@ export async function submitAction(
   const capCategory = CAP_CATEGORY[actionType];
   if (capCategory !== undefined) {
     const bounds = await deps.lawPacks.treasuryBounds(input.roomId);
-    const amount = input.typedDataMessage['amount'];
+    const amount = message['amount'];
     const cap = bounds?.caps.find((c) => c.category === capCategory);
     if (
       bounds === null ||
@@ -438,46 +401,6 @@ export async function submitAction(
         status: 409,
         code: 'CAP_EXCEEDED',
         message: 'The amount exceeds this room’s per-action cap.',
-      };
-    }
-  }
-
-  // RE-RUN the §23.5 step-6 PROPOSAL-POLICY gate at submit (mirrors preflight):
-  // the voting window can CLOSE during the preflight-token TTL, so a token minted
-  // while a proposal was open must not forward — and record a governance signature
-  // — for a proposal that has since closed (WS-L.3.2a re-runs WS-L.3.1a step 6).
-  if (actionType === 'proposal_sign') {
-    const proposalId = input.typedDataMessage['proposalId'] ?? '';
-    const proposal = await deps.proposals.getById(proposalId);
-    if (proposal?.simulationMode) {
-      return {
-        ok: false,
-        status: 409,
-        code: 'POLICY_CONFLICT',
-        message: 'A simulated proposal cannot be signed for real submission.',
-      };
-    }
-    if (proposal === null || proposal.roomId !== input.roomId || proposal.votingState !== 'open') {
-      return {
-        ok: false,
-        status: 409,
-        code: 'POLICY_CONFLICT',
-        message: 'The referenced proposal is not open for signatures.',
-      };
-    }
-  }
-  if (actionType === 'charter_update') {
-    // Only a REAL open charter proposal conflicts (a leftover simulated one can no
-    // longer be voted/executed) — mirrors the preflight charter conflict gate.
-    const openCharter = (
-      await deps.proposals.listOpenByRoomAndType(input.roomId, 'charter_update')
-    ).filter((p) => !p.simulationMode);
-    if (openCharter.length > 0) {
-      return {
-        ok: false,
-        status: 409,
-        code: 'POLICY_CONFLICT',
-        message: 'A conflicting charter-update proposal is already open.',
       };
     }
   }
@@ -504,10 +427,10 @@ export async function submitAction(
   const tokenPermitsThis =
     peeked !== null && bindingMismatch(peeked, input, typedDataHash) === null;
 
-  // RE-RUN the §23.5 step-7/7b/8 COMPLIANCE gates at submit: sanctions can be
+  // RE-RUN the §23.5 step-6/6b/7 COMPLIANCE gates at submit: sanctions can be
   // listed, a region blocked, or a fraud signal flip during the preflight-token
   // TTL, so a stale token must NOT forward on a compliance decision that has since
-  // changed (WS-L.3.2a re-runs WS-L.3.1b steps 7/7b/8).  Real-funds environments
+  // changed (WS-L.3.2a re-runs WS-L.3.1b steps 6/6b/7).  Real-funds environments
   // fail closed on unavailable screening / unknown jurisdiction.
   const realFunds = REAL_FUNDS_ENVIRONMENTS.has(deployment.environment);
   if (FUND_TRANSFER_ACTIONS.has(actionType) && tokenPermitsThis) {
@@ -515,7 +438,7 @@ export async function submitAction(
     // helper (a payout's actor was screened nowhere but at link).
     const sanctions = await worstSanctionsVerdict(
       deps.compliance,
-      screeningTargetsFor(input.typedDataMessage),
+      screeningTargetsFor(message),
       input.deploymentId,
     );
     if (sanctions === 'blocked') {
@@ -553,7 +476,7 @@ export async function submitAction(
       featureCell: featureCellForAction(actionType, deployment.environment),
       // …and the same asset gate: a region can bar an asset between preflight
       // and submit, which is exactly what this re-check exists to catch.
-      asset: input.typedDataMessage['asset'] ?? null,
+      asset: message['asset'] ?? null,
     });
     if (jurisdiction === 'blocked') {
       return {
@@ -574,7 +497,7 @@ export async function submitAction(
     const fraud = await deps.compliance.fraudRisk({
       userId: input.userId,
       actionType,
-      amountMinorUnits: input.typedDataMessage['amount'] ?? null,
+      amountMinorUnits: message['amount'] ?? null,
       // ONLY an intent-backed transfer names a review attempt (its intent id).  A
       // direct one passes NO ref (the same choice the preflight makes), so its
       // high-value case is day-bucketed and NEVER honors a clearance — a direct
@@ -597,7 +520,7 @@ export async function submitAction(
         message: 'This action was flagged by risk checks.',
       };
     }
-    // Mirrors preflight step 8: `elevated` = manual review required.  An
+    // Mirrors preflight step 7: `elevated` = manual review required.  An
     // intent-backed transfer waits for its intent's review; a DIRECT one has no
     // clearable per-attempt review, so it is refused with guidance to use a
     // payment intent.  The re-check exists precisely because this verdict can flip
@@ -617,9 +540,9 @@ export async function submitAction(
 
   // ---- RESERVE (state `reserving`) ------------------------------------------
   // RESERVE the idempotency key by inserting the action record BEFORE consuming
-  // the single-use preflight token / nonce.  A concurrent duplicate loses the
+  // the single-use preflight token.  A concurrent duplicate loses the
   // `(user, idempotency_key)` unique insert and REPLAYS the winner instead of
-  // burning a token and returning PREFLIGHT_EXPIRED/NONCE_REUSED to the loser
+  // burning a token and returning PREFLIGHT_EXPIRED to the loser
   // (WS-L.3.2a).  The record starts `reserving` — a NON-retryable, non-reconciled
   // state — and advances to `submitted` ONLY after every single-use gate passes
   // (below).  A gate failure marks it `failed`; a process crash mid-validation
@@ -634,11 +557,11 @@ export async function submitAction(
     actorUserId: input.userId,
     payloadHash: typedDataHash,
     typedDataHash,
-    signedAction: { message: input.typedDataMessage, signature: input.signature },
+    signedAction: { message, signature: input.signature, ledger },
     // The SAME deterministic summary the preflight showed + hashed (same function,
     // same room name source), persisted so the receipt written later pairs against
     // what the user saw and signed (WS-L.3.4c / O2).
-    preflightSummary: buildHumanSummary(actionType, room.name, input.typedDataMessage),
+    preflightSummary: buildHumanSummary(actionType, room.name, message),
     submissionState: 'reserving',
     failureReason: null,
     indexedEventRef: null,
@@ -665,6 +588,23 @@ export async function submitAction(
     // (attach still refuses a `reserving` action, so nothing binds a dead one).
     const winner = await alreadySubmitted(deps, input);
     if (winner !== null) return replayOf(winner);
+    // Not a duplicate of THIS submission: another live action of the same
+    // account was signed over the same nonce, and the ledger can apply only one.
+    const { signer, nonce } = parseLedgerAction(ledger);
+    const [holder] = await deps.actions.listByLedgerNonce(
+      input.deploymentId,
+      signer.toString(),
+      nonce.toString(),
+    );
+    if (holder !== undefined && !DEAD_ACTION_STATES.has(holder.submissionState)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'NONCE_REUSED',
+        message:
+          'Another action of this account is still being applied; wait for it, then sign again.',
+      };
+    }
     throw error; // a different failure — propagate
   }
 
@@ -698,31 +638,21 @@ export async function submitAction(
     return failReserved(409, 'PAYLOAD_MISMATCH', mismatch, 'preflight binding mismatch');
   }
 
-  // RE-VERIFY the signature (the token binds only the typed-data HASH): a valid
-  // low-s signature could pass preflight and then be swapped for its high-s
-  // malleable twin over the same payload, so re-run the low-s/EIP-1271 check
-  // that minted the token before forwarding to the gateway (WS-L.3.2a).
-  const verified = await verifyActionSignature({
-    actionType,
-    domain: buildEip712Domain(deployment),
-    message: input.typedDataMessage,
-    signature: input.signature,
-    ...(deps.contractVerifier ? { contractVerifier: deps.contractVerifier } : {}),
-  });
-  if (!verified.ok) {
+  // RE-VERIFY the signature: the token binds only the typed-data HASH, so the
+  // bytes beside it could have been swapped since preflight for ones the ledger
+  // refuses (WS-L.3.2a).
+  const failure = await ledgerSignatureFailure(
+    typedDataHash,
+    input.signature,
+    message['actor'] ?? '',
+  );
+  if (failure !== null) {
     return failReserved(
       400,
-      verified.reason === 'message_invalid' ? 'PAYLOAD_MISMATCH' : 'SIGNATURE_INVALID',
+      'SIGNATURE_INVALID',
       'The submitted signature failed verification.',
-      `signature ${verified.reason}`,
+      `signature ${failure}`,
     );
-  }
-
-  // Anti-replay nonce: consumed atomically per (user, deployment) BEFORE the
-  // gateway call (WS-L.3.2c).  Gaps are allowed; reuse is not.
-  const nonce = input.typedDataMessage['nonce'] ?? '';
-  if (!(await deps.nonces.tryConsume(input.userId, input.deploymentId, nonce))) {
-    return failReserved(409, 'NONCE_REUSED', 'This nonce has already been used.', 'nonce reused');
   }
 
   await deps.audit.append({
@@ -730,6 +660,18 @@ export async function submitAction(
     eventType: 'knomosis_action_submit',
     targetRef: record.actionRecordId,
     context: { setting: actionType },
+  });
+
+  // The token proved the wallet signs for this account (preflight asked the
+  // ledger), so the standing views may read it from here on.  Written BEFORE the
+  // promotion: from there on the scheduler can finish the action without this
+  // request, and a replay never comes back here.  An upsert: an account whose
+  // key was replaced leaves its old wallet to a new account.
+  await deps.actorMappings.put({
+    walletAccountId: input.walletAccountId,
+    deploymentId: input.deploymentId,
+    actorId: `${ledger.message['signer']}`,
+    createdAt: nowIso,
   });
 
   // ALL gates passed — promote the reservation to `submitted` (the retryable,
@@ -751,14 +693,7 @@ export async function submitAction(
     };
   }
 
-  // The governance-signature ledger row for a `proposal_sign` is recorded by
-  // `forwardToGateway` ONLY when the gateway ACCEPTS — not here — so a declined
-  // action never leaves a live signature that would wrongly block unlink / count
-  // in the tally and would block a re-signed retry via the unique (proposal,
-  // wallet) key.  This also covers the outage path: a `submitted` record's
-  // scheduler retry runs the same `forwardToGateway` and records on acceptance
-  // (WS-L.3.2a).
-  const outcome = await forwardToGateway(deps, gateway, submitted);
+  const outcome = await forwardToGateway(deps, gateway, submitted, null);
   return {
     ok: true,
     actionRecordId: record.actionRecordId,
@@ -770,119 +705,85 @@ export async function submitAction(
 }
 
 /**
- * Record the governance-signature ledger row for an ACCEPTED `proposal_sign`.
- * Called from `forwardToGateway` (the sole acceptance point, shared by the
- * submit path AND the scheduler retry) so a declined/never-accepted action
- * leaves NO signature — the unique (proposal, wallet) key then lets a re-signed
- * retry insert cleanly (WS-L.3.2a).  Insert-once: a duplicate is a no-op.
+ * Forward one record to the gateway and apply the verdict.
+ *
+ * `earlier` says how to settle a refusal of an action that was sent BEFORE and
+ * whose verdict was lost: the ledger refuses a spent nonce, so a refusal can
+ * mean the first attempt was applied.  Null for a first attempt, where a
+ * refusal is simply final.
  */
-export async function recordAcceptedProposalSignature(
-  deps: Pick<SubmissionDeps, 'signatures' | 'uuid' | 'now' | 'proposals'>,
-  record: KnomosisActionRecordEntity,
-): Promise<void> {
-  if (record.actionType !== 'proposal_sign') return;
-  const proposalId = record.signedAction.message['proposalId'];
-  if (proposalId === undefined || proposalId.length === 0) return;
-  // PRODUCTION rows record NO ledger row here (W14): the WS-M sign surface is
-  // the signature ledger for production ballots, and a null-snapshot row
-  // under the signed purpose would occupy the (proposal, wallet, purpose)
-  // unique — BLOCKING the same wallet's real vote/approval.  The action
-  // record itself remains the durable WS-L artifact.
-  const target = await deps.proposals.getById(proposalId);
-  if (target !== null && !target.simulationMode) return;
-  // The signature already passed low-s verification before submit, so a 65-byte
-  // ECDSA blob is `ok`; anything else is an EIP-1271 contract signature.
-  const isEcdsa = classifyEcdsaSignature(record.signedAction.signature) === 'ok';
-  // Registry v2 signs the ballot itself: persist the SIGNED purpose/choice so
-  // the ledger row reflects what the wallet approved, never request JSON.
-  const signedPurpose = record.signedAction.message['purpose'];
-  const signedChoice = record.signedAction.message['choice'];
-  await deps.signatures.insert({
-    signatureId: deps.uuid(),
-    proposalId,
-    userId: record.actorUserId,
-    walletAccountId: record.actorWalletAccountId,
-    signatureType: isEcdsa ? 'eip712_ecdsa' : 'eip712_eip1271',
-    typedDataHash: record.typedDataHash,
-    signatureRef: record.actionRecordId,
-    // LEDGER-ONLY: a null snapshot marks a row that never passed the WS-M
-    // eligibility/weight gate — the production tally, quorum, and multisig
-    // execution gate all require a resolved snapshot, so this row can never
-    // shift a governance outcome (PR #144 W8).  Production ballots that
-    // should COUNT go through the WS-M sign surface.
-    weightSnapshot: null,
-    eligibilityReason: 'proposal_sign accepted by the gateway (WS-L.3.2a; ledger-only)',
-    createdAt: new Date(deps.now()).toISOString(),
-    ...(signedPurpose === 'vote' || signedPurpose === 'approval' || signedPurpose === 'multisig'
-      ? { purpose: signedPurpose }
-      : {}),
-    ...(signedChoice === 'approve' || signedChoice === 'reject' || signedChoice === 'abstain'
-      ? { choice: signedChoice }
-      : {}),
-  });
-}
-
-/** Forward one record to the gateway and apply the verdict (idempotent). */
 export async function forwardToGateway(
-  deps: Pick<SubmissionDeps, 'actions' | 'now' | 'log' | 'signatures' | 'uuid' | 'proposals'>,
+  deps: Pick<SubmissionDeps, 'actions' | 'now' | 'log'>,
   gateway: KnomosisGateway,
   record: KnomosisActionRecordEntity,
+  earlier: LostVerdictPort | null,
 ): Promise<{
   state: SubmissionState;
   reasonCode: KnomosisReasonCode | null;
   humanMessage: string | null;
 }> {
+  const retried = {
+    state: 'submitted',
+    reasonCode: 'GATEWAY_UNAVAILABLE',
+    humanMessage: 'The gateway is temporarily unavailable; the action will be retried.',
+  } as const;
+  const action = parseLedgerAction(record.signedAction.ledger);
   const result = await gateway.submitAction({
-    signedAction: {
-      message: record.signedAction.message,
-      signature: record.signedAction.signature,
-      actionType: record.actionType,
-      typedDataHash: record.typedDataHash,
-    },
+    signedAction: { ...action, signature: ledgerSignatureBytes(record.signedAction.signature) },
     // The gateway idempotency key derives from the record identity, never the
     // nonce alone (contract note: nonce-only keys collide across actors).
     idempotencyKey: record.actionRecordId,
   });
-
-  const nowIso = new Date(deps.now()).toISOString();
-  if (result.kind === 'verdict') {
-    if (result.verdict.accepted) {
-      // Record the governance signature ONLY when the CAS transition to
-      // `accepted` ACTUALLY succeeds.  If ingestion has already advanced the row
-      // to a terminal state (e.g. `reverted`), the CAS returns null and we must
-      // NOT insert a signature — the revert-side removal may already have run, so
-      // recording here would resurrect a live signature for a non-accepted action
-      // (WS-L.3.2a/3.4c).
-      const updated = await applyTransition(deps, record, 'accepted', null);
-      if (updated !== null) {
-        await recordAcceptedProposalSignature(deps, record);
-      }
-      return { state: 'accepted', reasonCode: null, humanMessage: null };
-    }
-    const reason = result.verdict.reason ?? result.verdict.verdict;
-    await applyTransition(deps, record, 'failed', `gateway declined: ${reason}`);
+  if (result.kind === 'accepted') {
+    await applyTransition(deps, record, 'accepted', null);
+    return { state: 'accepted', reasonCode: null, humanMessage: null };
+  }
+  if (result.kind === 'unavailable') {
+    deps.log('knomosis.gateway.unavailable', { detail: result.detail });
+    return retried;
+  }
+  if (earlier !== null && !(await earlier.neverApplied(action))) return retried;
+  if (result.kind === 'declined') {
+    await applyTransition(deps, record, 'failed', `gateway declined: ${result.reason}`);
     return {
       state: 'failed',
       reasonCode: 'POLICY_CONFLICT',
-      humanMessage: 'The Knomosis kernel declined this action.',
+      humanMessage: 'The Knomosis ledger declined this action.',
     };
   }
-  if (result.kind === 'protocol_error') {
-    // Unknown verdict ⇒ FAIL CLOSED (never optimistic).
-    await applyTransition(deps, record, 'failed', `gateway protocol error: ${result.detail}`);
-    return {
-      state: 'failed',
-      reasonCode: 'GATEWAY_UNAVAILABLE',
-      humanMessage: 'The gateway returned an unrecognized response; the action was not executed.',
-    };
-  }
-  // Outage: the record stays `submitted`; the scheduler re-submits with the
-  // SAME idempotency key, so a double-execution is impossible.
-  deps.log('knomosis.gateway.unavailable', { detail: result.detail, at: nowIso });
+  // The request was not understood: FAIL CLOSED (never optimistic).
+  await applyTransition(deps, record, 'failed', `gateway protocol error: ${result.detail}`);
   return {
-    state: 'submitted',
+    state: 'failed',
     reasonCode: 'GATEWAY_UNAVAILABLE',
-    humanMessage: 'The gateway is temporarily unavailable; the action will be retried.',
+    humanMessage: 'The gateway did not accept the request; the action was not executed.',
+  };
+}
+
+export interface LostVerdictPort {
+  /** Whether it is certain that no attempt at this action was applied. */
+  neverApplied(action: { signer: bigint; nonce: bigint }): Promise<boolean>;
+}
+
+/**
+ * Settle a lost verdict from the ledger itself.  While the account's next nonce
+ * is still the action's, nothing was applied over it.  Once the nonce is spent,
+ * its log entry says by what: when the events up to that reading have been taken
+ * in and none of them advanced the record, another action spent it.
+ */
+export function lostVerdictFromLedger(
+  gateway: KnomosisGateway,
+  /** Take in events; the position reached. */
+  catchUp: () => Promise<string | null>,
+): LostVerdictPort {
+  return {
+    neverApplied: async ({ signer, nonce }) => {
+      const account = await gateway.getAccount(signer.toString());
+      if (account.kind !== 'ok') return false;
+      if (BigInt(account.value.nextNonce) <= nonce) return true;
+      const reached = await catchUp();
+      return reached !== null && BigInt(reached) >= BigInt(account.value.seq);
+    },
   };
 }
 
@@ -923,11 +824,10 @@ export async function applyTransition(
 
 /** Scheduler sweep: re-forward `submitted` records after a gateway outage. */
 export async function resubmitPendingActions(
-  // `signatures` + `uuid` flow through to `forwardToGateway` so an outage-stuck
-  // `proposal_sign` that the retry finally gets ACCEPTED records its signature
-  // then — the submit path records nothing until acceptance (WS-L.3.2a).
-  deps: Pick<SubmissionDeps, 'actions' | 'now' | 'log' | 'signatures' | 'uuid' | 'proposals'> & {
+  deps: Pick<SubmissionDeps, 'actions' | 'now' | 'log'> & {
     gateway: () => KnomosisGateway | null;
+    /** Take in the deployment's events; the log position reached. */
+    catchUp: () => Promise<string | null>;
     /** WS-L.3.5c: skip forwarding a record whose submission is paused — the
      *  crypto flag is off, or the `action_submission` OR the action-type-specific
      *  (treasury_execution / governance_voting) kill switch is engaged for its
@@ -943,6 +843,7 @@ export async function resubmitPendingActions(
 ): Promise<number> {
   const gateway = deps.gateway();
   if (gateway === null) return 0;
+  const earlier = lostVerdictFromLedger(gateway, deps.catchUp);
   const pending = await deps.actions.listSubmittedRetryable(deploymentId, limit);
   let forwarded = 0;
   for (const record of pending) {
@@ -954,17 +855,7 @@ export async function resubmitPendingActions(
       (await deps.submissionPaused(record.roomId, record.actionType, record.actorUserId))
     )
       continue;
-    // A `submitted` row was ALREADY forwarded once (submit only reserves→submits
-    // after the expiration gate passes; it reaches `submitted` via the gateway
-    // OUTAGE path).  The first POST may have REACHED the gateway before timing out,
-    // so the gateway can still hold — or later emit — an ACCEPTED verdict for it.
-    // Therefore DO NOT fail an expired `submitted` row terminally here: re-forward
-    // it (the same idempotency key makes this safe) and let the gateway's own
-    // verdict decide — an accepted action returns its cached accept (→ accepted),
-    // a genuinely-expired-and-unaccepted one is DECLINED by the gateway (→ failed).
-    // Pre-emptively failing on expiry could strand a real accepted action as
-    // terminally `failed` so later finalized events can never advance it (WS-L.3.2a).
-    await forwardToGateway(deps, gateway, record);
+    await forwardToGateway(deps, gateway, record, earlier);
     forwarded += 1;
   }
   return forwarded;

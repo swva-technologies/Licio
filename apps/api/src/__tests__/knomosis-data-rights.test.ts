@@ -13,7 +13,11 @@ import type {
   KnomosisActionRecordEntity,
   KnomosisReceiptRecord,
 } from '../knomosis/stores.js';
-import { freshKnomosisServices, resetKnomosisFixture } from './knomosis-test-helpers.js';
+import {
+  freshKnomosisServices,
+  resetKnomosisFixture,
+  storedAction,
+} from './knomosis-test-helpers.js';
 
 const USER = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -31,7 +35,7 @@ function wallet(userId: string, id: string, addressHashHex: string): FinancialWa
     userId,
     addressHashHex,
     addressTruncated: '0x1234…5678',
-    chainId: 8357,
+    chainId: 11155111,
     walletType: 'eoa',
     unlinkState: 'active',
     riskState: 'normal',
@@ -54,7 +58,7 @@ function action(userId: string, id: string): KnomosisActionRecordEntity {
     actorUserId: userId,
     payloadHash: '0xabc',
     typedDataHash: `0x${id}`,
-    signedAction: { message: {}, signature: '0xsig' },
+    signedAction: storedAction(),
     submissionState: 'submitted',
     failureReason: null,
     indexedEventRef: null,
@@ -75,7 +79,7 @@ function signature(userId: string, id: string): GovernanceSignatureRecord {
     signatureType: 'eip712_ecdsa',
     typedDataHash: `0x${id}`,
     signatureRef: '0xsig',
-    weightSnapshot: null,
+    weightSnapshot: '1',
     eligibilityReason: 'member',
     createdAt: '2026-07-01T00:00:00.000Z',
   };
@@ -133,7 +137,7 @@ describe('WS-L financial wallet data-rights', () => {
       actorUserId: USER,
       payloadHash: '0x',
       typedDataHash: '0xabc',
-      signedAction: { message: { amount: '5', asset: 'USDC' }, signature: '0xsig' },
+      signedAction: storedAction({ amount: '5', asset: 'USDC' }),
       submissionState: 'submitted',
       failureReason: null,
       indexedEventRef: null,
@@ -153,7 +157,7 @@ describe('WS-L financial wallet data-rights', () => {
       actorUserId: OTHER,
       payloadHash: '0x',
       typedDataHash: '0xdef',
-      signedAction: { message: {}, signature: '0xother' },
+      signedAction: storedAction(),
       submissionState: 'submitted',
       failureReason: null,
       indexedEventRef: null,
@@ -194,47 +198,6 @@ describe('WS-L financial wallet data-rights', () => {
     // The ownerless PUBLIC receipt (the public ledger) survives.
     const pub = await knomosis.receipts.getByAction('a-r-pub', 'public');
     expect(pub).not.toBeNull();
-  });
-
-  it('purge marks EVERY in-flight action even beyond a full page of terminal rows (O1)', async () => {
-    const { knomosis } = await freshKnomosisServices();
-    // 1000 TERMINAL rows with EARLIER timestamps — a full `listByActor(userId, 1000)`
-    // page that would exclude anything sorted after them.
-    for (let i = 0; i < 1000; i += 1) {
-      await knomosis.actions.insert({
-        ...action(USER, `term-${i}`),
-        submissionState: 'finalized',
-        typedDataHash: `0xterm${i}`,
-        idempotencyKey: crypto.randomUUID(),
-        createdAt: `2026-07-01T00:00:00.${String(i % 1000).padStart(3, '0')}Z`,
-      });
-    }
-    // One IN-FLIGHT row with a LATER timestamp — it sorts PAST the 1000-row page, so
-    // the old capped scan would delete it WITHOUT a `purged_action` marker.
-    const inflightHash = '0xinflight';
-    await knomosis.actions.insert({
-      ...action(USER, 'inflight'),
-      submissionState: 'accepted',
-      typedDataHash: inflightHash,
-      idempotencyKey: crypto.randomUUID(),
-      createdAt: '2026-07-01T00:00:01.000Z',
-    });
-
-    await purgeFinancialWalletData(knomosis, USER);
-
-    // The in-flight action's hash carries a `purged_action` marker, so a later gateway
-    // event for it is recognised as legitimately deleted — never a critical orphan
-    // that blocks treasury expansion forever (O1).
-    const marker = await knomosis.reconciliation.latestForEntity(
-      'action',
-      `event-orphan:${inflightHash}`,
-    );
-    expect(marker?.outcome).toBe('match');
-    expect((marker?.details as { kind?: string } | undefined)?.kind).toBe('purged_action');
-    // A TERMINAL action gets NO marker (it can never receive a further event).
-    expect(
-      await knomosis.reconciliation.latestForEntity('action', 'event-orphan:0xterm0'),
-    ).toBeNull();
   });
 
   it('purge is idempotent (a second run removes nothing more)', async () => {

@@ -29,7 +29,7 @@ export interface PriorBallot {
   /** When the ballot was cast (the EARLIEST one for that voter). */
   readonly createdAt: string;
   /** The decimal weight the ballot recorded. */
-  readonly weightSnapshot: string | null;
+  readonly weightSnapshot: string;
   /** Exactly which delegators that weight consumed; null ⇒ not recorded. */
   readonly countedDelegatorIds: ReadonlySet<string> | null;
 }
@@ -219,7 +219,7 @@ export async function delegatorsAlreadyConsumed(
       // delegator then erased a vote on the strength of a delegation the tally
       // never counted, which is the same loss the column was added to stop, just
       // for rows written before it existed.
-      if (ballot.weightSnapshot !== null && decCompare(ballot.weightSnapshot, '1') <= 0) continue;
+      if (decCompare(ballot.weightSnapshot, '1') <= 0) continue;
       if (d.createdAt > ballot.createdAt) continue; // granted after that ballot
       if (d.revokedAt !== null && d.revokedAt <= ballot.createdAt) continue; // already gone
       consumed.add(delegatorUserId);

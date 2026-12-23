@@ -17,7 +17,8 @@
 // `governance_signature_unique_idx` is keyed on the WALLET, and no unique index
 // can constrain elements of a JSONB array across rows.
 import { randomUUID } from 'node:crypto';
-import { createDbClient, migrationsFolder } from '@licio/db';
+import { createDbClient, migrationsFolder, users } from '@licio/db';
+import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -39,12 +40,18 @@ describe.skipIf(!DB_URL)('delegated-unit claims (live Postgres, migration 0114)'
     db = createDbClient(DB_URL as string, { onNotice: 'discard' });
     await migrate(db, { migrationsFolder: migrationsFolder() });
     store = new DrizzleGovernanceSignatureStore(db);
-    // Reuse whatever identity rows the migrated schema has: the FKs need real
-    // users and wallets, and minting an identity graph would test nothing here.
-    const users = await db.execute<{ user_id: string }>(sql`select user_id from users limit 1`);
-    const firstUser = users[0];
-    if (!firstUser) throw new Error('no user row available for the signature FKs');
-    userId = firstUser.user_id;
+    const inserted = await db
+      .insert(users)
+      .values({
+        handle: `claim_${randomUUID().slice(0, 8)}`,
+        displayName: 'Claim fixture',
+        email: null,
+        ageBandIfKnown: 'adult',
+        privacySettings: defaultPrivacySettings(),
+        personalizationSettings: defaultPersonalizationSettings(),
+      })
+      .returning();
+    userId = inserted[0]?.userId ?? '';
 
     roomId = randomUUID();
     await db.execute(sql`
@@ -60,9 +67,6 @@ describe.skipIf(!DB_URL)('delegated-unit claims (live Postgres, migration 0114)'
       values (${proposalId}, ${roomId}, ${userId}, 'capped_grant', 'Claim fixture',
               'Two delegates, one delegated unit.', 'Low.', '{}'::jsonb, 'None.')
     `);
-    const wallets = await db.execute<{ wallet_account_id: string }>(
-      sql`select wallet_account_id from wallet.wallet_accounts where user_id = ${userId} limit 2`,
-    );
     const mkWallet = async (): Promise<string> => {
       const id = randomUUID();
       await db.execute(sql`
@@ -74,17 +78,17 @@ describe.skipIf(!DB_URL)('delegated-unit claims (live Postgres, migration 0114)'
       `);
       return id;
     };
-    walletA = wallets[0]?.wallet_account_id ?? (await mkWallet());
-    walletB = wallets[1]?.wallet_account_id ?? (await mkWallet());
-    if (walletA === walletB) walletB = await mkWallet();
+    walletA = await mkWallet();
+    walletB = await mkWallet();
   });
 
   afterAll(async () => {
-    // Leave the shared identity rows alone; drop only what this suite created.
     await db.execute(
       sql`delete from knomosis.governance_proposal where proposal_id = ${proposalId}`,
     );
     await db.execute(sql`delete from rooms where room_id = ${roomId}`);
+    await db.execute(sql`delete from wallet.wallet_accounts where user_id = ${userId}`);
+    await db.execute(sql`delete from users where user_id = ${userId}`);
     await db.$client.end();
   });
 
@@ -143,7 +147,7 @@ describe.skipIf(!DB_URL)('delegated-unit claims (live Postgres, migration 0114)'
   });
 
   it('releases the claims when the ballot is deleted (ON DELETE CASCADE)', async () => {
-    // A ballot reverted by `removeByAction` or erased by `purgeByUser` MUST release
+    // A ballot erased by `purgeByUser` MUST release
     // its units.  Without the cascade the delegator is disenfranchised for this
     // proposal for ever — a worse failure than the double count.
     expect(await claimsFor()).toEqual([userId]);

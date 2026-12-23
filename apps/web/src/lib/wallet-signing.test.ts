@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-M.2.3b browser signing helper: nonces are canonical uint256 decimal
-// strings (and unique), expirations are unix seconds in the future, the typed
-// data handed to the wallet comes from the SHARED registry (a divergent
-// message shape throws BEFORE the wallet opens), and wallet rejection or a
-// malformed signature resolves to null (never an unhandled throw).
+// strings (and unique), expirations are unix seconds in the future, the wallet
+// is handed the payload exactly as built, and wallet rejection or a malformed
+// signature resolves to null (never an unhandled throw).
 
+import { buildTypedDataPayload } from '@licio/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { Eip1193Provider } from '../wallet/eip1193.js';
 import {
@@ -20,7 +20,7 @@ const ADDRESS = `0x${'cd'.repeat(20)}`;
 const DOMAIN = {
   name: 'Licio' as const,
   version: '1',
-  chainId: 1337,
+  chainId: 11155111,
   verifyingContract: `0x${'ef'.repeat(20)}`,
 };
 const MESSAGE = {
@@ -33,6 +33,7 @@ const MESSAGE = {
   expiration: '9999999999',
   deploymentId: '66666666-6666-4666-8666-666666666666',
 };
+const PAYLOAD = buildTypedDataPayload('proposal_sign', DOMAIN, MESSAGE);
 
 describe('freshNonce / signatureExpiration', () => {
   it('mints canonical uint256 decimal nonces that do not repeat', () => {
@@ -52,77 +53,23 @@ describe('freshNonce / signatureExpiration', () => {
   });
 });
 
-describe('signTypedData (the shared-registry payload)', () => {
-  it('signs the exact registry payload via eth_signTypedData_v4', async () => {
-    const request = vi.fn(async (args: { method: string; params?: unknown }) => {
-      expect(args.method).toBe('eth_signTypedData_v4');
-      const [address, payload] = args.params as [string, string];
-      expect(address).toBe(ADDRESS);
-      const parsed = JSON.parse(payload) as {
-        primaryType: string;
-        domain: Record<string, unknown>;
-        message: Record<string, string>;
-        types: Record<string, unknown>;
-      };
-      expect(parsed.primaryType).toBe('ProposalSignature');
-      expect(parsed.domain).toEqual(DOMAIN);
-      expect(parsed.message).toEqual(MESSAGE);
-      expect(parsed.types['EIP712Domain']).toBeDefined();
-      expect(parsed.types['ProposalSignature']).toBeDefined();
-      return `0x${'11'.repeat(65)}`;
-    });
-    const result = await signTypedData({
-      provider: { request } as Eip1193Provider,
-      address: ADDRESS,
-      actionType: 'proposal_sign',
-      domain: DOMAIN,
-      message: MESSAGE,
-    });
-    expect(result?.signature).toBe(`0x${'11'.repeat(65)}`);
-    expect(result?.message).toEqual(MESSAGE);
-  });
+describe('signTypedData', () => {
+  const sign = (request: Eip1193Provider['request']) =>
+    signTypedData({ provider: { request }, address: ADDRESS, payload: PAYLOAD });
 
-  it('throws on a message that fails the registry schema (fail-closed, pre-wallet)', async () => {
-    const request = vi.fn();
-    await expect(
-      signTypedData({
-        provider: { request } as Eip1193Provider,
-        address: ADDRESS,
-        actionType: 'proposal_sign',
-        domain: DOMAIN,
-        // Missing the binding quartet — never reaches the wallet.
-        message: { roomId: MESSAGE.roomId, proposalId: MESSAGE.proposalId },
-      }),
-    ).rejects.toThrow();
-    expect(request).not.toHaveBeenCalled();
+  it('hands the wallet the payload it was given, via eth_signTypedData_v4', async () => {
+    const request = vi.fn(async () => `0x${'11'.repeat(65)}`);
+    expect(await sign(request)).toBe(`0x${'11'.repeat(65)}`);
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      method: 'eth_signTypedData_v4',
+      params: [ADDRESS, JSON.stringify(PAYLOAD)],
+    });
   });
 
   it('resolves null on wallet rejection or a malformed signature', async () => {
-    const rejecting: Eip1193Provider = {
-      request: async () => {
-        throw new Error('user rejected');
-      },
-    };
-    expect(
-      await signTypedData({
-        provider: rejecting,
-        address: ADDRESS,
-        actionType: 'proposal_sign',
-        domain: DOMAIN,
-        message: MESSAGE,
-      }),
-    ).toBeNull();
-
-    const malformed: Eip1193Provider = { request: async () => 'not-a-signature' };
-    expect(
-      await signTypedData({
-        provider: malformed,
-        address: ADDRESS,
-        actionType: 'proposal_sign',
-        domain: DOMAIN,
-        message: MESSAGE,
-      }),
-    ).toBeNull();
+    const rejecting = () => Promise.reject(new Error('user rejected'));
+    expect(await sign(rejecting)).toBeNull();
+    expect(await sign(async () => 'not-a-signature')).toBeNull();
   });
 });
 

@@ -56,7 +56,7 @@ Postgres schema.
 - **WS-L is complete** (`docs/knomosis/README.md`): the pinned deployment manifest + `check:knomosis-pins`
   (WS-L.1.1a), the shared EIP-712 typed-data registry + full-disclosure preview assembly
   (`packages/shared/src/knomosis/`, WS-L.2.6), the ordered preflight pipeline (WS-L.3.1),
-  submission + anti-replay nonces (WS-L.3.2), gateway-event ingestion with fail-closed gap/orphan
+  submission of ledger actions (WS-L.3.2), ledger-event ingestion with a fail-closed gap
   halt (WS-L.3.3), three-source reconciliation + the `canExpandTreasury` expansion gate (WS-L.3.4),
   the five kill switches incl. `payment_intent_creation` (WS-L.3.5), and ECDSA(low-s)/EIP-1271
   verification (`apps/api/src/knomosis/signatures.ts`). All behind the fail-closed
@@ -659,7 +659,7 @@ Implement law-pack versioning with immutability guarantees. Published law-pack v
 **Ref:** Section 22.2
 
 **Description:**
-Define the `RoomTreasury` entity with all fields from the data model: `treasury_id` (UUID PK), `room_id` (FK to Room, unique -- one treasury per room), `deployment_id` (FK to KnomosisDeployment), `treasury_address` (on-chain address for this treasury's contract), `accepted_assets` (JSONB array of asset identifiers the treasury can hold), `balance_snapshot_ref` (JSONB reference to the latest reconciled balance snapshot), `deposit_limits_ref` (JSONB reference to deposit limit configuration), `spend_limits_ref` (JSONB reference to spend limit configuration), `freeze_state` (enum: `active`, `frozen`), `reconciliation_state` (enum: `synced`, `pending`, `divergent`). The schema lives in the Knomosis bounded context. No commingling: each treasury has a unique on-chain address, and platform operating funds use a separate address space.
+Define the `RoomTreasury` entity with all fields from the data model: `treasury_id` (UUID PK), `room_id` (FK to Room, unique -- one treasury per room), `deployment_id` (FK to KnomosisDeployment), `ledger_room` (the room's number on the ledger; its treasury is the ledger account `2^63 + ledger_room`), `accepted_assets` (JSONB array of asset identifiers the treasury can hold), `balance_snapshot_ref` (JSONB reference to the latest reconciled balance snapshot), `deposit_limits_ref` (JSONB reference to deposit limit configuration), `spend_limits_ref` (JSONB reference to spend limit configuration), `freeze_state` (enum: `active`, `frozen`), `reconciliation_state` (enum: `synced`, `pending`, `divergent`). The schema lives in the Knomosis bounded context. No commingling: each treasury is its own ledger account, which no key signs for, so no platform operating account can be one.
 
 > **Shipped substrate.** Simulated mode already has a treasury: `knomosis.sim_treasury` +
 > `knomosis.sim_treasury_entry` (WS-L.4, served by `GET /rooms/:roomId/governance/treasury` and
@@ -676,7 +676,7 @@ export const roomTreasury = knomosisSchema.table('room_treasury', {
   treasuryId: uuid('treasury_id').primaryKey().defaultRandom(),
   roomId: uuid('room_id').notNull().unique().references(() => room.roomId),
   deploymentId: uuid('deployment_id').notNull().references(() => knomosisDeployment.deploymentId),
-  treasuryAddress: text('treasury_address').notNull().unique(),   // no address reuse
+  ledgerRoom: bigint('ledger_room', { mode: 'bigint' }).notNull(), // its account is 2^63 + room
   acceptedAssets: jsonb('accepted_assets').notNull(),             // string[]
   balanceSnapshotRef: jsonb('balance_snapshot_ref'),             // { snapshotId, reconciledAt }
   depositLimitsRef: jsonb('deposit_limits_ref').notNull(),
@@ -687,14 +687,14 @@ export const roomTreasury = knomosisSchema.table('room_treasury', {
   pauseFlags: jsonb('pause_flags').notNull().default(sql`'{"deposits":false,"proposals":false,"executions":false}'`),
   createdAt: timestamptz('created_at').notNull().defaultNow(),
 }, (t) => ({
-  addrUnique: uniqueIndex('treasury_address_unique').on(t.treasuryAddress),
+  ledgerRoomUq: uniqueIndex('room_treasury_ledger_room_uq').on(t.deploymentId, t.ledgerRoom),
 }));
 ```
 
 **Acceptance criteria:**
 - Migration creates the table with all fields matching Section 22.2.
 - One-to-one relationship enforced: each room has at most one treasury.
-- `treasury_address` is unique across all treasuries (no address reuse).
+- `ledger_room` is unique per deployment (no two rooms share a treasury account).
 - `freeze_state` defaults to `active`.
 - `reconciliation_state` defaults to `synced`.
 - Accepted assets are validated against the deployment's supported asset list.
@@ -703,11 +703,11 @@ export const roomTreasury = knomosisSchema.table('room_treasury', {
 
 **Testing:**
 - Unit: Zod schema validates all field types and enum values.
-- Integration: Migration up/down cycle. Insert treasury, verify FK constraints. Duplicate room_id rejected. Duplicate treasury_address rejected.
+- Integration: Migration up/down cycle. Insert treasury, verify FK constraints. Duplicate room_id rejected. Duplicate ledger_room on one deployment rejected.
 
 **Security considerations:**
-- Address reuse between treasuries would enable commingling of funds. The unique constraint on `treasury_address` is a financial integrity control.
-- `treasury_address` must be validated as disjoint from the platform operating-address allowlist at insert time (WS-M.2.1b), not only by the global unique index.
+- Two rooms on one ledger room would commingle funds. The unique constraint on `ledger_room` is a financial integrity control.
+- A treasury account has its own number range (`2^63` and up), so it can never be an operating account.
 
 **Dependencies:** WS-M.2.1b (isolation checks), WS-L.1.1a (deployment, supported assets), WS-G.2 (room).
 
@@ -718,24 +718,24 @@ export const roomTreasury = knomosisSchema.table('room_treasury', {
 **Ref:** Sections 17.6, 21.5, 22.2
 
 **Description:**
-Implement automated verification that treasury isolation is maintained. Verification checks: (1) no two treasuries share an on-chain address, (2) no treasury address matches any platform operating address, (3) treasury balances are tracked independently per treasury (no aggregate balance that could mask cross-treasury transfers), (4) treasury database tables have no foreign keys to ranking or social analytics tables, (5) treasury API endpoints do not return data from other treasuries in the same response. The verification runs as a CI check and as a periodic runtime check.
+Implement automated verification that treasury isolation is maintained. Verification checks: (1) no two treasuries share a ledger account, (2) no platform operating account is a treasury account, (3) treasury balances are tracked independently per treasury (no aggregate balance that could mask cross-treasury transfers), (4) treasury database tables have no foreign keys to ranking or social analytics tables, (5) treasury API endpoints do not return data from other treasuries in the same response. The verification runs as a CI check and as a periodic runtime check.
 
 **Acceptance criteria:**
 - CI check validates schema isolation: no FK from ranking tables to treasury tables.
-- CI check validates address uniqueness across all treasury and platform addresses.
+- CI check validates that no two treasuries share a ledger account.
 - Runtime check verifies per-treasury balance independence on a configurable schedule.
 - Any isolation violation triggers a critical alert and blocks treasury operations.
 - Verification results are logged to the audit log.
 
 **Testing:**
-- Unit: Verification detects a simulated shared address between two treasuries.
+- Unit: Verification detects a simulated ledger room shared by two treasuries.
 - Unit: Verification detects a simulated FK from a ranking table to a treasury table.
 - Integration: CI check passes on a clean schema and fails on a deliberately violated schema.
 - Integration: Runtime check runs on schedule and reports results.
 
 **Security considerations:**
 - Commingling of treasury funds is a fiduciary violation and potential fraud vector. Automated isolation verification catches regressions that manual review might miss.
-- On detecting a cross-treasury address collision the check must fail closed (block operations on both affected treasuries), not merely warn.
+- On detecting a cross-treasury account collision the check must fail closed (block operations on both affected treasuries), not merely warn.
 
 **Dependencies:** WS-M.2.1a, WS-0 (CI framework), WS-M.4.3c (audit log sink).
 
@@ -777,7 +777,7 @@ Enforce deposit limits per user, per room, per period, and per asset. Limits are
 **Ref:** Section 17.8
 
 **Description:**
-Display a full-disclosure transaction preview before any treasury deposit is signed. The preview uses the transaction preview infrastructure from WS-L.2.6a-d. Deposit-specific fields include: the treasury receiving the deposit (room name and treasury address), the asset being deposited, the deposit amount, the estimated network fee, the user's remaining deposit allowance for the current period, the treasury's current balance (from the last reconciled snapshot), and a disclosure that the deposit is recorded in the public audit log. The primary button reads "Deposit [amount] [asset] to [room name] Treasury" -- never a vague verb.
+Display a full-disclosure transaction preview before any treasury deposit is signed. The preview uses the transaction preview infrastructure from WS-L.2.6a-d. Deposit-specific fields include: the treasury receiving the deposit (room name and treasury account), the asset being deposited, the deposit amount, the estimated network fee, the user's remaining deposit allowance for the current period, the treasury's current balance (from the last reconciled snapshot), and a disclosure that the deposit is recorded in the public audit log. The primary button reads "Deposit [amount] [asset] to [room name] Treasury" -- never a vague verb.
 
 **Acceptance criteria:**
 - Preview includes all deposit-specific fields: treasury, asset, amount, fee, remaining allowance, treasury balance, public-log disclosure.
@@ -796,7 +796,7 @@ Display a full-disclosure transaction preview before any treasury deposit is sig
 
 **Security considerations:**
 - The deposit preview is the user's last check before committing funds. Inaccurate information (wrong treasury, wrong amount, hidden fees) constitutes a deceptive pattern.
-- Preview data is assembled server-side (WS-L.2.6a); the client cannot substitute treasury address, amount, or fee before signing.
+- Preview data is assembled server-side (WS-L.2.6a); the client cannot substitute treasury account, amount, or fee before signing.
 
 **Dependencies:** WS-M.2.2a, WS-L.2.6a-d (preview infra).
 

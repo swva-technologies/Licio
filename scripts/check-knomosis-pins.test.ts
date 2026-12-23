@@ -20,7 +20,6 @@ function deployment(over: Partial<Deployment> = {}): Deployment {
     abi_manifest_hash: `0x${'0'.repeat(64)}`,
     pinned_knomosis_commit: '0'.repeat(40),
     eip712_domain_version: '1',
-    contract_allowlist: [ADDR, BRIDGE],
     confirmation_depth: 0,
     reversibility: {
       proposal_sign: 'x',
@@ -82,7 +81,7 @@ describe('collectPinProblems (WS-L.1.1a pin gate)', () => {
     expect(problems).toEqual([]);
   });
 
-  it('flags a non-local sentinel, a duplicate id, and an un-allowlisted address', () => {
+  it('flags a non-local sentinel and a duplicate id', () => {
     const id = crypto.randomUUID();
     const problems = collectPinProblems([
       deployment({ deployment_id: id, environment: 'testnet', chain_id: 1 }), // sentinel + testnet
@@ -90,7 +89,6 @@ describe('collectPinProblems (WS-L.1.1a pin gate)', () => {
         deployment_id: id,
         environment: 'testnet',
         chain_id: 2,
-        contract_allowlist: [ADDR],
         pinned_knomosis_commit: 'a'.repeat(40),
         contract_manifest_hash: `0x${'1'.repeat(64)}`,
         abi_manifest_hash: `0x${'2'.repeat(64)}`,
@@ -98,6 +96,5 @@ describe('collectPinProblems (WS-L.1.1a pin gate)', () => {
     ]);
     expect(problems.some((p) => p.includes('sentinel pin values'))).toBe(true);
     expect(problems.some((p) => p.includes('duplicate deployment_id'))).toBe(true);
-    expect(problems.some((p) => p.includes('pinned but not allowlisted'))).toBe(true);
   });
 });

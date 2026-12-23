@@ -2,15 +2,19 @@
 //
 // WS-L.3.1a/b/c — the preflight validation pipeline.  Ordered, short-circuit:
 // action_type → governance_mode → signature → role_permission → caps →
-// policy_conflict → sanctions → fraud_risk → contract_allowlist.  Every
-// failure carries a typed reason code + the failing step; a pass mints a
-// single-use, TTL'd preflight token that binds the EXACT typed-data hash the
-// submission endpoint must present (anti-TOCTOU), and pairs the plain-language
-// summary with the machine payload by hash (§23.5).
+// sanctions → fraud_risk.  Every failure carries a typed reason code + the
+// failing step; a pass mints a single-use, TTL'd preflight token that binds the
+// EXACT typed-data hash the submission endpoint must present (anti-TOCTOU), and
+// pairs the plain-language summary with the machine payload by hash (§23.5).
 //
-// Fail-closed everywhere: an unregistered action type, unknown deployment,
-// unknown jurisdiction (in a real-funds environment), unavailable screening
-// (real funds), or an un-allowlisted contract all REJECT.
+// The wallet signs the LEDGER's own action, so the signature step rebuilds that
+// action from Licio's message and then asks the ledger what only it knows:
+// which account the wallet is, and the one nonce that account may use next.
+//
+// Fail-closed everywhere: an action the ledger does not carry, an unknown
+// deployment, a room with no treasury, an unreachable ledger, an unknown
+// jurisdiction (in a real-funds environment), or unavailable screening (real
+// funds) all REJECT.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { decCompare, isValidDecimal, type TreasuryBounds } from '@licio/governance';
@@ -18,14 +22,17 @@ import {
   featureCellForAction,
   formatMinorUnits,
   type GovernanceMode,
-  getTypedDataStruct,
+  isLedgerSignedActionType,
   KNOMOSIS_ASSET_DECIMALS,
   KNOMOSIS_EIP712_DOMAIN_NAME,
+  KNOMOSIS_TYPED_DATA_REGISTRY,
   type KnomosisEip712Domain,
   type KnomosisEnvironment,
   type KnomosisPreflightResponse,
   type KnomosisReasonCode,
   type KnomosisSignedActionType,
+  type LedgerActionMessage,
+  type LedgerSignedActionType,
   type PreflightStep,
   REAL_FUNDS_ENVIRONMENTS,
   reviewSubjectForAction,
@@ -35,15 +42,12 @@ import type { AuditStore } from '../identity/audit.js';
 import type { EphemeralStore } from '../identity/ephemeral-store.js';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisRuntimeConfig } from './config.js';
-import { isContractAllowed, type PinnedDeployment, pinnedDeployment } from './pin.js';
-import type { CompliancePort } from './ports.js';
+import type { KnomosisGateway } from './gateway.js';
+import { ledgerBinding, type PinnedDeployment, pinnedDeployment } from './pin.js';
+import type { CompliancePort, RoomTreasuryPort } from './ports.js';
 import { worstSanctionsVerdict } from './ports.js';
-import { type ContractTypedDataVerifier, verifyActionSignature } from './signatures.js';
-import type {
-  FinancialWalletStore,
-  GovernanceProposalStore,
-  KnomosisActionStore,
-} from './stores.js';
+import { ledgerPayload, ledgerSignatureFailure } from './signatures.js';
+import type { FinancialWalletStore } from './stores.js';
 import { resolveWalletRiskState } from './wallet-risk-resolve.js';
 
 /** Room facts the pipeline needs (wired to the forum service at boot). */
@@ -63,23 +67,16 @@ export interface LawPackPort {
   treasuryBounds(roomId: string): Promise<TreasuryBounds | null>;
 }
 
-export interface NonceUsedPort {
-  /** Whether this (user, deployment, nonce) was already consumed (WS-L.3.2c). */
-  isUsed(userId: string, deploymentId: string, nonce: string): Promise<boolean>;
-}
-
 export interface PreflightDeps {
   wallets: FinancialWalletStore;
-  actions: KnomosisActionStore;
-  proposals: GovernanceProposalStore;
   rooms: RoomGovernancePort;
   lawPacks: LawPackPort;
-  nonces: NonceUsedPort;
+  roomTreasuries: RoomTreasuryPort;
+  gateway: () => KnomosisGateway | null;
   compliance: CompliancePort;
   ephemeral: EphemeralStore;
   audit: AuditStore;
   masterSecret: string;
-  contractVerifier?: ContractTypedDataVerifier | undefined;
   config: () => KnomosisRuntimeConfig;
   now: () => number;
   log: (event: string, meta: Record<string, unknown>) => void;
@@ -182,7 +179,7 @@ export const FUND_TRANSFER_ACTIONS: ReadonlySet<KnomosisSignedActionType> = new 
 ]);
 
 /** Law-pack cap category per amount-bearing action type. */
-export const CAP_CATEGORY: Readonly<Partial<Record<KnomosisSignedActionType, string>>> = {
+export const CAP_CATEGORY: Readonly<Partial<Record<LedgerSignedActionType, string>>> = {
   grant_payout: 'grant',
   bounty_contribution: 'bounty',
 };
@@ -223,12 +220,11 @@ export { KNOMOSIS_ASSET_DECIMALS } from '@licio/shared';
 
 /** Deterministic plain-language summary the §23.5 hash pairing covers. */
 export function buildHumanSummary(
-  actionType: KnomosisSignedActionType,
+  actionType: LedgerSignedActionType,
   roomName: string,
   message: Record<string, string>,
 ): string {
-  const struct = getTypedDataStruct(actionType);
-  const actionName = struct?.actionName ?? actionType;
+  const { actionName } = KNOMOSIS_TYPED_DATA_REGISTRY[actionType];
   const amount = message['amount'];
   const asset = message['asset'];
   const decimals = asset !== undefined ? KNOMOSIS_ASSET_DECIMALS[asset] : undefined;
@@ -238,12 +234,97 @@ export function buildHumanSummary(
         ? ` of ${formatMinorUnits(amount, decimals)} ${asset}`
         : ` of ${amount} ${asset} (minor units)`
       : '';
-  return `${actionName}${amountPart} in room "${roomName}" (expires ${message['expiration'] ?? '?'}, nonce ${message['nonce'] ?? '?'})`;
+  return `${actionName}${amountPart} in room "${roomName}" (account ${message['signer'] ?? '?'}, nonce ${message['nonce'] ?? '?'})`;
 }
 
 /** sha-256 pairing of the human summary to the machine payload (§23.5). */
 export function pairSummaryToPayload(summary: string, typedDataHash: string): string {
   return `0x${createHash('sha256').update(`${typedDataHash}\n${summary}`, 'utf8').digest('hex')}`;
+}
+
+/**
+ * Rebuild the ledger action a message stands for, in the room's treasury on
+ * this deployment.  Null when the room has no treasury there, or the message
+ * is malformed or names another treasury.
+ */
+export async function buildLedgerPayload(
+  deps: { roomTreasuries: RoomTreasuryPort },
+  deployment: PinnedDeployment,
+  roomId: string,
+  actionType: LedgerSignedActionType,
+  message: Record<string, string>,
+): Promise<{ ledger: LedgerActionMessage; typedDataHash: `0x${string}` } | null> {
+  const treasury = await deps.roomTreasuries.treasuryFor(roomId, deployment.deployment_id);
+  if (treasury === null) return null;
+  if (message['roomId'] !== roomId || message['deploymentId'] !== deployment.deployment_id) {
+    return null;
+  }
+  if (message['treasuryId'] !== undefined && message['treasuryId'] !== treasury.treasuryId) {
+    return null;
+  }
+  try {
+    return ledgerPayload(actionType, message, ledgerBinding(deployment, treasury.account));
+  } catch {
+    return null;
+  }
+}
+
+/** What the ledger says against a message: its signer must be the actor's
+ *  account, its nonce that account's next, and a payout's account the
+ *  recipient's.  Null when it says nothing. */
+async function ledgerObjection(
+  gateway: KnomosisGateway | null,
+  message: Record<string, string>,
+): Promise<{ code: KnomosisReasonCode; message: string } | null> {
+  const unavailable = {
+    code: 'GATEWAY_UNAVAILABLE' as const,
+    message: 'The Knomosis ledger is not available.',
+  };
+  if (gateway === null) return unavailable;
+  const account = await gateway.getAccountByAddress(message['actor'] ?? '');
+  if (account.kind === 'unavailable') return unavailable;
+  if (account.kind === 'missing') {
+    return {
+      code: 'LEDGER_ACCOUNT_MISSING',
+      message: 'This wallet has no account on the ledger yet.',
+    };
+  }
+  // An account can have replaced its key: the address then still finds it, but
+  // no longer signs for it.
+  const { actorId, signerAddress, nextNonce } = account.value;
+  if (
+    actorId !== message['signer'] ||
+    signerAddress?.toLowerCase() !== message['actor']?.toLowerCase()
+  ) {
+    return {
+      code: 'SIGNATURE_INVALID',
+      message: 'The signing wallet does not sign for that ledger account.',
+    };
+  }
+  if (nextNonce !== message['nonce']) {
+    return {
+      code: 'NONCE_REUSED',
+      message: 'The account’s nonce has moved on; review and sign again.',
+    };
+  }
+  const recipient = message['recipient'];
+  if (recipient !== undefined) {
+    const paid = await gateway.getAccountByAddress(recipient);
+    if (paid.kind === 'unavailable') return unavailable;
+    if (paid.kind === 'missing') {
+      return {
+        code: 'LEDGER_ACCOUNT_MISSING',
+        message: 'The recipient’s wallet has no account on the ledger yet.',
+      };
+    }
+    if (paid.value.actorId !== message['recipientAccount']) {
+      return {
+        code: 'PAYLOAD_MISMATCH',
+        message: 'The signed account is not the recipient’s.',
+      };
+    }
+  }
+  return null;
 }
 
 /** Run the WS-L.3.1a/b pipeline; on pass mint the single-use token (3.1c). */
@@ -270,9 +351,9 @@ export async function runPreflight(
     return response;
   };
 
-  // 1. action_type — registered struct required (fail-closed).
-  const struct = getTypedDataStruct(input.actionType);
-  if (!struct) {
+  // 1. action_type — one the ledger carries (fail-closed).
+  const { actionType } = input;
+  if (!isLedgerSignedActionType(actionType)) {
     return audited(
       fail(
         'action_type',
@@ -283,7 +364,6 @@ export async function runPreflight(
       ),
     );
   }
-  const actionType = struct.actionType;
 
   // 2. governance_mode — the room's mode must permit real signed actions and
   //    match the deployment's environment; frozen rejects everything.
@@ -329,20 +409,17 @@ export async function runPreflight(
     );
   }
 
-  // 3. signature — wallet ownership, EIP-712 domain + struct validation,
-  //    ECDSA/EIP-1271 verification, actor↔wallet binding, expiration, nonce.
+  // 3. signature — wallet ownership, the ledger action the message stands for,
+  //    its ECDSA signature, actor↔wallet binding, and the ledger account + nonce.
   const wallet = await deps.wallets.getById(input.walletAccountId);
   if (wallet === null || wallet.userId !== input.userId || wallet.unlinkState !== 'active') {
     return audited(
       fail('signature', 'WALLET_NOT_ACTIVE', 'The selected wallet is not active.', input, nowIso),
     );
   }
-  // BIND the selected wallet to the deployment's chain.  Wallets are chain-scoped
-  // (the SIWE link records `chainId`), but an EOA key signs a valid EIP-712 payload
-  // for ANY chainId, so without this gate a wallet linked on chain A could preflight
-  // a deployment on chain B (and for an EIP-1271 contract wallet the same address
-  // may be a DIFFERENT contract on chain B).  Enforce it unconditionally — with a
-  // single active chain every legitimate wallet already satisfies it (WS-L.3.1b).
+  // BIND the selected wallet to the deployment's chain (WS-L.3.1b).  Wallets are
+  // chain-scoped (the SIWE link records `chainId`), and the deployment's bridge
+  // serves one L1.
   if (wallet.chainId !== deployment.chain_id) {
     return audited(
       fail(
@@ -402,22 +479,22 @@ export async function runPreflight(
       ),
     );
   }
-  const domain = buildEip712Domain(deployment);
-  const verified = await verifyActionSignature({
-    actionType,
-    domain,
-    message: input.typedDataMessage,
-    signature: input.signature,
-    contractVerifier: deps.contractVerifier,
-  });
-  if (!verified.ok) {
-    const code: KnomosisReasonCode =
-      verified.reason === 'message_invalid' ? 'DOMAIN_MISMATCH' : 'SIGNATURE_INVALID';
-    return audited(fail('signature', code, 'The signed payload failed validation.', input, nowIso));
+  const message = input.typedDataMessage;
+  const payload = await buildLedgerPayload(deps, deployment, input.roomId, actionType, message);
+  if (payload === null) {
+    return audited(
+      fail(
+        'signature',
+        'DOMAIN_MISMATCH',
+        'The signed payload does not describe an action in this room’s treasury.',
+        input,
+        nowIso,
+      ),
+    );
   }
+  const actorLower = (message['actor'] ?? '').toLowerCase();
   // The signer must BE the selected linked wallet (financial-domain HMAC match).
-  const actorHash = hashFinancialWalletAddress(deps.masterSecret, verified.actorLower);
-  if (actorHash !== wallet.addressHashHex) {
+  if (hashFinancialWalletAddress(deps.masterSecret, actorLower) !== wallet.addressHashHex) {
     return audited(
       fail(
         'signature',
@@ -428,49 +505,19 @@ export async function runPreflight(
       ),
     );
   }
-  const message = input.typedDataMessage;
-  if (message['roomId'] !== input.roomId || message['deploymentId'] !== input.deploymentId) {
+  if ((await ledgerSignatureFailure(payload.typedDataHash, input.signature, actorLower)) !== null) {
     return audited(
-      fail(
-        'signature',
-        'DOMAIN_MISMATCH',
-        'The signed payload targets a different room or deployment.',
-        input,
-        nowIso,
-      ),
+      fail('signature', 'SIGNATURE_INVALID', 'The signature failed verification.', input, nowIso),
     );
   }
-  const expiration = Number.parseInt(message['expiration'] ?? '', 10);
-  const nowSeconds = Math.floor(nowMs / 1000);
-  if (
-    !Number.isFinite(expiration) ||
-    expiration <= nowSeconds ||
-    expiration > nowSeconds + config.actionExpirationMaxSeconds
-  ) {
-    return audited(
-      fail(
-        'signature',
-        'EXPIRED',
-        'The signature expiration is invalid or has passed.',
-        input,
-        nowIso,
-      ),
-    );
-  }
-  const nonce = message['nonce'] ?? '';
-  if (await deps.nonces.isUsed(input.userId, input.deploymentId, nonce)) {
-    return audited(
-      fail('signature', 'NONCE_REUSED', 'This nonce has already been used.', input, nowIso),
-    );
+  const objection = await ledgerObjection(deps.gateway(), message);
+  if (objection !== null) {
+    return audited(fail('signature', objection.code, objection.message, input, nowIso));
   }
 
   // 4. role_permission — per the room's role model (WS-M.1.3 seam; MVP rules:
-  //    members may sign/deposit/contribute; stewards execute payouts,
-  //    charter updates, and rotations).
-  const stewardOnly =
-    actionType === 'grant_payout' ||
-    actionType === 'charter_update' ||
-    actionType === 'steward_rotation';
+  //    members may deposit and contribute; stewards execute payouts).
+  const stewardOnly = actionType === 'grant_payout';
   const permitted = stewardOnly
     ? await deps.rooms.isSteward(input.roomId, input.userId)
     : await deps.rooms.isMember(input.roomId, input.userId);
@@ -519,58 +566,7 @@ export async function runPreflight(
     }
   }
 
-  // 6. policy_conflict — proposal binding + concurrent-conflict checks.
-  if (actionType === 'proposal_sign') {
-    const proposalId = message['proposalId'] ?? '';
-    const proposal = await deps.proposals.getById(proposalId);
-    // A SIMULATED proposal (from the room's practice phase) must never be signed
-    // for a real gateway submission, even if the room has since moved to a real
-    // mode and the proposal is still 'open' (WS-L.4.1a educational isolation).
-    if (proposal?.simulationMode) {
-      return audited(
-        fail(
-          'policy_conflict',
-          'POLICY_CONFLICT',
-          'A simulated proposal cannot be signed for real submission.',
-          input,
-          nowIso,
-        ),
-      );
-    }
-    if (proposal === null || proposal.roomId !== input.roomId || proposal.votingState !== 'open') {
-      return audited(
-        fail(
-          'policy_conflict',
-          'POLICY_CONFLICT',
-          'The referenced proposal is not open for signatures.',
-          input,
-          nowIso,
-        ),
-      );
-    }
-  }
-  if (actionType === 'charter_update') {
-    // Only a REAL open charter proposal conflicts.  A leftover SIMULATED
-    // (practice) charter proposal — which can no longer be voted or executed once
-    // the room left `simulated` — must never block a real charter_update, mirroring
-    // the proposal_sign simulated-isolation above (WS-L.4.1a).
-    const open = (
-      await deps.proposals.listOpenByRoomAndType(input.roomId, 'charter_update')
-    ).filter((p) => !p.simulationMode);
-    if (open.length > 0) {
-      return audited(
-        fail(
-          'policy_conflict',
-          'POLICY_CONFLICT',
-          'A conflicting charter-update proposal is already open.',
-          input,
-          nowIso,
-        ),
-      );
-    }
-  }
-
-  // 7. sanctions + jurisdiction (WS-L.3.1b) — for fund transfers.  Real-funds
+  // 6. sanctions + jurisdiction (WS-L.3.1b) — for fund transfers.  Real-funds
   //    environments fail closed on unavailable screening/unknown jurisdiction.
   const realFunds = REAL_FUNDS_ENVIRONMENTS.has(deployment.environment);
   if (FUND_TRANSFER_ACTIONS.has(actionType)) {
@@ -580,7 +576,7 @@ export async function runPreflight(
     // there was permanent.
     const sanctions = await worstSanctionsVerdict(
       deps.compliance,
-      screeningTargetsFor({ ...message, actor: verified.actorLower }),
+      screeningTargetsFor({ ...message, actor: actorLower }),
       input.deploymentId,
     );
     if (sanctions === 'blocked') {
@@ -606,7 +602,7 @@ export async function runPreflight(
     /* c8 ignore stop */
   }
 
-  // 7b. jurisdiction (WS-L.3.1b) — applies to EVERY real signed action, not just
+  // 6b. jurisdiction (WS-L.3.1b) — applies to EVERY real signed action, not just
   //     fund transfers: an unknown/blocked jurisdiction means "no crypto features"
   //     per the WS-N port contract, so a binding proposal_sign / charter_update /
   //     steward_rotation signature must be gated on region eligibility too.
@@ -653,7 +649,7 @@ export async function runPreflight(
   }
   /* c8 ignore stop */
 
-  // 8. fraud_risk (WS-L.3.1b) — velocity/pattern signals via the WS-N seam.
+  // 7. fraud_risk (WS-L.3.1b) — velocity/pattern signals via the WS-N seam.
   const fraud = await deps.compliance.fraudRisk({
     userId: input.userId,
     actionType,
@@ -709,25 +705,6 @@ export async function runPreflight(
   }
   /* c8 ignore stop */
 
-  // 9. contract_allowlist (WS-L.3.1b-1) — the verifying contract must be on
-  //    the deployment's config-managed allowlist (fail closed).  This is
-  //    defensive: the pin loader (pin.ts superRefine) REQUIRES the verifying
-  //    contract to be allowlisted, so a live deployment can never reach here —
-  //    but the check stays as a runtime backstop against a future pin change.
-  /* c8 ignore start */
-  if (!isContractAllowed(input.deploymentId, domain.verifyingContract)) {
-    return audited(
-      fail(
-        'contract_allowlist',
-        'CONTRACT_NOT_ALLOWED',
-        'The target contract is not on the allowlist.',
-        input,
-        nowIso,
-      ),
-    );
-  }
-  /* c8 ignore stop */
-
   // PASS — mint the single-use token binding the exact typed-data hash.
   const token = randomBytes(24).toString('hex');
   const binding = buildPreflightBinding({
@@ -736,7 +713,7 @@ export async function runPreflight(
     roomId: input.roomId,
     deploymentId: input.deploymentId,
     walletAccountId: input.walletAccountId,
-    typedDataHash: verified.typedDataHash,
+    typedDataHash: payload.typedDataHash,
     // The intent this preflight was cleared UNDER — the fraud check above used
     // it as the review ref, so the token may not permit a submit that names a
     // different one (or none).
@@ -764,8 +741,8 @@ export async function runPreflight(
     room_id: input.roomId,
     preflight_token: token,
     expires_at: new Date(nowMs + config.preflightTokenTtlMs).toISOString(),
-    typed_data_hash: verified.typedDataHash,
-    summary_payload_hash: pairSummaryToPayload(summary, verified.typedDataHash),
+    typed_data_hash: payload.typedDataHash,
+    summary_payload_hash: pairSummaryToPayload(summary, payload.typedDataHash),
     human_summary: summary,
     high_value_step_up_required: highValueStepUpRequired,
     timestamp: nowIso,

@@ -116,12 +116,13 @@ export async function runKnomosisTick(
         await resubmitPendingActions(
           {
             actions: services.actions,
-            signatures: services.proposalSignatures,
-            proposals: services.proposals,
-            uuid: services.uuid,
             now: services.now,
             log: services.log,
             gateway: services.gateway,
+            catchUp: async () => {
+              await ingestGatewayEvents(services, deployment.deploymentId, deployment.chainId);
+              return services.events.latestGatewaySeq(deployment.deploymentId);
+            },
             submissionPaused,
           },
           deployment.deploymentId,
