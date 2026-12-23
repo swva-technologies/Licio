@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer as createHttpsServer } from 'node:https';
@@ -8,7 +9,7 @@ import { serve } from '@hono/node-server';
 import type { DbExecutor } from '@licio/db';
 import { createDbClient, pingDatabase } from '@licio/db';
 import type { PrivacyClassification, RetentionTier } from '@licio/shared';
-import { accountMayHoldSession } from '@licio/shared';
+import { accountMayHoldSession, CONTRIBUTION_MODERATION_STATES } from '@licio/shared';
 import {
   parseGovernanceExtraRuntimeUrls,
   parseGovernanceModelHubAliases,
@@ -968,7 +969,7 @@ const moderationContentReads: Omit<ContentPortDeps, keyof ContentEnforcementDeps
     }
     if (threadId === null) return { items: [], reportedContributionId: null };
     const rows = await forumServices.contributions.listByThread(threadId, {
-      states: ['published', 'under_review', 'hidden', 'removed'],
+      states: CONTRIBUTION_MODERATION_STATES,
       limit: 200,
     });
     // The reviewed contribution must ALWAYS appear in its context — a row late

@@ -49,6 +49,7 @@ jobs:
       # UNWIRED GUARANTEES rather than leftovers (a doctrine constant no gate
       # consulted; a client call for a capability no UI could reach).
       - run: pnpm check:dead-exports
+      - run: pnpm check:duplicate-literals
       # `text-<hue>` clears only 3:1 in dark mode: large text and graphical
       # objects, never normal text.  Eighteen call sites had drifted onto it.
       - run: pnpm check:a11y-hue-usage

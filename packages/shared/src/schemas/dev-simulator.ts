@@ -8,8 +8,10 @@
 // wire contract. No popularity or applause fields exist here: the status
 // surface reports descriptive activity counts, ranked-position movement, and
 // honest rejection tallies (rate limits, dedup) — never scores.
+
 import { z } from 'zod';
 import { isoTimestampSchema, uuidSchema } from './common.js';
+import { debateStateSchema } from './debate.js';
 
 /**
  * Mutating simulator control requests must carry this header. The dev routes
@@ -315,7 +317,7 @@ export const simulatorDebateFastForwardResponseSchema = z
   .object({
     ok: z.literal(true),
     /** The arena's state after the jump (mirrors the debate wire vocabulary). */
-    state: z.enum(['open', 'locked', 'awaiting_verdict', 'judged', 'resolved', 'withdrawn']),
+    state: debateStateSchema,
   })
   .strict();
 export type SimulatorDebateFastForwardResponse = z.infer<

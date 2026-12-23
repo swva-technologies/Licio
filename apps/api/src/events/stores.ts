@@ -12,8 +12,10 @@
 //   • classification and retention tier are required on every row (storage-
 //     layer defense in depth, WS-E.3.1);
 //   • retention operations are batched and idempotent (WS-E.1.4).
+
 import type { ActorBehaviorWindow } from '@licio/invariants';
 import type { PrivacyClassification, RetentionTier } from '@licio/shared';
+import { PRIVACY_BUCKET } from '@licio/shared';
 import { type InMemoryRollback, mapRollback } from '../lib/in-memory-rollback.js';
 
 /** A stored event row (ISO timestamps; mirrors packages/db `events`). */
@@ -315,8 +317,8 @@ export interface AttentionAggregateRecord {
   created_at: string;
 }
 
-/** The coarse pseudonym used at minimum privacy (mirrors the client constant). */
-export const PRIVACY_BUCKET = 'privacy-bucket';
+/** The coarse pseudonym used at minimum privacy. */
+export { PRIVACY_BUCKET };
 
 export interface AttentionAggregateStore {
   /** Insert rows; duplicate aggregate_ids are skipped (idempotent). */

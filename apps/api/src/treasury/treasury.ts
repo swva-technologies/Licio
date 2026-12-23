@@ -9,7 +9,7 @@
 // serves ONLY last-reconciled balances plus the reservation headroom per
 // category (WS-M.2.3a-1).
 
-import { decSum } from '@licio/governance';
+import { decSum, treasuryCategorySchema } from '@licio/governance';
 import { ledgerTreasuryAccount, type RoomTreasuryWire } from '@licio/shared';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
@@ -190,17 +190,8 @@ async function collectReservationCategories(
 ): Promise<string[]> {
   // The store interface is per-category; the known WS-M categories are the
   // shipped treasury vocabulary — iterate it (bounded, no schema drift).
-  const categories = [
-    'transparency_report',
-    'member_distribution',
-    'grant',
-    'bounty',
-    'investment_rebalance',
-    'operational',
-    'steward_compensation',
-  ];
   const present: string[] = [];
-  for (const category of categories) {
+  for (const category of treasuryCategorySchema.options) {
     const active = await reservations.listActiveByTreasury(treasuryId, category);
     if (active.length > 0) present.push(category);
   }

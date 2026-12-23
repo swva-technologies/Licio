@@ -65,3 +65,10 @@ export type ApiError = z.infer<typeof apiErrorSchema>;
 /** Minimal acknowledgement for state-changing endpoints with no body to return. */
 export const okAckSchema = z.object({ ok: z.boolean() });
 export type OkAck = z.infer<typeof okAckSchema>;
+
+/** `major.minor.patch`, with no pre-release or build suffix. */
+export const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/** The HTTP methods that change state: the client attaches a CSRF token to
+ *  these, and the server demands one for them. */
+export const STATE_CHANGING_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const;

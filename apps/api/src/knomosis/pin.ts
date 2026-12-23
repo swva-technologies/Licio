@@ -12,6 +12,7 @@
 import {
   KNOMOSIS_SIGNED_ACTION_TYPES,
   KNOMOSIS_TYPED_DATA_REGISTRY_VERSION,
+  knomosisDeploymentStatusSchema,
   knomosisEnvironmentSchema,
   type LedgerBinding,
 } from '@licio/shared';
@@ -54,7 +55,7 @@ export const pinnedDeploymentSchema = z
     confirmation_depth: z.number().int().min(0),
     /** Per-action reversibility statements (WS-L.1.1b-1 → WS-L.2.6a). */
     reversibility: z.record(z.enum(KNOMOSIS_SIGNED_ACTION_TYPES), z.string().min(1).max(500)),
-    status: z.enum(['provisioning', 'active', 'frozen', 'retired']),
+    status: knomosisDeploymentStatusSchema,
   })
   .strict();
 export type PinnedDeployment = z.infer<typeof pinnedDeploymentSchema>;

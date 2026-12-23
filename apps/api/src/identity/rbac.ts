@@ -44,6 +44,8 @@ export const POLICY: Readonly<Record<Role, readonly Action[]>> = {
   expert: ['self.manage'],
   moderator: ['self.manage', 'moderation.act'],
   steward: ['self.manage', 'moderation.act', 'steward.audit.read'],
+  // duplicate-literal: admin holds every action today, but each grant is written
+  // out.  Deriving it from ACTIONS would grant a new action without a decision.
   admin: [
     'self.manage',
     'moderation.act',

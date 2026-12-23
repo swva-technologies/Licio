@@ -14,8 +14,10 @@
 // asset's minor unit (never floats); and wallet/payment/treasury/compliance
 // topics are `restricted` while governance/indexing topics are `sensitive`.
 // Retention tiers here are provisional defaults pending WS-L/M/N policy.
+
 import { z } from 'zod';
 import { uuidSchema } from '../../common.js';
+import { caseRiskLevelSchema } from '../../compliance-api.js';
 import { FEATURE_DISABLE_REASONS } from '../../jurisdiction.js';
 import { eventBaseShape } from '../envelope.js';
 
@@ -272,7 +274,7 @@ export const complianceFinancialCaseCreatedEventSchema = z
     trigger_type: z.string().min(1).max(64),
     /** A non-reversible subject reference (user or room), never an identity. */
     subject_ref: opaqueRefSchema,
-    risk_level: z.enum(['low', 'medium', 'high', 'critical']),
+    risk_level: caseRiskLevelSchema,
     privacy_classification: z.literal('restricted'),
     retention_tier: z.literal('moderation_legal'),
   })

@@ -34,6 +34,7 @@ import {
   detectSynchronizedCascade,
   effectiveRepeatThreshold,
   experienceMetrics,
+  fallbackUsedFrom,
   fiberTestMulti,
   generateGroup,
   gwDistanceWithStability,
@@ -156,15 +157,7 @@ abstract class BaseInvariantService implements InvariantService {
       confidence: Math.min(1, Math.max(0, confidence)),
       coverage: Math.min(1, Math.max(0, coverage)),
       reason_codes: reasonCodes,
-      fallback_used: reasonCodes.some((code) =>
-        [
-          'APPROXIMATION_FALLBACK',
-          'MATROID_FALLBACK',
-          'MATRIX_LOG_FALLBACK',
-          'TIMEOUT',
-          'COMPUTE_ERROR',
-        ].includes(code),
-      ),
+      fallback_used: fallbackUsedFrom(reasonCodes),
       version: this.getCard().version,
       explanationSummary,
     };

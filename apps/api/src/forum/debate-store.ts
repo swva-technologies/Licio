@@ -363,12 +363,14 @@ export interface DebateStore {
   clear(): Promise<void>;
 }
 
-const NON_RESOLVED: ReadonlySet<DebateState> = new Set<DebateState>([
+/** Every state an arena can still move on from by itself. */
+export const NON_RESOLVED_STATES: readonly DebateState[] = [
   'open',
   'locked',
   'awaiting_verdict',
   'judged',
-]);
+];
+const NON_RESOLVED: ReadonlySet<DebateState> = new Set<DebateState>(NON_RESOLVED_STATES);
 
 /** The capacity-slot states: pre-verdict only — a `judged` arena (inside the
  *  steward-override window) no longer holds the challenger's slot. */

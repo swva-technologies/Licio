@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-B a11y gate — the semantic hue tokens are used at the right SIZE.
@@ -44,11 +45,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderTokensCss } from '../apps/web/src/design-system/css.js';
+import { WEB_SRC } from './scan-paths.js';
 import { type ClassString, readClassStrings } from './source-class-strings.js';
 import { type Declared, readUtilities, type UtilityFacts } from './tailwind-utilities.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
-export const WEB_SRC = 'apps/web/src';
 
 // PAIRING IS A CASCADE QUESTION, and the classes are TAILWIND'S to read.
 //

@@ -35,7 +35,9 @@
 // This is NOT a vote: there is no member up/down count anywhere (no-applause,
 // ADR-8).  The adjudication is a content-structural judgement over sources and
 // rebuttal, applied uniformly (neutrality).
+
 import { z } from 'zod';
+import { MAX_URL_LENGTH } from '../utils/url.js';
 import { isoTimestampSchema, uuidSchema } from './common.js';
 import { citationSchema, MAX_CITATIONS } from './contribution.js';
 
@@ -365,7 +367,7 @@ export const debateJudgeSideInputSchema = z
       .array(
         z
           .object({
-            url: z.string().min(1).max(2_048),
+            url: z.string().min(1).max(MAX_URL_LENGTH),
             /** Distinct registrable domain (for independence counting). */
             domain: z.string().min(1).max(253).nullable(),
             /** WS-G link-safety verdict passed (safe to surface). */

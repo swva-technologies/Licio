@@ -1,6 +1,6 @@
 {
   "name": "licio",
-  "version": "0.10.14",
+  "version": "0.10.16",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "packageManager": "pnpm@11.15.1",
@@ -49,6 +49,7 @@
     "check:prod-parity": "tsx scripts/check-prod-parity.ts",
     "check:csp-parity": "tsx scripts/check-csp-parity.ts",
     "check:dead-exports": "tsx scripts/check-dead-exports.ts",
+    "check:duplicate-literals": "tsx scripts/check-duplicate-literals.ts",
     "survey:internal-exports": "tsx scripts/check-dead-exports.ts --internal-only",
     "survey:barrel-reexports": "tsx scripts/check-dead-exports.ts --republished",
     "check:a11y-hue-usage": "tsx scripts/check-a11y-hue-usage.ts",

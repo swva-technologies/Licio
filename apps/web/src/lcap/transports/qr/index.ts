@@ -8,11 +8,8 @@
 // summary MUST precede any import (the UI renders `describeQrPayload`).
 
 export { decodeQr, type ImageDataLike } from './qr-decode.js';
-export { encodeQr } from './qr-encode.js';
+export { encodeQr, QR_MAX_PAYLOAD_BYTES } from './qr-encode.js';
 export { type RenderedQr, type RenderOptions, renderToImageData } from './qr-render.js';
-
-/** The byte ceiling of a v4-L QR (the profile rejects anything larger). */
-export const QR_MAX_PAYLOAD_BYTES = 78;
 
 /**
  * A human-readable, content-free summary of a scanned QR payload, shown BEFORE import so

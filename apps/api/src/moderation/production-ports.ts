@@ -8,6 +8,7 @@
 // state; user resolution reads the WS-D directory for handle + account age.
 // Deps are narrow structural interfaces so the ports are unit-testable without
 // the full service container.
+
 import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '@licio/db';
 import {
@@ -22,6 +23,7 @@ import {
   toEventTargetType,
   type UserAccountState,
 } from '@licio/shared';
+import { DAY_MS } from '../events/privacy-gate.js';
 import type { ItemSafetyStateStore, NewStoredEvent } from '../events/stores.js';
 import {
   type AccountActionState,
@@ -442,8 +444,6 @@ export interface UserPortDeps {
   ): Promise<{ count: number; byType: Record<string, number>; roomsActiveIn: number }>;
   now: () => number;
 }
-
-const DAY_MS = 86_400_000;
 
 function ageDays(createdAt: string, nowMs: number): number {
   return Math.max(0, Math.floor((nowMs - Date.parse(createdAt)) / DAY_MS));

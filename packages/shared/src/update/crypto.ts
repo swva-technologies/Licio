@@ -28,8 +28,10 @@
 export const LOG_LEAF_DOMAIN = new TextEncoder().encode('licio-update-v1:');
 
 /** Ed25519 raw public-key length, in bytes (RFC 8032). */
+// duplicate-literal: fixed by RFC 8032; the private-room plane keeps its own.
 export const ED25519_PUBLIC_KEY_LENGTH = 32;
 /** Ed25519 signature length, in bytes (RFC 8032). */
+// duplicate-literal: fixed by RFC 8032; the private-room plane keeps its own.
 export const ED25519_SIGNATURE_LENGTH = 64;
 
 const ED25519 = 'Ed25519' as const;

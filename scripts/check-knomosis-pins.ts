@@ -16,6 +16,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
+import {
+  knomosisDeploymentStatusSchema,
+  knomosisEnvironmentSchema,
+} from '../packages/shared/src/schemas/knomosis-api.js';
 import { collectPinProblems, KNOMOSIS_SIGNED_ACTION_TYPES } from './knomosis-pin-checks.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -35,7 +39,7 @@ const commitHash = z.string().regex(/^[0-9a-f]{40}$/);
 const deploymentSchema = z
   .object({
     deployment_id: z.string().uuid(),
-    environment: z.enum(['local', 'testnet', 'capped_production', 'mature_production']),
+    environment: knomosisEnvironmentSchema,
     chain_id: z.number().int().positive(),
     chain_name: z.string().min(1).max(64),
     ledger_deployment_id: z.string().regex(/^([0-9a-f]{2}){1,64}$/),
@@ -52,7 +56,7 @@ const deploymentSchema = z
     eip712_domain_version: z.string().min(1).max(16),
     confirmation_depth: z.number().int().min(0),
     reversibility: z.record(z.enum(KNOMOSIS_SIGNED_ACTION_TYPES), z.string().min(1).max(500)),
-    status: z.enum(['provisioning', 'active', 'frozen', 'retired']),
+    status: knomosisDeploymentStatusSchema,
   })
   .strict();
 

@@ -23,6 +23,8 @@ import type { AssertTrustedDeps } from './gate.js';
 import { activateVerifiedWorker, gateServiceWorkerActivation } from './sw-pinning.js';
 
 /** The isolated private-rooms IndexedDB name (declared locally; not imported). */
+// duplicate-literal: this runs in the initial bundle, which must not import the
+// private-rooms storage module.
 const PRIVATE_P2P_DB_NAME = 'licio_private_p2p';
 
 /**

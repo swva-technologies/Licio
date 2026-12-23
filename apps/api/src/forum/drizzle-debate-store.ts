@@ -14,6 +14,7 @@
 //     (a change racing the lock loses; the material is locked in);
 //   • the deadline sweeps read the `(state, *_deadline/_due_at)` indexes and
 //     the both-sides-idle sweep reads the partial `greatest(...)` index.
+
 import type { DbExecutor } from '@licio/db';
 import { debateArenas as debateArenasTable } from '@licio/db';
 import type { Citation, DebateState } from '@licio/shared';
@@ -28,6 +29,7 @@ import {
   type DebateSidePosition,
   type DebateStore,
   type DebateVerdictPatch,
+  NON_RESOLVED_STATES,
   PRE_VERDICT_STATES,
   TOMBSTONED_OPPONENT_KEY,
 } from './debate-store.js';
@@ -50,11 +52,6 @@ class RemovalCloseConflict extends Error {
     this.name = 'RemovalCloseConflict';
   }
 }
-
-const NON_RESOLVED: readonly DebateState[] = ['open', 'locked', 'awaiting_verdict', 'judged'];
-
-/** The states a verdict may still land on (the claim/record CAS window). */
-const PRE_VERDICT: readonly DebateState[] = ['open', 'locked', 'awaiting_verdict'];
 
 export class DrizzleDebateStore implements DebateStore {
   readonly #db: Db;
@@ -192,7 +189,7 @@ export class DrizzleDebateStore implements DebateStore {
         and(
           eq(debateArenasTable.targetType, 'comment'),
           eq(debateArenasTable.targetContributionId, contributionId),
-          inArray(debateArenasTable.state, [...NON_RESOLVED]),
+          inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
         ),
       )
       .limit(1);
@@ -207,7 +204,7 @@ export class DrizzleDebateStore implements DebateStore {
         and(
           eq(debateArenasTable.targetType, 'story'),
           eq(debateArenasTable.storyId, storyId),
-          inArray(debateArenasTable.state, [...NON_RESOLVED]),
+          inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
         ),
       )
       .limit(1);
@@ -221,7 +218,7 @@ export class DrizzleDebateStore implements DebateStore {
       .where(
         and(
           eq(debateArenasTable.challengerContributionId, contributionId),
-          inArray(debateArenasTable.state, [...NON_RESOLVED]),
+          inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
         ),
       )
       .limit(1);
@@ -428,7 +425,7 @@ export class DrizzleDebateStore implements DebateStore {
       .where(
         and(
           eq(debateArenasTable.debateId, debateId),
-          inArray(debateArenasTable.state, [...PRE_VERDICT]),
+          inArray(debateArenasTable.state, [...PRE_VERDICT_STATES]),
         ),
       )
       .returning();
@@ -460,7 +457,7 @@ export class DrizzleDebateStore implements DebateStore {
       .where(
         and(
           eq(debateArenasTable.debateId, debateId),
-          inArray(debateArenasTable.state, [...PRE_VERDICT]),
+          inArray(debateArenasTable.state, [...PRE_VERDICT_STATES]),
         ),
       )
       .returning();
@@ -560,7 +557,7 @@ export class DrizzleDebateStore implements DebateStore {
         and(
           // `open` included for lock-sweep catch-up; `awaiting_verdict` so a
           // claim whose judge crashed mid-flight is re-listed, never stranded.
-          inArray(debateArenasTable.state, [...PRE_VERDICT]),
+          inArray(debateArenasTable.state, [...PRE_VERDICT_STATES]),
           lte(debateArenasTable.resolveDueAt, new Date(nowIso)),
         ),
       )
@@ -614,7 +611,7 @@ export class DrizzleDebateStore implements DebateStore {
         and(
           eq(debateArenasTable.targetType, 'comment'),
           inArray(debateArenasTable.targetContributionId, [...ids]),
-          inArray(debateArenasTable.state, [...NON_RESOLVED]),
+          inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
         ),
       );
     for (const row of rows) {
@@ -646,7 +643,7 @@ export class DrizzleDebateStore implements DebateStore {
           eq(debateArenasTable.targetType, 'story'),
           eq(debateArenasTable.storyId, storyId),
           or(
-            inArray(debateArenasTable.state, [...NON_RESOLVED]),
+            inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
             and(
               eq(debateArenasTable.state, 'resolved'),
               eq(debateArenasTable.verdict, 'corrected'),
@@ -665,7 +662,7 @@ export class DrizzleDebateStore implements DebateStore {
       .where(
         and(
           eq(debateArenasTable.storyId, storyId),
-          inArray(debateArenasTable.state, [...NON_RESOLVED]),
+          inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
         ),
       );
     return rows[0]?.value ?? 0;
@@ -681,7 +678,7 @@ export class DrizzleDebateStore implements DebateStore {
         and(
           eq(debateArenasTable.targetType, 'comment'),
           inArray(debateArenasTable.storyId, [...storyIds]),
-          inArray(debateArenasTable.state, [...NON_RESOLVED]),
+          inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
         ),
       )
       .groupBy(debateArenasTable.storyId);
@@ -696,7 +693,7 @@ export class DrizzleDebateStore implements DebateStore {
       .where(
         and(
           eq(debateArenasTable.storyId, storyId),
-          inArray(debateArenasTable.state, [...NON_RESOLVED]),
+          inArray(debateArenasTable.state, [...NON_RESOLVED_STATES]),
         ),
       )
       .orderBy(asc(debateArenasTable.editDeadlineAt))

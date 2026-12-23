@@ -79,6 +79,9 @@ pnpm check:dead-exports             # no exported VALUE is referenced nowhere (N
                                     #   types and `export default` are out of scope; see "Unreferenced
                                     #   exports" under Key conventions).  survey:internal-exports is the
                                     #   narrower, NOT-in-CI report of exports confined to their own file
+pnpm check:duplicate-literals       # no list of four or more strings, and no exported constant, is
+                                    #   spelled out twice.  Where two equal lists are separate facts,
+                                    #   say so above one: `// duplicate-literal: <reason>`
 pnpm check:a11y-hue-usage           # `text-<hue>` (3:1 in dark mode) is never used for NORMAL text —
                                     #   only `text-<hue>-on-soft` clears WCAG 1.4.3 AA there
 pnpm check:sql-identifiers          # no migration identifier AT Postgres's 63-byte limit, read with

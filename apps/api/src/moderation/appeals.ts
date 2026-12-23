@@ -7,6 +7,7 @@
 // may be assigned or decide (self-decision is a separation-of-duties violation).
 // Ownership is enforced: a user may only appeal their own action, and a non-owned
 // action resolves to not-found (no oracle).
+
 import {
   type AppealCreatedResponse,
   type AppealEligibilityView,
@@ -18,6 +19,7 @@ import {
   type ModerationReasonCode,
 } from '@licio/shared';
 import { NO_KEY_WARNING, scanForKeyMaterial } from '../compliance/no-key-filter.js';
+import { DAY_MS } from '../events/privacy-gate.js';
 import {
   ACCOUNT_ACTIONS,
   accountStateFor,
@@ -382,8 +384,6 @@ export async function decideAppeal(
   services.metrics.increment(`appeals.decided.${status}`);
   return { ok: true, status, noticeSent: true };
 }
-
-const DAY_MS = 86_400_000;
 
 /** The original sanction's REMAINING bound (whole days, floored at 1 while time
  *  is left), or `null` for a permanent original.  A modified replacement carries

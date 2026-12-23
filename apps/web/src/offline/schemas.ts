@@ -73,6 +73,8 @@ export type DraftContributionRecord = z.infer<typeof draftContributionRecordSche
  * composer offers link/brief/image/video). This tuple is the single source of
  * truth for both the persisted draft and the component's `StoryComposerMode`.
  */
+// duplicate-literal: the composer offers a subset of SUBMISSION_TYPES.  Today it
+// offers all of them; a new submission type must not appear here by itself.
 export const STORY_DRAFT_MODES = ['link', 'original_brief', 'image_post', 'video_post'] as const;
 export const storyDraftModeSchema = z.enum(STORY_DRAFT_MODES);
 export type StoryDraftMode = (typeof STORY_DRAFT_MODES)[number];

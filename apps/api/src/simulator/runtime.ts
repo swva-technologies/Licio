@@ -15,6 +15,7 @@
 // NODE_ENV === 'development'.
 
 import { randomUUID } from 'node:crypto';
+import { MODERATION_ACTIONS } from '@licio/governance';
 import {
   accountMayHoldSession,
   attentionAggregateEventSchema,
@@ -198,15 +199,6 @@ const MODERATION_LLM_UNAVAILABLE_CODES = [
   'record_failed',
 ] as const;
 
-/** The WS-U action vocabulary the moderation pulse splits proposals across. */
-const MODERATION_PROPOSED_ACTIONS = [
-  'allow',
-  'warn',
-  'flag_for_review',
-  'restrict',
-  'remove',
-] as const;
-
 /** Every process-wide metric the two pulses read. The simulator snapshots
  *  these at CONSTRUCTION (the dev boot constructs it after the demo seed) and
  *  reports DELTAS, so boot-time noise — the WS-K admission-gate probes and the
@@ -220,7 +212,7 @@ const PULSE_METRIC_NAMES: readonly string[] = [
   ...DEBATE_LLM_UNAVAILABLE_CODES.map((code) => `ai.governance.debate.llm.unavailable.${code}`),
   'ai.governance.moderation.decided',
   'ai.governance.moderation.guard_block',
-  ...MODERATION_PROPOSED_ACTIONS.map((action) => `ai.governance.moderation.proposed.${action}`),
+  ...MODERATION_ACTIONS.map((action) => `ai.governance.moderation.proposed.${action}`),
   ...MODERATION_LLM_UNAVAILABLE_CODES.map((code) => `ai.governance.moderation.unavailable.${code}`),
 ];
 
@@ -2146,11 +2138,11 @@ export class DevTrafficSimulator {
       0,
     );
     const moderationProposed = Object.fromEntries(
-      MODERATION_PROPOSED_ACTIONS.map((action) => [
+      MODERATION_ACTIONS.map((action) => [
         action,
         llmCounter(`ai.governance.moderation.proposed.${action}`),
       ]),
-    ) as Record<(typeof MODERATION_PROPOSED_ACTIONS)[number], number>;
+    ) as Record<(typeof MODERATION_ACTIONS)[number], number>;
     let openArenas = 0;
     for (const arena of this.#trackedArenas.values()) {
       if (arena.phase === 'open') openArenas += 1;

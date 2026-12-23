@@ -57,6 +57,7 @@ import {
   roomSummarySchema,
   roomVisibilityConflictSchema,
   type SignalLedgerResponse,
+  STATE_CHANGING_METHODS,
   type StoryCommentsResponse,
   type StoryCreateRequest,
   type StoryCreateResponse,
@@ -103,7 +104,7 @@ import { useAuthStore } from '../stores/auth.js';
 export const API_BASE: string =
   (import.meta.env['VITE_API_URL'] as string | undefined)?.replace(/\/$/, '') ?? '';
 const IS_DEV = import.meta.env.DEV === true;
-const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const STATE_CHANGING: ReadonlySet<string> = new Set(STATE_CHANGING_METHODS);
 
 /** A normalised, typed client-side error consumed by WS-B.2.5 ErrorState. */
 export class ApiClientError extends Error {

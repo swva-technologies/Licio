@@ -39,6 +39,9 @@ export const BIAS_SUBGROUP_DIMENSIONS = [
 export type BiasSubgroupDimension = (typeof BIAS_SUBGROUP_DIMENSIONS)[number];
 export const biasSubgroupDimensionSchema = z.enum(BIAS_SUBGROUP_DIMENSIONS);
 
+/** The metrics a disparity can be measured on. */
+export const BIAS_METRICS = ['accuracy', 'precision', 'recall', 'quality_score'] as const;
+
 /** Per-(dimension, subgroup) measured performance. Classification models carry
  *  accuracy/precision/recall; generation models carry quality_score. */
 export const subgroupMetricSchema = z
@@ -58,7 +61,7 @@ export type SubgroupMetric = z.infer<typeof subgroupMetricSchema>;
 export const disparitySchema = z
   .object({
     dimension: biasSubgroupDimensionSchema,
-    metric: z.enum(['accuracy', 'precision', 'recall', 'quality_score']),
+    metric: z.enum(BIAS_METRICS),
     best_subgroup: shortTextSchema,
     worst_subgroup: shortTextSchema,
     best_value: unit,

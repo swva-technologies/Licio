@@ -14,8 +14,9 @@
 // ephemeral in-memory windows (rebuildable; Redis in production, like the WS-E
 // real-time layer).  The classifiers are seams WS-K replaces with governed
 // models — they FLAG; they never remove (except the two auto-block paths).
+
 import { createHash } from 'node:crypto';
-import { hostMatchesDomain } from '@licio/shared';
+import { hostMatchesDomain, MODERATION_SEVERITIES } from '@licio/shared';
 import type { ModerationRuntimeConfig } from './config.js';
 
 /** Clamp to the unit interval. */
@@ -319,7 +320,7 @@ export class HeuristicPolicyRiskClassifier implements PolicyRiskClassifier {
   classify(text: string): PolicyRiskVerdict {
     const categories: string[] = [];
     let severity: PolicyRiskSeverity = 'low';
-    const order: PolicyRiskSeverity[] = ['low', 'medium', 'high', 'critical'];
+    const order: readonly PolicyRiskSeverity[] = MODERATION_SEVERITIES;
     for (const rule of POLICY_RISK_RULES) {
       if (rule.patterns.some((p) => p.test(text))) {
         categories.push(rule.category);

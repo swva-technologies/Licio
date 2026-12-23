@@ -7,6 +7,7 @@
 // decimals — the tally compares them with exact decimal math (`decimal.ts`),
 // never IEEE floats, so capped fractional weights sum without drift.
 
+import { PROPOSAL_TALLY_OUTCOMES } from '@licio/shared';
 import { z } from 'zod';
 
 /** A finite, non-negative decimal weight (number or exact decimal string). */
@@ -130,7 +131,7 @@ export const recordedVoteSchema = z.object({
 });
 export type RecordedVote = z.infer<typeof recordedVoteSchema>;
 
-export const proposalTallyOutcomeSchema = z.enum(['open', 'passed', 'rejected', 'quorum_not_met']);
+export const proposalTallyOutcomeSchema = z.enum(PROPOSAL_TALLY_OUTCOMES);
 export type ProposalTallyOutcome = z.infer<typeof proposalTallyOutcomeSchema>;
 
 export const proposalTallyResultSchema = z.object({

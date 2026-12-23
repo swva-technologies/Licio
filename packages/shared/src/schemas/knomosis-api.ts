@@ -19,6 +19,7 @@ import {
   uint64StringSchema,
 } from '../knomosis/typed-data.js';
 import { isoTimestampSchema, uuidSchema } from './common.js';
+import { governanceModeSchema } from './room.js';
 
 /** Lowercased 0x-prefixed 20-byte address (pin/manifest canonical form). */
 export const lowercaseAddressSchema = z
@@ -755,21 +756,11 @@ export const roomReadinessResponseSchema = z
   .strict();
 export type RoomReadinessResponse = z.infer<typeof roomReadinessResponseSchema>;
 
-/** Every governance mode a transition may target (WS-M.1.1b edge table; the
- *  gate decides which edges are legal from the current mode). */
-export const MODE_TRANSITION_TARGETS = [
-  'ordinary',
-  'simulated',
-  'testnet',
-  'capped_production',
-  'mature_production',
-  'frozen',
-  'migrating',
-] as const;
-
 export const modeTransitionRequestSchema = z
   .object({
-    target_mode: z.enum(MODE_TRANSITION_TARGETS),
+    /** Any mode may be named (WS-M.1.1b edge table); the gate decides which
+     *  edges are legal from the current one. */
+    target_mode: governanceModeSchema,
     reason: z.string().trim().min(1).max(1_000),
   })
   .strict();

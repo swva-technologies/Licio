@@ -20,6 +20,7 @@
 //  - one grant per approving proposal;
 //  - one charter version number per room.
 
+import { PAYMENT_INTENT_TIMED_STATES } from '@licio/governance';
 import type {
   CharterSections,
   GrantPayoutState,
@@ -993,7 +994,7 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
     limit: number,
     afterId: string | null = null,
   ): Promise<PaymentIntentRecord[]> {
-    const timed: PaymentIntentState[] = ['created', 'preflighted', 'quoted', 'signed'];
+    const timed: readonly PaymentIntentState[] = PAYMENT_INTENT_TIMED_STATES;
     return [...this.#rows.values()]
       .filter((r) => timed.includes(r.executionState) && r.expiresAt <= nowIso)
       .sort((a, b) => (a.paymentIntentId < b.paymentIntentId ? -1 : 1))
