@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The TypeScript mirror of the ledger's encoding against the corpus Lean emits
+// (Knomosis `solidity/test/CrossCheck/fixtures/signing_input.json`).  Each row gives the fields big-endian and packed; the expected
+// bytes are Lean's.
+
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import {
+  encodeLedgerSignedAction,
+  LEDGER_ACTION_LAYOUTS,
+  type LedgerAction,
+  type LedgerActionKind,
+} from '../knomosis/ledger-action.js';
+import fixture from './fixtures/knomosis-signing-input.json?raw';
+
+const hexSchema = z.string().regex(/^0x([0-9a-f]{2})*$/);
+const corpusSchema = z.object({
+  header: z.object({
+    identifier: z.literal('knomosis-faultproof/signing-input/v2'),
+    count: z.number(),
+  }),
+  entries: z.array(
+    z.object({
+      category: z.string(),
+      kind: z.number(),
+      signer: z.string(),
+      nonce: z.string(),
+      fieldsHex: hexSchema,
+      sigHex: hexSchema,
+      signedActionHex: hexSchema,
+    }),
+  ),
+});
+
+const corpus = corpusSchema.parse(
+  // Signers and nonces run to 2^64-1, which `JSON.parse` would round: quote them.
+  JSON.parse(fixture.replace(/"(signer|nonce)":\s*(\d+)/g, '"$1":"$2"')),
+);
+
+const bytesOf = (hex: string) =>
+  Uint8Array.from(hex.slice(2).match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
+const hexOf = (bytes: Uint8Array) =>
+  `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+
+const kinds = Object.keys(LEDGER_ACTION_LAYOUTS) as LedgerActionKind[];
+
+/** Read a row's packed fields through the same layout table. */
+function actionOf(tag: number, packed: Uint8Array): LedgerAction {
+  const kind = kinds.find((k) => LEDGER_ACTION_LAYOUTS[k].tag === tag);
+  if (kind === undefined) throw new Error(`no layout for tag ${tag}`);
+  const action: Record<string, unknown> = { kind };
+  let at = 0;
+  for (const [name, type] of LEDGER_ACTION_LAYOUTS[kind].fields) {
+    const width = type === 'u64' ? 8 : type === 'amount' ? 32 : packed.length - at;
+    const slice = packed.slice(at, at + width);
+    action[name] = type === 'u64' || type === 'amount' ? BigInt(hexOf(slice)) : slice;
+    at += width;
+  }
+  expect(at).toBe(packed.length);
+  return action as LedgerAction;
+}
+
+const transfer = {
+  kind: 'transfer',
+  resource: 0n,
+  sender: 1n,
+  recipient: 2n,
+  amount: 3n,
+} as const;
+const signature = new Uint8Array(65);
+
+describe('ledger action encoding (LI.1)', () => {
+  it('has the whole corpus, and a row for every kind', () => {
+    expect(corpus.entries).toHaveLength(corpus.header.count);
+    expect(new Set(corpus.entries.map((row) => row.kind))).toEqual(
+      new Set(kinds.map((kind) => LEDGER_ACTION_LAYOUTS[kind].tag)),
+    );
+  });
+
+  it.each(corpus.entries)('$category, signer $signer, matches Lean', (row) => {
+    const encoded = encodeLedgerSignedAction({
+      action: actionOf(row.kind, bytesOf(row.fieldsHex)),
+      signer: BigInt(row.signer),
+      nonce: BigInt(row.nonce),
+      signature: bytesOf(row.sigHex),
+    });
+    expect(hexOf(encoded)).toBe(row.signedActionHex);
+  });
+
+  it('refuses a value outside its width instead of truncating it', () => {
+    const encode = (over: object) =>
+      encodeLedgerSignedAction({ action: transfer, signer: 1n, nonce: 0n, signature, ...over });
+    expect(() => encode({ signer: 1n << 64n })).toThrow(RangeError);
+    expect(() => encode({ nonce: -1n })).toThrow(RangeError);
+    expect(() => encode({ action: { ...transfer, amount: 1n << 256n } })).toThrow(RangeError);
+    expect(encode({ action: { ...transfer, amount: (1n << 256n) - 1n } })).toHaveLength(161);
+  });
+
+  it('refuses a missing field and a signature of the wrong length', () => {
+    const { amount: _amount, ...short } = transfer;
+    expect(() =>
+      encodeLedgerSignedAction({
+        action: short as unknown as LedgerAction,
+        signer: 1n,
+        nonce: 0n,
+        signature,
+      }),
+    ).toThrow('transfer has no amount');
+    expect(() =>
+      encodeLedgerSignedAction({
+        action: transfer,
+        signer: 1n,
+        nonce: 0n,
+        signature: new Uint8Array(64),
+      }),
+    ).toThrow(RangeError);
+  });
+});
