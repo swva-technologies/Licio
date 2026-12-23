@@ -691,9 +691,11 @@ The core specification defines 18 workstreams (WS-0 through WS-Q); WS-T
 (conversation as comments) and the cross-cutting **WS-U** (AI-governed-rooms
 redesign) extend it, and two **extension workstreams** — WS-R (LCAP v0.2)
 and WS-S (Private P2P rooms) — derive from `docs/OFFLINE_SPEC.md` and
-`docs/PRIVATE_SPEC.md`.  Both extensions ship WITH the core product, not
-deferred: WS-R is P1 (native courier + browser P2P/WebTransport/IPFS), and
-**WS-S is LAUNCH-BLOCKING** — its §29 launch gates are part of the GA bar.
+`docs/PRIVATE_SPEC.md`.  **WS-S and the WS-R native Android courier are
+FROZEN and outside the launch bar** (maintainer decision, December 2026,
+`docs/planning/23-remediation-plan.md`, decision 9; it replaces the 2026-06
+decision that made WS-S launch-blocking): their CI stays green, no new work
+starts on them, and their launch gates do not gate the launch.
 WS-U is the maintainer's binding redesign of AI's role (SPEC §16.6/§24.6):
 any **governance-eligible member** proposes a member-downloadable AI
 **model + prompt** (optionally selecting revision-pinned huggingface.co

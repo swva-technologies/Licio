@@ -296,7 +296,7 @@ adapter.
 | Attribute | Value |
 | --- | --- |
 | Specification | [`docs/SPEC.md`](docs/SPEC.md) `v0.7` core, plus [`docs/OFFLINE_SPEC.md`](docs/OFFLINE_SPEC.md) (LCAP) and [`docs/PRIVATE_SPEC.md`](docs/PRIVATE_SPEC.md) (E2EE rooms) |
-| Implementation plan | [`docs/planning/00-index.md`](docs/planning/00-index.md) `v4.9`, ~994 atomic tasks across 22 workstreams |
+| Implementation plan | [`docs/planning/00-index.md`](docs/planning/00-index.md) `v4.10`, ~994 atomic tasks across 22 workstreams; the active plan is [`docs/planning/23-remediation-plan.md`](docs/planning/23-remediation-plan.md) |
 | Runtime | Node.js `>=22`, pinned for local development in [`.nvmrc`](.nvmrc) |
 | Package manager | pnpm `11.15.1`, pinned by `packageManager`; the pnpm 11 supply-chain gate (24h `minimumReleaseAge`) vets every resolution |
 | Language/tooling | TypeScript `7.0.2`, Vite `8`, Vitest `4`, Biome `2.5` |
