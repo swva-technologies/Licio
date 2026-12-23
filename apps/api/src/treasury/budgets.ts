@@ -60,17 +60,17 @@ const budgetState = (
       };
 
 /**
- * Charge one budgeted action for a (room, user).  Atomic with acceptance by
- * CONTRACT: the caller charges FIRST and only proceeds on success, and the
- * charge itself is an optimistic-CAS loop (a lost race re-reads and retries,
- * so units are never double-spent or phantom-spent).
+ * Charge one budgeted action for a (room, user); null when it is paid.  Atomic with acceptance by
+ * CONTRACT: the caller charges in the unit that writes what is paid for, and
+ * writes that only on success.  The charge itself is an optimistic-CAS loop (a
+ * lost race re-reads and retries, so units are never double-spent).
  */
 export async function chargeRoomActionBudget(
   deps: BudgetDeps,
   input: { roomId: string; userId: string; actionType: string; rules: ActionBudgetRules },
-): Promise<TreasuryGovernanceError | { ok: true; charged: number; remaining: number }> {
+): Promise<TreasuryGovernanceError | null> {
   const cost = input.rules.costs[input.actionType] ?? 0;
-  if (cost === 0) return { ok: true, charged: 0, remaining: Number.MAX_SAFE_INTEGER };
+  if (cost === 0) return null;
   const actorKey = `user:${input.userId}`;
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
     const nowMs = deps.now();
@@ -95,35 +95,9 @@ export async function chargeRoomActionBudget(
       updatedAt: nextCasToken(nowMs, existing),
     };
     const written = await deps.budgets.put(record, existing?.updatedAt ?? null);
-    if (written !== null) {
-      return { ok: true, charged: result.charged, remaining: result.state.availableUnits };
-    }
+    if (written !== null) return null;
   }
   return tgErr(409, 'budget_contended', 'The action budget is busy; please retry.');
-}
-
-/** Credit BACK a charge whose side effect turned out to be a duplicate
- *  (the idempotent-create race loser): CAS-guarded, capped at the refill max
- *  so a refund can never mint capacity beyond the budget ceiling. */
-export async function refundActionBudget(
-  deps: BudgetDeps,
-  input: { roomId: string; userId: string; units: number; rules: ActionBudgetRules },
-): Promise<void> {
-  if (input.units <= 0) return;
-  const actorKey = `user:${input.userId}`;
-  for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
-    const existing = await deps.budgets.get(input.roomId, actorKey);
-    if (existing === null) return; // nothing was ever charged
-    const written = await deps.budgets.put(
-      {
-        ...existing,
-        availableUnits: Math.min(input.rules.refill.max, existing.availableUnits + input.units),
-        updatedAt: nextCasToken(deps.now(), existing),
-      },
-      existing.updatedAt,
-    );
-    if (written !== null) return;
-  }
 }
 
 /** What opening a proposal would take out of this member's budget (§17.7), or

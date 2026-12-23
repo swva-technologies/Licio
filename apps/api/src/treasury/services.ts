@@ -125,9 +125,10 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
   const profiles = new InMemoryGovernanceProfileStore();
   const charters = new InMemoryCharterStore();
   const challenges = new InMemoryChallengeStore();
+  const budgets = new InMemoryActionBudgetStore();
   const unit = new InMemoryUnitOfWork<TreasuryUnit>(
-    { proposals, challenges, governanceAudit, profiles, charters },
-    () => rollbacksOf([proposals, challenges, governanceAudit, profiles, charters]),
+    { proposals, challenges, budgets, governanceAudit, profiles, charters },
+    () => rollbacksOf([proposals, challenges, budgets, governanceAudit, profiles, charters]),
   );
   const services: TreasuryServices = {
     transact: (work) => unit.run(work),
@@ -136,7 +137,7 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
     charters,
     treasuries: new InMemoryTreasuryStore(),
     intents: new InMemoryPaymentIntentStore(),
-    budgets: new InMemoryActionBudgetStore(),
+    budgets,
     voters: new InMemoryRoomVoterStore(),
     challenges,
     snapshots: new InMemorySnapshotStore(),

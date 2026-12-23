@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { chargeRoomActionBudget, refundActionBudget } from '../treasury/budgets.js';
+import { chargeRoomActionBudget } from '../treasury/budgets.js';
 import { buildAccountingExport } from '../treasury/export.js';
 import { createPaymentIntent, preflightIntent, retryIntent } from '../treasury/intents.js';
 import {
@@ -585,8 +585,9 @@ describe('fifth review wave (PR #144): CAS tokens, owner preflight', () => {
       actionType: 'proposal_submission',
       rules,
     });
-    expect(first).toMatchObject({ ok: true, remaining: 8 });
+    expect(first).toBeNull();
     const afterFirst = await services.budgets.get(ROOM, `user:${USER}`);
+    expect(afterFirst?.availableUnits).toBe(8);
     // Same-millisecond second charge: the token must STILL move, or a stale
     // concurrent writer could re-satisfy the compare and double-spend.
     const second = await chargeRoomActionBudget(deps, {
@@ -595,18 +596,12 @@ describe('fifth review wave (PR #144): CAS tokens, owner preflight', () => {
       actionType: 'proposal_submission',
       rules,
     });
-    expect(second).toMatchObject({ ok: true, remaining: 6 });
+    expect(second).toBeNull();
     const afterSecond = await services.budgets.get(ROOM, `user:${USER}`);
+    expect(afterSecond?.availableUnits).toBe(6);
     expect(afterSecond?.updatedAt).not.toBe(afterFirst?.updatedAt);
     expect(Date.parse(afterSecond?.updatedAt ?? '')).toBeGreaterThan(
       Date.parse(afterFirst?.updatedAt ?? ''),
-    );
-    // The refund advances it too, capped at the refill max.
-    await refundActionBudget(deps, { roomId: ROOM, userId: USER, units: 99, rules });
-    const afterRefund = await services.budgets.get(ROOM, `user:${USER}`);
-    expect(afterRefund?.availableUnits).toBe(10);
-    expect(Date.parse(afterRefund?.updatedAt ?? '')).toBeGreaterThan(
-      Date.parse(afterSecond?.updatedAt ?? ''),
     );
   });
 

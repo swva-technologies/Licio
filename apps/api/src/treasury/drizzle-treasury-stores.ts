@@ -775,7 +775,7 @@ function mapBudget(row: typeof actionBudgets.$inferSelect): ActionBudgetRecord {
 }
 
 export class DrizzleActionBudgetStore implements ActionBudgetStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async get(roomId: string, actorKey: string): Promise<ActionBudgetRecord | null> {
     const rows = await this.db
@@ -791,8 +791,10 @@ export class DrizzleActionBudgetStore implements ActionBudgetStore {
     expectedUpdatedAt: string | null,
   ): Promise<ActionBudgetRecord | null> {
     if (expectedUpdatedAt === null) {
-      try {
-        await this.db.insert(actionBudgets).values({
+      // Not a caught violation: that would end the caller's transaction.
+      const inserted = await this.db
+        .insert(actionBudgets)
+        .values({
           budgetId: record.budgetId,
           roomId: record.roomId,
           actorKey: record.actorKey,
@@ -800,12 +802,10 @@ export class DrizzleActionBudgetStore implements ActionBudgetStore {
           lastRefillAt: new Date(record.lastRefillAt),
           rateLimitState: record.rateLimitState,
           updatedAt: new Date(record.updatedAt),
-        });
-        return record;
-      } catch (error) {
-        if (isUniqueViolation(error)) return null; // insert-only collision
-        throw error;
-      }
+        })
+        .onConflictDoNothing()
+        .returning({ budgetId: actionBudgets.budgetId });
+      return inserted.length > 0 ? record : null;
     }
     const rows = await this.db
       .update(actionBudgets)
@@ -1150,6 +1150,7 @@ export function createDrizzleTreasuryStores(db: Db) {
         work({
           proposals: new DrizzleGovernanceProposalStore(tx),
           challenges: new DrizzleChallengeStore(tx),
+          budgets: new DrizzleActionBudgetStore(tx),
           governanceAudit: new DrizzleGovernanceAuditStore(tx),
           profiles: new DrizzleGovernanceProfileStore(tx),
           charters: new DrizzleCharterStore(tx),

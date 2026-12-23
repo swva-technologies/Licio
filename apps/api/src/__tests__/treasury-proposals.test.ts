@@ -235,7 +235,7 @@ describe('proposing (WS-M.4.1)', () => {
     expect(await budget()).toEqual({ cost: 5, available_units: 10 });
     const winner = await propose(room);
     // Two requests with one key can both pass the lookup; the loser is given the
-    // winner's proposal and its own charge back.
+    // winner's proposal and pays nothing.
     const { proposals } = room.treasury;
     const { getById, insert } = proposals;
     let looked = false;
@@ -250,6 +250,15 @@ describe('proposing (WS-M.4.1)', () => {
     };
     expect(await create(room)).toMatchObject({ ok: true, proposal: winner });
     Object.assign(proposals, { getById, insert });
+    // Nor does anybody pay for one whose audit entry is lost.
+    const { governanceAudit } = room.knomosis;
+    const append = governanceAudit.appendChained;
+    governanceAudit.appendChained = async () => {
+      throw new Error('lost');
+    };
+    await expect(create(room)).rejects.toThrow('lost');
+    governanceAudit.appendChained = append;
+    expect(await budget()).toEqual({ cost: 5, available_units: 5 });
     expect(await create(room)).toMatchObject({ ok: true });
     expect(await create(room)).toMatchObject({ code: 'insufficient_budget' });
     expect(await budget()).toEqual({ cost: 5, available_units: 0 });

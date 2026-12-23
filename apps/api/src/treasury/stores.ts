@@ -231,6 +231,7 @@ export interface TreasuryUnit {
   charters: CharterStore;
   proposals: GovernanceProposalStore;
   challenges: ChallengeStore;
+  budgets: ActionBudgetStore;
   governanceAudit: GovernanceAuditStore;
 }
 export type TreasuryTransact = <T>(work: (unit: TreasuryUnit) => Promise<T>) => Promise<T>;
@@ -862,8 +863,12 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
   }
 }
 
-export class InMemoryActionBudgetStore implements ActionBudgetStore {
+export class InMemoryActionBudgetStore implements ActionBudgetStore, InMemoryRollback {
   readonly #rows = new Map<string, ActionBudgetRecord>();
+
+  beginRollback(): () => void {
+    return mapRollback(this.#rows);
+  }
 
   #key(roomId: string, actorKey: string): string {
     return `${roomId}:${actorKey}`;

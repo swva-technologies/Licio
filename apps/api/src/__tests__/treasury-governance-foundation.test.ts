@@ -44,6 +44,7 @@ import {
   type WsmReadinessDeps,
 } from '../treasury/readiness.js';
 import {
+  InMemoryActionBudgetStore,
   InMemoryAttestationStore,
   InMemoryChallengeStore,
   InMemoryCharterStore,
@@ -124,6 +125,7 @@ function buildDeps(overrides: Partial<WsmReadinessDeps> = {}): WsmReadinessDeps 
         ...deps,
         proposals: new InMemoryGovernanceProposalStore(),
         challenges: new InMemoryChallengeStore(),
+        budgets: new InMemoryActionBudgetStore(),
       }),
     ...overrides,
   };

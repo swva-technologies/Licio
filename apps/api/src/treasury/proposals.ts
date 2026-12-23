@@ -29,12 +29,7 @@ import { plain } from '../knomosis/room-events.js';
 import type { FinancialWalletStore, GovernanceProposalRecord } from '../knomosis/stores.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
 import { appendChainedAudit } from './audit-chain.js';
-import {
-  chargeRoomActionBudget,
-  NO_BUDGET_RULES,
-  PROPOSAL_SUBMISSION,
-  refundActionBudget,
-} from './budgets.js';
+import { chargeRoomActionBudget, NO_BUDGET_RULES, PROPOSAL_SUBMISSION } from './budgets.js';
 import { readabilityProblems } from './charter.js';
 import { activeLawPack, lawPackRealAssetFailure } from './law-packs.js';
 import { type LedgerEffectDeps, ledgerEffectOf } from './ledger-effect.js';
@@ -284,18 +279,6 @@ export async function createProductionProposal(
   });
   if (!effect.ok) return effect;
 
-  // Action budget (§17.7): charge AFTER every rejection-only check above (a
-  // rejected draft must not silently burn the member's allowance, W15) and
-  // BEFORE the insert side effect; free when unconfigured.  The only failure
-  // past this point is the duplicate-insert race, which refunds below.
-  const budget = await chargeRoomActionBudget(deps, {
-    roomId: input.roomId,
-    userId: input.userId,
-    actionType: PROPOSAL_SUBMISSION,
-    rules: active.pack.actionBudgetRules ?? NO_BUDGET_RULES,
-  });
-  if ('code' in budget) return budget;
-
   const record: GovernanceProposalRecord = {
     proposalId,
     roomId: input.roomId,
@@ -325,7 +308,20 @@ export async function createProductionProposal(
     ledgerEffect: plain(effect.effect),
   };
   try {
-    await deps.transact(async (unit) => {
+    const refused = await deps.transact(async (unit) => {
+      // Action budget (§17.7): the charge, the proposal and its audit entry are
+      // one unit, so nobody pays for a proposal that was not published.  Free
+      // where the law pack sets no price.
+      const unpaid = await chargeRoomActionBudget(
+        { ...deps, budgets: unit.budgets },
+        {
+          roomId: input.roomId,
+          userId: input.userId,
+          actionType: PROPOSAL_SUBMISSION,
+          rules: active.pack.actionBudgetRules ?? NO_BUDGET_RULES,
+        },
+      );
+      if (unpaid !== null) return unpaid;
       await unit.proposals.insert(record);
       await appendChainedAudit(
         { ...deps, governanceAudit: unit.governanceAudit },
@@ -342,7 +338,9 @@ export async function createProductionProposal(
           proposalId,
         },
       );
+      return null;
     });
+    if (refused !== null) return refused;
   } catch (error) {
     // Two concurrent creates with the same idempotency key both passed the
     // read above; the primary key (the deterministic id IS the idempotency
@@ -351,18 +349,7 @@ export async function createProductionProposal(
     // `isUniqueViolation`.)
     if (isUniqueViolation(error)) {
       const winner = await deps.proposals.getById(proposalId);
-      if (winner !== null) {
-        // The loser charged the action budget above but published nothing —
-        // credit the charge back so a retry storm cannot drain the allowance
-        // for one accepted proposal.
-        await refundActionBudget(deps, {
-          roomId: input.roomId,
-          userId: input.userId,
-          units: budget.charged,
-          rules: active.pack.actionBudgetRules ?? NO_BUDGET_RULES,
-        });
-        return { ok: true, proposal: winner };
-      }
+      if (winner !== null) return { ok: true, proposal: winner };
     }
     throw error;
   }
