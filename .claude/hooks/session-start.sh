@@ -66,6 +66,30 @@ REDIS_MAJOR_REQUIRED="${REDIS_MAJOR_REQUIRED:-7}"
 
 log() { echo "[session-start] $*"; }
 
+# Install apt packages, refreshing the package index first.
+#
+# A fresh container ships with an EMPTY `/var/lib/apt/lists`, so `apt-get
+# install` without a refresh fails with "Unable to locate package" and takes the
+# hook down before either service URL is exported — after which the gated suites
+# self-skip and a green run proves less than CI does. Every install goes through
+# here so that no call site can forget the refresh. It runs at most once a
+# session, and only when something actually needs installing, so a resumed
+# container still costs seconds.
+#
+# A failed refresh is reported but is not fatal: one unreachable third-party
+# source fails `apt-get update` as a whole while the index holding our package
+# is fine. The install is what decides, and its error is left visible.
+APT_REFRESHED=0
+apt_install() {
+  export DEBIAN_FRONTEND=noninteractive
+  if [ "${APT_REFRESHED}" = 0 ]; then
+    log "Refreshing the apt package index"
+    apt-get update >/dev/null 2>&1 || log "WARNING: 'apt-get update' reported errors; trying the install anyway"
+    APT_REFRESHED=1
+  fi
+  apt-get install -y --no-install-recommends "$@" >/dev/null
+}
+
 # --------------------------------------------------------------------------
 # 1. Toolchain + workspace dependencies
 # --------------------------------------------------------------------------
@@ -147,8 +171,7 @@ pnpm install --frozen-lockfile
 # to silently self-skipping.
 if [ ! -x "/usr/lib/postgresql/${PG_VERSION}/bin/postgres" ]; then
   log "Installing PostgreSQL ${PG_VERSION}"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y --no-install-recommends "postgresql-${PG_VERSION}" >/dev/null
+  apt_install "postgresql-${PG_VERSION}"
 fi
 
 # pgvector is a SEPARATE package from the server; CI gets it from the
@@ -156,8 +179,7 @@ fi
 # WS-F `DrizzleEmbeddingStore findSimilar (live pgvector)` suite.
 if [ ! -f "/usr/share/postgresql/${PG_VERSION}/extension/vector.control" ]; then
   log "Installing pgvector for PostgreSQL ${PG_VERSION}"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y --no-install-recommends "postgresql-${PG_VERSION}-pgvector" >/dev/null
+  apt_install "postgresql-${PG_VERSION}-pgvector"
 fi
 
 # The server package's postinst normally creates `<major>/main`, but an image
@@ -273,12 +295,9 @@ if [ -z "${REDIS_MAJOR}" ]; then
   REDIS_BINARY_MAJOR="$(redis_binary_major)"
   if [ -z "${REDIS_BINARY_MAJOR}" ] || [ "${REDIS_BINARY_MAJOR}" != "${REDIS_MAJOR_REQUIRED}" ]; then
     log "Installing Redis (binary major '${REDIS_BINARY_MAJOR:-none}' != CI's ${REDIS_MAJOR_REQUIRED})"
-    export DEBIAN_FRONTEND=noninteractive
-    # Refresh first: a stale index is the usual reason the candidate is old.
-    # Neither step is fatal on its own — the floor check below is what decides,
-    # and it reports the version actually obtained rather than an apt error.
-    apt-get update >/dev/null 2>&1 || true
-    apt-get install -y --no-install-recommends redis-server >/dev/null 2>&1 || true
+    # Not fatal on its own — the version check below is what decides, and it
+    # reports the version actually obtained rather than an apt error.
+    apt_install redis-server || true
     REDIS_BINARY_MAJOR="$(redis_binary_major)"
   fi
   if [ -z "${REDIS_BINARY_MAJOR}" ] || [ "${REDIS_BINARY_MAJOR}" != "${REDIS_MAJOR_REQUIRED}" ]; then
