@@ -42,5 +42,3 @@ overrides:
   seroval: ^1.6.12
   seroval-plugins: ^1.6.12
   source-map-js: ^1.2.2
-  undici: ^7.30.5
-  ws: ^8.23.4
