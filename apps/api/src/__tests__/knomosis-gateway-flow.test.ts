@@ -988,7 +988,7 @@ describe('WS-L.3.4 reconciliation', () => {
       {
         entityType: 'treasury',
         severity: 'critical',
-        details: { expected: '1000000', actual: '999990', missing: '10' },
+        details: { deposited: '1000000', paid_out: '0', actual: '999990', missing: '10' },
       },
     ]);
     gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '1000000');
@@ -996,36 +996,28 @@ describe('WS-L.3.4 reconciliation', () => {
     expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(true);
   });
 
-  it('explains a shortfall by payouts still in flight, and outlives the depositor', async () => {
+  it('explains a shortfall by what the ledger paid out, and outlives the depositor', async () => {
     const h = await setup();
     const { gateway, knomosis } = h.fixture;
     await submitted(h, await deposit(h));
     await ingest(h);
     await purgeFinancialWalletData(knomosis, h.userId);
-    gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '995000');
-    const { typedDataMessage } = await payout(h);
-    const leaving = actionRecord(typedDataMessage, { actionType: 'grant_payout' });
-    await knomosis.actions.insert(leaving);
-    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
-    await knomosis.actions.update({ ...leaving, submissionState: 'failed' });
-    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
-  });
-
-  it('still explains a payout whose account was erased before its entry was read', async () => {
-    const h = await setup();
-    const { gateway, knomosis } = h.fixture;
-    await submitted(h, await deposit(h));
-    await ingest(h);
-    const { typedDataMessage } = await payout(h);
-    const leaving = actionRecord(typedDataMessage, { actionType: 'grant_payout' });
-    await knomosis.actions.insert(leaving);
-    await purgeFinancialWalletData(knomosis, leaving.actorUserId);
-    expect(await knomosis.actions.getById(leaving.actionRecordId)).toBeNull();
+    let paid: string | null = '5000';
+    const asked: string[] = [];
+    knomosis.roomTreasuries.paidOut = async (_roomId, asset, atLeast) => {
+      asked.push(`${asset} ${atLeast}`);
+      return paid;
+    };
     gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '995000');
     expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
     // It explains its own amount and no more.
     gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '994999');
+    // Nothing is judged while the ledger cannot say what it paid.
+    paid = null;
+    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 0 });
+    paid = '5000';
     expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ mismatched: 1 });
+    expect(asked).toEqual(['USDC 5000', 'USDC 5001', 'USDC 5001']);
   });
 
   it('waits for a balance as recent as the events it has taken in', async () => {

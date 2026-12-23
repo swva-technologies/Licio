@@ -30,6 +30,7 @@ import { canExpandForRoom } from '../knomosis/reconciliation.js';
 import type { KnomosisServices } from '../knomosis/services.js';
 import { rollbacksOf } from '../lib/in-memory-rollback.js';
 import { InMemoryUnitOfWork } from '../lib/in-memory-unit-of-work.js';
+import { payoutsMade } from './payouts-made.js';
 import type { WsmReadinessDeps } from './readiness.js';
 import type { Registrar } from './registrar.js';
 import { applyRoomEvent, draftRoomAction, type RoomLedgerDeps } from './room-ledger.js';
@@ -56,7 +57,7 @@ export type TreasuryServices = RoomLedgerDeps &
 
 /** Where a room's money is: the ledger account of its treasury. */
 export function buildRoomTreasuryPort(
-  services: Pick<TreasuryServices, 'treasuries'>,
+  services: Pick<TreasuryServices, 'treasuries' | 'proposals' | 'gateway' | 'now'>,
 ): RoomTreasuryPort {
   return {
     treasuryFor: async (roomId, deploymentId) => {
@@ -67,6 +68,7 @@ export function buildRoomTreasuryPort(
         account: ledgerTreasuryAccount(treasury.ledgerRoom),
       };
     },
+    paidOut: (roomId, asset, atLeast) => payoutsMade(services, roomId, asset, atLeast),
   };
 }
 
@@ -120,14 +122,17 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
     throw new Error('Treasury services need the room governance + mode ports wired first');
   }
   const { proposals, governanceAudit } = knomosis;
-  const unit = new InMemoryUnitOfWork<TreasuryUnit>({ proposals, governanceAudit }, () =>
-    rollbacksOf([proposals, governanceAudit]),
+  const profiles = new InMemoryGovernanceProfileStore();
+  const charters = new InMemoryCharterStore();
+  const unit = new InMemoryUnitOfWork<TreasuryUnit>(
+    { proposals, governanceAudit, profiles, charters },
+    () => rollbacksOf([proposals, governanceAudit, profiles, charters]),
   );
   const services: TreasuryServices = {
     transact: (work) => unit.run(work),
     // WS-M stores (production boot swaps Drizzle adapters in by assignment).
-    profiles: new InMemoryGovernanceProfileStore(),
-    charters: new InMemoryCharterStore(),
+    profiles,
+    charters,
     treasuries: new InMemoryTreasuryStore(),
     intents: new InMemoryPaymentIntentStore(),
     budgets: new InMemoryActionBudgetStore(),

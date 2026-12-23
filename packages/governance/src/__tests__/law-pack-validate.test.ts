@@ -288,6 +288,17 @@ describe('validateLawPackBundle (WS-M.1.3c structural)', () => {
     );
   });
 
+  it('rejects a threshold the ledger would have to round down', () => {
+    const withBar = (minAffirmativeFraction: number) => {
+      const pack = fullPack();
+      (pack.thresholdRules ?? {})['capped_grant'] = { minAffirmativeFraction };
+      return validateLawPackBundle(pack).map((problem) => problem.path);
+    };
+    expect(withBar(0.9999)).toEqual([]);
+    expect(withBar(0.99995)).toEqual(['thresholdRules.capped_grant']);
+    expect(withBar(1)).toEqual(['thresholdRules.capped_grant']);
+  });
+
   it('has no N-of-M model: the ledger’s quorum counts abstentions', () => {
     const pack = { ...fullPack(), weightModel: 'multisig_steward' };
     expect(lawPackSchema.safeParse(pack).success).toBe(false);

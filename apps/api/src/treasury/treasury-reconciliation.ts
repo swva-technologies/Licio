@@ -21,10 +21,10 @@ import { decCompare, decSub, decSum } from '@licio/governance';
 import { ledgerTreasuryAccount } from '@licio/shared';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
 import { pinnedDeployment } from '../knomosis/pin.js';
-import type { GovernanceProposalRecord, GovernanceProposalStore } from '../knomosis/stores.js';
+import type { GovernanceProposalStore } from '../knomosis/stores.js';
 import { appendChainedAudit } from './audit-chain.js';
 import type { IntentDeps } from './intents.js';
-import { proposalStanding } from './proposal-standing.js';
+import { payoutsMade } from './payouts-made.js';
 import type {
   PaymentIntentRecord,
   PaymentIntentStore,
@@ -65,9 +65,6 @@ function booked(deposits: string[], payouts: string): string {
   return net.startsWith('-') ? '0' : net;
 }
 
-const total = (rows: readonly GovernanceProposalRecord[]): string =>
-  decSum(rows.map((row) => row.requestedAmount ?? '0'));
-
 const larger = (a: string, b: string): string => (decCompare(a, b) > 0 ? a : b);
 
 /**
@@ -94,6 +91,16 @@ export async function reconcileTreasury(
 
   const assets = new Set<string>([...treasury.acceptedAssets, ...intents.map((i) => i.asset)]);
   for (const { asset } of payouts) if (asset !== null) assets.add(asset);
+  const finalized = (asset: string): PaymentIntentRecord[] =>
+    intents.filter((intent) => intent.asset === asset && intent.executionState === 'finalized');
+  const paidOut = new Map<string, string>();
+  for (const asset of assets) {
+    const deposited = decSum(finalized(asset).map((intent) => intent.amount));
+    const gone = decSub(deposited, balances[resources[asset] ?? ''] ?? '0');
+    const paid = await payoutsMade(deps, treasury.roomId, asset, gone);
+    if (paid === null) return [];
+    paidOut.set(asset, paid);
+  }
   const snapshots: SnapshotRecord[] = [];
   const observedBalances: Record<string, string> = {};
   let anyDivergent = false;
@@ -103,23 +110,12 @@ export async function reconcileTreasury(
   for (const asset of assets) {
     const observed = balances[resources[asset] ?? ''] ?? '0';
     observedBalances[asset] = observed;
-    const deposits = intents.filter(
-      (intent) => intent.asset === asset && intent.executionState === 'finalized',
+    const deposits = finalized(asset);
+    const paid = paidOut.get(asset) ?? '0';
+    const product = booked(
+      deposits.map((intent) => intent.amount),
+      paid,
     );
-    const ofAsset = payouts.filter((row) => row.asset === asset);
-    let paid = total(ofAsset.filter((row) => row.executedAt !== null));
-    const amounts = deposits.map((intent) => intent.amount);
-    let product = booked(amounts, paid);
-    if (decCompare(observed, product) < 0) {
-      // A payout may have been made whose event has not been read yet.
-      const unread: GovernanceProposalRecord[] = [];
-      for (const row of ofAsset) {
-        if (row.executedAt !== null) continue;
-        if ((await proposalStanding(deps, row)).state === 'enacted') unread.push(row);
-      }
-      paid = decSum([paid, total(unread)]);
-      product = booked(amounts, paid);
-    }
     const unreceipted = deposits.filter((intent) => intent.receiptId === null);
     const receipts = booked(
       deposits.filter((intent) => intent.receiptId !== null).map((intent) => intent.amount),

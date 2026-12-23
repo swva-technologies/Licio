@@ -184,10 +184,17 @@ export interface RoomTreasuryPort {
     roomId: string,
     deploymentId: string,
   ): Promise<{ treasuryId: string; account: string } | null>;
+  /** What the ledger has paid out of it, in minor units.  It asks the ledger
+   *  itself while what Licio has read of its log comes to less than `atLeast`,
+   *  and is null when the ledger cannot say. */
+  paidOut(roomId: string, asset: string, atLeast: string): Promise<string | null>;
 }
 
 /** FAIL-CLOSED default: no treasury container, so no ledger action can be built. */
-export const defaultRoomTreasuryPort: RoomTreasuryPort = { treasuryFor: async () => null };
+export const defaultRoomTreasuryPort: RoomTreasuryPort = {
+  treasuryFor: async () => null,
+  paidOut: async () => null,
+};
 
 export type RoomActionDraft =
   | { ok: true; message: Record<string, string> }

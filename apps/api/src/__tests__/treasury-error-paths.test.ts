@@ -745,32 +745,16 @@ describe('seventh review wave (PR #144): divergence halts funds, freeze-safe poi
     };
     // An emergency freeze lands AFTER the writability check, WHILE the version
     // insert is in flight — the pointer write must not clobber it.
-    const rawCharters = services.charters;
-    const deps = {
-      ...services,
-      charters: new Proxy(rawCharters, {
-        get(target, prop) {
-          if (prop === 'insert') {
-            return async (record: Parameters<typeof rawCharters.insert>[0]) => {
-              const inserted = await target.insert(record);
-              const profile = await services.profiles.get(ROOM);
-              if (profile !== null) {
-                await services.profiles.upsert({
-                  ...profile,
-                  freezeState: 'frozen',
-                  freezeReason: 'Emergency mid-publish.',
-                });
-              }
-              return inserted;
-            };
-          }
-          const value = Reflect.get(target, prop, target);
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
-      }),
+    const { charters, profiles } = services;
+    const insert = charters.insert.bind(charters);
+    charters.insert = async (record) => {
+      const inserted = await insert(record);
+      const now = new Date().toISOString();
+      await profiles.setProfileFreeze(ROOM, 'frozen', 'Emergency mid-publish.', now);
+      return inserted;
     };
     const { createCharterVersion } = await import('../treasury/charter.js');
-    const published = await createCharterVersion(deps, {
+    const published = await createCharterVersion(services, {
       roomId: ROOM,
       sections,
       actorUserId: USER,

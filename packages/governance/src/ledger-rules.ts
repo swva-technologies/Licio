@@ -27,6 +27,9 @@ export interface LedgerVoteTiming {
 }
 
 const BPS = 10_000;
+/** The highest share of approvals a rule can ask for.  The ledger's bar is
+ *  exceeded and never met, so one of 100 % could not be passed at all. */
+export const MAX_THRESHOLD = (BPS - 1) / BPS;
 const isPayout = (type: string): boolean => PAYOUT_CATEGORY[type] !== undefined;
 const turns = (seconds: number): bigint => BigInt(Math.ceil(seconds / LEDGER_TURN_SECONDS));
 /** Rounded up, past the noise of a float such as `0.07 * 10_000`. */
@@ -43,7 +46,7 @@ function strictest(pack: LawPack, types: string[], timing: LedgerVoteTiming): Le
   );
   return {
     quorumBps: BigInt(of((type) => pack.quorumRules?.[type]?.minFraction)),
-    // The bar is exceeded, never met, so 100 % could not be passed at all.
+    // Only the bar for a missing rule is above it: a pack with one is not valid.
     thresholdBps: BigInt(
       Math.min(
         BPS - 1,

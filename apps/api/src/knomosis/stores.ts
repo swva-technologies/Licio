@@ -727,10 +727,6 @@ export interface ReconciliationStore {
   clear(): Promise<void>;
 }
 
-/** The final state of the public receipt a payout leaves when its account is
- *  erased before the ledger's entry for it was read: the money may have left. */
-export const UNCONFIRMED_RECEIPT_STATE = 'unconfirmed';
-
 export interface ReceiptMovement {
   roomId: string;
   actionType: string;
@@ -749,14 +745,9 @@ export interface KnomosisReceiptStore {
   ): Promise<KnomosisReceiptRecord | null>;
   listPublicByRoomActions(actionRecordIds: readonly string[]): Promise<KnomosisReceiptRecord[]>;
   listPrivateForUser(userId: string, limit: number): Promise<KnomosisReceiptRecord[]>;
-  /** Write a public receipt in `UNCONFIRMED_RECEIPT_STATE`, over anything but a
-   *  finalized one. */
-  recordUnconfirmed(record: KnomosisReceiptRecord): Promise<void>;
-  /** What actions in this final state moved, per room, action type and asset.
-   *  Read from the PUBLIC receipts, which outlive the account that signed. */
-  sumMovements(
-    finalState: 'finalized' | typeof UNCONFIRMED_RECEIPT_STATE,
-  ): Promise<ReceiptMovement[]>;
+  /** What finalized actions moved, per room, action type and asset.  Read from
+   *  the PUBLIC receipts, which outlive the account that signed. */
+  sumFinalized(): Promise<ReceiptMovement[]>;
   /** WS-L data-rights: hard-delete every receipt OWNED by a user (the private
    *  ones; public receipts carry no owner) on account deletion; returns removed. */
   purgeByUser(userId: string): Promise<number>;
@@ -1937,23 +1928,11 @@ export class InMemoryKnomosisReceiptStore implements KnomosisReceiptStore {
       .map((r) => structuredClone(r));
   }
 
-  async recordUnconfirmed(record: KnomosisReceiptRecord): Promise<void> {
-    // No `await` between the check and the write (the DB does both in one statement).
-    for (const row of this.#rows.values()) {
-      if (row.actionRecordId !== record.actionRecordId || row.kind !== record.kind) continue;
-      if (row.finalState !== 'finalized') {
-        this.#rows.set(row.receiptId, structuredClone({ ...record, receiptId: row.receiptId }));
-      }
-      return;
-    }
-    this.#rows.set(record.receiptId, structuredClone(record));
-  }
-
-  async sumMovements(wanted: string): Promise<ReceiptMovement[]> {
+  async sumFinalized(): Promise<ReceiptMovement[]> {
     const sums = new Map<string, ReceiptMovement>();
     for (const { kind, finalState, payload } of this.#rows.values()) {
       const { room_id: roomId, action_type: actionType, asset, amount } = payload;
-      if (kind !== 'public' || finalState !== wanted) continue;
+      if (kind !== 'public' || finalState !== 'finalized') continue;
       if (typeof roomId !== 'string' || typeof actionType !== 'string') continue;
       if (typeof asset !== 'string' || typeof amount !== 'string') continue;
       const key = `${roomId}/${actionType}/${asset}`;

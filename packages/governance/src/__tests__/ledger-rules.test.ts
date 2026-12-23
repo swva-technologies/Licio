@@ -16,7 +16,7 @@ const pack = {
   thresholdRules: {
     capped_grant: { minAffirmativeFraction: 0.667 },
     bounty: { minAffirmativeFraction: 0.5 },
-    charter_update: { minAffirmativeFraction: 1 },
+    charter_update: { minAffirmativeFraction: 0.99985 },
     steward_rotation: { minAffirmativeFraction: 0.5 },
   },
   treasury: { timelockSeconds: 0 },

@@ -43,7 +43,7 @@ export function ledgerCharterHash(charterHash: string, lawPack: LawPackRecord): 
 }
 
 /** The voting rules a room with this pack has on the ledger. */
-export function ledgerRulesOf(deps: Pick<LedgerCharterDeps, 'wsmProposalConfig'>, pack: LawPack) {
+function ledgerRulesOf(deps: Pick<LedgerCharterDeps, 'wsmProposalConfig'>, pack: LawPack) {
   const config = deps.wsmProposalConfig();
   return ledgerVoteRules(pack, {
     votingSeconds: config.wsmVotingSeconds,

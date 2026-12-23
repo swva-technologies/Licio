@@ -270,7 +270,9 @@ describe('buildRoomTreasuryPort (LI.2)', () => {
     const [treasuryId, deploymentId] = [randomUUID(), randomUUID()];
     const getByRoom = async (roomId: string) =>
       roomId === ROOM ? ({ treasuryId, deploymentId, ledgerRoom: '7' } as TreasuryRecord) : null;
-    const port = buildRoomTreasuryPort({ treasuries: { getByRoom } as TreasuryStore });
+    const port = buildRoomTreasuryPort({
+      treasuries: { getByRoom } as TreasuryStore,
+    } as TreasuryServices);
     // Account 2^63 + 7.
     expect(await port.treasuryFor(ROOM, deploymentId)).toEqual({
       treasuryId,

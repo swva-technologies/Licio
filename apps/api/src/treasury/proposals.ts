@@ -13,7 +13,7 @@
 //               one asks the steward to cancel the proposal on the ledger.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { type LawPack, LEDGER_TURN_SECONDS, PAYOUT_CATEGORY } from '@licio/governance';
+import { LEDGER_TURN_SECONDS, type LedgerVoteRule, PAYOUT_CATEGORY } from '@licio/governance';
 import {
   charterSectionsSchema,
   type GovernanceMode,
@@ -37,7 +37,6 @@ import {
 } from './budgets.js';
 import { readabilityProblems } from './charter.js';
 import { activeLawPack, lawPackRealAssetFailure } from './law-packs.js';
-import { ledgerRulesOf } from './ledger-charter.js';
 import { type LedgerEffectDeps, ledgerEffectOf } from './ledger-effect.js';
 import { ledgerAway, type PayoutLimitDeps, payoutObjection } from './payout-limits.js';
 import { assertGovernanceWritable, type TreasuryGovernanceError, tgErr } from './profile.js';
@@ -105,15 +104,11 @@ export function deterministicProposalId(roomId: string, userId: string, key: str
  *  gives a number to whoever uses it first. */
 export const newLedgerNumber = (): string => (randomBytes(8).readBigUInt64BE() >> 1n).toString();
 
-/** The earliest a payout whose vote opens at `opensAt` could be paid.  The
- *  ledger counts whole turns and the one the vote opens in as the first of them,
- *  however late in it that is, so up to a turn less may pass. */
-export function payableAt(
-  deps: Pick<ProposalDeps, 'wsmProposalConfig'>,
-  pack: LawPack,
-  opensAt: number,
-): number {
-  const { window, delay } = ledgerRulesOf(deps, pack).payoutRule;
+/** The earliest a payout could be paid whose vote opens at `opensAt` under this
+ *  rule, which is the one the ledger holds for the room.  The ledger counts
+ *  whole turns and the one the vote opens in as the first of them, however late
+ *  in it that is, so up to a turn less may pass. */
+export function payableAt({ window, delay }: LedgerVoteRule, opensAt: number): number {
   return opensAt + Number(window + delay - 1n) * LEDGER_TURN_SECONDS * 1000;
 }
 
@@ -256,12 +251,14 @@ export async function createProductionProposal(
   const deliberationEnds = nowMs + deps.wsmProposalConfig().wsmDeliberationSeconds * 1000;
   // Spend preflight (WS-M.4.1c): the caps, the balance and the recipient.
   if (category !== null && amount !== null && asset !== null && recipient !== null) {
+    const room = await deps.gateway()?.getRoom(treasury.ledgerRoom);
+    if (room?.kind !== 'ok') return ledgerAway();
     const objection = await payoutObjection(deps, treasury, active.pack, {
       proposalId,
       category,
       asset,
       amount,
-      payableAt: payableAt(deps, active.pack, deliberationEnds),
+      payableAt: payableAt(room.value.charter.payoutRule, deliberationEnds),
     });
     if (objection !== null) return objection;
     const screen = await deps.compliance.screenAddress({

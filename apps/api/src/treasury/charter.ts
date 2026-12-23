@@ -21,10 +21,11 @@ import {
   type TreasuryGovernanceError,
   tgErr,
 } from './profile.js';
-import type { CharterStore, CharterVersionRecord } from './stores.js';
+import type { CharterStore, CharterVersionRecord, TreasuryTransact } from './stores.js';
 
 export interface CharterDeps extends ProfileDeps {
   charters: CharterStore;
+  transact: TreasuryTransact;
 }
 
 /** The deterministic charter content hash (0x-prefixed SHA-256). */
@@ -83,48 +84,53 @@ export async function createCharterVersion(
   return publishCharterVersion(deps, { ...input, sections: parsed.data });
 }
 
-/** Write the next version and put it in force, whoever decided on it. */
+/** Write the next version, put it in force and record that, whoever decided on it. */
 export async function publishCharterVersion(
   deps: CharterDeps,
   input: { roomId: string; sections: CharterSections; actorUserId: string | null },
 ): Promise<TreasuryGovernanceError | { ok: true; charter: CharterVersionRecord }> {
   const contentHash = charterContentHash(input.sections);
-  for (let attempt = 0; attempt < MAX_VERSION_RETRIES; attempt += 1) {
-    const latest = await deps.charters.latestByRoom(input.roomId);
-    const record: CharterVersionRecord = {
-      charterVersionId: deps.uuid(),
-      roomId: input.roomId,
-      version: (latest?.version ?? 0) + 1,
-      sections: input.sections,
-      contentHash,
-      createdByUserId: input.actorUserId,
-      createdAt: new Date(deps.now()).toISOString(),
-    };
-    const inserted = await deps.charters.insert(record);
-    if (inserted === null) continue; // (room, version) collision — re-read + retry
-    await ensureProfile(deps, input.roomId);
-    // Concurrent publishes: the pointer always lands on the NEWEST version —
-    // re-read the latest so a slower lower-version request can never point the
-    // active profile back at an older charter.  COLUMN-scoped write: a
-    // whole-record upsert from a stale read could clobber a freeze written
-    // between the writability check and here (PR #144 W7).
-    const newest = await deps.charters.latestByRoom(input.roomId);
-    await deps.profiles.setCharterPointer(
-      input.roomId,
-      newest?.charterVersionId ?? inserted.charterVersionId,
-      new Date(deps.now()).toISOString(),
-    );
-    await appendChainedAudit(deps, {
-      roomId: input.roomId,
-      actionType: 'charter_version_created',
-      actorUserId: input.actorUserId,
-      details: {
-        charter_version_id: inserted.charterVersionId,
-        version: inserted.version,
-        content_hash: inserted.contentHash,
-      },
-    });
-    return { ok: true, charter: inserted };
-  }
+  const charter = await deps.transact(async (unit) => {
+    const inUnit = { ...deps, ...unit };
+    for (let attempt = 0; attempt < MAX_VERSION_RETRIES; attempt += 1) {
+      const latest = await unit.charters.latestByRoom(input.roomId);
+      const record: CharterVersionRecord = {
+        charterVersionId: deps.uuid(),
+        roomId: input.roomId,
+        version: (latest?.version ?? 0) + 1,
+        sections: input.sections,
+        contentHash,
+        createdByUserId: input.actorUserId,
+        createdAt: new Date(deps.now()).toISOString(),
+      };
+      const inserted = await unit.charters.insert(record);
+      if (inserted === null) continue; // (room, version) collision — re-read + retry
+      await ensureProfile(inUnit, input.roomId);
+      // Concurrent publishes: the pointer always lands on the NEWEST version —
+      // re-read the latest so a slower lower-version request can never point the
+      // active profile back at an older charter.  COLUMN-scoped write: a
+      // whole-record upsert from a stale read could clobber a freeze written
+      // between the writability check and here (PR #144 W7).
+      const newest = await unit.charters.latestByRoom(input.roomId);
+      await unit.profiles.setCharterPointer(
+        input.roomId,
+        newest?.charterVersionId ?? inserted.charterVersionId,
+        new Date(deps.now()).toISOString(),
+      );
+      await appendChainedAudit(inUnit, {
+        roomId: input.roomId,
+        actionType: 'charter_version_created',
+        actorUserId: input.actorUserId,
+        details: {
+          charter_version_id: inserted.charterVersionId,
+          version: inserted.version,
+          content_hash: inserted.contentHash,
+        },
+      });
+      return inserted;
+    }
+    return null;
+  });
+  if (charter !== null) return { ok: true, charter };
   return tgErr(409, 'charter_contended', 'Charter versioning is busy; please retry.');
 }

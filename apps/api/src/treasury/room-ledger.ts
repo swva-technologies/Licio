@@ -44,14 +44,12 @@ import {
   type ProposalDeps,
   payableAt,
 } from './proposals.js';
-import type { RoomVoterStore, TreasuryRecord, TreasuryTransact } from './stores.js';
+import type { RoomVoterStore, TreasuryRecord } from './stores.js';
 
 export interface RoomLedgerDeps extends ProposalDeps {
   voters: RoomVoterStore;
   /** The platform's own bar for taking part in governance; null when met. */
   governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
-  /** Commit what the ledger did to a proposal with the record of it. */
-  transact: TreasuryTransact;
 }
 
 type DraftInput = Parameters<RoomLedgerPort['draft']>[0];
@@ -352,12 +350,14 @@ async function openingObjection(
   if (category === undefined) return null;
   const active = await activeLawPack(deps, proposal.roomId);
   if (active === null) return refuse('POLICY_CONFLICT', 'The room has no law pack.');
+  const room = await deps.gateway()?.getRoom(treasury.ledgerRoom);
+  if (room?.kind !== 'ok') return LEDGER_AWAY;
   const objection = await payoutObjection(deps, treasury, active.pack, {
     proposalId: proposal.proposalId,
     category,
     asset: proposal.asset ?? '',
     amount: proposal.requestedAmount ?? '',
-    payableAt: payableAt(deps, active.pack, deps.now()),
+    payableAt: payableAt(room.value.charter.payoutRule, deps.now()),
   });
   return objection && refusalOf(objection);
 }

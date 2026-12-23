@@ -331,9 +331,10 @@ as in-flight timing, or by omitting an asset/entity from the comparison.
   is a mismatch (covers the V5 residual). A missing or disagreeing receipt is
   a mismatch too.
 - **Each room's treasury account is compared with the ledger's own balance**:
-  finalized deposits less finalized payouts, less the payouts still in
-  flight and those erased with their account before they were confirmed
-  (public receipts in the state `unconfirmed`, with no owner). Only a *shortfall* is a divergence, because anyone may pay into a
+  finalized deposits less the payouts the ledger made. The room's proposals
+  say which those are, because anyone may enact one without Licio, and the
+  ledger is asked about any whose event has not been read. Only a *shortfall*
+  is a divergence, because anyone may pay into a
   treasury on the ledger directly; money that arrives unannounced is a gift,
   not a loss.
 - **Classification cannot round a material delta to zero**:

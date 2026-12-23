@@ -2170,7 +2170,7 @@ Consumed cross-workstream endpoints: `POST /knomosis/actions/preflight`, `POST /
 
 These structures are stored inside the law-pack bundle (WS-M.1.3a) and referenced by `RoomGovernanceProfile` policy refs:
 - **Quorum policy:** `{ basis: 'eligible_voters' | 'role_class', minFraction: 0..1 }` per proposal type.
-- **Threshold policy:** `{ minAffirmativeFraction: 0..1 }` per proposal type (>0.5 majority, ~0.667 supermajority).
+- **Threshold policy:** `{ minAffirmativeFraction }` per proposal type, above 0 and at most 0.9999, the highest bar the ledger holds (>0.5 majority, ~0.667 supermajority).
 - **Timelock policy:** `{ seconds: positive, max 90d }` per proposal type.
 - **Multisig policy (role definitions):** `{ signers: address[], n: required, m: total, signingRequired: true }` per role/action.
 - **Anti-capture policy:** `{ maxVotingWeightPerAccount, eligibility: { minMembershipDays, minContributions, requireVerifiedIdentity, newWalletCoolingOffDays } }`.

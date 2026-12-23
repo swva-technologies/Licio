@@ -28,6 +28,7 @@ import type {
   ReconciliationSnapshotResult,
 } from '@licio/shared';
 import type { GovernanceAuditStore, GovernanceProposalStore } from '../knomosis/stores.js';
+import type { InMemoryRollback } from '../lib/in-memory-rollback.js';
 
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -224,8 +225,10 @@ export interface CharterStore {
   clear(): Promise<void>;
 }
 
-/** The stores that change in one unit when the ledger enacts a proposal. */
+/** The stores a room's rules and its record of them change in, in one unit. */
 export interface TreasuryUnit {
+  profiles: GovernanceProfileStore;
+  charters: CharterStore;
   proposals: GovernanceProposalStore;
   governanceAudit: GovernanceAuditStore;
 }
@@ -420,8 +423,17 @@ export interface AttestationStore {
 // In-memory adapters
 // ---------------------------------------------------------------------------
 
-export class InMemoryGovernanceProfileStore implements GovernanceProfileStore {
+export class InMemoryGovernanceProfileStore implements GovernanceProfileStore, InMemoryRollback {
   readonly #rows = new Map<string, GovernanceProfileRecord>();
+
+  /** Copies the rows: this store edits them in place. */
+  beginRollback(): () => void {
+    const saved = clone(this.#rows);
+    return () => {
+      this.#rows.clear();
+      for (const [key, row] of saved) this.#rows.set(key, row);
+    };
+  }
 
   async get(roomId: string): Promise<GovernanceProfileRecord | null> {
     const row = this.#rows.get(roomId);
@@ -512,8 +524,15 @@ export class InMemoryGovernanceProfileStore implements GovernanceProfileStore {
   }
 }
 
-export class InMemoryCharterStore implements CharterStore {
+export class InMemoryCharterStore implements CharterStore, InMemoryRollback {
   readonly #rows: CharterVersionRecord[] = [];
+
+  beginRollback(): () => void {
+    const { length } = this.#rows;
+    return () => {
+      this.#rows.length = length;
+    };
+  }
 
   async latestByRoom(roomId: string): Promise<CharterVersionRecord | null> {
     const versions = this.#rows.filter((r) => r.roomId === roomId);

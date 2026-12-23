@@ -9,6 +9,7 @@
 import {
   actionBudgets,
   type createDbClient,
+  type DbExecutor,
   governanceChallenges,
   governanceCharterVersions,
   paymentIntents,
@@ -76,7 +77,7 @@ function mapProfile(row: typeof roomGovernanceProfiles.$inferSelect): Governance
 }
 
 export class DrizzleGovernanceProfileStore implements GovernanceProfileStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async get(roomId: string): Promise<GovernanceProfileRecord | null> {
     const rows = await this.db
@@ -225,7 +226,7 @@ function mapCharter(row: typeof governanceCharterVersions.$inferSelect): Charter
 }
 
 export class DrizzleCharterStore implements CharterStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: DbExecutor) {}
 
   async latestByRoom(roomId: string): Promise<CharterVersionRecord | null> {
     const rows = await this.db
@@ -247,8 +248,11 @@ export class DrizzleCharterStore implements CharterStore {
   }
 
   async insert(record: CharterVersionRecord): Promise<CharterVersionRecord | null> {
-    try {
-      await this.db.insert(governanceCharterVersions).values({
+    // A taken (room, version) is skipped and not raised: an error would abort
+    // the transaction this may run in, and the retry with it.
+    const rows = await this.db
+      .insert(governanceCharterVersions)
+      .values({
         charterVersionId: record.charterVersionId,
         roomId: record.roomId,
         version: record.version,
@@ -256,12 +260,12 @@ export class DrizzleCharterStore implements CharterStore {
         contentHash: record.contentHash,
         createdByUserId: record.createdByUserId,
         createdAt: new Date(record.createdAt),
-      });
-      return record;
-    } catch (error) {
-      if (isUniqueViolation(error)) return null; // (room, version) collision
-      throw error;
-    }
+      })
+      .onConflictDoNothing({
+        target: [governanceCharterVersions.roomId, governanceCharterVersions.version],
+      })
+      .returning({ id: governanceCharterVersions.charterVersionId });
+    return rows.length > 0 ? record : null;
   }
 
   async listByRoom(roomId: string): Promise<CharterVersionRecord[]> {
@@ -1159,6 +1163,8 @@ export function createDrizzleTreasuryStores(db: Db) {
         work({
           proposals: new DrizzleGovernanceProposalStore(tx),
           governanceAudit: new DrizzleGovernanceAuditStore(tx),
+          profiles: new DrizzleGovernanceProfileStore(tx),
+          charters: new DrizzleCharterStore(tx),
         }),
       )) satisfies TreasuryTransact,
   };

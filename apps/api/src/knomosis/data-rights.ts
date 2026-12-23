@@ -9,16 +9,15 @@
 // only — NEVER the financial-domain address hash — mirroring the owner-facing
 // wallet projection.  Reporter/counterparty identities are never included.
 
-import { leaveUnconfirmedReceipt, type ReceiptDeps } from './receipts.js';
-import {
-  type ComprehensionStore,
-  type FinancialWalletStore,
-  type GovernanceAuditStore,
-  type GovernanceProposalStore,
-  type KnomosisActionStore,
-  type ProposalVoteStore,
-  type SimTreasuryStore,
-  TERMINAL_SUBMISSION_STATES,
+import type { ReceiptDeps } from './receipts.js';
+import type {
+  ComprehensionStore,
+  FinancialWalletStore,
+  GovernanceAuditStore,
+  GovernanceProposalStore,
+  KnomosisActionStore,
+  ProposalVoteStore,
+  SimTreasuryStore,
 } from './stores.js';
 
 export interface WalletDataRightsDeps extends ReceiptDeps {
@@ -120,23 +119,13 @@ export async function exportFinancialWalletData(
  * WS-L hard deletion: purge every personal financial row for a user — private
  * receipts, signed actions, and the wallet links
  * themselves.  Public receipts (no owner) are the public ledger and are left
- * intact.  A payout the ledger has not confirmed leaves one too: the treasury
- * still has to account for its money, and the event that would have settled it
- * finds no action any more.  Idempotent (each purge is a filtered delete).
+ * intact.  Idempotent (each purge is a filtered delete).
  */
 export async function purgeFinancialWalletData(
   deps: WalletDataRightsDeps,
   userId: string,
 ): Promise<void> {
   await deps.receipts.purgeByUser(userId);
-  for (const record of await deps.actions.listByActor(userId, MAX_EXPORT_ROWS)) {
-    // A `reserving` action was never sent, so no money can have moved.
-    const sent = record.submissionState !== 'reserving';
-    if (record.actionType !== 'grant_payout' || !sent) continue;
-    if (!TERMINAL_SUBMISSION_STATES.has(record.submissionState)) {
-      await leaveUnconfirmedReceipt(deps, record);
-    }
-  }
   await deps.actions.purgeByUser(userId);
   await deps.wallets.purgeByUser(userId);
   // WS-L.4 simulated-governance personal rows: DELETE the user's OWN votes /

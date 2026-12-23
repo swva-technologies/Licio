@@ -590,16 +590,9 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     await receipts.upsert(
       receiptOf(live.actionRecordId, '8', { kind: 'private', ownerUserId: steward }),
     );
-    // An erased account's payout: over a receipt that is not final, never over one that is.
-    const unconfirmed = { finalState: 'unconfirmed' };
-    await receipts.recordUnconfirmed(receiptOf(dead.actionRecordId, '16', unconfirmed));
-    await receipts.recordUnconfirmed(receiptOf(failed.actionRecordId, '32', unconfirmed));
-    await receipts.recordUnconfirmed(receiptOf(randomUUID(), '64', unconfirmed));
-    const total = async (state: 'finalized' | 'unconfirmed') =>
-      (await receipts.sumMovements(state)).filter((sum) => sum.roomId === roomId);
-    const row = { roomId, actionType: 'grant_payout', asset: 'USDC' };
-    expect(await total('finalized')).toEqual([{ ...row, total: '18446744073709551619' }]);
-    expect(await total('unconfirmed')).toEqual([{ ...row, total: '96' }]);
+    expect((await receipts.sumFinalized()).filter((sum) => sum.roomId === roomId)).toEqual([
+      { roomId, actionType: 'grant_payout', asset: 'USDC', total: '18446744073709551619' },
+    ]);
 
     await db.delete(knomosisActionRecords).where(eq(knomosisActionRecords.roomId, roomId));
     await db.delete(walletAccounts).where(eq(walletAccounts.userId, steward));

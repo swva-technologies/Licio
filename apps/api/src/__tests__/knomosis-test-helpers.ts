@@ -105,6 +105,7 @@ export async function freshKnomosisServices(
       deploymentId === LOCAL_DEPLOYMENT.deployment_id
         ? { treasuryId: TEST_TREASURY_ID, account: TEST_TREASURY_ACCOUNT }
         : null,
+    paidOut: async () => '0',
   };
   await storeKnomosisConfigValue(
     base.events.configStore,

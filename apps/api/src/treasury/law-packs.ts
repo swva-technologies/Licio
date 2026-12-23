@@ -34,10 +34,12 @@ import {
   type TreasuryGovernanceError,
   tgErr,
 } from './profile.js';
+import type { TreasuryTransact } from './stores.js';
 
 export interface LawPackDeps extends ProfileDeps {
   lawPacks: LawPackStore;
   roomMode: RoomModePort;
+  transact: TreasuryTransact;
 }
 
 export interface LawPackValidationReport {
@@ -269,30 +271,33 @@ export async function adoptLawPack(
   return { ok: true, record };
 }
 
-/** Put a pack of the room in force, whoever decided on it. */
+/** Put a pack of the room in force and record that, whoever decided on it. */
 export async function setActiveLawPack(
   deps: LawPackDeps,
   input: { roomId: string; record: LawPackRecord; actorUserId: string | null },
 ): Promise<void> {
   const { record } = input;
-  await ensureProfile(deps, input.roomId);
-  // COLUMN-scoped adoption refs: an upsert built from a stale profile read
-  // could clobber a freeze written after the writability check (PR #144 W7).
-  await deps.profiles.setLawPackRefs(
-    input.roomId,
-    {
-      lawPackId: record.lawPackId,
-      quorumPolicyRef: { lawPackId: record.lawPackId, section: 'quorumRules' },
-      thresholdPolicyRef: { lawPackId: record.lawPackId, section: 'thresholdRules' },
-      timelockPolicyRef: { lawPackId: record.lawPackId, section: 'timelockRules' },
-    },
-    new Date(deps.now()).toISOString(),
-  );
-  await appendChainedAudit(deps, {
-    roomId: input.roomId,
-    actionType: 'law_pack_adopted',
-    actorUserId: input.actorUserId,
-    details: { law_pack_id: record.lawPackId, version: record.version },
+  await deps.transact(async (unit) => {
+    const inUnit = { ...deps, ...unit };
+    await ensureProfile(inUnit, input.roomId);
+    // COLUMN-scoped adoption refs: an upsert built from a stale profile read
+    // could clobber a freeze written after the writability check (PR #144 W7).
+    await unit.profiles.setLawPackRefs(
+      input.roomId,
+      {
+        lawPackId: record.lawPackId,
+        quorumPolicyRef: { lawPackId: record.lawPackId, section: 'quorumRules' },
+        thresholdPolicyRef: { lawPackId: record.lawPackId, section: 'thresholdRules' },
+        timelockPolicyRef: { lawPackId: record.lawPackId, section: 'timelockRules' },
+      },
+      new Date(deps.now()).toISOString(),
+    );
+    await appendChainedAudit(inUnit, {
+      roomId: input.roomId,
+      actionType: 'law_pack_adopted',
+      actorUserId: input.actorUserId,
+      details: { law_pack_id: record.lawPackId, version: record.version },
+    });
   });
 }
 

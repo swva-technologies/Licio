@@ -6,11 +6,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LEDGER_TURN_SECONDS, lawPackSchema } from '@licio/governance';
+import { type LawPack, LEDGER_TURN_SECONDS } from '@licio/governance';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LedgerRoomAction } from '../knomosis/room-events.js';
 import { setGovernanceFreeze } from '../treasury/profile.js';
-import { payableAt } from '../treasury/proposals.js';
+import { createProductionProposal, payableAt } from '../treasury/proposals.js';
 import { loadRegistrar } from '../treasury/registrar.js';
 import { createTreasury } from '../treasury/treasury.js';
 import { registerVoter, syncVoters, voterRegistration, withdrawVoter } from '../treasury/voters.js';
@@ -23,6 +23,7 @@ import {
   draft,
   endDiscussion,
   freshRoomServices,
+  grantDraft,
   lawPackDocument,
   linkWallet,
   NO_SPEND,
@@ -301,26 +302,39 @@ describe('what a member may sign about a proposal', () => {
 describe('the moment a payout could first be paid', () => {
   it('is never after the ledger would pay it, however late in a turn the vote opens', () => {
     const turn = LEDGER_TURN_SECONDS * 1000;
-    const deps = {
-      wsmProposalConfig: () => ({
-        wsmDeliberationSeconds: 0,
-        wsmVotingSeconds: LEDGER_TURN_SECONDS,
-        wsmChallengeWindowSeconds: LEDGER_TURN_SECONDS,
-        wsmExecutionWindowSeconds: LEDGER_TURN_SECONDS,
-      }),
-    };
-    const pack = lawPackSchema.parse({
-      ...lawPackDocument(),
-      timelockRules: {},
-      treasury: { ...(lawPackDocument()['treasury'] as object), timelockSeconds: 0 },
-    });
+    const rule = { quorumBps: 0n, thresholdBps: 0n, window: 1n, delay: 1n, grace: 1n };
     for (const late of [0, 1, turn / 2, turn - 1]) {
       const opened = 5 * turn + late;
       // One turn of voting and one of waiting, after the turn it opens in.
       const paid = 7 * turn;
-      expect(payableAt(deps, pack, opened)).toBeLessThanOrEqual(paid);
-      expect(payableAt(deps, pack, opened)).toBeGreaterThanOrEqual(paid - turn);
+      expect(payableAt(rule, opened)).toBeLessThanOrEqual(paid);
+      expect(payableAt(rule, opened)).toBeGreaterThanOrEqual(paid - turn);
     }
+  });
+});
+
+describe('the spending caps', () => {
+  it('count to when the ledger would pay, whatever Licio’s own timing says by then', async () => {
+    const treasury = lawPackDocument()['treasury'] as LawPack['treasury'];
+    const caps = treasury.caps.map((cap) => ({ ...cap, windowSeconds: (30 * DAY) / 1000 }));
+    const room = await openedRoom({ pack: { treasury: { ...treasury, caps } } });
+    for (let n = 0; n < 2; n += 1) {
+      const { proposalId } = await passedProposal(room);
+      await act(room, VOTER, 'grant_payout', { proposalId });
+    }
+    const create = () =>
+      createProductionProposal(room.treasury, {
+        roomId: ROOM,
+        userId: PROPOSER.userId,
+        create: grantDraft(),
+      });
+    expect(await create()).toMatchObject({ code: 'per_window_cap_exceeded' });
+    const config = room.treasury.wsmProposalConfig();
+    room.treasury.wsmProposalConfig = () => ({
+      ...config,
+      wsmVotingSeconds: (60 * DAY) / 1000,
+    });
+    expect(await create()).toMatchObject({ code: 'per_window_cap_exceeded' });
   });
 });
 
@@ -391,6 +405,57 @@ describe('the charter and the officers', () => {
     );
     await act(room, VOTER, 'charter_update', { proposalId });
     expect((await room.treasury.profiles.get(ROOM))?.lawPackId).toBe(lawPackId);
+  });
+
+  it('puts a pack in force with its audit entry, or not at all', async () => {
+    const room = await openedRoom();
+    const before = (await room.treasury.profiles.get(ROOM))?.lawPackId;
+    const lawPackId = await publishPack(room, lawPackDocument({ version: '2.0.0' }));
+    const { proposalId } = await passedProposal(
+      room,
+      {
+        ...NO_SPEND,
+        proposal_type: 'law_pack_upgrade',
+        requested_action: { kind: 'law_pack_upgrade', law_pack_id: lawPackId },
+      },
+      STEWARD,
+    );
+    const { governanceAudit } = room.knomosis;
+    const append = governanceAudit.appendChained.bind(governanceAudit);
+    governanceAudit.appendChained = async () => {
+      throw new Error('lost');
+    };
+    await expect(act(room, VOTER, 'charter_update', { proposalId })).rejects.toThrow('lost');
+    expect((await room.treasury.profiles.get(ROOM))?.lawPackId).toBe(before);
+    governanceAudit.appendChained = append;
+    await deliver(room);
+    expect((await room.treasury.profiles.get(ROOM))?.lawPackId).toBe(lawPackId);
+    const adopted = (await governanceAudit.listChainedByRoom(ROOM)).filter(
+      (entry) => entry.actionDetails['law_pack_id'] === lawPackId,
+    );
+    expect(adopted.map((entry) => entry.actionType)).toContain('law_pack_adopted');
+  });
+
+  it('publishes a charter with its audit entry, or not at all', async () => {
+    const room = await openedRoom();
+    const { proposalId } = await passedProposal(room, charterChange);
+    const before = [
+      await room.treasury.charters.listByRoom(ROOM),
+      await room.treasury.profiles.get(ROOM),
+    ];
+    const { governanceAudit } = room.knomosis;
+    const append = governanceAudit.appendChained.bind(governanceAudit);
+    governanceAudit.appendChained = async () => {
+      throw new Error('lost');
+    };
+    await expect(act(room, VOTER, 'charter_update', { proposalId })).rejects.toThrow('lost');
+    expect([
+      await room.treasury.charters.listByRoom(ROOM),
+      await room.treasury.profiles.get(ROOM),
+    ]).toEqual(before);
+    governanceAudit.appendChained = append;
+    await deliver(room);
+    expect((await room.treasury.charters.latestByRoom(ROOM))?.sections).toEqual(newSections);
   });
 
   it('does not open a vote on a charter the room has moved on from', async () => {
@@ -503,6 +568,30 @@ describe('what others do on the ledger', () => {
     expect(await room.treasury.proposals.listByRoom(ROOM, 10)).toHaveLength(1);
     if (row === null) throw new Error('no row');
     expect((await standingOf(room, row)).state).toBe('voting');
+  });
+
+  it('a payout made there explains the money that left, before and after it is read', async () => {
+    const room = await openedRoom();
+    const action = await payout(room, '5');
+    await onLedger(room, VOTER, action);
+    await deliver(room);
+    const proposal = { room: action.room, proposal: action.proposal };
+    for (const who of [VOTER, STEWARD]) {
+      await onLedger(room, who, { kind: 'castVote', ...proposal, choice: 'approve' });
+    }
+    room.pass(6 * DAY);
+    const paidOut = (atLeast: string) =>
+      room.knomosis.roomTreasuries.paidOut(ROOM, 'USDC', atLeast);
+    expect(await paidOut('77')).toBe('0');
+    await onLedger(room, STRANGER, { ...action, kind: 'enactPayout' });
+    // Its event is not read yet: the ledger is asked only if money is missing.
+    expect([await paidOut('0'), await paidOut('77')]).toEqual(['0', '77']);
+    const { getProposal } = room.gateway;
+    room.gateway.getProposal = async () => ({ kind: 'unavailable', detail: 'down' });
+    expect(await paidOut('77')).toBeNull();
+    room.gateway.getProposal = getProposal;
+    await deliver(room);
+    expect(await paidOut('0')).toBe('77');
   });
 
   it('a number somebody else used is given up', async () => {

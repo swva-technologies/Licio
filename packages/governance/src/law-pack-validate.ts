@@ -14,7 +14,7 @@
 import { canonicalize } from './canonical-json.js';
 import { decCompare } from './decimal.js';
 import { evaluateTreasuryAction } from './kernel.js';
-import { ledgerVoteRules, PAYOUT_CATEGORY } from './ledger-rules.js';
+import { ledgerVoteRules, MAX_THRESHOLD, PAYOUT_CATEGORY } from './ledger-rules.js';
 import { ledgerVoteStanding } from './ledger-vote.js';
 import type { LawPack } from './schemas/law-pack.js';
 import type { LawPackFixture, LawPackFixtureCorpus } from './schemas/law-pack-fixtures.js';
@@ -137,6 +137,13 @@ export function validateLawPackBundle(pack: LawPack): LawPackProblem[] {
           path: `thresholdRules.${type}`,
           problem:
             'minAffirmativeFraction must be > 0: a zero bar lets a single approval outweigh any number of rejections',
+        });
+      }
+      // The ledger counts in basis points and the bar is exceeded, never met.
+      if (bar.minAffirmativeFraction > MAX_THRESHOLD) {
+        problems.push({
+          path: `thresholdRules.${type}`,
+          problem: `minAffirmativeFraction must be at most ${MAX_THRESHOLD}: the ledger holds no higher bar that a vote can pass`,
         });
       }
     }

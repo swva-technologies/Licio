@@ -17,7 +17,11 @@ import { InMemoryAuditStore } from '../identity/audit.js';
 import { DEFAULT_KNOMOSIS_CONFIG } from '../knomosis/config.js';
 import { defaultCompliancePort, defaultRegionResolverPort } from '../knomosis/ports.js';
 import type { RoomModePort } from '../knomosis/readiness.js';
-import { InMemoryComprehensionStore, InMemoryGovernanceAuditStore } from '../knomosis/stores.js';
+import {
+  InMemoryComprehensionStore,
+  InMemoryGovernanceAuditStore,
+  InMemoryGovernanceProposalStore,
+} from '../knomosis/stores.js';
 import { appendChainedAudit, computeEntryHash, verifyAuditChain } from '../treasury/audit-chain.js';
 import { charterContentHash, createCharterVersion } from '../treasury/charter.js';
 import {
@@ -114,6 +118,7 @@ function buildDeps(overrides: Partial<WsmReadinessDeps> = {}): WsmReadinessDeps 
       return clock;
     },
     uuid: () => crypto.randomUUID(),
+    transact: (work) => work({ ...deps, proposals: new InMemoryGovernanceProposalStore() }),
     ...overrides,
   };
   return Object.assign(deps, { mode });
