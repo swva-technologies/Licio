@@ -64,7 +64,7 @@ pnpm lint:security                  # innerHTML/eval/Function()/javascript:-URL 
                                     #   scripts/dangerous-code-patterns.ts and shared with
                                     #   check:sw, check:update-channel, and
                                     #   check:private-bundle-transparency)
-pnpm lint:lockfile                  # lockfile integrity
+pnpm lint:lockfile                  # lockfile integrity + the pin table matches the overrides
 pnpm audit:advisories               # dependency advisories (npm BULK endpoint; classic `pnpm audit` is retired)
 pnpm check:deps                     # dependency budgets      · check:workspace-deps — boundary enforcement
 pnpm check:policy                   # doctrine documents      · check:prod-parity — dev↔prod adapter/env parity
@@ -275,8 +275,9 @@ licio/
 │                              gate shares
 ├── docs/                   -- SPEC.md, OFFLINE_SPEC.md, PRIVATE_SPEC.md, planning/
 │                               (00-index.md), per-workstream + policy references
-└── .github/workflows/      -- ci.yml (9 jobs), codeql.yml (dependabot RAISES
-                            update PRs but never auto-merges them)
+└── .github/workflows/      -- ci.yml (9 jobs), codeql.yml, advisories.yml
+                            (weekly advisory audit of main; dependabot
+                            RAISES update PRs but never auto-merges them)
 ```
 
 ## Workspace dependency graph
@@ -346,21 +347,21 @@ satisfy an exact peer; drop each once upstream ships the fix (per-CVE
 rationale lives in the commit that added the pin, not here).  The overrides
 live in `pnpm-workspace.yaml` — pnpm >= 10 no longer reads the `pnpm` field
 in `package.json`, so an override placed there is silently ignored.
+`lint:lockfile` fails when an override has no row below, or a row names a
+range the workspace file does not.
 
 | Pin | Reason | Drop when |
 |-----|--------|-----------|
 | `brace-expansion ^5.0.11` | GHSA-mh99-v99m-4gvg / GHSA-rgw5-rvv9-x895 (unbounded-expansion OOM) left no patched release below 5.0.9, and GHSA-6j4f-fj2g-mc7p (<5.0.10) + GHSA-qhr7-859c-m2p7 (<5.0.11) add two stack-exhaustion DoS fixes on top; there is still no backported 1.x/2.x fix | the advisories gain a backported fix, or nothing resolves brace-expansion below 5.0.11 |
-| `filelist ^2.0.2` | pairs with the pin above: the workbox dev chain (`…off-main-thread`→ejs→jake→filelist) pulled `minimatch@5`, whose CJS `require('brace-expansion')` expects the pre-5.x DEFAULT export and throws `expand is not a function` under 5.x.  filelist 2.x moves to `minimatch@^10.2.1`, which uses the patched line | jake ships a release depending on `filelist >= 2` |
-| `ws ^8.23.4` | patched line for viem→isows (GHSA-37g9-w4hg-h9qr pong-flood memory DoS, `<8.23.0`); no `ws` server runs here | viem/isows guarantees `ws >= 8.23.0` |
+| `filelist ^2.0.2` | pairs with the pin above: the workbox dev chain (`…off-main-thread`→ejs→jake→filelist) pulled `minimatch@5`, whose CJS `require('brace-expansion')` expects the pre-5.x DEFAULT export and throws `expand is not a function` under 5.x.  filelist 2.x moves to `minimatch@^10.2.1`, which uses the patched line | `ejs` accepts a `jake` that depends on `filelist >= 2` (jake 13 does; ejs still asks for `jake@^10`) |
 | `fast-uri ^3.1.9` | dev-only toolchain (ajv→workbox-build→vite-plugin-pwa); the 3.x line accumulated host-confusion / SSRF / authority-injection advisories through `<3.1.7` (GHSA-qw65-cvwx-89v3 the latest) | ajv/workbox resolve `fast-uri >= 3.1.9` |
-| `undici ^7.30.5` | test-only (jsdom `fetch`); six advisories through `<7.30.1` (TLS-option drops in Agent/BalancedPool, cross-origin-redirect cache poisoning, renegotiation and content-encoding DoS) | jsdom pins `undici >= 7.30.1` |
 | `cross-spawn ^7.1.2` | dev-only (@capacitor/cli→@ionic/utils-subprocess, workbox→glob→foreground-child); three Windows command/argument-injection advisories through `<7.1.1` | both chains resolve `cross-spawn >= 7.1.1` |
 | `plist ^5.2.2` | dev-only (@capacitor/cli, native-run and simple-plist in the courier chain, iOS paths only); GHSA-rwwr-mcmf-whxp (uncontrolled recursion in the binary plist parser) covers every release `<5.0.1` and those packages still ask for `plist@3`.  5.x is ESM-only: their CommonJS `require('plist')` loads through Node 22's `require(esm)`, and `__importDefault` still finds `parse`/`build` | `@capacitor/cli` and `native-run` resolve `plist >= 5.0.1` themselves |
 | `@xmldom/xmldom ^0.9.12` | dev-only (@capacitor/cli→plist); eleven injection/ReDoS/quadratic-time advisories through `<=0.9.11` | plist resolves `@xmldom/xmldom >= 0.9.12` |
 | `seroval` + `seroval-plugins ^1.6.12` | runtime (TanStack router-core's SSR serializer); three `fromJSON` DoS / callable-invocation advisories through `<=1.6.7` | `@tanstack/router-core` requires `seroval >= 1.6.8` |
 | `source-map-js ^1.2.2` | build/test-only (postcss, tailwind, css-tree, magicast); GHSA-68fv-2mgg-jv7q section-offset DoS `<1.2.2` | postcss/css-tree resolve `source-map-js >= 1.2.2` |
 | `esbuild ^0.28.1` | dev-only toolchain; dedupes onto one audited line | bump with the Vite major |
-| `@noble/curves 2.0.1` + `@noble/ciphers 2.1.1` (EXACT) | `ts-mls@1.6.2` declares them as exact peers (KAT cross-checks guard the pin) | `ts-mls` widens its `@noble/*` peer range |
+| `@noble/curves 2.0.1` + `@noble/ciphers 2.1.1` (EXACT) | `ts-mls@1.6.4` declares them as exact peers (KAT cross-checks guard the pin) | `ts-mls` widens its `@noble/*` peer range |
 
 ## Reading and editing large files
 
@@ -904,7 +905,9 @@ flows against the in-memory `e2e-server`.  Both run in CI.
 static gates, type check, lockfile, dep budget, test & coverage incl.
 `check:neutrality` + `check:lcap-scheduler`, build & size, E2E, security
 audit, native courier APK).  CodeQL (`codeql.yml`) runs `security-extended`
-on push to main, PRs, and weekly.
+on push to main, PRs, and weekly.  `advisories.yml` runs the advisory gate
+against `main` every Monday, because an advisory can be published against an
+unchanged lockfile; the triage routine is in `docs/DEVELOPMENT.md` §12.
 
 ## Vulnerability reporting
 

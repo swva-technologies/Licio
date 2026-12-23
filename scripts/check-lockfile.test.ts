@@ -6,7 +6,12 @@
 // here against the shape a real pnpm lockfile has.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { countPackagesSection } from './check-lockfile.js';
+import {
+  countPackagesSection,
+  pinTableDrift,
+  readOverrides,
+  readPinTable,
+} from './check-lockfile.js';
 
 /** A lockfile fragment with the section layout pnpm actually emits. */
 const lockfile = (packages: string, snapshots = ''): string =>
@@ -228,5 +233,54 @@ describe('counting the packages section', () => {
     const { entries, integrity } = countPackagesSection(real);
     expect(entries).toBeGreaterThan(100);
     expect(integrity).toBe(entries);
+  });
+});
+
+describe('the pin table agrees with the overrides', () => {
+  const workspace = [
+    'packages:',
+    '  - "apps/*"',
+    'overrides:',
+    "  '@scope/a': ^1.2.3 # why",
+    '  b: ^2.0.0',
+    '  b-plugins: ^2.0.0',
+    'minimumReleaseAge: 1440',
+  ].join('\n');
+  const table = (...rows: string[]): string =>
+    [
+      '| Pin | Reason | Drop when |',
+      '|---|---|---|',
+      ...rows,
+      '',
+      '| `later ^9.0.0` | x | y |',
+    ].join('\n');
+  const complete = [
+    '| `@scope/a ^1.2.3` | mentions `other ^9.9.9` | never |',
+    '| `b` + `b-plugins ^2.0.0` | r | d |',
+    '| `peer 1.0.0` (EXACT) | r | d |',
+  ];
+  const drift = (...rows: string[]): string[] =>
+    pinTableDrift(readOverrides(workspace), readPinTable(table(...rows)));
+
+  it('accepts a table that matches, reading only the first column of that table', () => {
+    expect(drift(...complete)).toEqual([]);
+  });
+
+  it('rejects an override with no row', () => {
+    expect(drift(...complete.slice(1))).toEqual([
+      'Override @scope/a ^1.2.3 has no row in the CLAUDE.md pin table',
+    ]);
+  });
+
+  it('rejects a row whose range differs from the override', () => {
+    expect(drift('| `@scope/a ^1.2.2` | r | d |', ...complete.slice(1))).toEqual([
+      'Override @scope/a is ^1.2.3 but the CLAUDE.md pin table says ^1.2.2',
+    ]);
+  });
+
+  it('rejects a row for a pin that is no longer in force', () => {
+    expect(drift(...complete, '| `gone ^1.0.0` | r | d |')).toEqual([
+      'The CLAUDE.md pin table lists gone, which pnpm-workspace.yaml does not pin',
+    ]);
   });
 });
