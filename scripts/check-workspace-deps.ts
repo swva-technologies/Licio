@@ -71,12 +71,9 @@ const ALLOWED_WORKSPACE_DEPS: Record<string, string[]> = {
     // (`check:lcap-p2p-split`) constrain only apps/web's INITIAL bundle; a server-side
     // static import is fine — apps/api is not bundle-budgeted.
     '@licio/lcap-p2p',
-    // WS-S Tier-2 (rendezvous cap): the server-side BLINDNESS-PRESERVING presence verify
-    // binding imports ONLY `@licio/private-p2p/rendezvous-cap` (the BBS verify + context
-    // derivation — not the room engine/MLS).  Verifying a ZK proof reveals nothing beyond
-    // the pseudonym the server already stores (§15.3.1 preserved).  Server-side static
-    // import; apps/api is not bundle-budgeted.
-    '@licio/private-p2p',
+    // NEVER @licio/private-p2p (PRIV-API-RENDEZVOUS-1): the server verifies no room
+    // signature and holds no per-room issuer key, which would be a cross-bucket linking
+    // handle.  The rendezvous cap is verified by peers, not here.
   ],
 };
 
@@ -93,31 +90,31 @@ const WORKSPACE_PACKAGES = [
 ];
 
 const PACKAGE_PATHS: Record<string, string> = {
-  '@licio/shared': resolve(ROOT, 'packages/shared/package.json'),
-  '@licio/db': resolve(ROOT, 'packages/db/package.json'),
-  '@licio/invariants': resolve(ROOT, 'packages/invariants/package.json'),
-  '@licio/ranking': resolve(ROOT, 'packages/ranking/package.json'),
-  '@licio/ai-governance': resolve(ROOT, 'packages/ai-governance/package.json'),
-  '@licio/governance': resolve(ROOT, 'packages/governance/package.json'),
-  '@licio/lcap': resolve(ROOT, 'packages/lcap/package.json'),
-  '@licio/lcap-p2p': resolve(ROOT, 'packages/lcap-p2p/package.json'),
-  '@licio/private-p2p': resolve(ROOT, 'packages/private-p2p/package.json'),
-  web: resolve(ROOT, 'apps/web/package.json'),
-  api: resolve(ROOT, 'apps/api/package.json'),
+  '@licio/shared': 'packages/shared/package.json',
+  '@licio/db': 'packages/db/package.json',
+  '@licio/invariants': 'packages/invariants/package.json',
+  '@licio/ranking': 'packages/ranking/package.json',
+  '@licio/ai-governance': 'packages/ai-governance/package.json',
+  '@licio/governance': 'packages/governance/package.json',
+  '@licio/lcap': 'packages/lcap/package.json',
+  '@licio/lcap-p2p': 'packages/lcap-p2p/package.json',
+  '@licio/private-p2p': 'packages/private-p2p/package.json',
+  web: 'apps/web/package.json',
+  api: 'apps/api/package.json',
 };
 
 const SOURCE_DIRS: Record<string, string> = {
-  '@licio/shared': resolve(ROOT, 'packages/shared/src'),
-  '@licio/db': resolve(ROOT, 'packages/db/src'),
-  '@licio/invariants': resolve(ROOT, 'packages/invariants/src'),
-  '@licio/ranking': resolve(ROOT, 'packages/ranking/src'),
-  '@licio/ai-governance': resolve(ROOT, 'packages/ai-governance/src'),
-  '@licio/governance': resolve(ROOT, 'packages/governance/src'),
-  '@licio/lcap': resolve(ROOT, 'packages/lcap/src'),
-  '@licio/lcap-p2p': resolve(ROOT, 'packages/lcap-p2p/src'),
-  '@licio/private-p2p': resolve(ROOT, 'packages/private-p2p/src'),
-  web: resolve(ROOT, 'apps/web/src'),
-  api: resolve(ROOT, 'apps/api/src'),
+  '@licio/shared': 'packages/shared/src',
+  '@licio/db': 'packages/db/src',
+  '@licio/invariants': 'packages/invariants/src',
+  '@licio/ranking': 'packages/ranking/src',
+  '@licio/ai-governance': 'packages/ai-governance/src',
+  '@licio/governance': 'packages/governance/src',
+  '@licio/lcap': 'packages/lcap/src',
+  '@licio/lcap-p2p': 'packages/lcap-p2p/src',
+  '@licio/private-p2p': 'packages/private-p2p/src',
+  web: 'apps/web/src',
+  api: 'apps/api/src',
 };
 
 const IMPORT_PATTERN = /(?:import|from|require\()\s*['"](@licio\/[^'"/]+)/g;
@@ -137,11 +134,12 @@ function collectSourceFiles(dir: string): string[] {
   return results;
 }
 
-function check(): void {
+/** Every workspace edge under `root` that the allow-list does not permit. */
+export function findBoundaryViolations(root: string): string[] {
   const errors: string[] = [];
 
   for (const [name, pkgPath] of Object.entries(PACKAGE_PATHS)) {
-    const raw = readFileSync(pkgPath, 'utf-8');
+    const raw = readFileSync(resolve(root, pkgPath), 'utf-8');
     const pkg: PackageJson = JSON.parse(raw);
     const allDeps = {
       ...pkg.dependencies,
@@ -165,14 +163,14 @@ function check(): void {
 
     const srcDir = SOURCE_DIRS[name];
     if (!srcDir) continue;
-    const sourceFiles = collectSourceFiles(srcDir);
+    const sourceFiles = collectSourceFiles(resolve(root, srcDir));
 
     for (const filePath of sourceFiles) {
       const content = readFileSync(filePath, 'utf-8');
       for (const match of content.matchAll(IMPORT_PATTERN)) {
         const dep = match[1];
         if (dep && WORKSPACE_PACKAGES.includes(dep) && !allowed.includes(dep)) {
-          const relative = filePath.replace(ROOT, '');
+          const relative = filePath.replace(root, '');
           errors.push(
             `${name} imports ${dep} in ${relative}, which is not in its allow-list: [${allowed.join(', ')}]`,
           );
@@ -181,6 +179,11 @@ function check(): void {
     }
   }
 
+  return errors;
+}
+
+function check(): void {
+  const errors = findBoundaryViolations(ROOT);
   if (errors.length > 0) {
     console.error('Workspace dependency boundary check FAILED:');
     for (const error of errors) {
@@ -192,4 +195,7 @@ function check(): void {
   console.log('Workspace dependency boundaries: OK');
 }
 
-check();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  check();
+}

@@ -4,8 +4,6 @@ import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const DIST_DIR = resolve(import.meta.dirname, '..', 'apps', 'web', 'dist');
-const ASSETS_DIR = join(DIST_DIR, 'assets');
-const OUTPUT_FILE = join(DIST_DIR, 'bundle-size.json');
 
 // SPEC §6.10 budgets the INITIAL JS payload ("Budgeted and code-split;
 // route-level lazy loading"): the entry script plus every chunk index.html
@@ -120,8 +118,8 @@ interface BundleSizeReport {
 }
 
 /** The initial-payload JS files: index.html's entry script + preloads. */
-function initialJsFiles(): Set<string> {
-  const html = readFileSync(join(DIST_DIR, 'index.html'), 'utf8');
+function initialJsFiles(distDir: string): Set<string> {
+  const html = readFileSync(join(distDir, 'index.html'), 'utf8');
   const files = new Set<string>();
   for (const match of html.matchAll(/(?:src|href)="\/assets\/([^"]+\.js)"/g)) {
     const file = match[1];
@@ -130,14 +128,13 @@ function initialJsFiles(): Set<string> {
   return files;
 }
 
-function check(): void {
-  if (!existsSync(ASSETS_DIR)) {
-    console.error('No assets directory found. Build first.');
-    process.exit(1);
-  }
+/** Measure the build in `distDir`, write its report, and return every budget it breaks. */
+export function measureBundle(distDir: string): string[] {
+  const assetsDir = join(distDir, 'assets');
+  if (!existsSync(assetsDir)) return ['No assets directory found. Build first.'];
 
-  const files = readdirSync(ASSETS_DIR);
-  const initialFiles = initialJsFiles();
+  const files = readdirSync(assetsDir);
+  const initialFiles = initialJsFiles(distDir);
   let totalJsGzipped = 0;
   let totalCssGzipped = 0;
   let totalJsRaw = 0;
@@ -153,7 +150,7 @@ function check(): void {
   const assets: Array<{ name: string; raw: number; gzipped: number }> = [];
 
   for (const file of files) {
-    const filePath = join(ASSETS_DIR, file);
+    const filePath = join(assetsDir, file);
     const content = readFileSync(filePath);
     const gzipped = gzipSync(content);
 
@@ -227,7 +224,7 @@ function check(): void {
     assets,
   };
 
-  writeFileSync(OUTPUT_FILE, `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(join(distDir, 'bundle-size.json'), `${JSON.stringify(report, null, 2)}\n`);
 
   const formatSize = (bytes: number) => `${(bytes / 1024).toFixed(1)}KB`;
 
@@ -287,6 +284,11 @@ function check(): void {
     );
   }
 
+  return errors;
+}
+
+function check(): void {
+  const errors = measureBundle(DIST_DIR);
   if (errors.length > 0) {
     console.error('\nBundle size check FAILED:');
     for (const error of errors) {
@@ -298,4 +300,7 @@ function check(): void {
   console.log('\nBundle size check passed.');
 }
 
-check();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  check();
+}

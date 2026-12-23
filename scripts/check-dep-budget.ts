@@ -15,15 +15,16 @@ interface Budget {
 }
 
 const BUDGETS: Budget[] = [
-  { workspace: 'apps/web', path: resolve(ROOT, 'apps/web/package.json'), limit: 15 },
-  { workspace: 'apps/api', path: resolve(ROOT, 'apps/api/package.json'), limit: 20 },
+  { workspace: 'apps/web', path: 'apps/web/package.json', limit: 15 },
+  { workspace: 'apps/api', path: 'apps/api/package.json', limit: 20 },
 ];
 
-function check(): void {
+/** Every workspace under `root` at or over its production-dependency budget. */
+export function findBudgetOverruns(root: string): string[] {
   const errors: string[] = [];
 
   for (const budget of BUDGETS) {
-    const raw = readFileSync(budget.path, 'utf-8');
+    const raw = readFileSync(resolve(root, budget.path), 'utf-8');
     const pkg: PackageJson = JSON.parse(raw);
     const deps = pkg.dependencies ?? {};
 
@@ -49,6 +50,11 @@ function check(): void {
     }
   }
 
+  return errors;
+}
+
+function check(): void {
+  const errors = findBudgetOverruns(ROOT);
   if (errors.length > 0) {
     console.error('\nDependency budget check FAILED:');
     for (const error of errors) {
@@ -60,4 +66,7 @@ function check(): void {
   console.log('\nDependency budget check passed.');
 }
 
-check();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  check();
+}

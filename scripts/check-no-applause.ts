@@ -13,20 +13,20 @@ import { blankCommentsIn } from './gate-comments.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SCAN_DIRS = [
-  resolve(ROOT, 'apps/web/src/components'),
-  resolve(ROOT, 'apps/web/src/routes'),
+  'apps/web/src/components',
+  'apps/web/src/routes',
   // The LCAP offline data plane (WS-R.14.3) — no applause may cross peers either.
-  resolve(ROOT, 'packages/lcap/src'),
-  resolve(ROOT, 'packages/lcap-p2p/src'),
-  resolve(ROOT, 'apps/web/src/lcap'),
-  resolve(ROOT, 'apps/api/src/lcap'),
+  'packages/lcap/src',
+  'packages/lcap-p2p/src',
+  'apps/web/src/lcap',
+  'apps/api/src/lcap',
   // The WS-R.15.4 native courier shell (its hand-written TS surface; the generated
   // android/ build artifacts are skipped by SKIP_DIRS below).
-  resolve(ROOT, 'apps/courier'),
+  'apps/courier',
   // The WS-S Private P2P rooms plane (cross-plane doctrine §4) — no applause may
   // appear in any private schema/crypto/reducer/UI tree either.
-  resolve(ROOT, 'packages/private-p2p/src'),
-  resolve(ROOT, 'apps/web/src/private-p2p'),
+  'packages/private-p2p/src',
+  'apps/web/src/private-p2p',
 ];
 
 // Directories never worth walking (deps + generated native/build output).
@@ -65,9 +65,10 @@ function collect(dir: string): string[] {
   return out;
 }
 
-function main(): void {
+/** Every applause affordance in the scanned trees under `root`. */
+export function findApplause(root: string): string[] {
   const errors: string[] = [];
-  const files = SCAN_DIRS.flatMap(collect);
+  const files = SCAN_DIRS.flatMap((dir) => collect(resolve(root, dir)));
   // Blank comments through the PARSER, whole-file, rather than per line with a
   // regex: doctrine is DISCUSSED in prose all over this repository ("never a
   // downvote"), and the old per-line stripper could not see a `/*` inside a
@@ -89,12 +90,17 @@ function main(): void {
       if (!code.trim()) return;
       for (const { pattern, message } of FORBIDDEN) {
         if (pattern.test(code)) {
-          errors.push(`${file.replace(ROOT, '')}:${i + 1}: ${message}`);
+          errors.push(`${file.replace(root, '')}:${i + 1}: ${message}`);
         }
       }
     });
   }
 
+  return errors;
+}
+
+function main(): void {
+  const errors = findApplause(ROOT);
   if (errors.length > 0) {
     console.error('No-applause scan FAILED — forbidden affordance(s) found:');
     for (const error of errors) console.error(`  - ${error}`);
@@ -103,4 +109,7 @@ function main(): void {
   console.log('No-applause scan passed: no applause affordances in the component or route trees.');
 }
 
-main();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  main();
+}

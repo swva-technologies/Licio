@@ -7,8 +7,13 @@
 // fail-closed on unknown labels.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { type BulkAdvisory, extractLockfilePackages, filterFindings } from '../audit-advisories.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  type BulkAdvisory,
+  extractLockfilePackages,
+  filterFindings,
+  postBulk,
+} from '../audit-advisories.js';
 
 const FIXTURE = `lockfileVersion: '9.0'
 
@@ -89,5 +94,33 @@ describe('audit-advisories (the bulk-endpoint pnpm-audit replacement)', () => {
     expect(highAndUp[0]?.versions).toEqual(['1.0.0']);
     const all = filterFindings(response, posted, 'low');
     expect(all).toHaveLength(3);
+  });
+});
+
+describe('postBulk degrades closed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const respond = (...replies: Array<() => Promise<Response>>) => {
+    const fetch = vi.fn<() => Promise<Response>>();
+    for (const reply of replies) fetch.mockImplementationOnce(reply);
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+  const down = (): Promise<Response> => Promise.reject(new Error('ECONNRESET'));
+
+  it('retries once, then returns the answer', async () => {
+    const fetch = respond(down, () => Promise.resolve(Response.json({ zod: [] })));
+    await expect(postBulk({ zod: ['4.0.0'] })).resolves.toEqual({ zod: [] });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws when the endpoint stays unreachable', async () => {
+    respond(down, down);
+    await expect(postBulk({})).rejects.toThrow('ECONNRESET');
+  });
+
+  it('throws on an error status instead of reading its body as "no findings"', async () => {
+    const gone = (): Promise<Response> => Promise.resolve(Response.json({}, { status: 410 }));
+    respond(gone, gone);
+    await expect(postBulk({})).rejects.toThrow('responded 410');
   });
 });

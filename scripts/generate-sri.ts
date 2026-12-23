@@ -5,9 +5,6 @@ import { join, resolve } from 'node:path';
 import { parse } from 'node-html-parser';
 
 const DIST_DIR = resolve(import.meta.dirname, '..', 'apps', 'web', 'dist');
-const ASSETS_DIR = join(DIST_DIR, 'assets');
-const INDEX_HTML = join(DIST_DIR, 'index.html');
-const OUTPUT_FILE = join(DIST_DIR, 'sri-manifest.json');
 
 function computeSri(filePath: string): string {
   const content = readFileSync(filePath);
@@ -15,23 +12,26 @@ function computeSri(filePath: string): string {
   return `sha384-${hash}`;
 }
 
-function generate(): void {
-  if (!existsSync(ASSETS_DIR)) {
+/** Hash the assets in `distDir`, and pin each one index.html loads to its hash. */
+export function generateSri(distDir: string): void {
+  const assetsDir = join(distDir, 'assets');
+  const indexHtml = join(distDir, 'index.html');
+  if (!existsSync(assetsDir)) {
     console.log('No assets directory found. Skipping SRI generation.');
     return;
   }
 
   const manifest: Record<string, string> = {};
-  const files = readdirSync(ASSETS_DIR);
+  const files = readdirSync(assetsDir);
 
   for (const file of files) {
     if (file.endsWith('.js') || file.endsWith('.css')) {
-      const filePath = join(ASSETS_DIR, file);
+      const filePath = join(assetsDir, file);
       manifest[file] = computeSri(filePath);
     }
   }
 
-  writeFileSync(OUTPUT_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(join(distDir, 'sri-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`SRI manifest generated: ${Object.keys(manifest).length} assets`);
 
   for (const [file, integrity] of Object.entries(manifest)) {
@@ -40,7 +40,7 @@ function generate(): void {
 
   let html: string;
   try {
-    html = readFileSync(INDEX_HTML, 'utf-8');
+    html = readFileSync(indexHtml, 'utf-8');
   } catch {
     console.log('No index.html found. Skipping SRI injection.');
     return;
@@ -71,9 +71,12 @@ function generate(): void {
   }
 
   if (injected > 0) {
-    writeFileSync(INDEX_HTML, root.toString());
+    writeFileSync(indexHtml, root.toString());
     console.log(`SRI attributes injected into ${injected} elements in index.html`);
   }
 }
 
-generate();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  generateSri(DIST_DIR);
+}

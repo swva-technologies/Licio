@@ -45,7 +45,7 @@ const AGPL_COMPATIBLE_LICENSES = new Set([
   'Python-2.0',
 ]);
 
-function isLicenseCompatible(license: string): boolean {
+export function isLicenseCompatible(license: string): boolean {
   if (AGPL_COMPATIBLE_LICENSES.has(license)) return true;
   const parts = license.split(/\s+OR\s+/).map((p) => p.replace(/^\(|\)$/g, '').trim());
   return parts.some((p) => AGPL_COMPATIBLE_LICENSES.has(p));
@@ -160,4 +160,7 @@ function generate(): void {
   console.log('License compatibility check passed.');
 }
 
-generate();
+// Run as a script, but stay importable by the tests.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  generate();
+}
