@@ -18,8 +18,9 @@ entries:
     title: Delegated voting weight is counted twice when one member splits an `all` and a `type:` delegation across two different delegates
     location: apps/api/src/treasury/proposals.ts:898
     evidence:
-      - path: apps/api/src/treasury/proposals.ts
-        contains: delegatorsAlreadyConsumed
+      - path: packages/db/drizzle/0132_room_votes_on_the_ledger.sql
+        contains: DROP TABLE "knomosis"."delegation_record"
+    note: First fixed in the tally, then removed. Delegation is gone since pull request 231, and the ledger counts one member, one vote.
 
   - id: JUL-002
     source: 2026-07-28 deep audit
@@ -29,8 +30,9 @@ entries:
     title: Revoking a delegation after the delegate has voted lets the delegator cast the same unit a second time
     location: apps/api/src/treasury/proposals.ts:881
     evidence:
-      - path: apps/api/src/treasury/proposals.ts
-        contains: delegatorsAlreadyConsumed
+      - path: packages/db/drizzle/0132_room_votes_on_the_ledger.sql
+        contains: DROP TABLE "knomosis"."delegation_record"
+    note: First fixed in the tally, then removed. Delegation is gone since pull request 231, and the ledger counts one member, one vote.
 
   - id: JUL-003
     source: 2026-07-28 deep audit
@@ -62,8 +64,9 @@ entries:
     title: The `reputation_bounded` weight model always resolves weight 0, so every proposal in a room that adopts it is rejected
     location: apps/api/src/treasury/proposals.ts:828
     evidence:
-      - path: apps/api/src/__tests__/treasury-proposals.test.ts
-        contains: "reputation_bounded weight (§17.5: the fact has to be wired)"
+      - path: packages/governance/src/schemas/law-pack.ts
+        contains: export const weightModelSchema = z.literal('one_civic_account_one_vote');
+    note: Pull request 231 removed the model. A law pack can name no other weight than one member, one vote.
 
   - id: JUL-006
     source: 2026-07-28 deep audit
@@ -73,8 +76,9 @@ entries:
     title: A grant with any rejected milestone can never reach `paid`, permanently blocking the recipient's last wallet unlink
     location: apps/api/src/treasury/intents.ts:1009
     evidence:
-      - path: apps/api/src/__tests__/treasury-payments.test.ts
-        contains: "a REJECTED tranche leaves the denominator: the grant still reaches paid"
+      - path: packages/db/drizzle/0132_room_votes_on_the_ledger.sql
+        contains: DROP TYPE "knomosis"."grant_milestone_state"
+    note: Pull request 231 removed grants with milestones. Each payout is a proposal of its own on the ledger.
 
   - id: JUL-007
     source: 2026-07-28 deep audit
@@ -614,8 +618,8 @@ entries:
     location: apps/api/src/treasury/scheduler.ts:57
     evidence:
       - path: apps/api/src/__tests__/treasury-services.test.ts
-        contains: "isolates ONE poison room: every room after it still settles"
-    note: The per-room queries remain, bounded by `WSM_SWEEP_CONCURRENCY`.
+        contains: "isolates ONE poison treasury: every treasury after it still reconciles"
+    note: The queries per treasury remain, bounded by `WSM_SWEEP_CONCURRENCY`.
 
   - id: JUL-052
     source: 2026-07-28 deep audit
@@ -1188,7 +1192,8 @@ entries:
     location: apps/api/src/routes/room-governance.ts:170
     evidence:
       - path: apps/api/src/routes/room-governance.ts
-        contains: so the assignment is proved rather than asserted
+        contains: productionProposalView(getTreasuryServices(), row, viewerUserId)
+    note: The function is gone since pull request 231. A proposal's state is worked out from the ledger's record, so no database value is widened.
 
   - id: JUL-102
     source: 2026-07-28 deep audit
@@ -1415,7 +1420,7 @@ entries:
     title: The Knomosis client matches the real gateway on no endpoint checked
     evidence:
       - path: apps/api/src/__tests__/knomosis-gateway-contract.test.ts
-        contains: reads balances, the action budget and a room
+        contains: reads balances, the action budget, a room and its proposal
       - path: .github/workflows/ci.yml
         contains: "name: Knomosis Contract"
     note: Closed by pull request 226, which runs the client against the gateway built from the pinned Knomosis commit. The pinned deployment is still local.

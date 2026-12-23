@@ -68,8 +68,8 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Id | Severity | Owner | Finding | Evidence |
 |---|---|---|---|---|
-| JUL-001 | high | CR.7 | Delegated voting weight is counted twice when one member splits an `all` and a `type:` delegation across two different delegates | `apps/api/src/treasury/proposals.ts` |
-| JUL-002 | high | CR.7 | Revoking a delegation after the delegate has voted lets the delegator cast the same unit a second time | `apps/api/src/treasury/proposals.ts` |
+| JUL-001 | high | CR.7 | Delegated voting weight is counted twice when one member splits an `all` and a `type:` delegation across two different delegates. *First fixed in the tally, then removed. Delegation is gone since pull request 231, and the ledger counts one member, one vote.* | `packages/db/drizzle/0132_room_votes_on_the_ledger.sql` |
+| JUL-002 | high | CR.7 | Revoking a delegation after the delegate has voted lets the delegator cast the same unit a second time. *First fixed in the tally, then removed. Delegation is gone since pull request 231, and the ledger counts one member, one vote.* | `packages/db/drizzle/0132_room_votes_on_the_ledger.sql` |
 | JUL-003 | high | CR.7 | Steward-election turnout denominator is read live at settle | `packages/db/drizzle/meta/_journal.json` |
 | JUL-004 | high | CR.7 | WS-M proposal quorum denominator is recomputed at settle | `packages/db/drizzle/meta/_journal.json` |
 | JUL-007 | high | CR.2 | WebAuthn `requireUserVerification: true` cannot fail — every test fixture hard-codes the UV flag | `apps/api/src/identity/__tests__/webauthn-user-verification.test.ts` |
@@ -83,8 +83,8 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-057 | high | TB.7 | CLAUDE.md claims apps/web loads `@licio/lcap` by dynamic import only and that split gates enforce it; no such gate exists and the tree is full of static value imports | `CLAUDE.md` |
 | DEC-003 | high | KI.1 | The Knomosis client matches the real gateway on no endpoint checked. *Closed by pull request 226, which runs the client against the gateway built from the pinned Knomosis commit. The pinned deployment is still local.* | `apps/api/src/__tests__/knomosis-gateway-contract.test.ts`, `.github/workflows/ci.yml` |
 | DEC-006 | high | SG.1 | Open high and critical dependency advisories. *`pnpm audit:advisories` reported no finding at or above high on 2026-12-23. The gate runs on every pull request.* | `pnpm-workspace.yaml` |
-| JUL-005 | medium | CR.7 | The `reputation_bounded` weight model always resolves weight 0, so every proposal in a room that adopts it is rejected | `apps/api/src/__tests__/treasury-proposals.test.ts` |
-| JUL-006 | medium | CR.7 | A grant with any rejected milestone can never reach `paid`, permanently blocking the recipient's last wallet unlink | `apps/api/src/__tests__/treasury-payments.test.ts` |
+| JUL-005 | medium | CR.7 | The `reputation_bounded` weight model always resolves weight 0, so every proposal in a room that adopts it is rejected. *Pull request 231 removed the model. A law pack can name no other weight than one member, one vote.* | `packages/governance/src/schemas/law-pack.ts` |
+| JUL-006 | medium | CR.7 | A grant with any rejected milestone can never reach `paid`, permanently blocking the recipient's last wallet unlink. *Pull request 231 removed grants with milestones. Each payout is a proposal of its own on the ledger.* | `packages/db/drizzle/0132_room_votes_on_the_ledger.sql` |
 | JUL-008 | medium | CR.2 | `RedisTokenStore.consume` — the PRODUCTION single-use CSRF path — is never called by any test | `apps/api/src/__tests__/csrf.test.ts` |
 | JUL-009 | medium | CR.2 | The per-account auth lockout (429 + Retry-After) is never exercised at any /v1/auth route | `apps/api/src/__tests__/auth-extended.test.ts` |
 | JUL-010 | medium | CR.4 | AES-GCM IV uniqueness in draft encryption is never asserted — a fixed nonce would keep every test green | `apps/web/src/offline/draft-crypto.test.ts` |
@@ -99,7 +99,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-045 | medium | PF.4 | Comment page fetches the reply forest one parent at a time — 200 queries per /stories/:id/comments request | `apps/api/src/__tests__/forum-comment-page.test.ts` |
 | JUL-046 | medium | PF.3 | Admin invariant dashboards full-table-scan `invariant_outputs` into the Node heap | `apps/api/src/__tests__/invariants-admin.test.ts` |
 | JUL-047 | medium | PF.4 | `makeAuthorResolver` documents "no N+1 on a 50-row page" but issues one getUser per distinct author | `apps/api/src/__tests__/forum.test.ts` |
-| JUL-051 | medium | PF.5 | Treasury scheduler sweeps every room per tick with per-room queries, and one failure aborts the remainder. *The per-room queries remain, bounded by `WSM_SWEEP_CONCURRENCY`.* | `apps/api/src/__tests__/treasury-services.test.ts` |
+| JUL-051 | medium | PF.5 | Treasury scheduler sweeps every room per tick with per-room queries, and one failure aborts the remainder. *The queries per treasury remain, bounded by `WSM_SWEEP_CONCURRENCY`.* | `apps/api/src/__tests__/treasury-services.test.ts` |
 | JUL-061 | medium | SR.0 | Tier-2 rendezvous presence proof is not bound to the announcement it rides in, so any member can lift an honest device's cap and evict it from discovery. *Fixed in the frozen plane.* | `packages/private-p2p/src/rendezvous-cap/credential.ts` |
 | JUL-062 | medium | SR.0 | `envelope.signature` accepts non-canonical base64url, so 15 byte-distinct envelopes verify for one op and are misreported as a device fork. *Fixed in the frozen plane.* | `packages/private-p2p/src/__tests__/validate-op.test.ts` |
 | JUL-065 | medium | CR.5 | validate() binds a checkpoint inclusion proof to the record's room using the UNSIGNED proof.room_id, so any room authority can elevate another room's record to `checkpointed` | `packages/lcap/src/__tests__/validate.test.ts` |
@@ -159,7 +159,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-098 | low | CR | `requestWalletUnlink` throws a raw `ZodError` where every other client call path throws `ApiClientError`, and the wallet UI renders `error.message` verbatim | `apps/web/src/lib/wallet-api.test.ts` |
 | JUL-099 | low | CR | `tgError` types its context as `{ json: (body: unknown, status: never) => Response }`, erasing the RPC contract for ~20 treasury-governance error branches | `apps/api/src/routes/treasury-governance.ts` |
 | JUL-100 | low | CR | `PATCH /moderation/config` invents a sixth error shape (`fields: [{key, message}]`) for a validation failure the contract already has a channel for | `apps/api/src/routes/moderation-console.ts` |
-| JUL-101 | low | CR | `toWireProductionProposal` widens two DB values into narrower wire unions with `as`, disabling the compile error that would catch a future union divergence | `apps/api/src/routes/room-governance.ts` |
+| JUL-101 | low | CR | `toWireProductionProposal` widens two DB values into narrower wire unions with `as`, disabling the compile error that would catch a future union divergence. *The function is gone since pull request 231. A proposal's state is worked out from the ledger's record, so no database value is widened.* | `apps/api/src/routes/room-governance.ts` |
 | JUL-102 | low | CR | `existingStoryId` is written and read on `ApiClientError` through matching casts, so a rename on either side is silent | `apps/web/src/lib/api.test.ts` |
 | JUL-103 | low | SR.0 | Workbox's generated ungated SKIP_WAITING listener nullifies the private-bundle service-worker activation gate | `apps/web/src/__tests__/sw-push.test.ts` |
 | JUL-104 | low | SR.0 | Middle-click (auxclick) on a UGC/citation link navigates to a blocklisted drainer domain without the §18.5 interstitial | `apps/web/src/components/ugc/UgcBody.test.tsx` |
