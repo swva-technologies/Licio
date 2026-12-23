@@ -16,6 +16,7 @@ export * from './election.js';
 export * from './kernel.js';
 export * from './law-pack-validate.js';
 export * from './lawmaking.js';
+export * from './ledger-vote.js';
 export * from './lifecycle.js';
 export * from './moderation-bound.js';
 export * from './proposal-tally.js';

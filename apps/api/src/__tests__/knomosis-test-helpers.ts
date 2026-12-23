@@ -308,3 +308,38 @@ export async function signedTypedData(
     message: message as Record<string, unknown>,
   });
 }
+
+/** Vote a payout through in a room of the test ledger, opening the room if it
+ *  is not there; returns the proposal's number, ready to enact. */
+export function passPayout(
+  gateway: FakeKnomosisGateway,
+  room: string,
+  paid: { resource: string; recipient: string; amount: string },
+): string {
+  const { rooms } = gateway;
+  const officer = '9001';
+  const member = '9002';
+  if (!rooms.has(room)) gateway.openRoom(room, officer);
+  const ids = { room: BigInt(room), proposal: 0n };
+  while (rooms.proposal(room, `${ids.proposal}`) !== null) ids.proposal += 1n;
+  const act = (signer: string, action: Parameters<typeof rooms.apply>[1]) => {
+    const refused = rooms.apply(signer, action, () => true);
+    if (refused !== null) throw new Error(`the test ledger refused: ${JSON.stringify(refused)}`);
+  };
+  const registrar = rooms.room(room)?.registrar ?? '';
+  act(registrar, { kind: 'setRole', room: ids.room, actor: BigInt(member), member: true });
+  rooms.turn += 1n;
+  act(member, {
+    kind: 'proposePayout',
+    ...ids,
+    resource: BigInt(paid.resource),
+    recipient: BigInt(paid.recipient),
+    amount: BigInt(paid.amount),
+  });
+  act(member, { kind: 'castVote', ...ids, choice: 'approve' });
+  act(registrar, { kind: 'setRole', room: ids.room, actor: BigInt(member), member: false });
+  const rule = rooms.proposal(room, `${ids.proposal}`)?.rule;
+  if (rule === undefined) throw new Error('no proposal');
+  rooms.turn += rule.window + rule.delay;
+  return `${ids.proposal}`;
+}

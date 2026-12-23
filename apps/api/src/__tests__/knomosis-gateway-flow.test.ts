@@ -35,6 +35,7 @@ import {
   depositMessage,
   freshKnomosisServices,
   LOCAL_DEPLOYMENT,
+  passPayout,
   resetKnomosisFixture,
   signedLedgerAction,
   TEST_TREASURY_ACCOUNT,
@@ -740,7 +741,13 @@ describe('WS-L.3.3 ingestion', () => {
     const h = await setup({ rooms: room('testnet', { steward: true }) });
     h.fixture.knomosis.lawPacks = grantCap(() => '1000000');
     h.fixture.gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '6000');
-    const record = await submitted(h, await payout(h));
+    const request = await payout(h);
+    passPayout(h.fixture.gateway, '7', {
+      resource: USDC,
+      recipient: request.typedDataMessage['recipientAccount'] ?? '',
+      amount: '5000',
+    });
+    const record = await submitted(h, request);
     await ingest(h);
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
   });
