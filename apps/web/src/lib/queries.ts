@@ -13,6 +13,7 @@ import type {
   LensCreateRequest,
   NotificationPreferences,
   PaymentIntentState,
+  ProductionProposalState,
   RoomCreateRequest,
   RoomJoinModel,
   RoomPostingPolicy,
@@ -965,19 +966,34 @@ export function useTreasuryTabQuery(roomId: string, enabled: boolean) {
   });
 }
 
+/** The states of a proposal that an action on the ledger can change.  A vote
+ *  that was just opened still reads `ready` until the ledger shows it. */
+const LEDGER_MOVES: ReadonlySet<ProductionProposalState> = new Set([
+  'ready',
+  'unavailable',
+  'voting',
+  'waiting',
+  'enactable',
+]);
+
+/** The ledger tells the browser nothing, so the list is read again while one of
+ *  its proposals can still move there. */
+export function proposalsPollInterval(
+  proposals: readonly treasuryApi.ProposalListItem[],
+): number | false {
+  const moving = proposals.some(
+    (item) => treasuryApi.isProductionProposal(item) && LEDGER_MOVES.has(item.state),
+  );
+  return moving ? 60_000 : false;
+}
+
 /** WS-M.4.1a — the mode-aware proposal list (production OR simulated). */
 export function useProposalListQuery(roomId: string, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.governanceProposals(roomId),
     queryFn: () => treasuryApi.fetchProposals(roomId),
     ...cachePolicy.room,
-    // A vote moves on the ledger, which tells the browser nothing.
-    refetchInterval: (query) =>
-      query.state.data?.proposals.some(
-        (item) => treasuryApi.isProductionProposal(item) && item.vote !== null && !item.enacted_at,
-      )
-        ? 60_000
-        : false,
+    refetchInterval: (query) => proposalsPollInterval(query.state.data?.proposals ?? []),
     enabled,
   });
 }

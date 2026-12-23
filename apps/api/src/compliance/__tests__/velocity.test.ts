@@ -30,14 +30,14 @@ describe('the compliance mapping SSOT (WS-N.1.1c)', () => {
       kind: 'user',
       ref: USER,
     });
-    expect(reviewSubjectForAction('grant_payout', actor)).toEqual({
-      kind: 'room',
-      ref: actor.roomId,
-    });
+    // One review from the opening of its vote to its enactment.
+    for (const step of ['payout_proposal', 'grant_payout'] as const) {
+      expect(reviewSubjectForAction(step, actor)).toEqual({ kind: 'room', ref: actor.roomId });
+    }
   });
 
   it('governance moves nothing, so the actor stands as subject', () => {
-    for (const type of ['proposal_vote', 'payout_proposal', 'room_open'] as const) {
+    for (const type of ['proposal_vote', 'charter_proposal', 'room_open'] as const) {
       expect(reviewSubjectForAction(type, actor)).toEqual({ kind: 'user', ref: USER });
     }
   });

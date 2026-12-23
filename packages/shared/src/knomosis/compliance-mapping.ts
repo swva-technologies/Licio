@@ -92,7 +92,8 @@ export interface ReviewSubject {
  *
  *   • money paid IN: the payer.
  *   • money paid OUT of a room treasury: the ROOM, not whoever enacted it.  The
- *     members decided it, and one payout must have one review.
+ *     members decide it, and one payout must have one review, from the
+ *     opening of its vote to its enactment, whoever takes either step.
  *   • governance moves nothing, so it never reaches the high-value branch.
  *
  * Derived from the ACTION, not the cell: the cell collapses to
@@ -103,7 +104,7 @@ export function reviewSubjectForAction(
   actionType: KnomosisSignedActionType,
   actor: { userId: string; roomId: string },
 ): ReviewSubject {
-  return actionType === 'grant_payout'
+  return actionType === 'payout_proposal' || actionType === 'grant_payout'
     ? { kind: 'room', ref: actor.roomId }
     : { kind: 'user', ref: actor.userId };
 }
