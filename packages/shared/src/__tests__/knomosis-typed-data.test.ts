@@ -166,6 +166,13 @@ describe('formatMinorUnits (exact string math)', () => {
   });
 });
 
+describe('truncateForDisplay', () => {
+  it('formats long addresses as 0x…tail and passes short ones through', () => {
+    expect(truncateForDisplay('0xabcdef0000000000000000000000000000001234')).toBe('0xabcd…1234');
+    expect(truncateForDisplay('0x1234')).toBe('0x1234');
+  });
+});
+
 describe('transaction preview derivation (WS-L.2.6a/b/c)', () => {
   const context = {
     roomName: 'Test Room',

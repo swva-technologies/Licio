@@ -105,14 +105,16 @@ export function deterministicProposalId(roomId: string, userId: string, key: str
  *  gives a number to whoever uses it first. */
 export const newLedgerNumber = (): string => (randomBytes(8).readBigUInt64BE() >> 1n).toString();
 
-/** When a payout proposed or opened now could first be paid. */
+/** The earliest a payout whose vote opens at `opensAt` could be paid.  The
+ *  ledger counts whole turns and the one the vote opens in as the first of them,
+ *  however late in it that is, so up to a turn less may pass. */
 export function payableAt(
-  deps: Pick<ProposalDeps, 'now' | 'wsmProposalConfig'>,
+  deps: Pick<ProposalDeps, 'wsmProposalConfig'>,
   pack: LawPack,
   opensAt: number,
 ): number {
   const { window, delay } = ledgerRulesOf(deps, pack).payoutRule;
-  return opensAt + Number(window + delay) * LEDGER_TURN_SECONDS * 1000;
+  return opensAt + Number(window + delay - 1n) * LEDGER_TURN_SECONDS * 1000;
 }
 
 // ---------------------------------------------------------------------------

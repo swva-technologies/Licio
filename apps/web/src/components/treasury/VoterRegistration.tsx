@@ -9,7 +9,7 @@ import { useVoterMutation, useVoterRegistrationQuery } from '../../lib/queries.j
 import { Button } from '../ui/Button/index.js';
 import { Checkbox } from '../ui/Checkbox/index.js';
 import { failureText, useSignedAction } from '../wallet/useSignedAction.js';
-import { useLedgerWallet } from './useRoomAction.js';
+import { useLedgerWallets } from './useRoomAction.js';
 
 export function VoterRegistrationCard({
   roomId,
@@ -21,8 +21,8 @@ export function VoterRegistrationCard({
   const t = useT();
   const registration = useVoterRegistrationQuery(roomId, true).data;
   const change = useVoterMutation(roomId);
-  const { wallet } = useLedgerWallet(deploymentId);
-  const { address } = useSignedAction();
+  const { linked } = useLedgerWallets(deploymentId);
+  const { account } = useSignedAction();
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,18 +40,10 @@ export function VoterRegistrationCard({
 
   const join = () =>
     run(async () => {
-      if (wallet === undefined) {
-        setError(
-          t(
-            'room.ledger.noWallet',
-            'This needs a linked wallet on the room’s chain (Profile → Security).',
-          ),
-        );
-        return;
-      }
+      const { address, walletId } = await account(linked);
       await change.mutateAsync({
-        wallet_account_id: wallet.wallet_account_id,
-        actor: await address(),
+        wallet_account_id: walletId,
+        actor: address,
         accepts_public_record: true,
       });
     });

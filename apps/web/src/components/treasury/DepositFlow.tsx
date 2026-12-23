@@ -21,7 +21,6 @@ import {
 import { useRef, useState } from 'react';
 import { useT } from '../../i18n/index.js';
 import { ApiClientError } from '../../lib/api.js';
-import { useKnomosisManifestQuery, useWalletsQuery } from '../../lib/queries.js';
 import {
   advancePaymentIntent,
   createPaymentIntent,
@@ -34,7 +33,8 @@ import { Button } from '../ui/Button/index.js';
 import { Input } from '../ui/Input/index.js';
 import { Select } from '../ui/Select/index.js';
 import { TransactionPreviewCard } from '../wallet/TransactionPreview.js';
-import { failureText, useSignedAction } from '../wallet/useSignedAction.js';
+import { ActionDeclined, failureText, useSignedAction } from '../wallet/useSignedAction.js';
+import { useLedgerWallets } from './useRoomAction.js';
 
 export interface DepositFlowProps {
   roomId: string;
@@ -70,18 +70,23 @@ export function DepositFlow({
    *  has no `signed → signed` edge, and a resumed attempt (a disclosure
    *  published after the preview went up) would otherwise re-run it and 409. */
   const signedRef = useRef<string | null>(null);
-  const wallets = useWalletsQuery(true);
-  const manifest = useKnomosisManifestQuery(treasury.deployment_id);
+  const { manifest, linked } = useLedgerWallets(treasury.deployment_id);
 
   const decimals = KNOMOSIS_ASSET_DECIMALS[asset];
   const paused = treasury.pause_flags['deposits'] === true;
-  const activeWallet = (wallets.data?.items ?? []).find(
-    (wallet) =>
-      wallet.unlink_state === 'active' &&
-      (manifest.data === undefined || wallet.chain_id === manifest.data.chain_id),
-  );
+
+  /** Leave this attempt behind.  Its intent may already be `signed` on the
+   *  server, and the lifecycle has no `signed → signed` edge, so a restart under
+   *  the SAME idempotency key would reuse it and 409 (`invalid_transition`),
+   *  stranding the user until expiry.  Without the key the next deposit mints a
+   *  FRESH intent; this one lapses on its signed TTL. */
+  function abandon(): void {
+    attemptRef.current = null;
+    signedRef.current = null;
+  }
 
   function fail(e: unknown, fallback: string): void {
+    if (e instanceof ActionDeclined) abandon();
     setError(failureText(e, fallback));
     setBusy(false);
   }
@@ -91,15 +96,8 @@ export function DepositFlow({
     setError(null);
     const minorUnits =
       decimals === undefined ? null : parseHumanAmountToMinorUnits(amount, decimals);
-    if (minorUnits === null || manifest.data === undefined || activeWallet === undefined) {
-      setError(
-        activeWallet === undefined
-          ? t(
-              'room.deposit.noWallet',
-              'Link a wallet on the right chain first (Profile → Security).',
-            )
-          : t('room.deposit.badAmount', 'Enter a valid amount for this asset.'),
-      );
+    if (minorUnits === null) {
+      setError(t('room.deposit.badAmount', 'Enter a valid amount for this asset.'));
       return;
     }
     setBusy(true);
@@ -107,10 +105,11 @@ export function DepositFlow({
       // The signature names the account's number on the ledger and its next
       // nonce, so the wallet comes first: without them there is nothing to sign,
       // and no intent worth holding an allowance for.
-      const address = await signing.address();
+      if (manifest === undefined) throw new Error('the ledger is not known yet');
+      const { address, walletId } = await signing.account(linked);
       const { signer, nonce } = await lookupLedgerAccount({
         deployment_id: treasury.deployment_id,
-        wallet_account_id: activeWallet.wallet_account_id,
+        wallet_account_id: walletId,
         address,
       });
       const attempt = attemptRef.current;
@@ -156,9 +155,9 @@ export function DepositFlow({
         deploymentId: treasury.deployment_id,
       };
       const payload = ledgerTypedDataFor('treasury_deposit', message, {
-        resources: manifest.data.resources,
+        resources: manifest.resources,
         treasuryAccount: treasury.treasury_account,
-        salt: manifest.data.ledger_salt,
+        salt: manifest.ledger_salt,
       });
       const quote = quoted?.quote as { estimated_fee?: unknown } | null | undefined;
       const estimatedFee =
@@ -175,7 +174,7 @@ export function DepositFlow({
         timelock: null,
         jurisdictionStatus: t('room.deposit.jurisdiction', 'Checked at preflight'),
         riskLabel: 'normal',
-        chainName: manifest.data.chain_name,
+        chainName: manifest.chain_name,
         relatedLink: null,
         supportContact: 'https://licio.app/help',
         displayAmount: decimals === undefined ? null : formatMinorUnits(minorUnits, decimals),
@@ -186,7 +185,7 @@ export function DepositFlow({
           action_type: 'treasury_deposit',
           room_id: roomId,
           deployment_id: treasury.deployment_id,
-          wallet_account_id: activeWallet.wallet_account_id,
+          wallet_account_id: walletId,
           // This action SETTLES that intent — naming it makes both compliance
           // legs one attempt, so a high-value deposit is reviewed once and a
           // reviewer's release of the intent actually lets the deposit through
@@ -295,16 +294,7 @@ export function DepositFlow({
           onCancel={() => {
             signing.cancel();
             setError(null);
-            // Canceling ABANDONS this attempt.  The intent may already be
-            // `signed` on the server (the `quoted → signed` advance succeeded but
-            // submit/attach did not), and the lifecycle has no `signed → signed`
-            // edge — so restarting under the SAME idempotency key would reuse that
-            // signed intent and 409 (`invalid_transition`) when `signAndSubmit`
-            // re-advances it, stranding the user until expiry.  Rotate the attempt
-            // key (clear `attemptRef`) so the next deposit mints a FRESH intent;
-            // the abandoned one lapses on its signed TTL.
-            attemptRef.current = null;
-            signedRef.current = null;
+            abandon();
           }}
           signing={busy}
         />

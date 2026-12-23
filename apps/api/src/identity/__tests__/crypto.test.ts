@@ -9,7 +9,6 @@ import {
   randomToken,
   sessionRef,
   sha256Hex,
-  truncateAddress,
 } from '../crypto.js';
 
 const SECRET = 'a'.repeat(48);
@@ -99,12 +98,5 @@ describe('sessionRef', () => {
 describe('accountRef', () => {
   it('is case-insensitive (same ref for differently-cased emails)', () => {
     expect(accountRef(SECRET, 'User@Example.com')).toBe(accountRef(SECRET, 'user@example.com'));
-  });
-});
-
-describe('truncateAddress', () => {
-  it('formats long addresses as 0x…tail and passes short ones through', () => {
-    expect(truncateAddress('0xabcdef0000000000000000000000000000001234')).toBe('0xabcd…1234');
-    expect(truncateAddress('0x1234')).toBe('0x1234');
   });
 });

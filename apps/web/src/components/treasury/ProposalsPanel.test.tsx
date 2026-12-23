@@ -151,7 +151,14 @@ beforeEach(() => {
     data: {
       items: [
         {
+          wallet_account_id: '88888888-8888-4888-8888-888888888888',
+          address_truncated: '0xabab…abab',
+          chain_id: 1337,
+          unlink_state: 'active',
+        },
+        {
           wallet_account_id: '99999999-9999-4999-8999-999999999999',
+          address_truncated: '0xcdcd…cdcd',
           chain_id: 1337,
           unlink_state: 'active',
         },
@@ -473,6 +480,45 @@ describe('ProposalsPanel (WS-M.4)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Vote approve' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/linked wallet/i);
     expect(mockDraft).not.toHaveBeenCalled();
+  });
+
+  it('asks for a linked account when the browser has another one selected', async () => {
+    mockWallets.mockReturnValue({
+      data: {
+        items: [
+          {
+            wallet_account_id: '88888888-8888-4888-8888-888888888888',
+            address_truncated: '0xabab…abab',
+            chain_id: 1337,
+            unlink_state: 'active',
+          },
+        ],
+      },
+    });
+    show({});
+    fireEvent.click(screen.getByRole('button', { name: 'Vote approve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not one you have linked/i);
+    expect(mockDraft).not.toHaveBeenCalled();
+  });
+
+  it('gives the reason of a ballot the ledger declined, and starts anew after it', async () => {
+    mockSubmit.mockResolvedValueOnce({
+      action_record_id: '66666666-6666-4666-8666-666666666666',
+      submission_state: 'failed',
+      reason_code: 'POLICY_CONFLICT',
+      human_message: 'This account has voted already.',
+    });
+    show({});
+    const vote = () => fireEvent.click(screen.getByRole('button', { name: 'Vote approve' }));
+    vote();
+    fireEvent.click(await screen.findByRole('button', { name: 'Vote to approve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This account has voted already.');
+    expect(screen.queryByText(/shows here once the ledger/i)).not.toBeInTheDocument();
+    vote();
+    fireEvent.click(await screen.findByRole('button', { name: 'Vote to approve' }));
+    expect(await screen.findByText(/shows here once the ledger/i)).toBeInTheDocument();
+    const keys = mockSubmit.mock.calls.map(([sent]) => sent.idempotency_key);
+    expect(new Set(keys).size).toBe(2);
   });
 
   it('sends nothing when the wallet does not sign', async () => {

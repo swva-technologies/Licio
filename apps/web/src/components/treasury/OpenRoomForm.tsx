@@ -17,7 +17,7 @@ import { Button } from '../ui/Button/index.js';
 import { Input } from '../ui/Input/index.js';
 import { Select } from '../ui/Select/index.js';
 import { failureText } from '../wallet/useSignedAction.js';
-import { useLedgerWallet, useRoomAction } from './useRoomAction.js';
+import { useLedgerWallets, useRoomAction } from './useRoomAction.js';
 
 export interface OpenRoomFormProps {
   roomId: string;
@@ -29,7 +29,7 @@ export function OpenRoomForm({ roomId, roomName, deploymentId }: OpenRoomFormPro
   const t = useT();
   const [exitAddress, setExitAddress] = useState('');
   const [ledgerRoom, setLedgerRoom] = useState('');
-  const { manifest } = useLedgerWallet(deploymentId);
+  const { manifest } = useLedgerWallets(deploymentId);
   const action = useRoomAction({ roomId, roomName, deploymentId, treasuryAccount: null }, (sent) =>
     setLedgerRoom(sent['ledgerRoom'] ?? ''),
   );

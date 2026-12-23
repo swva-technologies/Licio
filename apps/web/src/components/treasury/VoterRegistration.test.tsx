@@ -10,6 +10,11 @@ import { checkA11y } from '../../test/axe.js';
 
 const WALLET = '99999999-9999-4999-8999-999999999999';
 const ADDRESS = `0x${'cd'.repeat(20)}`;
+const LINKED = {
+  wallet_account_id: WALLET,
+  address_truncated: '0xcdcd…cdcd',
+  unlink_state: 'active',
+};
 
 const mockRegistration = vi.fn();
 const mockWallets = vi.fn();
@@ -39,9 +44,7 @@ const join = () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockWallets.mockReturnValue([
-    { wallet_account_id: WALLET, chain_id: 1337, unlink_state: 'active' },
-  ]);
+  mockWallets.mockReturnValue([{ ...LINKED, chain_id: 1337 }]);
   change.mockResolvedValue({ state: 'registering', ineligible_reason: null });
 });
 
@@ -75,17 +78,13 @@ describe('VoterRegistrationCard (GL.7)', () => {
   });
 
   it('asks for a wallet on the room’s chain, and passes on what the server says', async () => {
-    mockWallets.mockReturnValue([
-      { wallet_account_id: WALLET, chain_id: 1, unlink_state: 'active' },
-    ]);
+    mockWallets.mockReturnValue([{ ...LINKED, chain_id: 1 }]);
     const { unmount } = show('none');
     join();
     expect(await screen.findByRole('alert')).toHaveTextContent(/linked wallet/i);
     expect(change).not.toHaveBeenCalled();
     unmount();
-    mockWallets.mockReturnValue([
-      { wallet_account_id: WALLET, chain_id: 1337, unlink_state: 'active' },
-    ]);
+    mockWallets.mockReturnValue([{ ...LINKED, chain_id: 1337 }]);
     change.mockRejectedValue(new ApiClientError('conflict', 'That wallet votes already.', 409));
     show('none');
     join();

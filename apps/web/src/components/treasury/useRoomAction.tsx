@@ -39,14 +39,14 @@ export interface RoomActionChoice {
   exitAddress?: string;
 }
 
-/** The linked wallet that acts on a deployment, if there is one. */
-export function useLedgerWallet(deploymentId: string | null) {
+/** A deployment, and the linked wallets that act on it. */
+export function useLedgerWallets(deploymentId: string | null) {
   const manifest = useKnomosisManifestQuery(deploymentId).data;
   const wallets = useWalletsQuery(deploymentId !== null).data?.items ?? [];
-  const wallet = wallets.find(
+  const linked = wallets.filter(
     (item) => item.unlink_state === 'active' && item.chain_id === manifest?.chain_id,
   );
-  return { manifest, wallet };
+  return { manifest, linked };
 }
 
 export function useRoomAction(
@@ -54,7 +54,7 @@ export function useRoomAction(
   onSent?: (message: Readonly<Record<string, string>>) => void,
 ) {
   const t = useT();
-  const { manifest, wallet } = useLedgerWallet(room.deploymentId);
+  const { manifest, linked } = useLedgerWallets(room.deploymentId);
   const signing = useSignedAction();
   const refresh = useRefreshRoomGovernance(room.roomId);
   const [message, setMessage] = useState<Record<string, string>>({});
@@ -92,18 +92,10 @@ export function useRoomAction(
   };
 
   async function prepare(action: RoomActionType, chosen: RoomActionChoice): Promise<void> {
-    if (manifest === undefined || wallet === undefined) {
-      setError(
-        t(
-          'room.ledger.noWallet',
-          'This needs a linked wallet on the room’s chain (Profile → Security).',
-        ),
-      );
-      return;
-    }
     await run(
       async () => {
-        const address = await signing.address();
+        if (manifest === undefined) throw new Error('the ledger is not known yet');
+        const { address, walletId } = await signing.account(linked);
         const drafted = await draftRoomAction(room.roomId, {
           action_type: action,
           deployment_id: room.deploymentId,
@@ -147,7 +139,7 @@ export function useRoomAction(
             action_type: action,
             room_id: room.roomId,
             deployment_id: room.deploymentId,
-            wallet_account_id: wallet.wallet_account_id,
+            wallet_account_id: walletId,
             typed_data_message: drafted,
           },
           address,

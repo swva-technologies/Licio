@@ -30,7 +30,16 @@ vi.mock('../../lib/queries.js', () => ({
     },
   }),
   useWalletsQuery: () => ({
-    data: { items: [{ wallet_account_id: ROOM, chain_id: 1337, unlink_state: 'active' }] },
+    data: {
+      items: [
+        {
+          wallet_account_id: ROOM,
+          address_truncated: '0xcdcd…cdcd',
+          chain_id: 1337,
+          unlink_state: 'active',
+        },
+      ],
+    },
   }),
   useRefreshRoomGovernance: () => () => {},
   useCreateTreasuryMutation: () => attach,

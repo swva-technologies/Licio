@@ -6,9 +6,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LEDGER_TURN_SECONDS, lawPackSchema } from '@licio/governance';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LedgerRoomAction } from '../knomosis/room-events.js';
 import { setGovernanceFreeze } from '../treasury/profile.js';
+import { payableAt } from '../treasury/proposals.js';
 import { loadRegistrar } from '../treasury/registrar.js';
 import { createTreasury } from '../treasury/treasury.js';
 import { registerVoter, syncVoters, voterRegistration, withdrawVoter } from '../treasury/voters.js';
@@ -293,6 +295,32 @@ describe('what a member may sign about a proposal', () => {
     expect(await draft(room, VOTER, 'payout_proposal', { proposalId })).toMatchObject({
       code: 'POLICY_CONFLICT',
     });
+  });
+});
+
+describe('the moment a payout could first be paid', () => {
+  it('is never after the ledger would pay it, however late in a turn the vote opens', () => {
+    const turn = LEDGER_TURN_SECONDS * 1000;
+    const deps = {
+      wsmProposalConfig: () => ({
+        wsmDeliberationSeconds: 0,
+        wsmVotingSeconds: LEDGER_TURN_SECONDS,
+        wsmChallengeWindowSeconds: LEDGER_TURN_SECONDS,
+        wsmExecutionWindowSeconds: LEDGER_TURN_SECONDS,
+      }),
+    };
+    const pack = lawPackSchema.parse({
+      ...lawPackDocument(),
+      timelockRules: {},
+      treasury: { ...(lawPackDocument()['treasury'] as object), timelockSeconds: 0 },
+    });
+    for (const late of [0, 1, turn / 2, turn - 1]) {
+      const opened = 5 * turn + late;
+      // One turn of voting and one of waiting, after the turn it opens in.
+      const paid = 7 * turn;
+      expect(payableAt(deps, pack, opened)).toBeLessThanOrEqual(paid);
+      expect(payableAt(deps, pack, opened)).toBeGreaterThanOrEqual(paid - turn);
+    }
   });
 });
 

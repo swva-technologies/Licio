@@ -97,7 +97,8 @@ export interface TransactionPreview {
   readonly signed_fields: ReadonlyArray<{ label: string; name: string; value: string }>;
 }
 
-/** Truncate an address/id for display: first 6 + last 4 (WS-L.2.5c format). */
+/** Truncate an address/id for display: first 6 + last 4 (WS-L.2.5c format).  A
+ *  wallet's summary holds this instead of its address. */
 export function truncateForDisplay(value: string): string {
   return value.length <= 12 ? value : `${value.slice(0, 6)}…${value.slice(-4)}`;
 }
