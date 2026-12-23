@@ -1,0 +1,36 @@
+name: Advisories
+
+# An advisory can be published against an unchanged lockfile, so the per-PR
+# audit in ci.yml cannot tell when `main` itself goes red.  This run does.
+# The triage routine that consumes it is docs/DEVELOPMENT.md §12.
+on:
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Weekly Advisory Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # Every severity goes to the run summary; it never decides the verdict,
+      # which belongs to the gate below at the same threshold CI uses.
+      - name: List every advisory
+        run: |
+          {
+            echo '```'
+            pnpm exec tsx scripts/audit-advisories.ts --audit-level=low 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Audit dependencies
+        run: pnpm audit:advisories

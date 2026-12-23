@@ -1322,7 +1322,7 @@ change.
 | `pnpm check:csp-parity` | `apps/web/index.html` carries a hand-written CSP, or (post-build) `dist/index.html` lacks exactly the injected shared policy — the courier WebView's only policy (Section 11) |
 | `pnpm check:sw` | the **built** service worker contains remote `importScripts`/`eval`. Not a bare CI step: the web `build` script chains it, so it runs on every `pnpm build` |
 | `pnpm check:update-channel` | the WS-S.10 verify-before-activate wiring is lost, or (post-build) `apps/web/dist` lacks a valid signed update manifest — run `pnpm gen:update-manifest` after the web build (Section 17.2) |
-| `pnpm lint:lockfile` | the lockfile's registry/integrity hashes don't validate |
+| `pnpm lint:lockfile` | the lockfile's registry/integrity hashes don't validate, or the pin table in `CLAUDE.md` disagrees with the `overrides` in `pnpm-workspace.yaml` |
 | `pnpm audit:advisories` | a dependency carries a high/critical advisory (npm BULK endpoint; classic `pnpm audit` is retired) |
 | `pnpm run sbom` | the CycloneDX SBOM or its license-compatibility check fails (`run` is required — pnpm 11's builtin `sbom` command shadows the bare script name) |
 
@@ -1355,6 +1355,23 @@ worked through (`docs/planning/audit-residuals-2026-07.md`):
 `pnpm survey:internal-exports` (exports confined to their own file) and
 `pnpm survey:barrel-reexports` (module barrels republishing their SSOT
 surface).
+
+**Weekly dependency triage.** An advisory can be published against a lockfile
+nobody touched, so a green pull request says nothing about `main` a week later.
+`.github/workflows/advisories.yml` audits `main` every Monday at 07:00 UTC; run
+it by hand from the Actions tab at any time. Then, once a week:
+
+1. **Audit run red** — a high or critical advisory. Fix it before other work:
+   bump the package, or add an override with a row in the `CLAUDE.md` pin table
+   (reason and drop condition). Never raise the threshold to get green.
+2. **Audit run green** — read the medium and low findings in the run summary.
+   Take any fix that is in range; leave the rest for upstream.
+3. **Dependabot pull requests** — merge each one after review, or close it with
+   the reason in a comment. A held-back update is recorded as tracked debt in
+   `docs/planning/01-repository-foundation.md` WS-0.6.2.
+4. **Pins** — for each row of the pin table, check the "Drop when" condition
+   and remove the override once it holds. A stale pin can hold a package below
+   the version its parent asks for.
 
 **Per-workspace filtering** — run any workspace script in isolation:
 
