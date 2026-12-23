@@ -15,37 +15,36 @@ import {
   type CharterCreateRequest,
   type CharterVersion,
   charterHistoryResponseSchema,
-  type DelegationWire,
-  delegationListResponseSchema,
   type GovernanceProposal,
   type GovernanceProposalCreate,
-  type GrantMilestoneUpdateRequest,
   governanceProposalListResponseSchema,
   governanceProposalSchema,
-  grantListResponseSchema,
   modeTransitionRequestSchema,
   type PaymentIntentCreateRequest,
   type PaymentIntentWire,
   type ProductionProposal,
   type ProductionProposalCreate,
+  type ProposalBudget,
   type ProposalChallengeRequest,
-  type ProposalSignRequest,
-  type ProposalSignResponse,
   paymentIntentResponseSchema,
   productionProposalListResponseSchema,
   productionProposalResponseSchema,
-  proposalSignResponseSchema,
   type ReadinessAttestationRequest,
+  type RoomActionDraftRequest,
   type RoomGovernanceProfileResponse,
   type RoomReadinessResponse,
+  roomActionDraftResponseSchema,
   roomGovernanceProfileResponseSchema,
   roomReadinessResponseSchema,
   type SimTreasuryResponse,
   simTreasuryResponseSchema,
+  type TreasuryCreateRequest,
   type TreasuryFreezeRequest,
-  type TreasuryGrantWire,
   treasuryDashboardResponseSchema,
   uuidSchema,
+  type VoterRegisterRequest,
+  type VoterRegistration,
+  voterRegistrationResponseSchema,
 } from '@licio/shared';
 import { z } from 'zod';
 import { client, parseResponse } from './api.js';
@@ -186,6 +185,12 @@ export async function fetchTreasuryTab(roomId: string): Promise<TreasuryTabRespo
   return parseResponse(res, treasuryTabSchema);
 }
 
+/** Attach the ledger room that the steward opened. */
+export async function createTreasury(roomId: string, input: TreasuryCreateRequest): Promise<void> {
+  const res = await client.v1.rooms[':roomId'].treasury.$post({ param: { roomId }, json: input });
+  await parseResponse(res, z.object({ treasury_id: uuidSchema }).strict());
+}
+
 export async function createPaymentIntent(
   roomId: string,
   input: PaymentIntentCreateRequest,
@@ -239,23 +244,6 @@ export async function advancePaymentIntent(
   return parseResponse(res, intentAdvanceResultSchema);
 }
 
-export async function fetchGrants(roomId: string): Promise<readonly TreasuryGrantWire[]> {
-  const res = await client.v1.rooms[':roomId'].treasury.grants.$get({ param: { roomId } });
-  return (await parseResponse(res, grantListResponseSchema)).grants;
-}
-
-export async function updateGrantMilestone(
-  roomId: string,
-  grantId: string,
-  milestoneId: string,
-  input: GrantMilestoneUpdateRequest,
-): Promise<{ milestone_state: string }> {
-  const res = await client.v1.rooms[':roomId'].treasury.grants[':grantId'].milestones[
-    ':milestoneId'
-  ].$post({ param: { roomId, grantId, milestoneId }, json: input });
-  return parseResponse(res, z.object({ milestone_state: z.string() }).strict());
-}
-
 export async function fetchAccountingExport(
   roomId: string,
   periodStart: string,
@@ -282,9 +270,19 @@ export function isProductionProposal(item: ProposalListItem): item is Production
   return !('simulation_mode' in item);
 }
 
-export async function fetchProposals(roomId: string): Promise<readonly ProposalListItem[]> {
+export interface ProposalList {
+  readonly proposals: readonly ProposalListItem[];
+  /** What opening a proposal costs the reader; null where it is free. */
+  readonly budget: ProposalBudget | null;
+}
+
+export async function fetchProposals(roomId: string): Promise<ProposalList> {
   const res = await client.v1.rooms[':roomId'].governance.proposals.$get({ param: { roomId } });
-  return (await parseResponse(res, proposalListSchema)).proposals;
+  const list = await parseResponse(res, proposalListSchema);
+  return {
+    proposals: list.proposals,
+    budget: 'proposal_budget' in list ? list.proposal_budget : null,
+  };
 }
 
 export async function createProductionProposal(
@@ -313,28 +311,6 @@ export async function createSimulatedProposal(
     .proposal;
 }
 
-export async function signProposal(
-  roomId: string,
-  proposalId: string,
-  input: ProposalSignRequest,
-): Promise<ProposalSignResponse> {
-  const res = await client.v1.rooms[':roomId'].governance.proposals[':proposalId'].sign.$post({
-    param: { roomId, proposalId },
-    json: input,
-  });
-  return parseResponse(res, proposalSignResponseSchema);
-}
-
-export async function executeProposal(
-  roomId: string,
-  proposalId: string,
-): Promise<ProductionProposal> {
-  const res = await client.v1.rooms[':roomId'].governance.proposals[':proposalId'].execute.$post({
-    param: { roomId, proposalId },
-  });
-  return (await parseResponse(res, productionProposalResponseSchema)).proposal;
-}
-
 export async function fileChallenge(
   roomId: string,
   proposalId: string,
@@ -347,9 +323,39 @@ export async function fileChallenge(
   return parseResponse(res, z.object({ challenge_id: uuidSchema }).strict());
 }
 
-export async function fetchDelegations(roomId: string): Promise<readonly DelegationWire[]> {
-  const res = await client.v1.rooms[':roomId'].governance.delegations.$get({ param: { roomId } });
-  return (await parseResponse(res, delegationListResponseSchema)).delegations;
+// --- Votes on the ledger (GL.7) -------------------------------------------------
+
+/** The message the server wrote for the member's wallet to sign. */
+export async function draftRoomAction(
+  roomId: string,
+  input: RoomActionDraftRequest,
+): Promise<Record<string, string>> {
+  const res = await client.v1.rooms[':roomId'].governance.actions.draft.$post({
+    param: { roomId },
+    json: input,
+  });
+  return (await parseResponse(res, roomActionDraftResponseSchema)).message;
+}
+
+export async function fetchVoterRegistration(roomId: string): Promise<VoterRegistration> {
+  const res = await client.v1.rooms[':roomId'].governance.voter.$get({ param: { roomId } });
+  return (await parseResponse(res, voterRegistrationResponseSchema)).registration;
+}
+
+export async function registerVoter(
+  roomId: string,
+  input: VoterRegisterRequest,
+): Promise<VoterRegistration> {
+  const res = await client.v1.rooms[':roomId'].governance.voter.$post({
+    param: { roomId },
+    json: input,
+  });
+  return (await parseResponse(res, voterRegistrationResponseSchema)).registration;
+}
+
+export async function withdrawVoter(roomId: string): Promise<VoterRegistration> {
+  const res = await client.v1.rooms[':roomId'].governance.voter.$delete({ param: { roomId } });
+  return (await parseResponse(res, voterRegistrationResponseSchema)).registration;
 }
 
 // --- Audit-chain verification (WS-M.6.1) ---------------------------------------

@@ -12,7 +12,6 @@
 
 import {
   agentActionLogs,
-  agentTreasuryActions,
   type createDbClient,
   modelRatificationBallots,
   modelRatifications,
@@ -31,7 +30,6 @@ import type {
   GovernancePolicyBundle,
   LawPack,
   RatificationResult,
-  Verdict,
 } from '@licio/governance';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type {
@@ -59,12 +57,9 @@ import type {
   RatificationVoteStore,
   SeatStore,
   StewardSeatRecord,
-  TreasuryActionRecord,
-  TreasuryActionStore,
   VoteRecord,
   VoteStore,
 } from './stores.js';
-import { canonicalTreasuryAmount } from './stores.js';
 
 type Db = ReturnType<typeof createDbClient>;
 
@@ -211,26 +206,6 @@ function toAgentAction(row: typeof agentActionLogs.$inferSelect): AgentActionRec
     statementOfReasons: row.statementOfReasons,
     reversible: row.reversible,
     createdAt: row.createdAt.toISOString(),
-  };
-}
-
-function toTreasury(row: typeof agentTreasuryActions.$inferSelect): TreasuryActionRecord {
-  return {
-    actionId: row.actionId,
-    roomId: row.roomId,
-    category: row.category,
-    // Postgres `numeric` always deserializes to a string; canonicalize it the
-    // SAME way the in-memory store does so both adapters return the identical
-    // form for a given value — a lossless number, else the exact string (a
-    // minor-unit amount above 2^53 stays a string; the kernel does exact decimal
-    // math either way).
-    amount: canonicalTreasuryAmount(row.amount),
-    asset: row.asset,
-    targetAllocation:
-      (row.targetAllocation as TreasuryActionRecord['targetAllocation'] | null) ?? null,
-    accepted: row.accepted,
-    verdict: row.verdict as Verdict,
-    executedAt: row.executedAt.toISOString(),
   };
 }
 
@@ -674,41 +649,6 @@ export class DrizzleAgentActionStore implements AgentActionStore {
   }
 }
 
-export class DrizzleTreasuryActionStore implements TreasuryActionStore {
-  readonly #db: Db;
-  constructor(db: Db) {
-    this.#db = db;
-  }
-
-  async append(action: TreasuryActionRecord): Promise<TreasuryActionRecord> {
-    await this.#db.insert(agentTreasuryActions).values({
-      actionId: action.actionId,
-      roomId: action.roomId,
-      category: action.category,
-      amount: String(action.amount),
-      asset: action.asset,
-      targetAllocation: action.targetAllocation ?? null,
-      accepted: action.accepted,
-      verdict: action.verdict,
-      executedAt: new Date(action.executedAt),
-    });
-    return action;
-  }
-
-  async acceptedByRoom(roomId: string): Promise<TreasuryActionRecord[]> {
-    const rows = await this.#db
-      .select()
-      .from(agentTreasuryActions)
-      .where(and(eq(agentTreasuryActions.roomId, roomId), eq(agentTreasuryActions.accepted, true)))
-      .orderBy(asc(agentTreasuryActions.executedAt));
-    return rows.map(toTreasury);
-  }
-
-  async clear(): Promise<void> {
-    await this.#db.delete(agentTreasuryActions);
-  }
-}
-
 export class DrizzleRatificationVoteStore implements RatificationVoteStore {
   readonly #db: Db;
   constructor(db: Db) {
@@ -912,7 +852,6 @@ export function createDrizzleGovernanceStores(db: Db): GovernanceStores {
     lawPacks: new DrizzleLawPackStore(db),
     bindings: new DrizzleBindingStore(db),
     agentActions: new DrizzleAgentActionStore(db),
-    treasuryActions: new DrizzleTreasuryActionStore(db),
     pendingRemoderation: new DrizzlePendingRemoderationStore(db),
   };
 }

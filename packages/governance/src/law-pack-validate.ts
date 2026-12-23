@@ -14,11 +14,11 @@
 import { canonicalize } from './canonical-json.js';
 import { decCompare } from './decimal.js';
 import { evaluateTreasuryAction } from './kernel.js';
-import { tallyProposalVotes } from './proposal-tally.js';
+import { ledgerVoteRules, PAYOUT_CATEGORY } from './ledger-rules.js';
+import { ledgerVoteStanding } from './ledger-vote.js';
 import type { LawPack } from './schemas/law-pack.js';
-import { GATED_WEIGHT_MODELS } from './schemas/law-pack.js';
 import type { LawPackFixture, LawPackFixtureCorpus } from './schemas/law-pack-fixtures.js';
-import { checkVoterEligibility } from './weight-resolver.js';
+import { checkVoterEligibility } from './voter-eligibility.js';
 
 export interface LawPackProblem {
   /** Dotted path of the offending field (or field pair). */
@@ -90,18 +90,6 @@ export function validateLawPackBundle(pack: LawPack): LawPackProblem[] {
     const quorum = pack.quorumRules ?? {};
     const threshold = pack.thresholdRules ?? {};
     const timelock = pack.timelockRules ?? {};
-    // A role-class quorum basis needs a DEFINED role class: the multisig
-    // signer set is the only pack-defined role membership, so `role_class`
-    // without `multisig` has an empty basis and could never meet quorum.
-    for (const [type, rule] of Object.entries(quorum)) {
-      if (rule?.basis === 'role_class' && pack.multisig === undefined) {
-        problems.push({
-          path: `quorumRules.${type}`,
-          problem: 'basis "role_class" requires a multisig signer set (the role class)',
-        });
-      }
-    }
-    // Every allowed proposal type needs its three rules.
     for (const type of pack.allowedProposalTypes) {
       if (quorum[type] === undefined) {
         problems.push({ path: `quorumRules.${type}`, problem: 'missing quorum rule' });
@@ -152,17 +140,23 @@ export function validateLawPackBundle(pack: LawPack): LawPackProblem[] {
         });
       }
     }
-    if (pack.weightModel !== undefined && pack.maxVotingWeightPerAccount === undefined) {
-      problems.push({
-        path: 'maxVotingWeightPerAccount',
-        problem: 'a weight model requires the per-account weight cap (§17.5 anti-capture)',
-      });
-    }
     if (pack.weightModel === 'multisig_steward' && pack.multisig === undefined) {
       problems.push({
         path: 'multisig',
         problem: 'the multisig_steward model requires a multisig policy (signers + required)',
       });
+    }
+    if (pack.weightModel === 'multisig_steward' && pack.multisig !== undefined) {
+      // N of M is a ledger room whose voters are the M signers.
+      const { required, signers } = pack.multisig;
+      for (const [type, rule] of Object.entries(quorum)) {
+        if (rule.minFraction * signers.length < required) {
+          problems.push({
+            path: `quorumRules.${type}`,
+            problem: `the quorum must be at least ${required} of the ${signers.length} signers`,
+          });
+        }
+      }
     }
     if (pack.coiRequirements !== undefined) {
       for (const type of pack.coiRequirements.independentReviewFor) {
@@ -185,7 +179,6 @@ const REAL_ASSET_REQUIRED_FIELDS: readonly (keyof LawPack)[] = [
   'thresholdRules',
   'timelockRules',
   'weightModel',
-  'maxVotingWeightPerAccount',
   'eligibility',
   'coiRequirements',
   'appealRules',
@@ -208,14 +201,6 @@ export function validateLawPackForRealAssets(pack: LawPack): LawPackProblem[] {
     if (pack[field] === undefined) {
       problems.push({ path: field, problem: 'required for real-asset governance modes' });
     }
-  }
-  if (pack.weightModel !== undefined && GATED_WEIGHT_MODELS.has(pack.weightModel)) {
-    problems.push({
-      path: 'weightModel',
-      problem:
-        `"${pack.weightModel}" is a gated §17.5 model: the room must have recorded Sybil ` +
-        'controls, anti-bribery monitoring, and legal review before votes can resolve weights',
-    });
   }
   return problems;
 }
@@ -253,15 +238,11 @@ function runOneFixture(pack: LawPack, fixture: LawPackFixture): FixtureFailure |
     case 'treasury_action': {
       const verdict = evaluateTreasuryAction(
         {
-          actionId: `fixture:${fixture.label}`,
-          roomId: 'fixture-room',
           category: fixture.action.category,
           amount: fixture.action.amount,
           asset: fixture.action.asset,
-          timestamp: fixture.now,
           proposedAt: fixture.action.proposedAt,
           coiDeclared: fixture.action.coiDeclared,
-          proposalRef: null,
           targetAllocation: fixture.action.targetAllocation,
         },
         pack.treasury,
@@ -275,58 +256,36 @@ function runOneFixture(pack: LawPack, fixture: LawPackFixture): FixtureFailure |
         : { label: fixture.label, expected: fixture.expect, actual };
     }
     case 'proposal_tally': {
-      const quorum = pack.quorumRules?.[fixture.proposalType];
-      const threshold = pack.thresholdRules?.[fixture.proposalType];
-      if (quorum === undefined || threshold === undefined) {
-        return {
-          label: fixture.label,
-          expected: fixture.expect,
-          actual: `no quorum/threshold rule for proposal type "${fixture.proposalType}"`,
-        };
-      }
-      // Mirror the RUNTIME basis (apps/api treasury/proposals.ts) so a fixture is
-      // tallied exactly as production will.  A `role_class` quorum measures
-      // participation over the pack's multisig signer set — the population is the
-      // signers (`eligibleCount = signers.size`, NOT the fixture field) and only
-      // signer ballots count toward quorum (`quorumParticipants`).  Threshold
-      // arithmetic still uses every recorded vote.  For a `role_class` fixture the
-      // `eligibleCount` field is therefore IGNORED (the signer set is the basis);
-      // an `eligible_voters` fixture keeps the fixture-supplied count + all voters.
-      // A valid pack guarantees a multisig for a role_class basis (validated above).
-      const ctx =
-        quorum.basis === 'role_class'
-          ? (() => {
-              const signers = new Set(pack.multisig?.signers ?? []);
-              const signerVoters = new Set(
-                fixture.votes.filter((v) => signers.has(v.voterUserId)).map((v) => v.voterUserId),
-              );
-              return {
-                eligibleCount: signers.size,
-                deadlinePassed: fixture.deadlinePassed,
-                quorumParticipants: signerVoters.size,
-              };
-            })()
-          : { eligibleCount: fixture.eligibleCount, deadlinePassed: fixture.deadlinePassed };
-      const result = tallyProposalVotes(fixture.votes, { quorum, threshold }, ctx);
-      return result.outcome === fixture.expect
+      const { proposalType, deadlinePassed } = fixture;
+      const rules = ledgerVoteRules(pack, {
+        votingSeconds: 1,
+        challengeSeconds: 1,
+        executionSeconds: 1,
+      });
+      const rule = PAYOUT_CATEGORY[proposalType] ? rules.payoutRule : rules.charterRule;
+      const { state, passing } = ledgerVoteStanding({
+        rule,
+        opened: 0n,
+        turn: deadlinePassed ? rule.window : 0n,
+        electorate: BigInt(fixture.voters),
+        approve: BigInt(fixture.approve),
+        reject: BigInt(fixture.reject),
+        abstain: BigInt(fixture.abstain),
+        outcome: 'pending',
+      });
+      const actual = state === 'voting' ? 'open' : passing ? 'passed' : 'rejected';
+      return actual === fixture.expect
         ? null
-        : { label: fixture.label, expected: fixture.expect, actual: result.outcome };
+        : { label: fixture.label, expected: fixture.expect, actual };
     }
     case 'eligibility': {
-      if (pack.eligibility === undefined) {
-        return {
-          label: fixture.label,
-          expected: fixture.expect,
-          actual: 'law-pack has no eligibility block',
-        };
-      }
-      const decision = checkVoterEligibility(fixture.facts, {
-        rules: pack.eligibility,
-        treasuryControlling: fixture.treasuryControlling,
-        recusalRequired: fixture.recusalRequired,
-        clustersAlreadyVoted: new Set(fixture.clustersAlreadyVoted),
-      });
-      const actual = decision.eligible ? 'eligible' : decision.code;
+      const decision = checkVoterEligibility(fixture.facts, pack);
+      const actual =
+        pack.eligibility === undefined
+          ? 'law-pack has no eligibility block'
+          : decision.eligible
+            ? 'eligible'
+            : decision.code;
       return actual === fixture.expect
         ? null
         : { label: fixture.label, expected: fixture.expect, actual };

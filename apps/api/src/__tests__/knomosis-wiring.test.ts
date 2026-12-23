@@ -184,7 +184,7 @@ describe('WS-L wiring ports over real in-memory services', () => {
     const fixture = await freshKnomosisServices();
     const guards = buildGovernanceKillSwitchGuards(fixture.knomosis);
     const roomId = randomUUID();
-    expect(await guards.treasuryExecutionBlocked(roomId)).toBe(false);
+    expect(await guards.votingBlocked(roomId, null)).toBe(false);
     await activateKillSwitch(
       {
         configStore: fixture.knomosis.configStore,
@@ -193,7 +193,7 @@ describe('WS-L wiring ports over real in-memory services', () => {
         log: () => {},
       },
       {
-        switchId: 'treasury_execution',
+        switchId: 'governance_voting',
         scopes: { global: true, regions: [], room_ids: [] },
         releaseCard: {
           owner: 'op',
@@ -205,8 +205,7 @@ describe('WS-L wiring ports over real in-memory services', () => {
         reason: 'incident',
       },
     );
-    expect(await guards.treasuryExecutionBlocked(roomId)).toBe(true);
-    expect(await guards.votingBlocked(roomId, null)).toBe(false); // a different switch
+    expect(await guards.votingBlocked(roomId, null)).toBe(true);
   });
 
   it('syncPinnedDeployments mirrors the pin into the deployment store (idempotent)', async () => {

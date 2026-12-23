@@ -10,11 +10,8 @@ import {
   comprehensionResults,
   type createDbClient,
   governanceAuditLogs,
-  governanceDelegatedUnitClaims,
   governanceProposals,
   governanceProposalVotes,
-  governanceSignatures,
-  knomosisActionNonces,
   knomosisActionRecords,
   knomosisDeployments,
   knomosisGatewayCursor,
@@ -32,6 +29,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -45,7 +43,6 @@ import {
 } from 'drizzle-orm';
 import { keysetAfterRow } from '../lib/keyset.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
-import type { ActionNonceStore } from './services.js';
 import type {
   AuditLogCursor,
   ComprehensionResultRecord,
@@ -56,9 +53,6 @@ import type {
   GovernanceAuditStore,
   GovernanceProposalRecord,
   GovernanceProposalStore,
-  GovernanceSignatureInsert,
-  GovernanceSignatureRecord,
-  GovernanceSignatureStore,
   KnomosisActionRecordEntity,
   KnomosisActionStore,
   KnomosisDeploymentRecord,
@@ -994,50 +988,6 @@ export class DrizzleOnChainEventStore implements OnChainEventStore {
 }
 
 // ---------------------------------------------------------------------------
-// Nonces (atomic consume via the composite-PK insert)
-// ---------------------------------------------------------------------------
-
-export class DrizzleActionNonceStore implements ActionNonceStore {
-  constructor(private readonly db: Db) {}
-
-  async tryConsume(userId: string, deploymentId: string, nonce: string): Promise<boolean> {
-    const rows = await this.db
-      .insert(knomosisActionNonces)
-      .values({ userId, deploymentId, nonce })
-      .onConflictDoNothing()
-      .returning({ nonce: knomosisActionNonces.nonce });
-    return rows.length > 0;
-  }
-
-  async isUsed(userId: string, deploymentId: string, nonce: string): Promise<boolean> {
-    const rows = await this.db
-      .select({ nonce: knomosisActionNonces.nonce })
-      .from(knomosisActionNonces)
-      .where(
-        and(
-          eq(knomosisActionNonces.userId, userId),
-          eq(knomosisActionNonces.deploymentId, deploymentId),
-          eq(knomosisActionNonces.nonce, nonce),
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
-  }
-
-  async purgeByUser(userId: string): Promise<number> {
-    const rows = await this.db
-      .delete(knomosisActionNonces)
-      .where(eq(knomosisActionNonces.userId, userId))
-      .returning({ userId: knomosisActionNonces.userId });
-    return rows.length;
-  }
-
-  async clear(): Promise<void> {
-    await this.db.delete(knomosisActionNonces);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Actor mappings
 // ---------------------------------------------------------------------------
 
@@ -1120,13 +1070,9 @@ function mapProposal(row: typeof governanceProposals.$inferSelect): GovernancePr
     executionClaimedAt: isoOrNull(row.executionClaimedAt),
     // WS-M production lifecycle columns (null on sim rows).
     lawPackVersionId: row.lawPackVersionId,
-    category: row.category,
     deliberationEndsAt: isoOrNull(row.deliberationEndsAt),
-    votingEndsAt: isoOrNull(row.votingEndsAt),
-    challengeWindowEndsAt: isoOrNull(row.challengeWindowEndsAt),
-    eligibleBasisCount: row.eligibleBasisCount ?? null,
-    eligibleBasisAt: row.eligibleBasisAt ? iso(row.eligibleBasisAt) : null,
-    tallySnapshot: (row.tallySnapshot as Record<string, unknown> | null) ?? null,
+    ledgerNumber: row.ledgerNumber,
+    ledgerEffect: row.ledgerEffect as Record<string, unknown> | null,
   };
 }
 
@@ -1158,13 +1104,9 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
       executedAt: dateOrNull(record.executedAt),
       executionClaimedAt: dateOrNull(record.executionClaimedAt),
       lawPackVersionId: record.lawPackVersionId ?? null,
-      category: record.category ?? null,
       deliberationEndsAt: dateOrNull(record.deliberationEndsAt ?? null),
-      votingEndsAt: dateOrNull(record.votingEndsAt ?? null),
-      challengeWindowEndsAt: dateOrNull(record.challengeWindowEndsAt ?? null),
-      eligibleBasisCount: record.eligibleBasisCount ?? null,
-      eligibleBasisAt: record.eligibleBasisAt == null ? null : new Date(record.eligibleBasisAt),
-      tallySnapshot: record.tallySnapshot ?? null,
+      ledgerNumber: record.ledgerNumber ?? null,
+      ledgerEffect: record.ledgerEffect ?? null,
     });
     return record;
   }
@@ -1188,10 +1130,25 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
     return rows.map(mapProposal);
   }
 
-  async listUnsettledByRoom(
+  async getByLedgerNumber(
     roomId: string,
-    limit: number,
-    afterId: string | null = null,
+    ledgerNumber: string,
+  ): Promise<GovernanceProposalRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(governanceProposals)
+      .where(
+        and(
+          eq(governanceProposals.roomId, roomId),
+          eq(governanceProposals.ledgerNumber, ledgerNumber),
+        ),
+      );
+    return rows[0] ? mapProposal(rows[0]) : null;
+  }
+
+  async listLedgerPayouts(
+    roomId: string,
+    enactedSince: string | null,
   ): Promise<GovernanceProposalRecord[]> {
     const rows = await this.db
       .select()
@@ -1199,20 +1156,49 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
       .where(
         and(
           eq(governanceProposals.roomId, roomId),
-          eq(governanceProposals.simulationMode, false),
-          or(
-            inArray(governanceProposals.votingState, ['deliberation', 'open']),
-            and(
-              eq(governanceProposals.votingState, 'passed'),
-              inArray(governanceProposals.executionState, ['timelocked', 'executing']),
-            ),
+          sql`${governanceProposals.ledgerEffect} ->> 'kind' = 'payout'`,
+          enactedSince === null
+            ? undefined
+            : or(
+                isNull(governanceProposals.executedAt),
+                gte(governanceProposals.executedAt, new Date(enactedSince)),
+              ),
+        ),
+      );
+    return rows.map(mapProposal);
+  }
+
+  async renumber(proposalId: string, from: string, to: string): Promise<boolean> {
+    try {
+      const rows = await this.db
+        .update(governanceProposals)
+        .set({ ledgerNumber: to })
+        .where(
+          and(
+            eq(governanceProposals.proposalId, proposalId),
+            eq(governanceProposals.ledgerNumber, from),
           ),
-          afterId === null ? undefined : gt(governanceProposals.proposalId, afterId),
+        )
+        .returning({ proposalId: governanceProposals.proposalId });
+      return rows.length > 0;
+    } catch (error) {
+      if (isUniqueViolation(error)) return false;
+      throw error;
+    }
+  }
+
+  async markEnacted(proposalId: string, executedAt: string): Promise<boolean> {
+    const rows = await this.db
+      .update(governanceProposals)
+      .set({ executionState: 'executed', executedAt: new Date(executedAt) })
+      .where(
+        and(
+          eq(governanceProposals.proposalId, proposalId),
+          ne(governanceProposals.executionState, 'executed'),
         ),
       )
-      .orderBy(asc(governanceProposals.proposalId))
-      .limit(limit);
-    return rows.map(mapProposal);
+      .returning({ proposalId: governanceProposals.proposalId });
+    return rows.length > 0;
   }
 
   async update(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord> {
@@ -1302,118 +1288,16 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
     return rows[0] ? mapProposal(rows[0]) : null;
   }
 
-  async casVotingState(
+  async setChallengeState(
     proposalId: string,
-    from: GovernanceProposalRecord['votingState'],
-    to: GovernanceProposalRecord['votingState'],
-    patch: Parameters<GovernanceProposalStore['casVotingState']>[3],
-  ): Promise<GovernanceProposalRecord | null> {
-    // Generalized voting-state CAS (WS-M.4.2d): the WHERE carries the
-    // expectation so a concurrent settle matches zero rows, never clobbers.
-    const rows = await this.db
-      .update(governanceProposals)
-      .set({
-        votingState: to,
-        ...(patch.executionState !== undefined ? { executionState: patch.executionState } : {}),
-        ...(patch.executableAfter !== undefined
-          ? { executableAfter: dateOrNull(patch.executableAfter ?? null) }
-          : {}),
-        ...(patch.challengeWindowEndsAt !== undefined
-          ? { challengeWindowEndsAt: dateOrNull(patch.challengeWindowEndsAt ?? null) }
-          : {}),
-        ...(patch.votingEndsAt !== undefined
-          ? { votingEndsAt: dateOrNull(patch.votingEndsAt ?? null) }
-          : {}),
-        ...(patch.eligibleBasisAt !== undefined
-          ? {
-              eligibleBasisAt:
-                patch.eligibleBasisAt === null ? null : new Date(patch.eligibleBasisAt),
-            }
-          : {}),
-        ...(patch.eligibleBasisCount !== undefined
-          ? { eligibleBasisCount: patch.eligibleBasisCount }
-          : {}),
-        ...(patch.tallySnapshot !== undefined ? { tallySnapshot: patch.tallySnapshot } : {}),
-        ...(patch.challengeState !== undefined ? { challengeState: patch.challengeState } : {}),
-      })
-      .where(
-        and(
-          eq(governanceProposals.proposalId, proposalId),
-          eq(governanceProposals.votingState, from),
-        ),
-      )
-      .returning();
-    return rows[0] ? mapProposal(rows[0]) : null;
-  }
-
-  async casExecutionState(
-    proposalId: string,
-    fromStates: readonly GovernanceProposalRecord['executionState'][],
-    to: GovernanceProposalRecord['executionState'],
-    options: { clearClaim?: boolean } = {},
+    challengeState: GovernanceProposalRecord['challengeState'],
   ): Promise<boolean> {
     const rows = await this.db
       .update(governanceProposals)
-      .set({
-        executionState: to,
-        ...(options.clearClaim === true ? { executionClaimedAt: null } : {}),
-      })
-      .where(
-        and(
-          eq(governanceProposals.proposalId, proposalId),
-          inArray(governanceProposals.executionState, [...fromStates]),
-        ),
-      )
+      .set({ challengeState })
+      .where(eq(governanceProposals.proposalId, proposalId))
       .returning({ proposalId: governanceProposals.proposalId });
     return rows.length > 0;
-  }
-
-  async applyChallengeProjection(
-    proposalId: string,
-    projection: {
-      challengeState: GovernanceProposalRecord['challengeState'];
-      blockExecution?: boolean;
-      executableAfterFloor?: string;
-    },
-  ): Promise<boolean> {
-    // COLUMN-scoped, WHERE-guarded statements — never a stale whole-row write
-    // that could undo a concurrent execution (PR #144 W11).
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .update(governanceProposals)
-        .set({ challengeState: projection.challengeState })
-        .where(eq(governanceProposals.proposalId, proposalId))
-        .returning({ proposalId: governanceProposals.proposalId });
-      if (rows.length === 0) return false;
-      if (projection.blockExecution === true) {
-        await tx
-          .update(governanceProposals)
-          .set({ executionState: 'blocked' })
-          .where(
-            and(
-              eq(governanceProposals.proposalId, proposalId),
-              inArray(governanceProposals.executionState, ['not_executed', 'timelocked']),
-            ),
-          );
-      }
-      if (projection.executableAfterFloor !== undefined) {
-        const floor = new Date(projection.executableAfterFloor);
-        await tx
-          .update(governanceProposals)
-          .set({ executableAfter: floor })
-          .where(
-            and(
-              eq(governanceProposals.proposalId, proposalId),
-              eq(governanceProposals.executionState, 'timelocked'),
-              or(
-                isNull(governanceProposals.executableAfter),
-                lt(governanceProposals.executableAfter, floor),
-              ),
-            ),
-          );
-      }
-      return true;
-    });
   }
 
   async listExecutable(nowIso: string): Promise<GovernanceProposalRecord[]> {
@@ -1563,163 +1447,6 @@ export class DrizzleProposalVoteStore implements ProposalVoteStore {
     await this.db.delete(governanceProposalVotes);
   }
 }
-
-function mapSignature(row: typeof governanceSignatures.$inferSelect): GovernanceSignatureRecord {
-  return {
-    signatureId: row.signatureId,
-    proposalId: row.proposalId,
-    userId: row.userId,
-    walletAccountId: row.walletAccountId,
-    signatureType: row.signatureType as GovernanceSignatureRecord['signatureType'],
-    typedDataHash: row.typedDataHash,
-    signatureRef: row.signatureRef,
-    weightSnapshot: row.weightSnapshot,
-    eligibilityReason: row.eligibilityReason,
-    createdAt: iso(row.createdAt),
-    purpose: row.purpose as NonNullable<GovernanceSignatureRecord['purpose']>,
-    choice: (row.choice as GovernanceSignatureRecord['choice']) ?? null,
-    nonce: row.nonce,
-    countedDelegatorIds: row.countedDelegatorIds,
-  };
-}
-
-/**
- * Thrown to unwind the ballot transaction when a delegated unit was claimed first.
- *
- * A thrown error is what rolls a Drizzle transaction back, and the losing delegator
- * ids have to survive that unwinding to reach the caller — a plain `tx.rollback()`
- * discards everything the callback computed, which would leave the route unable to
- * say WHICH unit went elsewhere.
- */
-class DelegatedUnitClaimConflict extends Error {
-  readonly delegatorUserIds: readonly string[];
-  constructor(delegatorUserIds: readonly string[]) {
-    super('a delegated unit was claimed by another ballot');
-    this.name = 'DelegatedUnitClaimConflict';
-    this.delegatorUserIds = delegatorUserIds;
-  }
-}
-
-export class DrizzleGovernanceSignatureStore implements GovernanceSignatureStore {
-  constructor(private readonly db: Db) {}
-
-  async insert(record: GovernanceSignatureRecord): Promise<GovernanceSignatureInsert> {
-    const wanted = [...new Set(record.countedDelegatorIds ?? [])];
-    // ONE TRANSACTION for the signature and its delegated-unit claims.  Two
-    // delegates can resolve weight from the same uncommitted view — a member who
-    // splits an `all` delegation to one and a `type:` delegation to another — so the
-    // pre-insert `delegatorsAlreadyConsumed` read narrows that window and cannot
-    // close it.  The (proposal, delegator) primary key from migration 0114 decides
-    // the race, and a lost claim rolls the SIGNATURE back with it: a ballot that
-    // persisted weight for a unit it did not win is the same double count, one row
-    // later.
-    return this.db
-      .transaction(async (tx) => {
-        const inserted = await tx
-          .insert(governanceSignatures)
-          .values({
-            signatureId: record.signatureId,
-            proposalId: record.proposalId,
-            userId: record.userId,
-            walletAccountId: record.walletAccountId,
-            signatureType: record.signatureType,
-            typedDataHash: record.typedDataHash,
-            signatureRef: record.signatureRef,
-            weightSnapshot: record.weightSnapshot,
-            eligibilityReason: record.eligibilityReason,
-            createdAt: new Date(record.createdAt),
-            purpose: record.purpose ?? 'vote',
-            choice: record.choice ?? null,
-            nonce: record.nonce ?? null,
-            // A delegated ballot's consumed set is frozen HERE, at signing time —
-            // reconstructing it later from delegations that have since been
-            // granted or revoked would answer a different question.
-            countedDelegatorIds:
-              record.countedDelegatorIds === null || record.countedDelegatorIds === undefined
-                ? null
-                : [...record.countedDelegatorIds],
-          })
-          .onConflictDoNothing()
-          .returning({ signatureId: governanceSignatures.signatureId });
-        if (inserted.length === 0)
-          return { ok: false as const, reason: 'duplicate_signature' as const };
-        if (wanted.length === 0) return { ok: true as const, record };
-        // `onConflictDoNothing` and a count comparison rather than catching 23505:
-        // the claims that landed come back NAMED, so the refusal can say which unit
-        // went elsewhere instead of classifying a driver error by code.
-        const claimed = await tx
-          .insert(governanceDelegatedUnitClaims)
-          .values(
-            wanted.map((delegatorUserId) => ({
-              proposalId: record.proposalId,
-              delegatorUserId,
-              signatureId: record.signatureId,
-              createdAt: new Date(record.createdAt),
-            })),
-          )
-          .onConflictDoNothing()
-          .returning({ delegatorUserId: governanceDelegatedUnitClaims.delegatorUserId });
-        if (claimed.length === wanted.length) return { ok: true as const, record };
-        const won = new Set(claimed.map((r) => r.delegatorUserId));
-        const lost = wanted.filter((id) => !won.has(id)).sort();
-        // `rollback()` throws to unwind the transaction, so the `return` after it is
-        // unreachable — the value is carried out through the catch below instead.
-        throw new DelegatedUnitClaimConflict(lost);
-      })
-      .catch((error: unknown) => {
-        if (error instanceof DelegatedUnitClaimConflict) {
-          return {
-            ok: false as const,
-            reason: 'delegated_unit_claimed' as const,
-            delegatorUserIds: error.delegatorUserIds,
-          };
-        }
-        throw error;
-      });
-  }
-
-  async listByProposal(proposalId: string): Promise<GovernanceSignatureRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(governanceSignatures)
-      .where(eq(governanceSignatures.proposalId, proposalId));
-    return rows.map(mapSignature);
-  }
-
-  async listOpenByWallet(walletAccountId: string): Promise<GovernanceSignatureRecord[]> {
-    const rows = await this.db
-      .select({ signature: governanceSignatures })
-      .from(governanceSignatures)
-      .innerJoin(
-        governanceProposals,
-        eq(governanceSignatures.proposalId, governanceProposals.proposalId),
-      )
-      .where(
-        and(
-          eq(governanceSignatures.walletAccountId, walletAccountId),
-          eq(governanceProposals.votingState, 'open'),
-        ),
-      );
-    return rows.map((r) => mapSignature(r.signature));
-  }
-
-  async purgeByUser(userId: string): Promise<number> {
-    const rows = await this.db
-      .delete(governanceSignatures)
-      .where(eq(governanceSignatures.userId, userId))
-      .returning({ userId: governanceSignatures.userId });
-    return rows.length;
-  }
-
-  async clear(): Promise<void> {
-    await this.db.delete(governanceSignatures);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Simulated treasury + governance audit + reconciliation + receipts +
-// comprehension
-// ---------------------------------------------------------------------------
 
 export class DrizzleSimTreasuryStore implements SimTreasuryStore {
   constructor(private readonly db: Db) {}
@@ -2431,11 +2158,9 @@ export interface DrizzleKnomosisStores {
   deployments: KnomosisDeploymentStore;
   actions: KnomosisActionStore;
   events: OnChainEventStore;
-  nonces: ActionNonceStore;
   actorMappings: WalletActorMappingStore;
   proposals: GovernanceProposalStore;
   votes: ProposalVoteStore;
-  proposalSignatures: GovernanceSignatureStore;
   simTreasury: SimTreasuryStore;
   governanceAudit: GovernanceAuditStore;
   reconciliation: ReconciliationStore;
@@ -2449,11 +2174,9 @@ export function createDrizzleKnomosisStores(db: Db): DrizzleKnomosisStores {
     deployments: new DrizzleKnomosisDeploymentStore(db),
     actions: new DrizzleKnomosisActionStore(db),
     events: new DrizzleOnChainEventStore(db),
-    nonces: new DrizzleActionNonceStore(db),
     actorMappings: new DrizzleWalletActorMappingStore(db),
     proposals: new DrizzleGovernanceProposalStore(db),
     votes: new DrizzleProposalVoteStore(db),
-    proposalSignatures: new DrizzleGovernanceSignatureStore(db),
     simTreasury: new DrizzleSimTreasuryStore(db),
     governanceAudit: new DrizzleGovernanceAuditStore(db),
     reconciliation: new DrizzleReconciliationStore(db),

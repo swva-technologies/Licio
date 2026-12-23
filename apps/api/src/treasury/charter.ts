@@ -80,14 +80,22 @@ export async function createCharterVersion(
       `The charter must be plain language: ${readability.join('; ')}`,
     );
   }
-  const contentHash = charterContentHash(parsed.data);
+  return publishCharterVersion(deps, { ...input, sections: parsed.data });
+}
+
+/** Write the next version and put it in force, whoever decided on it. */
+export async function publishCharterVersion(
+  deps: CharterDeps,
+  input: { roomId: string; sections: CharterSections; actorUserId: string | null },
+): Promise<TreasuryGovernanceError | { ok: true; charter: CharterVersionRecord }> {
+  const contentHash = charterContentHash(input.sections);
   for (let attempt = 0; attempt < MAX_VERSION_RETRIES; attempt += 1) {
     const latest = await deps.charters.latestByRoom(input.roomId);
     const record: CharterVersionRecord = {
       charterVersionId: deps.uuid(),
       roomId: input.roomId,
       version: (latest?.version ?? 0) + 1,
-      sections: parsed.data,
+      sections: input.sections,
       contentHash,
       createdByUserId: input.actorUserId,
       createdAt: new Date(deps.now()).toISOString(),

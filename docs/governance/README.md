@@ -23,7 +23,7 @@ The bounded-autonomy runtime, deterministic and gate-green, across four layers:
 steward-election votes (voter AND candidate), model proposal, ratification
 open/ballot, law-pack proposal/registration/adoption, lawmaking facilitation,
 sim + production proposals/votes/execution, the comprehension quiz, charter
-drafts, treasury provisioning, wallet-signed proposal signatures, challenges,
+drafts, treasury provisioning, the messages a wallet signs for a room, joining its list of voters, challenges,
 delegations, and steward-driven mode transitions — first passes
 `checkGovernanceEligibility` / `requireGovernanceEligibility()`: a
 reviewer-verified KYC standing (the WS-N.1.1f `kyc_partner` level, read
@@ -208,9 +208,8 @@ gate fails any new governance POST route that ships unclassified.
   it can never compute or bias a result (ADR-8). The elected steward can trigger a
   neutral summary (`POST …/governance/lawmaking/summarize`); schedule/attest are
   exercisable primitives whose production trigger is the WS-M proposal lifecycle.
-- **Stage 5 (core)** — the kernel-backed treasury executor: fail-closed when crypto
-  is off, capability- and kernel-gated when on, the agent holding no keys; the
-  verdict is logged.
+- **Stage 5 (core)** — the kernel that judges a law pack's treasury caps
+  (`evaluateTreasuryAction`), asked before a payout goes to a vote.
 
 The crypto flag defaults **false** (`config.ts`), so treasury powers do not exist
 by default. In-memory stores back dev/tests; the gated Drizzle adapters bind the
@@ -328,21 +327,15 @@ hypothetical `knomosis → public.rooms` FK is caught.
   tighten the agent below the model's request). The deterministic lawmaking
   *facilitation* primitives (`lawmaking.summarize/schedule/attest`) are now
   **shipped** and capability-gated (summary wired to a steward route; see Stage 4
-  above). The WS-M production proposal lifecycle has since **shipped**
-  (2026-07-14; `docs/treasury/README.md`): deliberation/voting windows,
-  deadline-driven tallies, challenges, and execution — including
-  `law_pack_upgrade` / `charter_update` / `steward_rotation` proposals routed
-  through their owning services — plus delegation with anti-capture eligibility
-  gates (cooling-off, COI recusal, capped weights). What remains is binding the
+  above). The proposals of a room with real money are
+  voted on on the Knomosis ledger (`docs/treasury/README.md`), including
+  `law_pack_upgrade` / `charter_update` / `steward_rotation`. What remains is binding the
   agent's `lawmaking.schedule/attest` primitives to that lifecycle as the
   *agent-driven* trigger, the on-chain election mode, and the remainder of the
   §17.5 anti-capture suite.
-- **Treasury execution** (`executeTreasuryAction`) — implemented and fail-closed
-  behind the crypto flag (off by default).  **Its production caller has shipped**
-  (2026-07-14, WS-M): the production proposal lifecycle
-  (`apps/api/src/treasury/proposals.ts` → `buildTreasuryExecutorPort` in
-  `apps/api/src/treasury/services.ts`) routes every fund-moving execution through
-  this kernel executor — see `docs/treasury/README.md`.  This residual is closed.
+- **Treasury spending by the agent** — none.  The agent drafts, and every payout
+  is a member vote on the ledger.  Spending within a voted budget needs ledger
+  laws that enforce it (workstream TM of `docs/planning/23-remediation-plan.md`).
 - **Web surfaces** — the in-room "governed by" panel, the member propose surface,
   the member-downloadable proposal registry, AND the **member ratification voting
   panel** (open vote → Approve/Reject + live tally, now **membership-gated** — a
@@ -435,9 +428,7 @@ with a regression test):
   without the community-granted capability, and never escalates a visible action.
 - **Kernel-enforced treasury bounds** (M1/M2/L1). The kernel enforces the voted
   investment allocation bands fail-closed (`checkInvestmentBands`, a required
-  `targetAllocation`), rejects non-finite/negative amounts (`invalid_amount`), and
-  `executeTreasuryAction` gates each action on its per-category `treasury.*`
-  capability (not just the gateway cap).  "Fail-closed" holds on BOTH sides of
+  `targetAllocation`) and rejects non-finite/negative amounts (`invalid_amount`).  "Fail-closed" holds on BOTH sides of
   every comparison: the proposed fractions and the policy band edges are checked
   for finiteness first, since a NaN on either side makes the comparison false and
   would let the bands pass vacuously — returning `accepted: true` with a positive

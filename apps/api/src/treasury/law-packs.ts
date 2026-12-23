@@ -233,9 +233,9 @@ export function lawPackRealAssetFailure(record: LawPackRecord): TreasuryGovernan
 
 /**
  * Adopt a registered law-pack as the room's active pack (WS-M.1.3d).  The
- * initial adoption is a steward action gated by the route; UPGRADES after
- * governance enablement go through the `law_pack_upgrade` proposal lifecycle,
- * whose execution calls this.  Adoption updates the profile refs only —
+ * initial adoption is a steward action gated by the route; once the room is open
+ * on the ledger, its members vote on a new pack there and `adoptLedgerCharter`
+ * follows.  Adoption updates the profile refs only —
  * proposals in flight keep their own pinned version.
  */
 export async function adoptLawPack(
@@ -256,7 +256,7 @@ export async function adoptLawPack(
   if (writable !== null) return writable;
   // Registration allows real-asset-INCOMPLETE packs (simulated rooms iterate);
   // a room already past the readiness gate must not adopt one — re-run the
-  // real-asset validation here so a passed upgrade proposal cannot regress the
+  // real-asset validation here so the direct path cannot regress the
   // active pack below the production bar until the next mode transition.
   const mode = await deps.roomMode.currentMode(input.roomId);
   if (mode === 'testnet' || mode === 'capped_production' || mode === 'mature_production') {
@@ -265,6 +265,16 @@ export async function adoptLawPack(
     const failure = lawPackRealAssetFailure(record);
     if (failure !== null) return failure;
   }
+  await setActiveLawPack(deps, { roomId: input.roomId, record, actorUserId: input.actorUserId });
+  return { ok: true, record };
+}
+
+/** Put a pack of the room in force, whoever decided on it. */
+export async function setActiveLawPack(
+  deps: LawPackDeps,
+  input: { roomId: string; record: LawPackRecord; actorUserId: string | null },
+): Promise<void> {
+  const { record } = input;
   await ensureProfile(deps, input.roomId);
   // COLUMN-scoped adoption refs: an upsert built from a stale profile read
   // could clobber a freeze written after the writability check (PR #144 W7).
@@ -284,7 +294,6 @@ export async function adoptLawPack(
     actorUserId: input.actorUserId,
     details: { law_pack_id: record.lawPackId, version: record.version },
   });
-  return { ok: true, record };
 }
 
 /** The room's ACTIVE law-pack (profile-pinned), parsed and typed. */

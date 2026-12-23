@@ -44,6 +44,7 @@ import {
   gatewayRoomSchema,
   gatewayVerdictSchema,
 } from './gateway-schemas.js';
+import { roomEventOf } from './room-events.js';
 
 export type GatewaySubmitResult =
   | { kind: 'accepted' }
@@ -136,10 +137,9 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   readonly rooms = new DevLedgerRooms();
   /** When true, every call reports `unavailable` (outage simulation). */
   offline = false;
-  /** When false, an address or room that is not there stays missing.  In dev
-   *  the first lookup registers and funds an account, because nobody bridges
-   *  money to an in-memory ledger, and a room nobody opened is the room of the
-   *  account registered last. */
+  /** When false, an address that is not there stays missing.  In dev the first
+   *  lookup registers and funds an account, because nobody bridges money to an
+   *  in-memory ledger. */
   createOnLookup = true;
   /** Whether an entry of this ledger's log is final. */
   final = true;
@@ -227,6 +227,7 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     if (account === undefined) return 'unknown signer';
     if (nonce !== account.nextNonce) return 'nonce mismatch';
     let payment: (LedgerPayout & { from: string }) | null = null;
+    let event: Pick<GatewayEvent, 'type' | 'payload'>[] = [];
     if (action.kind === 'transfer') {
       if (action.sender !== signer) return 'not the sender';
       payment = {
@@ -246,6 +247,7 @@ export class FakeKnomosisGateway implements KnomosisGateway {
       );
       if (typeof paid === 'string') return paid;
       if (paid !== null) payment = { ...paid, from };
+      event = [roomEventOf(action, account.actorId)];
     } else {
       return 'unsupported action';
     }
@@ -257,6 +259,7 @@ export class FakeKnomosisGateway implements KnomosisGateway {
             this.#move(payment.from, payment.resource, -payment.amount),
             this.#move(payment.recipient, payment.resource, payment.amount),
           ]),
+      ...event,
       {
         type: 'nonceAdvanced',
         payload: {
@@ -336,10 +339,6 @@ export class FakeKnomosisGateway implements KnomosisGateway {
 
   async getRoom(room: string): Promise<GatewayRead<GatewayRoom>> {
     if (this.offline) return OFFLINE;
-    if (this.createOnLookup && !this.rooms.has(room)) {
-      const steward = [...this.#accounts.values()].at(-1)?.actorId;
-      if (steward !== undefined) this.openRoom(room, steward);
-    }
     const value = this.rooms.room(room);
     return value === null ? { kind: 'missing' } : { kind: 'ok', value };
   }

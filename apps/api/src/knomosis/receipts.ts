@@ -24,7 +24,7 @@
 // field.  Without the second check a stored or exported payload could have its
 // room, amount or state rewritten and still verify.
 
-import { canonicalJson, getTypedDataStruct } from '@licio/shared';
+import { canonicalJson, KNOMOSIS_SIGNED_ACTIONS } from '@licio/shared';
 import { pairSummaryToPayload } from './preflight.js';
 import {
   type KnomosisActionRecordEntity,
@@ -127,8 +127,7 @@ export interface ReceiptDeps {
  *  it, and falls back to a state-derived summary. */
 function receiptSummary(record: KnomosisActionRecordEntity, finalState: string): string {
   if (record.preflightSummary !== undefined) return record.preflightSummary;
-  const struct = getTypedDataStruct(record.actionType);
-  const name = struct?.actionName ?? record.actionType;
+  const name = KNOMOSIS_SIGNED_ACTIONS[record.actionType].actionName;
   return `${name} — ${finalState} (${record.typedDataHash.slice(0, 10)}…)`;
 }
 

@@ -20,17 +20,17 @@ that implements it or is listed as tracked residual debt in the final section.
 Under the pinned gateway contract (`apps/api/src/knomosis/pin.config.json`,
 validated fail-closed at import by `apps/api/src/knomosis/pin.ts`):
 
-- **Licio custodies nothing and signs nothing.** Signed EIP-712 actions are
+- **Licio custodies nothing and signs nothing for a user.** The one key it holds
+  writes a room's list of voters (`apps/api/src/treasury/registrar.ts`). Signed EIP-712 actions are
   produced by the user's wallet and forwarded as signed
   (`apps/api/src/knomosis/gateway.ts` — "the gateway NEVER holds user keys and
   neither does this client").
 - **Licio does not tail L1.** It reads the ledger's log of applied actions
   by cursor (`apps/api/src/knomosis/ingest.ts`).
-- **Execution authority lives upstream** in the Knomosis contracts
-  (multisig + timelock, SPEC §17.6). The in-process WS-U kernel
-  (`packages/governance/src/kernel.ts`) is the proof-carrying admission gate
-  for agent-submitted treasury actions and the seam the real Lean/Solidity/Rust
-  deployment plugs into.
+- **Execution authority lives on the ledger.** A treasury account has no key;
+  only a passed and enacted payout moves its money (SPEC §17.6). The in-process
+  kernel (`packages/governance/src/kernel.ts`) judges the law pack's caps before
+  a payout goes to a vote.
 
 Trust boundaries, from least to most trusted: user browser/wallet → Licio BFF
 (`apps/api/src/knomosis/`, routes in `apps/api/src/routes/{wallet,knomosis,room-governance}.ts`)
@@ -61,8 +61,7 @@ Mitigations, layered in request order:
 1. **Ordered preflight pipeline** (`apps/api/src/knomosis/preflight.ts`,
    WS-L.3.1a–c): action_type → governance_mode → signature →
    role_permission → caps → sanctions → fraud_risk, each fail-closed with a
-   typed reason code. Payouts are steward-gated (`stewardOnly`, step 4);
-   the signer must be the caller's own active linked wallet (financial-domain
+   typed reason code. The signer must be the caller's own active linked wallet (financial-domain
    HMAC match against `wallet.addressHashHex`, step 3), and the signed message
    must name the exact room, treasury and deployment (`buildLedgerPayload`,
    step 3). The ledger itself pays out only what a passed proposal enacted
@@ -72,12 +71,14 @@ Mitigations, layered in request order:
    from the submitted payload and rejects any substitution
    (`apps/api/src/knomosis/submission.ts`, `buildLedgerPayload` comparison,
    WS-L.3.2a).
-3. **Kernel proof-carrying admission** (`packages/governance/src/kernel.ts`
-   `evaluateTreasuryAction`): an action is accepted iff it carries
-   machine-checkable evidence it satisfies category caps, window totals,
-   interval, timelock, COI, and investment bands; otherwise it is rejected
-   with a typed code. A category with no configured cap rejects
-   (`no_cap_configured`) — absence of policy is denial, not permission.
+3. **Caps before the vote** (`packages/governance/src/kernel.ts`
+   `evaluateTreasuryAction`, asked by `apps/api/src/treasury/payout-limits.ts`
+   when a payout is proposed and again when its vote is opened): category cap,
+   window total and interval, or a typed rejection. A category with no
+   configured cap rejects (`no_cap_configured`) — absence of policy is denial,
+   not permission. A member can open a payout on the ledger without Licio and so
+   without this check. It still needs the members' votes, Licio marks it, and
+   the steward can cancel it (residual R1).
 4. **Exact-decimal cap soundness.** All kernel arithmetic runs through
    `packages/governance/src/decimal.ts` (sign + scaled-bigint), because
    IEEE-754 doubles cannot represent wei-scale minor units above 2^53 — a
@@ -101,24 +102,16 @@ Mitigations, layered in request order:
    a NaN fraction otherwise satisfied both band bounds and the grand-total
    ceiling and returned `accepted: true` carrying a positive
    `investment_bands passed` proof for an allocation satisfying no band.
-5. **Per-category capability gates.** Agent-path execution requires both the
-   coarse `gateway.submit_signed_action` capability and the per-category
-   capability (`TREASURY_ACTION_CAPABILITY` in
-   `apps/api/src/governance/service.ts` `executeTreasuryAction`) — a room that
-   withholds `treasury.grant` cannot have its agent execute a grant even when
-   a grant cap exists.
-6. **No server-side keys.** The agent and the BFF hold no signing keys
-   (SPEC §17.6); compromise of the BFF yields no unilateral spend authority —
-   the upstream multisig/contract still gates execution.
-7. **Kill switches.** `action_submission` is checked on the submit route
-   (`apps/api/src/routes/knomosis.ts`, WS-L.3.5c) and `treasury_execution` on
-   the agent path (`buildGovernanceKillSwitchGuards` in
-   `apps/api/src/knomosis/wiring.ts`); the shared substrate
+5. **No server-side key moves money.** The room's agent holds no key, and the
+   BFF holds only the registrar's (SPEC §17.6). Whoever takes over the BFF can
+   write voters for later votes and cannot pay anything out.
+6. **Kill switches.** `action_submission` is checked on the submit route
+   (`apps/api/src/routes/knomosis.ts`, WS-L.3.5c); they stop what goes through
+   Licio and nothing on the ledger. The shared substrate
    (`apps/api/src/knomosis/killswitch.ts`) fails closed on an unreadable
    registry and requires two different operators to deactivate.
 
-Maps to acceptance criteria: WS-L.3.1a–c, WS-L.3.2a, WS-M.2.x (multisig
-execution — upstream contract scope).
+Maps to acceptance criteria: WS-L.3.1a–c, WS-L.3.2a, WS-M.2.x.
 
 ### 2.2 Timelock circumvention
 
@@ -127,30 +120,20 @@ disbursements).*
 
 Vectors and mitigations:
 
-- **Execute before the lock elapses.** `kernel.ts` rejects any action at or
-  above `materialThreshold` whose `proposedAt` is younger than
-  `timelockSeconds` (`timelock_not_elapsed`), with the threshold comparison in
-  exact decimals.
+- **Enact before the delay is over.** The ledger counts the delay in its own
+  turns from the end of the vote and refuses an early `enact`; no time that
+  Licio holds takes part.
 - **Split one material spend into sub-threshold pieces.** Per-window caps
   (`perWindowMax` over `windowSeconds`) bound the total regardless of piece
-  size, and `minIntervalSeconds` rate-limits action frequency; both are
-  kernel-enforced (`per_window_cap_exceeded`, `min_interval_violated`).
-  Investment rebalances carry their own interval
-  (`investment_interval_violated`).
-- **Backdate `proposedAt`.** The in-process kernel takes `proposedAt` from the
-  caller (`executeTreasuryAction` input), so a compromised BFF could backdate
-  it. This is accepted as defense-in-depth layering: the *authoritative*
-  timelock for real funds is the on-chain contract timelock (SPEC §17.6,
-  §25.6 "multisig and timelocks for treasury execution"), which no Licio-side
-  timestamp influences. Tracked residual R1 records that the Licio proposal
-  record must become the `proposedAt` source of truth before the K3 testnet
-  treasury (WS-M.2.x).
+  size, and `minIntervalSeconds` rate-limits how often a room pays; both are
+  asked before each vote (`per_window_cap_exceeded`, `min_interval_violated`).
+  Every piece has a vote and a delay of its own.
 - **Simulation path parity.** Simulated execution honours the same timelock
   discipline via the scheduler's timelocked sim-execution sweep
   (`sim_execute` task in `apps/api/src/knomosis/scheduler.ts`, WS-L.4.1d), so
   users are not trained on a lock-free mental model.
 
-Maps to: WS-L.3.1a (caps step), WS-M.2.x (contract timelock).
+Maps to: WS-L.3.1a (caps step), WS-M.2.x.
 
 ### 2.3 Freeze evasion
 
@@ -167,9 +150,11 @@ Vectors and mitigations:
 - **Race the freeze with a pre-minted preflight token.** The token TTL
   (`preflightTokenTtlMs`, `apps/api/src/knomosis/config.ts`) bounds the
   window; the `action_submission` kill switch is re-checked at submission
-  time on the route (not only at preflight); and the gateway/kernel is the
-  authoritative rejector for anything that slips through. Residual R2 tracks
-  re-checking room mode at submission for symmetry with the kill-switch check.
+  time on the route (not only at preflight); and a room action is drafted again
+  at submission, which refuses it if the room was frozen in between.
+- **Go to the ledger directly.** A freeze in Licio does not reach the ledger:
+  anyone can still enact a passed proposal there. Only the steward's cancel
+  stops it, so Licio offers that also in a frozen room (residual R1).
 - **Evade a scoped switch.** Scope precedence is global > region > room, any
   engaged scope covering the request blocks it, and an *unknown* requester
   region is treated as inside every engaged region scope — the platform never
@@ -402,14 +387,13 @@ door. The separation is structural, not behavioural:
 
 | ID | Residual | Closure target |
 |----|----------|----------------|
-| R1 | Kernel `proposedAt` is caller-supplied; the Licio proposal record must become its source of truth (the on-chain contract timelock remains authoritative for real funds) | WS-M.2.x (testnet treasury, K3) |
-| R2 | Room governance mode is checked at preflight but not re-checked at submission (kill switches are; token TTL bounds the race) | WS-L.3.2a follow-up |
+| R1 | Licio's caps, freeze and sanctions checks bind only what goes through Licio; on the ledger the members' votes, the delay and the steward's cancel are what hold | Accepted with the design (`docs/planning/24-room-votes-on-the-ledger.md`, section 5) |
 | R3 | Per-room treasury *contract* separation and platform-fund segregation are upstream Knomosis/WS-M scope; MVP is structurally non-custodial | WS-M.2.x + WS-N custody gates |
 | R4 | Reorg handling itself is delegated to the gateway's l1-ingest; Licio detects failure only as divergence | SPEC §17.11 real-funds gate: cross-stack reorg/reconciliation tests (K2) |
 | R5 | No platform-level ceiling yet caps what a room may vote into its own law-pack bounds | WS-M.2.x capped-production limits |
 | R6 | `scripts/check-knomosis-pins.ts` (CI twin of the `pin.ts` sentinel rule) not yet landed | WS-L gate work, same PR series as the WS-L test suite |
 | R7 | The simulation import-graph test named in `simulation.ts` not yet landed | WS-L.4.1d testing |
-| R8 | Freeze execution and multisig ceremony are procedural (human review + upstream contracts); Licio only *requests* review | WS-O.2.1a-d treasury incident procedure |
+| R8 | Stopping a passed payout is the steward's to do; Licio only *requests* it | WS-O.2.1a-d treasury incident procedure |
 
 ## 5. Acceptance-criteria mapping
 

@@ -1,32 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-M.2.3b — browser EIP-712 signing over the SHARED typed-data registry
-// (`@licio/shared` `buildTypedDataPayload`): the client builds the exact
-// payload the server verifies, shows the WS-L.2.6 full-disclosure preview
-// derived from it, and signs via `eth_signTypedData_v4` on an EIP-6963
-// discovered provider.  No parallel message definition exists — a divergent
-// shape is a zod failure here before the wallet ever opens.
+// WS-M.2.3b — browser EIP-712 signing: `eth_signTypedData_v4` on an EIP-6963
+// discovered provider, over the payload the preview was made from.
 
-import type { SignableTypedData } from '@licio/shared';
+import type { LedgerTypedData } from '@licio/shared';
 import { startProviderDiscovery } from '../wallet/discovery.js';
 import type { Eip1193Provider, Eip6963ProviderDetail } from '../wallet/eip1193.js';
-
-/** How long a signature stays valid (unix-seconds expiration in the message). */
-const SIGNATURE_TTL_SECONDS = 10 * 60;
-
-/** A fresh 128-bit anti-replay nonce as a canonical uint256 decimal string. */
-export function freshNonce(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  let value = 0n;
-  for (const byte of bytes) value = (value << 8n) | BigInt(byte);
-  return value.toString(10);
-}
-
-/** Signature expiration `SIGNATURE_TTL_SECONDS` from now (unix seconds). */
-export function signatureExpiration(nowMs: number = Date.now()): string {
-  return String(Math.floor(nowMs / 1000) + SIGNATURE_TTL_SECONDS);
-}
 
 /** Wait briefly for EIP-6963 provider announcements; empty when none installed. */
 export function discoverProviders(timeoutMs = 300): Promise<readonly Eip6963ProviderDetail[]> {
@@ -62,7 +41,7 @@ export async function signTypedData(input: {
   provider: Eip1193Provider;
   /** The signing account (lowercased 0x address from {@link requestAccount}). */
   address: string;
-  payload: SignableTypedData;
+  payload: LedgerTypedData;
 }): Promise<string | null> {
   try {
     const signature = (await input.provider.request({

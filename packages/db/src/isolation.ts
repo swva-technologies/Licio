@@ -71,23 +71,16 @@ export const WALLET_CONTEXT_TABLES: ReadonlySet<Relation> = new Set([
   'knomosis.room_law_pack',
   'knomosis.room_agent_binding',
   'knomosis.agent_action_log',
-  'knomosis.agent_treasury_action',
   'knomosis.room_pending_remoderation',
   // WS-L Knomosis gateway, wallets, and receipts (migration 0059).  Every new
   // financial table is a BFS seed of the pay-to-rank isolation proof.
   'knomosis.knomosis_deployment',
   'knomosis.on_chain_event',
   'knomosis.knomosis_action_record',
-  'knomosis.knomosis_action_nonce',
   'knomosis.knomosis_gateway_cursor',
   'knomosis.wallet_actor_mapping',
   'knomosis.governance_proposal',
   'knomosis.governance_proposal_vote',
-  'knomosis.governance_signature',
-  // WS-M.4.2c (migration 0114): one delegated unit, one ballot.  A financial-context
-  // table like every other row of this list — it names a proposal, a ballot and a
-  // delegator, so it is a BFS seed of the pay-to-rank isolation proof too.
-  'knomosis.governance_delegated_unit_claim',
   'knomosis.sim_treasury',
   'knomosis.sim_treasury_entry',
   'knomosis.governance_audit_log',
@@ -98,11 +91,9 @@ export const WALLET_CONTEXT_TABLES: ReadonlySet<Relation> = new Set([
   'knomosis.room_governance_profile',
   'knomosis.governance_charter_version',
   'knomosis.room_treasury',
-  'knomosis.treasury_reservation',
   'knomosis.payment_intent',
-  'knomosis.treasury_grant',
   'knomosis.action_budget',
-  'knomosis.delegation_record',
+  'knomosis.room_voter',
   'knomosis.governance_challenge',
   'knomosis.treasury_reconciliation_snapshot',
   'knomosis.room_readiness_attestation',

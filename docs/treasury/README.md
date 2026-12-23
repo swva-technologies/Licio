@@ -5,31 +5,32 @@
 shipped WS-L Knomosis gateway (`docs/knomosis/README.md`) and the WS-U
 AI-governed-rooms runtime (`docs/governance/README.md`): room governance
 lifecycle, charters, law-packs, the real-asset room treasury, payment intents,
-production proposals with wallet-signed voting, grants, delegation, action
-budgets, freeze/pause controls, treasury reconciliation, the accounting
-export, and the hash-chained governance audit log.  The planning document is
-`docs/planning/14-treasury-and-governance.md`; the design is SPEC §16.5, §17,
+proposals voted on on the Knomosis ledger, action budgets, freeze/pause
+controls, treasury reconciliation, the accounting export, and the hash-chained
+governance audit log.  The planning documents are
+`docs/planning/14-treasury-and-governance.md` and, for everything about a vote,
+`docs/planning/24-room-votes-on-the-ledger.md`; the design is SPEC §16.5, §17,
 §22.2, §23.4.
 
 Everything composes with — never parallels — the shipped substrate: the same
-`knomosis` Postgres bounded context, the same EIP-712 typed-data registry and
-verifiers, the same kill switches, the same fail-closed runtime flags, and the
-WS-U `executeTreasuryAction` kernel as the ONLY fund-moving executor.
+`knomosis` Postgres bounded context, the same typed-data registry and verifier,
+the same kill switches, and the same fail-closed runtime flags.  Nothing here
+moves money: a treasury is a ledger account without a key, and only a payout the
+members passed and enacted on the ledger takes money out of it.
 
 ## Source layout
 
 ```
 apps/api/src/treasury/
-├── stores.ts                    -- 11 store interfaces + in-memory adapters that
+├── stores.ts                    -- 9 store interfaces + in-memory adapters that
 │                                   emulate every DB unique/CAS (profiles, charters,
-│                                   treasuries, reservations, intents, grants,
-│                                   budgets, delegations, challenges, snapshots,
-│                                   attestations)
+│                                   treasuries, intents, budgets, voters, challenges,
+│                                   snapshots, attestations)
 ├── drizzle-treasury-stores.ts   -- the gated Postgres adapters (23505-as-null on
 │                                   the SAME uniques; CAS in WHERE; no in-memory state)
 ├── services.ts                  -- TreasuryServices container + the REAL port
-│                                   builders (membership facts, the WS-U treasury
-│                                   executor, forced steward elections) + singleton
+│                                   builders (membership facts, the voters' port)
+│                                   + singleton
 ├── audit-chain.ts               -- hash-chained audit writer/verifier (WS-M.6.1):
 │                                   integrityHash = sha256(prev ‖ type ‖ details ‖
 │                                   at ‖ room); fork-proof via partial uniques
@@ -45,39 +46,36 @@ apps/api/src/treasury/
 │                                   mode-transition edge table (CAS mode write,
 │                                   emergency freeze, rollback + recovery edges) +
 │                                   attestations (external audit = platform-only)
-├── treasury.ts                  -- WS-M.2.1a real-asset treasury creation (platform-
-│                                   address disjointness, per-asset decimals registry)
+├── treasury.ts                  -- WS-M.2.1a attaches an opened ledger room as the
+│                                   treasury, only if its charter, registrar and
+│                                   steward are the ones Licio would have written,
 │                                   + the dashboard (LAST-RECONCILED balances only)
-├── reservations.ts              -- WS-M.2.3a-1 category headroom (cap − consumed −
-│                                   reserved, exact decimal math) + idempotent
-│                                   reserve/consume/release
-├── intents.ts                   -- WS-M.3.1 the 13-state payment-intent machine:
+├── room-ledger.ts               -- GL.7 the messages a room's members sign (open the
+│                                   room, propose, vote, cancel, enact), and what each
+│                                   ledger event changes in Licio
+├── ledger-charter.ts            -- the room's charter as the ledger holds it: one hash
+│                                   over text and law pack, exit address, voting rules
+├── ledger-effect.ts             -- what a proposal does on the ledger if it passes
+├── proposal-standing.ts         -- where a proposal stands: read from the ledger each
+│                                   time, never stored
+├── payout-limits.ts             -- caps and balance, asked when a payout is proposed
+│                                   and when its vote is opened
+├── voters.ts                    -- the list of voters: requests, the law pack's rules,
+│                                   and the sweep that has the registrar write roles
+├── registrar.ts                 -- Licio's one ledger key; it signs `setRole` alone
+├── intents.ts                   -- WS-M.3.1 the 13-state machine of money paid IN:
 │                                   idempotent create vs in-flight-inclusive deposit
 │                                   limits, fail-closed WS-N preflight, quote, signed/
 │                                   attach, reconcile sweep (receipts at finality),
 │                                   expiry, bounded retry
-├── treasury-reconciliation.ts   -- WS-M.2.2 three-source reconciliation (intent
-│                                   ledger / receipts / indexed events); "explained"
-│                                   ONLY via settlement lag inside the grace window;
-│                                   persistent gaps ⇒ divergent + freeze + alert
-├── proposals.ts                 -- WS-M.4 the production lifecycle: create (mode gate,
-│                                   steward-only types, budget charge, headroom +
-│                                   sanctions preflight, deterministic idempotent id),
-│                                   wallet-signed voting through the REAL WS-L
-│                                   verifiers (eligibility → capped weight →
-│                                   signature row with weight snapshot), deadline-
-│                                   driven settlement + tally, challenges, execution
-│                                   through the WS-U kernel executor
-├── grants.ts                    -- WS-M.5.1a milestone grants (milestones sum EXACTLY
-│                                   to the amount; review-gated; clawback = platform)
-├── delegations.ts               -- WS-M.4.2c-3 one-active-delegation-per-scope, and
-│                                   the shared "already consumed" predicate: a unit is
-│                                   spent only if the delegate's ballot RECORDED it
-│                                   (`counted_delegator_ids`, 0105) — the per-account
-│                                   cap discards delegations past the ceiling, and
-│                                   treating existence as consumption disenfranchised
-│                                   every delegator the cap dropped
-├── budgets.ts                   -- WS-M.3.2a whole-period integer refill + CAS charge
+├── treasury-reconciliation.ts   -- WS-M.5.2a three sources (deposits less payouts /
+│                                   the same by receipt / the ledger's balance): more
+│                                   than the books say is explained, less is divergent
+│                                   ⇒ freeze + alert
+├── proposals.ts                 -- WS-M.4 creates a proposal (who may open its type,
+│                                   allowlist, prohibited targets, limits, sanctions,
+│                                   budget charge) and handles its challenges
+├── budgets.ts                   -- WS-M.3.2a whole-period integer refill + CAS charge, and the cost shown before a proposal
 ├── prohibited-targets.ts        -- fail-closed action-kind classifier (denylist +
 │                                   per-type allowlist; unclassifiable ⇒ reject)
 ├── export.ts                    -- WS-M.5.2b versioned accounting export (settled
@@ -88,14 +86,15 @@ apps/api/src/routes/
 ├── treasury-governance.ts       -- the WS-M-only surface (~20 endpoints; see below)
 └── room-governance.ts           -- the shipped WS-L.4 paths made MODE-AWARE: readiness
                                     (?target_mode + per-item checklist), the full mode
-                                    machine, proposal create/list/execute + treasury
-                                    read dispatch production vs simulated
+                                    machine, proposal create/list + treasury read
+                                    dispatch production vs simulated
 
 packages/governance/src/         -- pure WS-M domain math (no I/O):
-├── weight-resolver.ts           -- eligibility (fail-closed unknown facts for spends,
-│                                   cooling-off, COI recusal) + capped voting weights
-├── proposal-tally.ts            -- deadline-driven tally: quorum ≥ eligible × fraction
-│                                   (inclusive), approve STRICTLY > decided × threshold
+├── voter-eligibility.ts         -- may a member be on the list of voters (unknown facts
+│                                   are refusals)
+├── ledger-rules.ts              -- a law pack's quorum, threshold, window, delay and
+│                                   grace as the ledger's voting rules
+├── ledger-vote.ts               -- a proposal's state from the ledger's record and turn
 ├── lifecycle.ts                 -- the 13-state payment-intent + 15-edge governance-
 │                                   mode transition tables (pure data)
 ├── law-pack-validate.ts         -- structural + real-asset completeness validation +
@@ -107,8 +106,9 @@ packages/shared/src/schemas/treasury-governance-api.ts  -- the ~30 strict wire s
 packages/shared/src/knomosis/assets.ts                  -- KNOMOSIS_ASSET_DECIMALS +
                                                            parseHumanAmountToMinorUnits
                                                            (client + server, one scale)
-packages/db/src/schema/treasury-governance.ts           -- 13 enums + 11 tables
-packages/db/drizzle/0082_ws_m_treasury_and_governance.sql -- the hand-authored migration
+packages/db/src/schema/treasury-governance.ts           -- the enums and tables
+packages/db/drizzle/{0082_ws_m_treasury_and_governance,0132_room_votes_on_the_ledger}.sql
+                                                -- the hand-authored migrations
 
 apps/web/src/components/treasury/  -- the member/steward surfaces (governance modal
                                       tabs + the room-header mode badge); see below
@@ -130,22 +130,21 @@ WS-J `restrict` capability:
 | `POST governance/law-packs/wsm` + `…/validate` + `…/:id/adopt` + `…/history` | register (publish-immutable) / dry-run / pre-enablement adoption (upgrades go through a `law_pack_upgrade` proposal) / history |
 | `POST governance/attestations` | readiness attestations (external audit = platform) |
 | `POST governance/freeze` / `pause` | a room's OWN steward freezes it; acting on a room you do NOT steward is the cross-room capability (`ROLE_INTEGRITY`, + counsel co-approval on `treasury` scope); ONLY platform unfreezes; per-operation pauses |
-| `POST rooms/:id/treasury` + `GET …/dashboard` | real-asset treasury creation (steward) + reconciled dashboard |
+| `POST rooms/:id/treasury` + `GET …/dashboard` | attach the ledger room as the treasury (its ledger steward) + reconciled dashboard |
 | `POST/GET treasury/payment-intents(+/:id)` + `POST …/advance` | the WS-M.3.1 intent machine (advance: preflight/quote/signed/retry; quote returns the fee) |
-| `GET treasury/grants` + review/milestones/clawback | grants (clawback = platform) |
-| `POST governance/proposals/:id/sign` | wallet-signed vote/approval through the WS-L verifiers |
+| `POST governance/actions/draft` | the whole message for one ledger action: open the room, or open, vote on, cancel or enact a proposal.  It is then signed and goes through `/v1/knomosis/actions/{preflight,submit}` |
+| `GET/POST/DELETE governance/voter` | the caller's place on the list of voters: read, ask to join, leave |
 | `POST governance/proposals/:id/challenge` + `governance/challenges/:id/resolve` | member challenges; legal/capture resolutions = platform; the proposer never self-judges |
-| `POST/GET governance/delegations(+/:id/revoke)` | scoped delegation |
 | `GET treasury/export` | steward/platform accounting export (settled only) |
 | `GET governance/audit-chain` | on-demand full-chain integrity verification |
 
 Mode-aware extensions on the shipped paths (`room-governance.ts`):
 `GET governance/readiness?target_mode=…` (per-item checklist + `required_for`),
 `POST governance/mode` (the FULL WS-M.1.1b edge table with live readiness and a
-CAS mode write), `POST/GET governance/proposals` and
-`POST …/proposals/:id/execute` and `GET governance/treasury` all dispatch to
-the production lifecycle in real-asset modes while `simulated` rooms keep the
-untouched WS-L.4 practice surface.
+CAS mode write), `POST/GET governance/proposals` and `GET governance/treasury`
+serve the ledger-backed proposals in real-asset modes while `simulated` rooms
+keep the untouched WS-L.4 practice surface, which alone has
+`POST …/proposals/:id/{vote,execute}`.
 
 ## Web surfaces
 
@@ -166,9 +165,15 @@ a non-`ordinary` mode) plus the room header:
   EIP-6963 discovery) → the shipped WS-L action preflight + step-up-gated
   submit → intent attachment.  Amounts are exact decimal strings end to end
   (`parseHumanAmountToMinorUnits` rejects excess precision).
-- `ProposalsPanel` — mode-aware list, the production create form (COI required
-  for spends), the wallet-signed ballot with preview, challenges, and the
-  steward execute trigger.
+- `OpenRoomForm` — for the steward of a room that is not on the ledger yet: sign
+  the opening, then attach the ledger room and set its deposit limits.
+- `ProposalsPanel` — mode-aware list, the create form (COI required for
+  spends), the steps a proposal allows now (open the vote, a ballot, put it into
+  effect, the steward's cancel), and challenges.  `useRoomAction` takes each step
+  from the server's message through the full preview to the ledger, and stops if
+  the message is not the action that was asked for.
+- `VoterRegistration` — join or leave the list of voters, with the statement
+  that it is public for good before joining.
 
 ## Invariants the implementation enforces
 
@@ -180,22 +185,20 @@ a non-`ordinary` mode) plus the room header:
 2. **Exact math only.** Money and tallies are decimal strings through
    `@licio/governance` `decimal.ts` (compare/add/sum/mul) — no IEEE floats
    anywhere in the path, including the client's human-amount entry.
-3. **Deadline-driven tallies.** A proposal resolves ONLY at its voting
-   deadline: quorum is `distinctVoters ≥ eligibleCount × minFraction`
-   (inclusive, exact), passage is `approve > decided × minAffirmativeFraction`
-   (STRICT).  Early fraction-resolution is deliberately absent — later votes
-   can flip a fraction.
-4. **Reservation before execution.** A passed spend reserves headroom
-   (`cap − consumed(window) − reserved`, one reservation per proposal by
-   partial unique); execution consumes it; failure/upheld-challenge releases
-   it.  The treasury dashboard shows last-RECONCILED balances only.
-5. **One executor.** Every fund-moving execution routes through the shipped
-   WS-U `executeTreasuryAction` kernel (caps/intervals/categories/timelocks/
-   COI proof-carrying), closing the WS-U "missing production caller" residual.
-   The agent/steward holds no keys; actions are wallet-signed via WS-L.
-6. **Concurrency by construction.** CAS transitions (mode, intent states,
-   voting state, execution claim/finalize) + partial unique indexes (one vote
-   per user per proposal, nonce single-use, audit-chain parent/genesis
+3. **The ledger counts.** A proposal's state is computed from the ledger's record
+   and its current turn at every read (`ledgerVoteStanding`).  When the ledger
+   cannot be asked the answer is `unavailable`, never an old verdict.
+4. **The server writes the message.** Preflight and submission draft it again and
+   accept only the message they would still write, so a check that held when the
+   member asked also holds when the action is sent.
+5. **Caps before the vote, balance at the payout.** The law pack's caps and the
+   treasury's balance are checked when a payout is proposed and when its vote is
+   opened.  After that the members have decided: only the steward's cancel stops
+   it, and the ledger refuses a payout the account cannot cover.  A freeze in
+   Licio hides the enactment and does not reach the ledger.
+6. **Concurrency by construction.** CAS transitions (mode, intent states)
+   + partial unique indexes (one wanted place per member on a room's list of
+   voters, one proposal per ledger number, audit-chain parent/genesis
    uniqueness) make every race a clean loser, not a double-spend.
 7. **Hash-chained audit.** Every governance action appends to the per-room
    chain; `GET governance/audit-chain` recomputes the whole chain (tamper,
@@ -206,8 +209,8 @@ a non-`ordinary` mode) plus the room header:
    steward is the platform CROSS-ROOM capability and carries the doctrine
    requirements: `ROLE_INTEGRITY` + verified MFA.  `isPlatformStaff` alone is the
    WS-J `restrict` capability, i.e. ROLE_SAFETY, which is NOT sufficient.  Only
-   the platform legal floor unfreezes, resolves legal/capture challenges, attests
-   external audits, and claws back grants.
+   the platform legal floor unfreezes, resolves legal/capture challenges, and attests
+   external audits.
 
    **Tracked debt — counsel co-approval for a cross-room `treasury` freeze.**
    WS-A.1.2c requires it, and the capability set + the `denyCapability` gate that
@@ -237,31 +240,34 @@ a non-`ordinary` mode) plus the room header:
 
 - **Sweeps** ride the lease-guarded knomosis scheduler tick behind the live
   governance flag: intent expiry, intent reconciliation (action states →
-  intent states; receipts at finality), proposal settlement (deliberation →
-  open → terminal tally + reservation; execution-window expiry), and treasury
-  reconciliation per treasury.
+  intent states; receipts at finality), the voter lists (the registrar writes
+  every role that is due), and treasury reconciliation per treasury.
 - **Divergence** (a persistent inter-source linkage gap beyond the grace
   window) freezes the treasury, raises an alert, and excludes the asset from
   the accounting export until resolved.
-- **Provisioning** a real-asset treasury is a steward API ceremony
-  (`POST /rooms/:id/treasury`) against a pinned deployment; the web UI
-  deliberately shows an honest empty state instead of a creation form.
+- **Provisioning** takes two steps because the ledger answers later: the steward's
+  wallet opens the room on the ledger, then attaches it
+  (`POST /rooms/:id/treasury`).
+- **The registrar** needs `KNOMOSIS_REGISTRAR_KEY_FILE` and action budget on its
+  ledger account, one action for each role written.  When the ledger declines a
+  role, the row stays due and the sweep raises an alert.
 
 ## Testing
 
-- `apps/api/src/__tests__/treasury-governance-{foundation,payments,proposals,routes}.test.ts`
-  (69 tests: services + the mounted route surface with real sessions; proposal
-  voting uses REAL viem EIP-712 signatures via the knomosis test helpers).
+- `apps/api/src/__tests__/treasury-{governance-foundation,governance-routes,payments,proposals,room-ledger}.test.ts`
+  — the services and the mounted routes, over the in-memory ledger, which
+  follows the ledger's own rules for rooms, roles, votes and payouts.
+- `apps/api/src/__tests__/knomosis-gateway-contract.test.ts` — the same client
+  against the real `knomosis-gateway` (the `Knomosis Contract` CI job).
 - `apps/api/src/__tests__/treasury-integration.test.ts` — the gated live-
-  Postgres contract tests for all eleven Drizzle treasury stores plus the
-  evolved chained-audit/casVotingState knomosis methods (CI runs them with
+  Postgres contract tests for the Drizzle treasury stores (CI runs them with
   service containers); `treasury-stores.test.ts` proves the SAME contract
   against the in-memory adapters, and `treasury-services.test.ts` covers the
   container port builders + the runWsmTick sweeps.
-- `packages/governance/src/__tests__/` — the pure math (weights, tally,
-  lifecycle tables, law-pack validation, budgets, decimals).
+- `packages/governance/src/__tests__/` — the pure math (voter rules, ledger
+  rules and states, lifecycle tables, law-pack validation, budgets, decimals).
 - `apps/web/src/components/treasury/*.test.tsx` + the extended
-  `RoomGovernanceDialog.test.tsx` (38 tests incl. axe) and
+  `RoomGovernanceDialog.test.tsx` (incl. axe) and
   `packages/shared/src/__tests__/knomosis-assets.test.ts` (exact amount math).
 - The migration was additionally validated end-to-end on a scratch Postgres
   with probe statements proving every trigger, CHECK, and partial unique bites.
@@ -278,28 +284,14 @@ a non-`ordinary` mode) plus the room header:
    keeps the previous everything-blocked real-funds posture — fail-closed is
    unchanged.  Remaining WS-N residuals (policy population, screening vendor,
    KYC partner) are tracked in `docs/compliance/README.md`.
-2. **Delegation + grant-review web UI.** The API paths are live and tested;
-   the web surface ships the transparency reads (grants list) but not yet a
-   delegation management or grant-review form.  Closure: a WS-M.5 UI slice.
-3. **Multisig signing ceremonies.** `proposalSignRequestSchema` accepts
-   `purpose: 'multisig'` and the law-pack schema carries `multisigPolicy`;
-   the m-of-n orchestration UI (WS-M.2.3b-2) is not yet built.
-4. **On-chain execution binding.** Execution routes through the kernel and
-   the WS-L submission pipeline; a capped/mature deployment with real value
-   requires the WS-L residuals (external audit, cross-stack fixtures) to be
-   closed first — those gates are owned by `docs/knomosis/README.md`.
-5. ~~**The electorate basis walk is not under one database snapshot.**~~ **CLOSED.**
-   The basis is now ONE statement — `DrizzleElectorateBasisStore` materialises the
-   roster with every fact the predicate reads (the second of the two closures this
-   entry named), and `eligibleMemberCount` folds that single snapshot instead of
-   fanning out 4N–9N reads.  Two consequences, and the second was the point:
-   Postgres fixes the snapshot at statement start, so every fact describes one
-   state; and `now()` is the transaction timestamp, so the instant the count claims
-   IS that state's instant rather than a clock read taken beside it.
-   `measureEligibleMembers` also stopped taking a second read purely to learn the
-   time — the seam between those two reads was the last live window, since a member
-   who left in between is HARD-DELETED (`deleteSubscription`;
-   `room_subscription_status` has no `left` state) and so vanished from a count
-   still stamped with the earlier instant, making the denominator too small and
-   quorum easier than the pack asks for.  The port reports the snapshot's own
-   instant, so there is one read and nothing to disagree.
+2. **Votes opened before the room was attached.** A proposal opened on the ledger
+   between opening the room and attaching it is not listed in Licio, because
+   nothing there says yet which room it belongs to.  It still counts on the
+   ledger.
+3. **Direct actions in a frozen room.** A freeze does not reach the ledger, so a
+   passed proposal can be enacted there directly.  Licio offers the steward the
+   cancel also while the room is frozen.  Accepted with the design (note 24,
+   section 5).
+4. **Real value.** A capped/mature deployment requires the WS-L residuals
+   (external audit, cross-stack fixtures) to be closed first — those gates are
+   owned by `docs/knomosis/README.md`.

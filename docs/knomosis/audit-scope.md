@@ -60,10 +60,12 @@ from signed payload), SIWE link hijack, address-privacy leakage.
 
 | File | What the auditor verifies |
 |---|---|
-| `packages/shared/src/knomosis/typed-data.ts` | The single canonical EIP-712 struct registry (client builds and server validates the same definition); the `nonce`/`expiration`/`deploymentId`/`actor` quartet and the domain `chainId` + `verifyingContract` binding of the signatures Licio verifies |
+| `packages/shared/src/knomosis/typed-data.ts` | The single canonical EIP-712 struct registry (client builds and server validates the same definition); one ledger action for each entry, and the `actor`/`signer`/`nonce`/`deploymentId` every message carries |
 | `packages/shared/src/knomosis/ledger-action.ts` + `ledger-binding.ts` | What a wallet signs for a ledger action: the typed data and binary encoding equal the ledger's (held to the corpus Lean emits), and the one mapping from a Licio message to a ledger action |
 | `packages/shared/src/knomosis/preview.ts` | Preview derived from the exact message object to be signed (anti-bait-and-switch); no countdown/scarcity/hidden-fee renderable field |
-| `apps/api/src/knomosis/signatures.ts` | viem `hashTypedData`/`recoverTypedDataAddress`; explicit low-s enforcement (malleability-twin rejection before recovery); EIP-1271/6492 contract-wallet verification via the injected on-chain verifier; EOA-first ordering |
+| `apps/api/src/knomosis/signatures.ts` | viem `hashTypedData`/`recoverTypedDataAddress`; explicit low-s enforcement (malleability-twin rejection before recovery); keys only, as on the ledger |
+| `apps/api/src/treasury/registrar.ts` + `voters.ts` | The one key the server holds: it signs `setRole` alone, only for members who asked and whom the law pack admits |
+| `apps/api/src/treasury/room-ledger.ts` | The server writes every message a member signs, and preflight and submission accept only the message it would still write |
 | `apps/api/src/identity/siwe.ts` | EIP-4361 verification (domain, chain ID, address, expiration, nonce per §23.5); `hashFinancialWalletAddress` — the financial-domain HMAC distinct from the auth-wallet domain (no cross-context address correlation) |
 | `apps/api/src/knomosis/wallet.ts` | SIWE nonce issue/consume, link, label, obligation-checked unlink with cooling-off, fail-closed risk state; §19.5 at-rest minimization (HMAC + first-6/last-4 truncation only) |
 | `apps/api/src/routes/wallet.ts` | Guard order (session → verified account → adult age gate → step-up), crypto flag 503, wallet-connection kill switch, CSRF double-submit retained |

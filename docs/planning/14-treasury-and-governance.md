@@ -12,6 +12,12 @@
 > `apps/api/src/treasury/` services, the mode-aware `room-governance.ts` extensions, the
 > `treasury-governance.ts` route surface, and the `apps/web/src/components/treasury/`
 > member/steward surfaces).
+>
+> **Superseded in part (2026-12, Knomosis plan unit GL.7).**  The votes of a room
+> with real money are on the ledger, so the parts below on weighted and delegated
+> ballots, tallies, multisig ceremonies, reservations, grant and milestone records
+> and the execution of proposals describe what was built and then deleted.  The
+> design in force is `24-room-votes-on-the-ledger.md`.
 
 ---
 
@@ -512,7 +518,6 @@ const LawPackBundle = z.object({
   })),
   coiRequirements: z.object({
     disclosureTriggers: z.array(z.string()),
-    recusalRequired: z.boolean(),
     independentReviewFor: z.array(ProposalType),
   }),
   appealRules: z.object({ whoCanAppeal: z.array(z.string()), timelineSeconds: z.number().int().positive(), process: z.string() }),

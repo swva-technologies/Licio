@@ -5,9 +5,9 @@
 // composes with the shipped WS-L.4 simulation contracts in `knomosis-api.ts`:
 // governance profiles, versioned charters, law-pack registration/validation,
 // room treasuries + deposits, the 13-state payment-intent lifecycle, the
-// production proposal lifecycle (sign / challenge / execute), grants,
-// delegation, action budgets, freeze/pause, reconciliation snapshots, and the
-// accounting export.  Monetary amounts are integer minor-unit strings (never
+// proposals a room votes on in the Knomosis ledger and their challenges, the
+// registration of voters, action budgets, freeze/pause, reconciliation
+// snapshots, and the accounting export.  Monetary amounts are integer minor-unit strings (never
 // floats); every response is zod-validated on BOTH sides of the wire.
 //
 // This file is also the CANONICAL home of the WS-M state vocabularies —
@@ -15,16 +15,19 @@
 // pure transition tables, so the wire and the domain can never drift.
 
 import { z } from 'zod';
+import { LEDGER_VOTE_CHOICES } from '../knomosis/ledger-action.js';
 import { LEDGER_TREASURY_BASE } from '../knomosis/ledger-binding.js';
-import { uint64StringSchema } from '../knomosis/typed-data.js';
+import {
+  hexAddressSchema,
+  roomActionTypeSchema,
+  uint64StringSchema,
+} from '../knomosis/typed-data.js';
 import { isoTimestampSchema, uuidSchema } from './common.js';
 import {
   governanceTabResponseSchema,
   hash32Schema,
   minorUnitAmountSchema,
   PROPOSAL_CHALLENGE_STATES,
-  PROPOSAL_EXECUTION_STATES,
-  PROPOSAL_VOTING_STATES,
   positiveMinorUnitAmountSchema,
   READINESS_REQUIREMENTS,
 } from './knomosis-api.js';
@@ -52,13 +55,8 @@ export const PAYMENT_INTENT_STATES = [
 export type PaymentIntentState = (typeof PAYMENT_INTENT_STATES)[number];
 export const paymentIntentStateSchema = z.enum(PAYMENT_INTENT_STATES);
 
-/** §22.2 payment targets.  `steward_compensation` is the WS-M addition. */
-export const PAYMENT_TARGET_TYPES = [
-  'treasury_deposit',
-  'bounty_contribution',
-  'grant_payout',
-  'steward_compensation',
-] as const;
+/** §22.2 payment targets: money paid IN.  A payout is a proposal's. */
+export const PAYMENT_TARGET_TYPES = ['treasury_deposit', 'bounty_contribution'] as const;
 export type PaymentTargetType = (typeof PAYMENT_TARGET_TYPES)[number];
 export const paymentTargetTypeSchema = z.enum(PAYMENT_TARGET_TYPES);
 
@@ -87,40 +85,6 @@ export const TREASURY_FREEZE_SOURCES = [
   'steward',
 ] as const;
 export type TreasuryFreezeSource = (typeof TREASURY_FREEZE_SOURCES)[number];
-
-/** Grant lifecycle vocabularies (WS-M.5.1a; SPEC §22.2). */
-export const GRANT_MILESTONE_STATES = [
-  'none',
-  'pending',
-  'in_progress',
-  'submitted',
-  'accepted',
-  'rejected',
-] as const;
-export const GRANT_REVIEW_STATES = ['pending', 'independent_review', 'cleared', 'flagged'] as const;
-/**
- * Every payout state the store can hold, INCLUDING the terminal ones a client
- * never asks for.
- *
- * `closed` — every milestone rejected, so nothing is payable and the grant is
- * settled without a transfer — is written by the payout projection, and adding
- * it to the DB enum and the store's row type left this list behind.  Nothing
- * caught it: the list reaches the wire through `z.enum`, `parse` takes
- * `unknown`, so the compiler had nothing to disagree with.  The grants-list
- * route parses the WHOLE list server-side, and a `ZodError` is not an
- * `HTTPException`, so one closed grant answered every read of that room's
- * grants with a 500 — permanently, since `closed` is terminal.  A state the
- * store can produce must be spellable here.
- */
-export const GRANT_PAYOUT_STATES = [
-  'not_started',
-  'scheduled',
-  'partially_paid',
-  'paid',
-  'clawed_back',
-  'closed',
-] as const;
-export type GrantPayoutState = (typeof GRANT_PAYOUT_STATES)[number];
 
 /** Reconciliation snapshot results (WS-M.5.2a — zero-or-explained). */
 export const RECONCILIATION_SNAPSHOT_RESULTS = ['synced', 'explained', 'divergent'] as const;
@@ -342,8 +306,6 @@ export const roomTreasurySchema = z
     freeze_reason: z.string().max(500).nullable(),
     pause_flags: pauseFlagsSchema,
     reconciliation_state: z.enum(TREASURY_RECONCILIATION_STATES),
-    /** Reserved-but-unexecuted amounts per category (WS-M.2.3a-1). */
-    reserved_by_category: z.record(z.string(), minorUnitAmountSchema),
     created_at: isoTimestampSchema,
   })
   .strict();
@@ -375,7 +337,7 @@ export const paymentIntentSchema = z
     user_id: uuidSchema.nullable(),
     room_id: uuidSchema,
     target_type: paymentTargetTypeSchema,
-    /** Target entity (treasury / grant / proposal), per target_type. */
+    /** The treasury, or the bounty proposal. */
     target_id: uuidSchema,
     asset: z.string().min(1).max(32),
     amount: positiveMinorUnitAmountSchema,
@@ -421,9 +383,9 @@ export type PaymentIntentCreateRequest = z.infer<typeof paymentIntentCreateReque
 export const paymentIntentResponseSchema = z.object({ intent: paymentIntentSchema }).strict();
 
 // ---------------------------------------------------------------------------
-// Production proposals (WS-M.4).  The same governance_proposal entity as the
-// WS-L.4 simulation rows, with simulation_mode=false and the production
-// lifecycle columns (law-pack pin, category, windows, challenge linkage).
+// Production proposals (WS-M.4, GL.7).  Licio holds the text, the disclosures
+// and the challenges; the vote itself is on the Knomosis ledger, and what is
+// here of it is what the ledger said when it was asked.
 // ---------------------------------------------------------------------------
 
 export const productionProposalCreateSchema = z
@@ -435,7 +397,8 @@ export const productionProposalCreateSchema = z
     category: z.string().min(1).max(64).nullable(),
     requested_amount: positiveMinorUnitAmountSchema.nullable(),
     asset: z.string().min(1).max(32).nullable(),
-    recipient_ref: z.string().min(1).max(128).nullable(),
+    /** The wallet that is paid; it needs an account on the ledger. */
+    recipient_ref: hexAddressSchema.nullable(),
     /** COI disclosures — required (non-empty) for every spend proposal. */
     conflict_disclosures: z.string().trim().max(2_000).nullable(),
     risk_assessment: z.string().trim().min(1).max(2_000),
@@ -446,18 +409,47 @@ export const productionProposalCreateSchema = z
   .strict();
 export type ProductionProposalCreate = z.infer<typeof productionProposalCreateSchema>;
 
-export const proposalTallyWireSchema = z
+/**
+ * Where a production proposal stands.  `deliberating`: not open for voting yet.
+ * `ready`: a registered voter may open the vote on the ledger.  `unavailable`:
+ * the ledger could not be asked.  The rest are the ledger's own states
+ * (`ledgerVoteStanding`).
+ */
+export const PRODUCTION_PROPOSAL_STATES = [
+  'deliberating',
+  'ready',
+  'unavailable',
+  'voting',
+  'rejected',
+  'waiting',
+  'enactable',
+  'lapsed',
+  'enacted',
+  'cancelled',
+] as const;
+export type ProductionProposalState = (typeof PRODUCTION_PROPOSAL_STATES)[number];
+
+const ledgerCountSchema = z.string().regex(/^\d{1,20}$/);
+
+/** The vote as the ledger holds it.  Its times are the ledger's turns turned
+ *  into clock time, so they are close and not exact. */
+export const ledgerVoteWireSchema = z
   .object({
-    outcome: z.enum(['open', 'passed', 'rejected', 'quorum_not_met']),
-    quorum_met: z.boolean(),
-    approve: z.string().max(100),
-    reject: z.string().max(100),
-    abstain: z.string().max(100),
-    distinct_voters: z.number().int().min(0),
-    turnout: z.number().min(0).max(1),
+    approve: ledgerCountSchema,
+    reject: ledgerCountSchema,
+    abstain: ledgerCountSchema,
+    /** The voters registered when the vote was opened. */
+    electorate: ledgerCountSchema,
+    quorum_bps: ledgerCountSchema,
+    threshold_bps: ledgerCountSchema,
+    /** Whether it would pass with these counts. */
+    passing: z.boolean(),
+    voting_ends_at: isoTimestampSchema,
+    enactable_from: isoTimestampSchema,
+    enactable_until: isoTimestampSchema,
   })
   .strict();
-export type ProposalTallyWire = z.infer<typeof proposalTallyWireSchema>;
+export type LedgerVoteWire = z.infer<typeof ledgerVoteWireSchema>;
 
 /** The governance TAB bundle, production-aware (PR #144 review): real-asset
  *  rooms carry their active PRODUCTION proposals in a separate list — the sim
@@ -475,32 +467,25 @@ export const productionProposalSchema = z
     category: z.string().min(1).max(64).nullable(),
     requested_amount: minorUnitAmountSchema.nullable(),
     asset: z.string().min(1).max(32).nullable(),
-    recipient_ref: z.string().min(1).max(128).nullable(),
+    recipient_ref: hexAddressSchema.nullable(),
     conflict_disclosures: z.string().max(2_000).nullable(),
     risk_assessment: z.string().min(1).max(2_000),
     requested_action: z.record(z.string(), z.unknown()),
     expected_deliverable: z.string().min(1).max(1_000),
     /** The law-pack version PINNED at publication (WS-M.1.3d). */
     law_pack_version_id: uuidSchema.nullable(),
-    preflight_state: z.enum(['pending', 'passed', 'failed']),
-    // The three lifecycle unions are DERIVED from the stored vocabularies, not
-    // restated.  They were three hand-copies that happened to agree
-    // value-for-value, and `toWireProductionProposal` cast across the
-    // voting-state one with `as` — so the copies could silently diverge and the
-    // cast would keep it compiling, which is exactly the divergence a wire
-    // schema exists to catch.  Derived, the projection needs no cast at all and
-    // a new stored state is a type error at the wire boundary until it is
-    // deliberately handled.
-    voting_state: z.enum(PROPOSAL_VOTING_STATES),
+    /** Opened on the ledger by someone who did not go through Licio, so none of
+     *  Licio's checks were made and no text came with it. */
+    opened_elsewhere: z.boolean(),
+    state: z.enum(PRODUCTION_PROPOSAL_STATES),
+    vote: ledgerVoteWireSchema.nullable(),
     challenge_state: z.enum(PROPOSAL_CHALLENGE_STATES),
-    execution_state: z.enum(PROPOSAL_EXECUTION_STATES),
-    tally: proposalTallyWireSchema.nullable(),
     deliberation_ends_at: isoTimestampSchema.nullable(),
-    voting_ends_at: isoTimestampSchema.nullable(),
-    challenge_window_ends_at: isoTimestampSchema.nullable(),
-    executable_after: isoTimestampSchema.nullable(),
+    /** Whether the reader is the proposer or is paid by it, and so is offered
+     *  no ballot. */
+    viewer_conflicted: z.boolean(),
     created_at: isoTimestampSchema,
-    executed_at: isoTimestampSchema.nullable(),
+    enacted_at: isoTimestampSchema.nullable(),
   })
   .strict();
 export type ProductionProposal = z.infer<typeof productionProposalSchema>;
@@ -509,43 +494,80 @@ export const productionProposalResponseSchema = z
   .object({ proposal: productionProposalSchema })
   .strict();
 /** The mode-aware governance tab bundle (PR #144 review): extends the WS-L.4
- *  tab with the room's active PRODUCTION proposals.  Exactly one of
+ *  tab with the room's PRODUCTION proposals.  Exactly one of
  *  `active_proposals` (sim) / `active_production_proposals` is non-empty. */
 export const governanceTabWithProductionSchema = governanceTabResponseSchema.extend({
   active_production_proposals: z.array(productionProposalSchema).max(50),
 });
 export type GovernanceTabWithProduction = z.infer<typeof governanceTabWithProductionSchema>;
 
+/** What opening a proposal takes out of the reader's action budget in this room,
+ *  shown before they do it (§17.7).  A budget is capacity, never status. */
+export const proposalBudgetSchema = z
+  .object({ cost: z.number().int().min(1), available_units: z.number().int().min(0) })
+  .strict();
+export type ProposalBudget = z.infer<typeof proposalBudgetSchema>;
+
 export const productionProposalListResponseSchema = z
-  .object({ proposals: z.array(productionProposalSchema).max(100) })
+  .object({
+    proposals: z.array(productionProposalSchema).max(100),
+    /** Null when opening a proposal is free here. */
+    proposal_budget: proposalBudgetSchema.nullable(),
+  })
   .strict();
 
-/** Vote/approve on a proposal with a wallet signature (WS-M.2.3b-1).  The
- *  typed data + signature verify through the SAME WS-L verifiers; the server
- *  recomputes the typed-data hash and never trusts a client-supplied one. */
-export const proposalSignRequestSchema = z
+/**
+ * What a member asks Licio to write for their wallet to sign: opening the room
+ * on the ledger, or a step in a proposal's life.  The server answers with the
+ * WHOLE message, and checks the signed one against it again, so the choices here
+ * are the only ones that are the member's.
+ */
+export const roomActionDraftRequestSchema = z
   .object({
-    purpose: z.enum(['vote', 'approval', 'multisig']),
-    /** Vote choice (required for purpose=vote; null otherwise). */
-    choice: z.enum(['approve', 'reject', 'abstain']).nullable(),
+    action_type: roomActionTypeSchema,
     deployment_id: uuidSchema,
-    wallet_account_id: uuidSchema,
-    typed_data_message: z.record(z.string(), z.string()),
-    signature: z.string().regex(/^0x[0-9a-fA-F]{130,4096}$/),
+    /** The wallet that will sign. */
+    actor: hexAddressSchema,
+    /** Every action except `room_open` is about a proposal. */
+    proposal_id: uuidSchema.nullable(),
+    /** The ballot, for `proposal_vote`. */
+    choice: z.enum(LEDGER_VOTE_CHOICES).nullable(),
+    /** For `room_open`: where the room's money goes if the ledger stops. */
+    exit_address: hexAddressSchema.nullable(),
   })
   .strict();
-export type ProposalSignRequest = z.infer<typeof proposalSignRequestSchema>;
+export type RoomActionDraftRequest = z.infer<typeof roomActionDraftRequestSchema>;
 
-export const proposalSignResponseSchema = z
+export const roomActionDraftResponseSchema = z
+  .object({ message: z.record(z.string(), z.string()) })
+  .strict();
+export type RoomActionDraftResponse = z.infer<typeof roomActionDraftResponseSchema>;
+
+/** A member's place on the ledger's public list of voters (GL.7). */
+export const voterRegistrationSchema = z
   .object({
-    signature_id: uuidSchema,
-    /** The capped weight snapshot recorded with the signature (WS-M.4.2c-1). */
-    weight_snapshot: z.string().max(100),
-    eligibility_reason: z.string().min(1).max(500),
-    tally: proposalTallyWireSchema,
+    /** `registering` and `leaving` until the ledger has the change. */
+    state: z.enum(['none', 'registering', 'registered', 'leaving']),
+    /** Why the law pack does not admit this member now, or null if it does. */
+    ineligible_reason: z.string().min(1).max(500).nullable(),
   })
   .strict();
-export type ProposalSignResponse = z.infer<typeof proposalSignResponseSchema>;
+export type VoterRegistration = z.infer<typeof voterRegistrationSchema>;
+
+export const voterRegistrationResponseSchema = z
+  .object({ registration: voterRegistrationSchema })
+  .strict();
+
+export const voterRegisterRequestSchema = z
+  .object({
+    /** The wallet whose ledger account votes. */
+    wallet_account_id: uuidSchema,
+    actor: hexAddressSchema,
+    /** The member was told that the list and every ballot are public for good. */
+    accepts_public_record: z.literal(true),
+  })
+  .strict();
+export type VoterRegisterRequest = z.infer<typeof voterRegisterRequestSchema>;
 
 export const proposalChallengeRequestSchema = z
   .object({
@@ -580,124 +602,6 @@ export const challengeResolveRequestSchema = z
   })
   .strict();
 export type ChallengeResolveRequest = z.infer<typeof challengeResolveRequestSchema>;
-
-export const proposalExecuteRequestSchema = z.object({ idempotency_key: uuidSchema }).strict();
-export type ProposalExecuteRequest = z.infer<typeof proposalExecuteRequestSchema>;
-
-// ---------------------------------------------------------------------------
-// Grants (WS-M.5.1a).
-// ---------------------------------------------------------------------------
-
-export const grantMilestoneSchema = z
-  .object({
-    milestone_id: uuidSchema,
-    description: z.string().min(1).max(1_000),
-    amount: positiveMinorUnitAmountSchema,
-    state: z.enum(GRANT_MILESTONE_STATES),
-    payment_intent_id: uuidSchema.nullable(),
-  })
-  .strict();
-export type GrantMilestone = z.infer<typeof grantMilestoneSchema>;
-
-export const treasuryGrantSchema = z
-  .object({
-    grant_id: uuidSchema,
-    room_id: uuidSchema,
-    treasury_id: uuidSchema,
-    proposal_id: uuidSchema,
-    recipient_ref: z.string().min(1).max(128),
-    purpose: z.string().min(1).max(2_000),
-    amount: positiveMinorUnitAmountSchema,
-    asset: z.string().min(1).max(32),
-    milestones: z.array(grantMilestoneSchema).max(16),
-    milestone_state: z.enum(GRANT_MILESTONE_STATES),
-    review_state: z.enum(GRANT_REVIEW_STATES),
-    payout_state: z.enum(GRANT_PAYOUT_STATES),
-    audit_summary: z.string().max(2_000).nullable(),
-    created_at: isoTimestampSchema,
-  })
-  .strict();
-export type TreasuryGrantWire = z.infer<typeof treasuryGrantSchema>;
-
-export const grantCreateRequestSchema = z
-  .object({
-    proposal_id: uuidSchema,
-    recipient_ref: z.string().min(1).max(128),
-    purpose: z.string().trim().min(1).max(2_000),
-    /** Per-milestone tranches; their sum must equal the proposal's amount. */
-    milestones: z
-      .array(
-        z
-          .object({
-            description: z.string().trim().min(1).max(1_000),
-            amount: positiveMinorUnitAmountSchema,
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(16),
-  })
-  .strict();
-export type GrantCreateRequest = z.infer<typeof grantCreateRequestSchema>;
-
-export const grantMilestoneUpdateRequestSchema = z
-  .object({
-    state: z.enum(['in_progress', 'submitted', 'accepted', 'rejected']),
-    note: z.string().trim().max(2_000).nullable(),
-  })
-  .strict();
-export type GrantMilestoneUpdateRequest = z.infer<typeof grantMilestoneUpdateRequestSchema>;
-
-export const grantListResponseSchema = z
-  .object({ grants: z.array(treasuryGrantSchema).max(100) })
-  .strict();
-
-// ---------------------------------------------------------------------------
-// Delegation (WS-M.4.2c-3) + action budgets (WS-M.3.2a).
-// ---------------------------------------------------------------------------
-
-export const delegationScopeSchema = z.union([
-  z.object({ all: z.literal(true) }).strict(),
-  z.object({ proposal_type: z.string().min(1).max(64) }).strict(),
-]);
-
-export const delegationSchema = z
-  .object({
-    delegation_id: uuidSchema,
-    room_id: uuidSchema,
-    delegator_user_id: uuidSchema.nullable(),
-    delegate_user_id: uuidSchema.nullable(),
-    scope: delegationScopeSchema,
-    state: z.enum(['active', 'revoked']),
-    created_at: isoTimestampSchema,
-    revoked_at: isoTimestampSchema.nullable(),
-  })
-  .strict();
-export type DelegationWire = z.infer<typeof delegationSchema>;
-
-export const delegationCreateRequestSchema = z
-  .object({
-    delegate_user_id: uuidSchema,
-    scope: delegationScopeSchema,
-  })
-  .strict();
-export type DelegationCreateRequest = z.infer<typeof delegationCreateRequestSchema>;
-
-export const delegationListResponseSchema = z
-  .object({ delegations: z.array(delegationSchema).max(200) })
-  .strict();
-
-export const actionBudgetStatusSchema = z
-  .object({
-    room_id: uuidSchema,
-    available_units: z.number().int().min(0),
-    /** Cost of each budgeted action type for display before signing (§17.7). */
-    costs: z.record(z.string(), z.number().int().min(0)),
-    /** Budgets are capacity, never status: no transfer path exists. */
-    transferable: z.literal(false),
-  })
-  .strict();
-export type ActionBudgetStatus = z.infer<typeof actionBudgetStatusSchema>;
 
 // ---------------------------------------------------------------------------
 // Freeze / pause (WS-M.2.4a/b) + readiness attestations (WS-M.1.2d/e).

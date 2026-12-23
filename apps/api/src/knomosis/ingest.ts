@@ -8,10 +8,11 @@
 //
 // The pair says THAT something was applied, not what.  A signer can spend the
 // nonce on an action Licio never saw, so the entry must also show the action's
-// money moving through the room's treasury; when it does not, the action can no
-// longer be applied and has failed.
+// money moving, or the room event the action makes; when it does not, the action
+// can no longer be applied and has failed.
 //
-// Everything else in the log is other people's business and is passed over.
+// Events about Licio's own rooms go to `RoomLedgerPort.onEvent`, whoever signed
+// them.  Everything else in the log is other people's business and is passed over.
 //
 // A 409 `{oldestSeq}` GAP (the cursor fell behind the retained window) FAILS
 // CLOSED: an unknown range of events was lost, reconciliation for the
@@ -23,7 +24,9 @@ import { parseLedgerAction } from '@licio/shared';
 import type { AuditStore } from '../identity/audit.js';
 import type { GatewayEvent, KnomosisGateway } from './gateway.js';
 import { balanceChangedSchema, nonceAdvancedSchema } from './gateway-schemas.js';
+import type { RoomLedgerPort } from './ports.js';
 import { type ReceiptDeps, writeReceipts } from './receipts.js';
+import { canonicalText, roomEventOf } from './room-events.js';
 import {
   inFlightActions,
   type KnomosisActionRecordEntity,
@@ -39,6 +42,7 @@ export interface IngestDeps extends ReceiptDeps {
   reconciliation: ReconciliationStore;
   audit: AuditStore;
   gateway: () => KnomosisGateway | null;
+  roomLedger: RoomLedgerPort;
   log: (event: string, meta: Record<string, unknown>) => void;
   alert: (event: string, meta: Record<string, unknown>) => void;
   /** Notify the actor of a user-visible state change (push/inbox seam). */
@@ -57,7 +61,12 @@ interface LedgerEntry {
   spent: { event: GatewayEvent; signer: string; nonce: string }[];
   /** `account/resource` → what the balance changed by. */
   moved: Map<string, bigint>;
+  /** Everything else it logged: `type payload`, and the event. */
+  other: Map<string, GatewayEvent>;
 }
+
+const eventText = ({ type, payload }: Pick<GatewayEvent, 'type' | 'payload'>): string =>
+  `${type} ${canonicalText(payload)}`;
 
 /** Read the entries of a page; null when an event is not what the contract says. */
 function readEntries(events: readonly GatewayEvent[]): LedgerEntry[] | null {
@@ -65,7 +74,7 @@ function readEntries(events: readonly GatewayEvent[]): LedgerEntry[] | null {
   for (const event of events) {
     let entry = entries.at(-1);
     if (entry?.seq !== event.seq) {
-      entry = { seq: event.seq, spent: [], moved: new Map() };
+      entry = { seq: event.seq, spent: [], moved: new Map(), other: new Map() };
       entries.push(entry);
     }
     if (event.type === 'nonceAdvanced') {
@@ -78,20 +87,23 @@ function readEntries(events: readonly GatewayEvent[]): LedgerEntry[] | null {
       const cell = `${data.actor}/${data.resource}`;
       const change = BigInt(data.newValue) - BigInt(data.oldValue);
       entry.moved.set(cell, (entry.moved.get(cell) ?? 0n) + change);
+    } else {
+      entry.other.set(eventText(event), event);
     }
   }
   return entries;
 }
 
-/** Whether the entry moved exactly the money this action moves. */
+/** Whether the entry did what this action does. */
 function appliedIn(entry: LedgerEntry, record: KnomosisActionRecordEntity): boolean {
   const { action, signer } = parseLedgerAction(record.signedAction.ledger);
-  if (action.kind !== 'transfer' && action.kind !== 'enactPayout') return false;
-  const from = action.kind === 'transfer' ? signer : (1n << 63n) + action.room;
-  return (
-    entry.moved.get(`${from}/${action.resource}`) === -action.amount &&
-    entry.moved.get(`${action.recipient}/${action.resource}`) === action.amount
-  );
+  if (action.kind === 'transfer') {
+    return (
+      entry.moved.get(`${signer}/${action.resource}`) === -action.amount &&
+      entry.moved.get(`${action.recipient}/${action.resource}`) === action.amount
+    );
+  }
+  return 'room' in action && entry.other.has(eventText(roomEventOf(action, `${signer}`)));
 }
 
 /** Store the event and drive the action it settles.  Every step is idempotent,
@@ -252,6 +264,7 @@ export async function ingestGatewayEvents(
         }
       }
     }
+    for (const event of entry.other.values()) await deps.roomLedger.onEvent(deploymentId, event);
     // Advance the resume cursor only past a WHOLE entry: if anything above
     // throws, the entry is fetched and applied again.
     await deps.events.recordGatewayCursor(deploymentId, entry.seq);

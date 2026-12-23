@@ -1,30 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-L.2.4d + WS-L.2.6a/c — the shared EIP-712 struct registry and the
-// transaction-preview derivation.  The anti-blind-signing core: stable type
-// hashes (snapshot), uniform anti-replay quartet, fail-closed lookup, preview
-// fields structurally EQUAL to the signed message fields, exact-outcome button
-// labels, and the no-custody sweep (no schema anywhere carries key material).
+// WS-L.2.4d + WS-L.2.6a/c — the registry of signed actions, the ledger action
+// each one is, and the preview made from it.  The anti-blind-signing core: a
+// message has every field its ledger action needs and no other, the preview
+// shows every signed field, button labels state the exact outcome, and no
+// schema anywhere carries key material.
 
 import { describe, expect, it } from 'vitest';
 import {
   assembleTransactionPreview,
-  buildTypedDataPayload,
-  encodeStructType,
   formatMinorUnits,
-  getTypedDataStruct,
-  isLedgerSignedActionType,
+  isKnomosisSignedActionType,
+  isRoomActionType,
   KNOMOSIS_SIGNED_ACTION_TYPES,
-  KNOMOSIS_TYPED_DATA_REGISTRY,
-  KNOMOSIS_TYPED_DATA_REGISTRY_VERSION,
-  type KnomosisEip712Domain,
+  KNOMOSIS_SIGNED_ACTIONS,
   type KnomosisSignedActionType,
-  LEDGER_SIGNED_ACTION_TYPES,
   LEDGER_TREASURY_BASE,
   ledgerTypedDataFor,
   PUBLIC_VISIBILITY_DISCLOSURE,
   primaryButtonLabel,
-  type SignableTypedData,
   truncateForDisplay,
 } from '../knomosis/index.js';
 import { knomosisSubmitRequestSchema } from '../schemas/knomosis-api.js';
@@ -33,22 +27,6 @@ import { walletLinkRequestSchema, walletSummarySchema } from '../schemas/wallet-
 const UUID = '11111111-1111-4111-8111-111111111111';
 const UUID2 = '22222222-2222-4222-8222-222222222222';
 const ADDR = '0x1111111111111111111111111111111111111111';
-const DOMAIN: KnomosisEip712Domain = {
-  name: 'Licio',
-  version: '1',
-  chainId: 11155111,
-  verifyingContract: '0x0000000000000000000000000000000000000002',
-};
-
-const binding = {
-  actor: ADDR,
-  nonce: '7',
-  expiration: '1799999999',
-  deploymentId: UUID2,
-};
-
-/** What a ledger action's message carries instead: the account that signs it. */
-const ledgerBinding = { actor: ADDR, signer: '4', nonce: '7', deploymentId: UUID2 };
 
 /** Ledger room 7, where USDC is resource 2. */
 const LEDGER = {
@@ -57,141 +35,107 @@ const LEDGER = {
   salt: `0x${'5a'.repeat(32)}`,
 };
 
-const signable = (actionType: KnomosisSignedActionType): SignableTypedData => {
-  const message = MESSAGES[actionType] ?? {};
-  return isLedgerSignedActionType(actionType)
-    ? ledgerTypedDataFor(actionType, message, LEDGER)
-    : buildTypedDataPayload(actionType, DOMAIN, message);
+const envelope = { roomId: UUID, actor: ADDR, signer: '4', nonce: '7', deploymentId: UUID2 };
+const proposal = { proposalId: UUID2, ledgerProposal: '9' };
+const payout = { recipient: ADDR, recipientAccount: '5', asset: 'USDC', amount: '5' };
+const officers = { registrar: '3', steward: '4' };
+/** The charter's fields have the same names on the ledger. */
+const charter = {
+  charterHash: `0x${'ab'.repeat(32)}`,
+  exitAddress: `0x${'cd'.repeat(20)}`,
+  charterQuorumBps: '4000',
+  charterThresholdBps: '6000',
+  charterWindow: '240',
+  charterDelay: '20',
+  charterGrace: '480',
+  payoutQuorumBps: '2000',
+  payoutThresholdBps: '5000',
+  payoutWindow: '120',
+  payoutDelay: '10',
+  payoutGrace: '240',
 };
+const onLedger = { room: '7', proposal: '9' };
+const paid = { ...onLedger, resource: '2', recipient: '5', amount: '5' };
 
-const MESSAGES: Record<string, Record<string, string>> = {
-  proposal_sign: {
-    roomId: UUID,
-    proposalId: UUID2,
-    purpose: 'vote',
-    choice: 'approve',
-    ...binding,
-  },
+/** Each action's message, and the fields its ledger action must then have. */
+const ACTIONS: Record<
+  KnomosisSignedActionType,
+  { message: Record<string, string>; signed: Record<string, string> }
+> = {
   treasury_deposit: {
-    roomId: UUID,
-    treasuryId: UUID2,
-    asset: 'USDC',
-    amount: '10000000',
-    ...ledgerBinding,
-  },
-  grant_payout: {
-    roomId: UUID,
-    grantId: UUID2,
-    ledgerProposal: '0',
-    recipient: ADDR,
-    recipientAccount: '5',
-    asset: 'USDC',
-    amount: '5',
-    ...ledgerBinding,
-  },
-  charter_update: {
-    roomId: UUID,
-    charterVersionId: UUID2,
-    contentHash: `0x${'ab'.repeat(32)}`,
-    ...binding,
+    message: { treasuryId: UUID2, asset: 'USDC', amount: '10000000' },
+    signed: {
+      resource: '2',
+      sender: '4',
+      recipient: LEDGER.treasuryAccount,
+      amount: '10000000',
+    },
   },
   bounty_contribution: {
-    roomId: UUID,
-    bountyId: UUID2,
-    asset: 'USDC',
-    amount: '42',
-    ...ledgerBinding,
+    message: { bountyId: UUID2, asset: 'USDC', amount: '42' },
+    signed: { resource: '2', sender: '4', recipient: LEDGER.treasuryAccount, amount: '42' },
   },
-  steward_rotation: { roomId: UUID, incomingUserId: UUID2, outgoingUserId: UUID, ...binding },
+  room_open: {
+    message: { ledgerRoom: '7', ...officers, ...charter },
+    signed: { room: '7', ...officers, ...charter },
+  },
+  payout_proposal: { message: { ...proposal, ...payout }, signed: paid },
+  charter_proposal: {
+    message: { ...proposal, ...charter },
+    signed: { ...onLedger, ...charter },
+  },
+  officers_proposal: {
+    message: { ...proposal, ...officers },
+    signed: { ...onLedger, ...officers },
+  },
+  proposal_vote: {
+    message: { ...proposal, choice: 'reject' },
+    signed: { ...onLedger, choice: 'reject' },
+  },
+  proposal_cancel: { message: proposal, signed: onLedger },
+  grant_payout: { message: { ...proposal, ...payout }, signed: paid },
+  charter_update: { message: { ...proposal, ...charter }, signed: { ...onLedger, ...charter } },
+  steward_rotation: {
+    message: { ...proposal, ...officers },
+    signed: { ...onLedger, ...officers },
+  },
 };
 
-describe('typed-data registry (WS-L.2.4d)', () => {
-  it('has exactly one struct per signed action type', () => {
-    expect(Object.keys(KNOMOSIS_TYPED_DATA_REGISTRY).sort()).toEqual(
+const messageOf = (actionType: KnomosisSignedActionType) => ({
+  ...ACTIONS[actionType].message,
+  ...envelope,
+});
+const signable = (actionType: KnomosisSignedActionType) =>
+  ledgerTypedDataFor(actionType, messageOf(actionType), LEDGER);
+
+describe('signed actions (WS-L.2.4d)', () => {
+  it('has exactly one entry per signed action type, and none for anything else', () => {
+    expect(Object.keys(KNOMOSIS_SIGNED_ACTIONS).sort()).toEqual(
       [...KNOMOSIS_SIGNED_ACTION_TYPES].sort(),
     );
+    expect(isKnomosisSignedActionType('pay_to_rank')).toBe(false);
+    expect(isRoomActionType('proposal_vote')).toBe(true);
+    // A deposit's message is the client's own, so the server drafts none.
+    expect(isRoomActionType('treasury_deposit')).toBe(false);
   });
 
-  it('every struct names its signer, its nonce and its deployment', () => {
-    for (const actionType of KNOMOSIS_SIGNED_ACTION_TYPES) {
-      const names = KNOMOSIS_TYPED_DATA_REGISTRY[actionType].fields.map((f) => f.name);
-      // The ledger has no expiry: its nonce is the account's next one.
-      const bound = isLedgerSignedActionType(actionType) ? 'signer' : 'expiration';
-      for (const required of ['actor', 'nonce', bound, 'deploymentId']) {
-        expect(names, actionType).toContain(required);
-      }
-      // Every field has a plain-language label (the preview disclosure).
-      for (const field of KNOMOSIS_TYPED_DATA_REGISTRY[actionType].fields) {
-        expect(field.label.length).toBeGreaterThan(0);
-      }
+  it.each(KNOMOSIS_SIGNED_ACTION_TYPES)('signs %s as the ledger’s own action', (actionType) => {
+    const { domain, message } = signable(actionType);
+    expect(domain).toEqual({ name: 'Knomosis', version: '1', salt: LEDGER.salt });
+    expect(message).toEqual({ ...ACTIONS[actionType].signed, signer: '4', nonce: '7' });
+  });
+
+  it.each(KNOMOSIS_SIGNED_ACTION_TYPES)('takes no %s with a field too many or too few', (type) => {
+    const message = messageOf(type);
+    expect(() => ledgerTypedDataFor(type, { ...message, extra: 'x' }, LEDGER)).toThrow();
+    for (const name of Object.keys(message)) {
+      const { [name as keyof typeof message]: _, ...rest } = message;
+      expect(() => ledgerTypedDataFor(type, rest, LEDGER), name).toThrow();
     }
   });
 
-  it('struct serializations are stable (NORMATIVE snapshot, keyed by registry version)', () => {
-    const encoded = KNOMOSIS_SIGNED_ACTION_TYPES.map((t) =>
-      encodeStructType(KNOMOSIS_TYPED_DATA_REGISTRY[t]),
-    );
-    // The snapshot is keyed by KNOMOSIS_TYPED_DATA_REGISTRY_VERSION: any change to
-    // a normative struct field/order MUST bump the version in lockstep, or this
-    // fails (the pin/CI cross-check binds the same constant to the deployment).
-    expect({ [KNOMOSIS_TYPED_DATA_REGISTRY_VERSION]: encoded }).toEqual({
-      // Registry v3: the actions the ledger carries name the account that signs.
-      '3': [
-        'ProposalSignature(string roomId,string proposalId,string purpose,string choice,address actor,uint256 nonce,uint256 expiration,string deploymentId)',
-        'TreasuryDeposit(string roomId,string treasuryId,string asset,uint256 amount,address actor,uint256 signer,uint256 nonce,string deploymentId)',
-        'GrantPayout(string roomId,string grantId,uint256 ledgerProposal,address recipient,uint256 recipientAccount,string asset,uint256 amount,address actor,uint256 signer,uint256 nonce,string deploymentId)',
-        'CharterUpdate(string roomId,string charterVersionId,bytes32 contentHash,address actor,uint256 nonce,uint256 expiration,string deploymentId)',
-        'BountyContribution(string roomId,string bountyId,string asset,uint256 amount,address actor,uint256 signer,uint256 nonce,string deploymentId)',
-        'StewardRotation(string roomId,string incomingUserId,string outgoingUserId,address actor,uint256 nonce,uint256 expiration,string deploymentId)',
-      ],
-    });
-    // Pin the constant itself so a bump can never silently orphan the snapshot key.
-    expect(KNOMOSIS_TYPED_DATA_REGISTRY_VERSION).toBe('3');
-  });
-
-  it('fail-closed lookup: unknown action types have no struct', () => {
-    expect(getTypedDataStruct('pay_to_rank')).toBeUndefined();
-    expect(getTypedDataStruct('')).toBeUndefined();
-    expect(getTypedDataStruct('proposal_sign')).toBeDefined();
-  });
-
-  it('builds a complete eth_signTypedData_v4 payload for what Licio verifies itself', () => {
-    for (const actionType of ['proposal_sign', 'charter_update', 'steward_rotation'] as const) {
-      const message = MESSAGES[actionType];
-      const payload = buildTypedDataPayload(actionType, DOMAIN, message ?? {});
-      expect(payload.types['EIP712Domain']).toHaveLength(4);
-      expect(payload.primaryType).toBe(KNOMOSIS_TYPED_DATA_REGISTRY[actionType].primaryType);
-      expect(payload.message).toEqual(message);
-    }
-  });
-
-  it('signs the rest as the ledger’s own action, in the room treasury', () => {
-    const [deposit, bounty, payout] = LEDGER_SIGNED_ACTION_TYPES.map(signable);
-    expect(deposit).toMatchObject({
-      domain: { name: 'Knomosis', version: '1', salt: LEDGER.salt },
-      message: {
-        resource: '2',
-        sender: '4',
-        recipient: LEDGER.treasuryAccount,
-        amount: '10000000',
-        signer: '4',
-        nonce: '7',
-      },
-    });
-    expect(bounty?.message).toMatchObject({ recipient: LEDGER.treasuryAccount, amount: '42' });
-    expect(payout?.message).toEqual({
-      room: '7',
-      proposal: '0',
-      resource: '2',
-      recipient: '5',
-      amount: '5',
-      signer: '4',
-      nonce: '7',
-    });
-  });
-
-  it('builds no ledger action for an unlisted asset, or outside a treasury', () => {
-    const deposit = MESSAGES['treasury_deposit'] ?? {};
+  it('builds no ledger action for an unlisted asset, a wrong number or another room', () => {
+    const deposit = messageOf('treasury_deposit');
     for (const [message, binding] of [
       [{ ...deposit, asset: 'EURC' }, LEDGER],
       [deposit, { ...LEDGER, treasuryAccount: '7' }],
@@ -199,17 +143,10 @@ describe('typed-data registry (WS-L.2.4d)', () => {
     ] as const) {
       expect(() => ledgerTypedDataFor('treasury_deposit', message, binding)).toThrow();
     }
-  });
-
-  it('rejects messages failing the strict struct schema (fail-closed)', () => {
-    const { nonce: _, ...missingNonce } = MESSAGES['proposal_sign'] ?? {};
-    for (const message of [
-      { ...MESSAGES['proposal_sign'], choice: 'maybe' },
-      { ...MESSAGES['proposal_sign'], extra_field: 'sneaky' },
-      missingNonce,
-    ]) {
-      expect(() => buildTypedDataPayload('proposal_sign', DOMAIN, message)).toThrow();
-    }
+    const elsewhere = { ...messageOf('room_open'), ledgerRoom: '8' };
+    expect(() => ledgerTypedDataFor('room_open', elsewhere, LEDGER)).toThrow();
+    const maybe = { ...messageOf('proposal_vote'), choice: 'maybe' };
+    expect(() => ledgerTypedDataFor('proposal_vote', maybe, LEDGER)).toThrow();
   });
 });
 
@@ -242,94 +179,67 @@ describe('transaction preview derivation (WS-L.2.6a/b/c)', () => {
     supportContact: 'support@licio.app',
     displayAmount: '10',
   };
+  const previewOf = (actionType: KnomosisSignedActionType) =>
+    assembleTransactionPreview(actionType, signable(actionType), messageOf(actionType), context);
 
-  it('preview fields are READ FROM the signed payload (structural equality)', () => {
-    for (const actionType of KNOMOSIS_SIGNED_ACTION_TYPES) {
-      const signed = signable(actionType);
-      const message = MESSAGES[actionType] ?? {};
-      const preview = assembleTransactionPreview(actionType, signed, message, context);
-      expect(preview.nonce).toBe(message['nonce']);
-      expect(preview.room_id).toBe(message['roomId']);
-      expect(preview.wallet_address_truncated).toBe(truncateForDisplay(ADDR));
-      // EVERY signed field is disclosed, each under a label of its own.
-      expect(Object.fromEntries(preview.signed_fields.map((f) => [f.name, f.value]))).toEqual(
-        signed.message,
-      );
-      for (const { label, name } of preview.signed_fields) expect(label, name).not.toBe(name);
-    }
+  it.each(KNOMOSIS_SIGNED_ACTION_TYPES)('shows every field that %s signs', (actionType) => {
+    const preview = previewOf(actionType);
+    expect(preview).toMatchObject({
+      nonce: '7',
+      room_id: UUID,
+      wallet_address_truncated: truncateForDisplay(ADDR),
+      public_visibility_disclosure: PUBLIC_VISIBILITY_DISCLOSURE,
+    });
+    expect(Object.fromEntries(preview.signed_fields.map((f) => [f.name, f.value]))).toEqual(
+      signable(actionType).message,
+    );
+    for (const { label, name } of preview.signed_fields) expect(label, name).not.toBe(name);
   });
 
-  it('a ledger action names no chain and no expiry; Licio’s own structs name both', () => {
-    const preview = (actionType: KnomosisSignedActionType) =>
-      assembleTransactionPreview(
-        actionType,
-        signable(actionType),
-        MESSAGES[actionType] ?? {},
-        context,
-      );
-    expect(preview('treasury_deposit')).toMatchObject({
-      chain_id: null,
-      expiration: null,
+  it('names who is paid, or the ledger room when nobody is', () => {
+    expect(previewOf('treasury_deposit')).toMatchObject({
       recipient_or_contract: `Ledger account ${LEDGER.treasuryAccount}`,
       // The HUMAN-READABLE value; the raw one is among the signed fields.
       amount: context.displayAmount,
     });
-    expect(preview('proposal_sign')).toMatchObject({
-      chain_id: DOMAIN.chainId,
-      expiration: binding.expiration,
-      recipient_or_contract: truncateForDisplay(DOMAIN.verifyingContract),
+    expect(previewOf('grant_payout').recipient_or_contract).toBe('Ledger account 5');
+    expect(previewOf('proposal_vote')).toMatchObject({
+      recipient_or_contract: 'Ledger room 7',
+      amount: null,
     });
   });
 
   it.each([
-    ['amount', { amount: '20000000' }],
-    ['nonce', { nonce: '8' }],
-  ])('refuses to preview one %s and sign another', (_name, change) => {
-    const message = { ...MESSAGES['treasury_deposit'], ...change };
+    ['treasury_deposit', 'amount', '20000000'],
+    ['treasury_deposit', 'nonce', '8'],
+    ['proposal_vote', 'choice', 'approve'],
+  ] as const)('refuses to preview one %s %s and sign another', (actionType, name, value) => {
+    const message = { ...messageOf(actionType), [name]: value };
     expect(() =>
-      assembleTransactionPreview(
-        'treasury_deposit',
-        signable('treasury_deposit'),
-        message,
-        context,
-      ),
+      assembleTransactionPreview(actionType, signable(actionType), message, context),
     ).toThrow(/is not the previewed one/);
   });
 
-  it('always carries the §19.5 public-visibility disclosure', () => {
-    const preview = assembleTransactionPreview(
-      'proposal_sign',
-      signable('proposal_sign'),
-      MESSAGES['proposal_sign'] ?? {},
-      context,
-    );
-    expect(preview.public_visibility_disclosure).toBe(PUBLIC_VISIBILITY_DISCLOSURE);
+  it('says that the public record cannot be erased', () => {
     expect(PUBLIC_VISIBILITY_DISCLOSURE).toContain('cannot be erased');
   });
 
-  it('grant payouts surface the RECIPIENT, not the contract', () => {
-    const preview = assembleTransactionPreview(
-      'grant_payout',
-      signable('grant_payout'),
-      MESSAGES['grant_payout'] ?? {},
-      context,
-    );
-    expect(preview.recipient_or_contract).toBe('Ledger account 5');
-  });
-
   it('primary button labels state the exact outcome (never vague verbs)', () => {
-    expect(primaryButtonLabel('treasury_deposit', '10', 'USDC')).toBe(
-      'Contribute 10 USDC to the treasury',
-    );
-    expect(primaryButtonLabel('grant_payout', '5', 'USDC')).toBe('Execute grant payout of 5 USDC');
-    expect(primaryButtonLabel('proposal_sign', null, null)).toBe('Sign proposal');
-    for (const actionType of KNOMOSIS_SIGNED_ACTION_TYPES) {
-      const label = primaryButtonLabel(actionType, '1', 'USDC');
-      expect(label.toLowerCase()).not.toMatch(/^(confirm|continue|ok|submit)$/);
+    const label = (type: KnomosisSignedActionType) =>
+      primaryButtonLabel(type, messageOf(type), '10');
+    expect(label('treasury_deposit')).toBe('Contribute 10 USDC to the treasury');
+    expect(label('bounty_contribution')).toBe('Contribute 10 USDC to the bounty');
+    expect(label('payout_proposal')).toBe('Open the vote on paying 10 USDC');
+    expect(label('grant_payout')).toBe('Pay out 10 USDC');
+    expect(label('proposal_vote')).toBe('Vote to reject');
+    for (const type of KNOMOSIS_SIGNED_ACTION_TYPES) {
+      for (const text of [label(type), primaryButtonLabel(type, {}, null)]) {
+        expect(text.toLowerCase()).not.toMatch(/^(confirm|continue|ok|submit)$/);
+      }
     }
   });
 
-  it('rejects a message that fails the struct schema (no preview for garbage)', () => {
+  it('rejects a message that fails its schema (no preview for garbage)', () => {
     expect(() =>
       assembleTransactionPreview(
         'treasury_deposit',

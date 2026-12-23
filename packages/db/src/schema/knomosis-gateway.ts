@@ -20,6 +20,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -134,11 +135,16 @@ export type OnChainEventRow = typeof onChainEvents.$inferSelect;
 // ---------------------------------------------------------------------------
 
 export const knomosisActionTypeEnum = knomosisSchema.enum('knomosis_action_type', [
-  'proposal_sign',
   'treasury_deposit',
+  'bounty_contribution',
+  'room_open',
+  'payout_proposal',
+  'charter_proposal',
+  'officers_proposal',
+  'proposal_vote',
+  'proposal_cancel',
   'grant_payout',
   'charter_update',
-  'bounty_contribution',
   'steward_rotation',
 ]);
 
@@ -239,27 +245,6 @@ export const knomosisActionRecords = knomosisSchema.table(
 export type KnomosisActionRecordRow = typeof knomosisActionRecords.$inferSelect;
 
 // ---------------------------------------------------------------------------
-// Anti-replay nonces (WS-L.3.2c) — per (user, deployment), durable.
-// ---------------------------------------------------------------------------
-
-export const knomosisActionNonces = knomosisSchema.table(
-  'knomosis_action_nonce',
-  {
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.userId, { onDelete: 'cascade' }),
-    deploymentId: uuid('deployment_id')
-      .notNull()
-      .references(() => knomosisDeployments.deploymentId, { onDelete: 'cascade' }),
-    /** uint256 nonce value (minor-unit-scale numeric; gaps permitted). */
-    nonce: numeric('nonce', { precision: 78, scale: 0 }).notNull(),
-    usedAt: instant('used_at').notNull().defaultNow(),
-  },
-  (t) => [primaryKey({ columns: [t.userId, t.deploymentId, t.nonce] })],
-);
-export type KnomosisActionNonceRow = typeof knomosisActionNonces.$inferSelect;
-
-// ---------------------------------------------------------------------------
 // Wallet → gateway actor mapping (WS-L.3.6a) — per (wallet, deployment).
 // ---------------------------------------------------------------------------
 
@@ -281,7 +266,7 @@ export const walletActorMappings = knomosisSchema.table(
 export type WalletActorMappingRow = typeof walletActorMappings.$inferSelect;
 
 // ---------------------------------------------------------------------------
-// GovernanceProposal + votes + signatures (WS-L.4.1b/d; SPEC §22.2)
+// GovernanceProposal + simulated votes (WS-L.4.1b/d; SPEC §22.2)
 // ---------------------------------------------------------------------------
 
 export const proposalTypeEnum = knomosisSchema.enum('governance_proposal_type', [
@@ -303,10 +288,8 @@ export const proposalVotingStateEnum = knomosisSchema.enum('proposal_voting_stat
   'open',
   'passed',
   'rejected',
-  'quorum_not_met',
-  // WS-M production lifecycle prefix (migration 0082): draft → deliberation →
-  // open (voting) → passed/rejected/quorum_not_met.  Sim rows start at 'open'.
-  'draft',
+  // Every row of a real-asset room: its vote is on the ledger, and Licio keeps
+  // no verdict of its own.  Simulated rows start at 'open'.
   'deliberation',
 ]);
 export const proposalChallengeStateEnum = knomosisSchema.enum('proposal_challenge_state', [
@@ -327,8 +310,6 @@ export const proposalExecutionStateEnum = knomosisSchema.enum('proposal_executio
   'executing',
   'executed',
   'blocked',
-  // WS-M: a passed proposal whose execution window lapsed (migration 0082).
-  'expired',
 ]);
 
 export const governanceProposals = knomosisSchema.table(
@@ -337,7 +318,7 @@ export const governanceProposals = knomosisSchema.table(
     proposalId: uuid('proposal_id').primaryKey().defaultRandom(),
     roomId: uuid('room_id').notNull(), // soft ref (isolation)
     // Nullable: set NULL when the proposer's account is erased (the proposal +
-    // other members' votes/signatures survive; WS-L data-rights).
+    // other members' votes survive; WS-L data-rights).
     proposerUserId: uuid('proposer_user_id').references(() => users.userId, {
       onDelete: 'restrict',
     }),
@@ -371,32 +352,21 @@ export const governanceProposals = knomosisSchema.table(
     lawPackVersionId: uuid('law_pack_version_id').references(() => roomLawPacks.lawPackId, {
       onDelete: 'set null',
     }),
-    /** Spend category for treasury proposals (kernel cap category). */
-    category: text('category'),
     deliberationEndsAt: instant('deliberation_ends_at'),
-    votingEndsAt: instant('voting_ends_at'),
-    challengeWindowEndsAt: instant('challenge_window_ends_at'),
-    /** The quorum DENOMINATOR, frozen at the `deliberation → open` transition
-     *  (migration 0100).  NULL on a row opened before it existed, which the
-     *  tally reads as "fall back to the live count" — 0 would fail quorum
-     *  unconditionally.  Mirrors `eligible_count` on the ratification vote and
-     *  the steward election. */
-    eligibleBasisCount: integer('eligible_basis_count'),
-    /** WHEN that basis was frozen (migration 0107) — the ACTUAL transition
-     *  instant, not the scheduled `deliberation_ends_at`.  The ballot cutoff
-     *  reads this so the denominator and the numerator answer to one instant;
-     *  scheduler lag between the two made quorum unreachable. */
-    eligibleBasisAt: instant('eligible_basis_at'),
-    /** The settled tally snapshot (proposalTallyWireSchema) — recorded once at
-     *  settle so later weight/eligibility changes cannot rewrite history. */
-    tallySnapshot: jsonb('tally_snapshot'),
+    /** The proposal's number in its ledger room, any uint64. */
+    ledgerNumber: numeric('ledger_number', { precision: 20, scale: 0 }),
+    /** What it does if it passes, in the ledger's own form (`room-events.ts`). */
+    ledgerEffect: jsonb('ledger_effect'),
   },
   (t) => [
     index('governance_proposal_room_idx').on(t.roomId, t.createdAt),
     // Serves the recovery-sweep query: stranded (`executing`) proposals by claim age.
     index('governance_proposal_recovery_idx').on(t.executionState, t.executionClaimedAt),
-    // Serves the WS-M deadline sweeps (voting settle + challenge-window close).
-    index('governance_proposal_deadline_idx').on(t.votingState, t.votingEndsAt),
+    uniqueIndex('governance_proposal_ledger_number_uq').on(t.roomId, t.ledgerNumber),
+    check(
+      'governance_proposal_ledger_check',
+      sql`${t.simulationMode} OR (${t.ledgerNumber} IS NOT NULL AND ${t.ledgerEffect} IS NOT NULL)`,
+    ),
   ],
 );
 export type GovernanceProposalRow = typeof governanceProposals.$inferSelect;
@@ -417,102 +387,6 @@ export const governanceProposalVotes = knomosisSchema.table(
   (t) => [primaryKey({ columns: [t.proposalId, t.voterUserId] })],
 );
 export type GovernanceProposalVoteRow = typeof governanceProposalVotes.$inferSelect;
-
-/** Wallet signatures over proposals (SPEC §22.2 GovernanceSignature).
- *  WS-M.2.3b-1 evolves it in place: `purpose` separates votes from approvals/
- *  multisig legs (the crypto scheme stays in `signature_type`), `choice`
- *  records the vote, and `nonce` is the per-proposal anti-replay handle. */
-export const governanceSignatures = knomosisSchema.table(
-  'governance_signature',
-  {
-    signatureId: uuid('signature_id').primaryKey().defaultRandom(),
-    proposalId: uuid('proposal_id')
-      .notNull()
-      .references(() => governanceProposals.proposalId, { onDelete: 'cascade' }),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.userId, { onDelete: 'restrict' }),
-    walletAccountId: uuid('wallet_account_id')
-      .notNull()
-      .references(() => walletAccounts.walletAccountId, { onDelete: 'restrict' }),
-    signatureType: text('signature_type').notNull(), // eip712_ecdsa | eip712_eip1271
-    typedDataHash: text('typed_data_hash').notNull(),
-    signatureRef: text('signature_ref').notNull(),
-    weightSnapshot: numeric('weight_snapshot').notNull(),
-    eligibilityReason: text('eligibility_reason').notNull(),
-    createdAt: instant('created_at').notNull().defaultNow(),
-    // --- WS-M.2.3b-1 (migration 0082; defaults cover the WS-L.4 rows).
-    purpose: text('purpose').notNull().default('vote'), // vote|approval|multisig|delegation (CHECK)
-    choice: text('choice'), // approve|reject|abstain for purpose=vote (CHECK)
-    nonce: text('nonce'),
-    // --- WS-M.4.2c-3 (migration 0105).  The delegators whose unit this ballot's
-    // weight actually consumed; NULL = not recorded (pre-migration rows and
-    // every non-delegated model).
-    countedDelegatorIds: jsonb('counted_delegator_ids').$type<string[]>(),
-  },
-  (t) => [
-    // One signature per (proposal, wallet, PURPOSE): a designated signer who
-    // voted must still be able to record the execution co-signature required
-    // by a multisig pack (migration 0084 rescoped the old two-column unique).
-    uniqueIndex('governance_signature_unique_idx').on(t.proposalId, t.walletAccountId, t.purpose),
-    // One VOTE per user per proposal — regardless of how many wallets they hold.
-    uniqueIndex('governance_signature_one_vote_uq')
-      .on(t.proposalId, t.userId)
-      .where(sql`${t.purpose} = 'vote'`),
-    // A nonce is single-use within a proposal (anti-replay, WS-M.3.1c).
-    uniqueIndex('governance_signature_nonce_uq')
-      .on(t.proposalId, t.nonce)
-      .where(sql`${t.nonce} IS NOT NULL`),
-  ],
-);
-export type GovernanceSignatureRow = typeof governanceSignatures.$inferSelect;
-
-/**
- * WS-M.4.2c — one claim per (proposal, delegator), enforced by the DATABASE.
- *
- * `counted_delegator_ids` on the signature is the frozen record of which delegated
- * units a ballot consumed, and the pre-insert `delegatorsAlreadyConsumed` read is
- * what kept two ballots from consuming the same one.  A read cannot: a member who
- * splits an `all` delegation to one delegate and a `type:<proposal>` delegation to
- * another lets both delegates resolve their weight from the same uncommitted view,
- * both see an empty consumed set, and both record the delegator — the unit counted
- * twice.  Nothing existing catches it: `governance_signature_unique_idx` is keyed on
- * the WALLET, and a JSONB array cannot carry a cross-row uniqueness constraint.
- *
- * So each consumed unit becomes a ROW, written in the same transaction as the
- * signature.  The primary key is the guarantee, and the loser of the race rolls
- * back whole rather than recording a weight it did not win.
- *
- * ON DELETE CASCADE from the signature is load-bearing, not tidiness: a ballot
- * erased by `purgeByUser` must RELEASE its claims, or the delegator's unit is disenfranchised for that proposal for ever.  It is also
- * the ONLY event that should free a unit, which is why the delegator column carries
- * no cascade of its own.
- */
-export const governanceDelegatedUnitClaims = knomosisSchema.table(
-  'governance_delegated_unit_claim',
-  {
-    proposalId: uuid('proposal_id')
-      .notNull()
-      .references(() => governanceProposals.proposalId, { onDelete: 'cascade' }),
-    // NO `users` reference, deliberately — see the migration: the signature's
-    // `counted_delegator_ids` is the same reference and carries none either, so
-    // constraining one of two spellings of one fact is how they come to disagree.
-    delegatorUserId: uuid('delegator_user_id').notNull(),
-    signatureId: uuid('signature_id')
-      .notNull()
-      .references(() => governanceSignatures.signatureId, { onDelete: 'cascade' }),
-    createdAt: instant('created_at').notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({
-      name: 'governance_delegated_unit_claim_pk',
-      columns: [t.proposalId, t.delegatorUserId],
-    }),
-    // The release path deletes by signature (cascade uses this too).
-    index('governance_delegated_unit_claim_signature_idx').on(t.signatureId),
-  ],
-);
-export type GovernanceDelegatedUnitClaimRow = typeof governanceDelegatedUnitClaims.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // Simulated treasury (WS-L.4.1c) — SEPARATE from any real treasury table.

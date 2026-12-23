@@ -13,16 +13,13 @@
 //
 // Concurrency invariants mirrored from migration 0082 (the in-memory adapters
 // EMULATE the database's unique indexes so tests exercise identical semantics):
-//  - one reservation per proposal;
 //  - one payment intent per (user, room, idempotency key);
-//  - one ACTIVE delegation per (room, delegator, scope key);
+//  - one asked-for voter per (room, member), one row per (room, account);
 //  - one treasury per room; globally unique treasury addresses;
-//  - one grant per approving proposal;
 //  - one charter version number per room.
 
 import type {
   CharterSections,
-  GrantPayoutState,
   PauseFlags,
   PaymentIntentState,
   PaymentTargetType,
@@ -89,22 +86,9 @@ export interface TreasuryRecord {
   createdAt: string;
 }
 
-export type ReservationState = 'reserved' | 'consumed' | 'released';
-
-export interface ReservationRecord {
-  reservationId: string;
-  treasuryId: string;
-  proposalId: string;
-  category: string;
-  asset: string;
-  amount: string;
-  state: ReservationState;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface PaymentIntentRecord {
   paymentIntentId: string;
+  /** The member who pays; null once their account is erased. */
   userId: string | null;
   roomId: string;
   treasuryId: string;
@@ -125,41 +109,8 @@ export interface PaymentIntentRecord {
   updatedAt: string;
 }
 
-export interface GrantMilestoneRecord {
-  milestoneId: string;
-  description: string;
-  amount: string;
-  state: 'none' | 'pending' | 'in_progress' | 'submitted' | 'accepted' | 'rejected';
-  paymentIntentId: string | null;
-}
-
-export interface GrantRecord {
-  grantId: string;
-  roomId: string;
-  treasuryId: string;
-  proposalId: string;
-  recipientRef: string;
-  purpose: string;
-  amount: string;
-  asset: string;
-  milestones: GrantMilestoneRecord[];
-  milestoneState: GrantMilestoneRecord['state'];
-  reviewState: 'pending' | 'independent_review' | 'cleared' | 'flagged';
-  /** `closed` (migration 0109) is terminal-but-unpaid: every milestone was
-   *  rejected, so nothing can ever pay.  Distinct from `paid` (money moved) and
-   *  `clawed_back` (money returned) because it is neither, and distinct from
-   *  `not_started` because it is FINISHED — the unsettled predicates exclude it,
-   *  so it no longer blocks the recipient's wallet unlink.
-   *
-   *  DERIVED from the wire vocabulary rather than re-spelled here.  This union
-   *  and `GRANT_PAYOUT_STATES` are the same set by definition — the route parses
-   *  these rows against that enum — and while both were hand-written they
-   *  drifted the moment one gained a state, with `z.parse(unknown)` leaving the
-   *  compiler nothing to object to. */
-  payoutState: GrantPayoutState;
-  auditSummary: string | null;
-  createdAt: string;
-}
+/** Every intent starts with an owner. */
+export type NewPaymentIntent = PaymentIntentRecord & { userId: string };
 
 export interface ActionBudgetRecord {
   budgetId: string;
@@ -172,17 +123,20 @@ export interface ActionBudgetRecord {
   updatedAt: string;
 }
 
-export interface DelegationRecordEntity {
-  delegationId: string;
+/** A member who asked to vote on the ledger, by the account they vote with. */
+export interface RoomVoterRecord {
+  voterId: string;
   roomId: string;
-  delegatorUserId: string | null;
-  delegateUserId: string | null;
-  scope: { all: true } | { proposal_type: string };
-  /** `all` | `type:<proposalType>` — backs the active-uniqueness. */
-  scopeKey: string;
-  state: 'active' | 'revoked';
-  createdAt: string;
-  revokedAt: string | null;
+  /** Null once the account is erased. */
+  userId: string | null;
+  walletAccountId: string | null;
+  /** The wallet's account on the ledger. */
+  actorId: string;
+  /** Does the member ask to be a voter? */
+  wanted: boolean;
+  /** Is the account one, by the ledger's last word? */
+  member: boolean;
+  updatedAt: string;
 }
 
 export interface ChallengeRecord {
@@ -292,38 +246,16 @@ export interface TreasuryStore {
     balanceSnapshot: Record<string, string> | null,
     reconciledAt: string | null,
   ): Promise<boolean>;
+  /** The treasury whose money a ledger room holds. */
+  getByLedgerRoom(deploymentId: string, ledgerRoom: string): Promise<TreasuryRecord | null>;
   listAll(): Promise<TreasuryRecord[]>;
-  clear(): Promise<void>;
-}
-
-export interface ReservationStore {
-  getByProposal(proposalId: string): Promise<ReservationRecord | null>;
-  /** Returns null when the proposal already holds a reservation. */
-  insert(record: ReservationRecord): Promise<ReservationRecord | null>;
-  /** CAS state transition — false when the stored state ≠ `from`. */
-  transition(
-    reservationId: string,
-    from: ReservationState,
-    to: ReservationState,
-    updatedAt: string,
-  ): Promise<boolean>;
-  /** OPEN (`reserved`) reservations only — headroom subtracts these AND the
-   *  consumed window separately, so the two projections must stay disjoint
-   *  (a non-released union here would double-count every consumed row). */
-  listActiveByTreasury(treasuryId: string, category: string): Promise<ReservationRecord[]>;
-  /** OPEN reservations per ASSET across every category — the liquidity check
-   *  a new spend proposal subtracts from the reconciled balance. */
-  listActiveByTreasuryAsset(treasuryId: string, asset: string): Promise<ReservationRecord[]>;
-  listConsumedByTreasury(treasuryId: string, category: string): Promise<ReservationRecord[]>;
   clear(): Promise<void>;
 }
 
 export interface PaymentIntentStore {
   getById(paymentIntentId: string): Promise<PaymentIntentRecord | null>;
-  /** null userId = the ROOM-owned scope (grant/compensation payouts):
-   *  idempotency is (room, key) so retries and steward handoffs converge. */
   findByIdempotencyKey(
-    userId: string | null,
+    userId: string,
     roomId: string,
     idempotencyKey: string,
   ): Promise<PaymentIntentRecord | null>;
@@ -332,7 +264,7 @@ export interface PaymentIntentStore {
   findByActionRecordId(actionRecordId: string): Promise<PaymentIntentRecord | null>;
   /** Returns the EXISTING intent on an idempotency-key collision (WS-M.3.1c:
    *  the key row and the intent are one write — the unique index is the record). */
-  insert(record: PaymentIntentRecord): Promise<PaymentIntentRecord>;
+  insert(record: NewPaymentIntent): Promise<PaymentIntentRecord>;
   /** Remove a just-created intent that its OWN create call aborted atomically
    *  (the post-insert allowance race, WS-M.3.1a): it has no audit, no action, and
    *  no downstream reference, and abandoning it instead would leave a terminal
@@ -419,74 +351,6 @@ export interface PaymentIntentStore {
   clear(): Promise<void>;
 }
 
-/** The coarse milestone + payout projections over a milestone set — shared by
- *  both adapters so a milestone-scoped write re-projects IDENTICALLY. */
-export function projectGrantAggregates(
-  milestones: readonly GrantMilestoneRecord[],
-  currentPayoutState: GrantRecord['payoutState'],
-): Pick<GrantRecord, 'milestoneState' | 'payoutState'> {
-  const milestoneState = milestones.every((m) => m.state === 'accepted')
-    ? ('accepted' as const)
-    : milestones.some((m) => m.state === 'rejected')
-      ? ('rejected' as const)
-      : milestones.some((m) => m.state !== 'pending')
-        ? ('in_progress' as const)
-        : ('pending' as const);
-  // Scheduling only ever moves the grant to `scheduled`: `paid`/`partially_paid`
-  // are RECONCILIATION verdicts and `clawed_back` is terminal.
-  const scheduled = milestones.filter((m) => m.paymentIntentId !== null).length;
-  const payoutState =
-    scheduled === 0 ||
-    currentPayoutState === 'partially_paid' ||
-    currentPayoutState === 'paid' ||
-    currentPayoutState === 'clawed_back'
-      ? currentPayoutState
-      : ('scheduled' as const);
-  return { milestoneState, payoutState };
-}
-
-export interface GrantStore {
-  getById(grantId: string): Promise<GrantRecord | null>;
-  getByProposal(proposalId: string): Promise<GrantRecord | null>;
-  /** Returns null when the proposal already has a grant. */
-  insert(record: GrantRecord): Promise<GrantRecord | null>;
-  update(record: GrantRecord): Promise<GrantRecord | null>;
-  /** MILESTONE-scoped CAS: patches ONE milestone against the CURRENT row and
-   *  re-projects the aggregates — two stewards updating different milestones
-   *  can never clobber each other's writes (a whole-record `update` from a
-   *  snapshot would).  Returns null when the milestone's stored state ≠
-   *  `fromState` (the CAS lost) or the grant/milestone is unknown. */
-  applyMilestoneTransition(
-    grantId: string,
-    milestoneId: string,
-    fromState: GrantMilestoneRecord['state'],
-    toState: GrantMilestoneRecord['state'],
-    paymentIntentId: string | null,
-  ): Promise<GrantRecord | null>;
-  /** COLUMN-scoped payout-state projection (W12): the reconcile sweep and
-   *  clawback must never write a stale milestones snapshot back over a
-   *  concurrent milestone transition. */
-  setPayoutState(
-    grantId: string,
-    payoutState: GrantRecord['payoutState'],
-    auditSummary?: string,
-  ): Promise<boolean>;
-  /** COLUMN-scoped review-state write (same stale-snapshot hazard). */
-  setReviewState(grantId: string, reviewState: GrantRecord['reviewState']): Promise<boolean>;
-  /** UNSETTLED grants with recipientRef = ref (not paid/clawed_back) — the
-   *  wallet-unlink obligations check (W12). */
-  listUnsettledByRecipient(recipientRef: string, limit: number): Promise<GrantRecord[]>;
-  /** UNSETTLED grants for a treasury (payout not paid/clawed_back), keyset-
-   *  paged by grantId — the liquidity encumbrance walks EVERY page (W9). */
-  listUnsettledByTreasury(
-    treasuryId: string,
-    limit: number,
-    afterId?: string | null,
-  ): Promise<GrantRecord[]>;
-  listByRoom(roomId: string, limit: number): Promise<GrantRecord[]>;
-  clear(): Promise<void>;
-}
-
 export interface ActionBudgetStore {
   get(roomId: string, actorKey: string): Promise<ActionBudgetRecord | null>;
   /** Optimistic write guarded by `expectedUpdatedAt` (null ⇒ insert-only).
@@ -498,39 +362,21 @@ export interface ActionBudgetStore {
   clear(): Promise<void>;
 }
 
-export interface DelegationStore {
-  getById(delegationId: string): Promise<DelegationRecordEntity | null>;
-  /** Returns null when an ACTIVE delegation already exists for the same
-   *  (room, delegator, scopeKey) — mirrors the partial unique index. */
-  insert(record: DelegationRecordEntity): Promise<DelegationRecordEntity | null>;
-  revoke(delegationId: string, revokedAt: string): Promise<DelegationRecordEntity | null>;
-  listActiveByDelegate(roomId: string, delegateUserId: string): Promise<DelegationRecordEntity[]>;
-  listActiveByDelegator(roomId: string, delegatorUserId: string): Promise<DelegationRecordEntity[]>;
-  /** EVERY delegation this delegator granted, revoked ones included.
-   *
-   *  A revoked delegation is still historically load-bearing: if the delegate
-   *  voted while it was live, the delegator's unit is inside that ballot's
-   *  frozen `weightSnapshot` for ever.  An active-only read cannot see that, so
-   *  revoking after the delegate signs used to erase the EVIDENCE of the vote
-   *  without erasing the counted weight — and the delegator could then cast the
-   *  same unit again directly. */
-  listByDelegator(roomId: string, delegatorUserId: string): Promise<DelegationRecordEntity[]>;
-  /**
-   * EVERY delegation granted by ANY of `delegatorUserIds`, in one query.
-   *
-   * The double-count guard called `listByDelegator` once per candidate, and a
-   * delegate can have many incoming delegations — so one ballot performed N
-   * sequential reads of a table that has no index for this predicate (the active
-   * partial unique cannot serve a read that must include REVOKED rows, and the
-   * other index is on the delegate).  A verified member can grow that history
-   * without limit by revoking and re-creating a delegation, so the cost is
-   * attacker-controlled, not merely proportional.
-   */
-  listByDelegators(
-    roomId: string,
-    delegatorUserIds: readonly string[],
-  ): Promise<DelegationRecordEntity[]>;
-  listByRoom(roomId: string, limit: number): Promise<DelegationRecordEntity[]>;
+export interface RoomVoterStore {
+  /** Ask for the role.  Null when the account is asked for by another member, or
+   *  this member already votes with another wallet. */
+  request(record: RoomVoterRecord): Promise<RoomVoterRecord | null>;
+  /** The member's row: the one that is asked for, else one that is ending. */
+  getByUser(roomId: string, userId: string): Promise<RoomVoterRecord | null>;
+  listAll(): Promise<RoomVoterRecord[]>;
+  /** Take the member's wish back. */
+  withdraw(roomId: string, userId: string, updatedAt: string): Promise<void>;
+  /** The same in every room, and forget whose the accounts are (erasure). */
+  withdrawUser(userId: string): Promise<number>;
+  /** What the ledger said about an account's role. */
+  setMember(roomId: string, actorId: string, member: boolean, updatedAt: string): Promise<void>;
+  /** Remove a row that is neither asked for nor on the ledger. */
+  deleteSettled(voterId: string): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -756,66 +602,15 @@ export class InMemoryTreasuryStore implements TreasuryStore {
     return true;
   }
 
-  async listAll(): Promise<TreasuryRecord[]> {
-    return [...this.#rows.values()].map(clone);
-  }
-
-  async clear(): Promise<void> {
-    this.#rows.clear();
-  }
-}
-
-export class InMemoryReservationStore implements ReservationStore {
-  readonly #rows = new Map<string, ReservationRecord>();
-
-  async getByProposal(proposalId: string): Promise<ReservationRecord | null> {
+  async getByLedgerRoom(deploymentId: string, ledgerRoom: string): Promise<TreasuryRecord | null> {
     for (const row of this.#rows.values()) {
-      if (row.proposalId === proposalId) return clone(row);
+      if (row.deploymentId === deploymentId && row.ledgerRoom === ledgerRoom) return clone(row);
     }
     return null;
   }
 
-  async insert(record: ReservationRecord): Promise<ReservationRecord | null> {
-    for (const row of this.#rows.values()) {
-      if (row.proposalId === record.proposalId) return null; // one per proposal
-    }
-    this.#rows.set(record.reservationId, clone(record));
-    return clone(record);
-  }
-
-  async transition(
-    reservationId: string,
-    from: ReservationState,
-    to: ReservationState,
-    updatedAt: string,
-  ): Promise<boolean> {
-    const row = this.#rows.get(reservationId);
-    if (!row || row.state !== from) return false;
-    row.state = to;
-    row.updatedAt = updatedAt;
-    return true;
-  }
-
-  async listActiveByTreasury(treasuryId: string, category: string): Promise<ReservationRecord[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) => r.treasuryId === treasuryId && r.category === category && r.state === 'reserved',
-      )
-      .map(clone);
-  }
-
-  async listActiveByTreasuryAsset(treasuryId: string, asset: string): Promise<ReservationRecord[]> {
-    return [...this.#rows.values()]
-      .filter((r) => r.treasuryId === treasuryId && r.asset === asset && r.state === 'reserved')
-      .map(clone);
-  }
-
-  async listConsumedByTreasury(treasuryId: string, category: string): Promise<ReservationRecord[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) => r.treasuryId === treasuryId && r.category === category && r.state === 'consumed',
-      )
-      .map(clone);
+  async listAll(): Promise<TreasuryRecord[]> {
+    return [...this.#rows.values()].map(clone);
   }
 
   async clear(): Promise<void> {
@@ -859,22 +654,12 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
   }
 
   async findByIdempotencyKey(
-    userId: string | null,
+    userId: string,
     roomId: string,
     idempotencyKey: string,
   ): Promise<PaymentIntentRecord | null> {
     for (const row of this.#rows.values()) {
-      if (row.roomId !== roomId || row.idempotencyKey !== idempotencyKey) continue;
-      if (userId === null) {
-        // The room-owned scope covers the PAYOUT classes only (0086): an
-        // ERASED member deposit also carries a null user and must not match.
-        if (
-          row.userId === null &&
-          (row.targetType === 'grant_payout' || row.targetType === 'steward_compensation')
-        ) {
-          return clone(row);
-        }
-      } else if (row.userId === userId) {
+      if (row.roomId === roomId && row.idempotencyKey === idempotencyKey && row.userId === userId) {
         return clone(row);
       }
     }
@@ -888,9 +673,7 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
     return null;
   }
 
-  async insert(record: PaymentIntentRecord): Promise<PaymentIntentRecord> {
-    // Both scopes dedupe: (user, room, key) for member intents, (room, key)
-    // for room-owned ones — mirrors the two partial unique indexes.
+  async insert(record: NewPaymentIntent): Promise<PaymentIntentRecord> {
     const existing = await this.findByIdempotencyKey(
       record.userId,
       record.roomId,
@@ -957,12 +740,7 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
 
   async listDepositsInPeriod(roomId: string, sinceIso: string): Promise<PaymentIntentRecord[]> {
     return [...this.#rows.values()]
-      .filter(
-        (r) =>
-          r.roomId === roomId &&
-          (r.targetType === 'treasury_deposit' || r.targetType === 'bounty_contribution') &&
-          r.createdAt >= sinceIso,
-      )
+      .filter((r) => r.roomId === roomId && r.createdAt >= sinceIso)
       .map(clone);
   }
 
@@ -1039,8 +817,8 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
   ): Promise<PaymentIntentRecord | null> {
     const row = this.#rows.get(paymentIntentId);
     // CAS on the compliance column AND a LIVE execution state: a review decision
-    // (release/reject) must not flip the column of an intent the expiry/clawback
-    // path terminal-ized between the reviewer's read and this write — a
+    // (release/reject) must not flip the column of an intent the expiry
+    // sweep terminal-ized between the reviewer's read and this write — a
     // `flagged → cleared` on an `abandoned`/`failed` row would report the transfer
     // released while it can never quote or submit.  A terminal row fails the CAS
     // (→ null → 409), the same as a compliance-state mismatch.
@@ -1050,118 +828,6 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
     row.complianceState = to;
     row.updatedAt = updatedAt;
     return clone(row);
-  }
-
-  async clear(): Promise<void> {
-    this.#rows.clear();
-  }
-}
-
-export class InMemoryGrantStore implements GrantStore {
-  readonly #rows = new Map<string, GrantRecord>();
-
-  async getById(grantId: string): Promise<GrantRecord | null> {
-    const row = this.#rows.get(grantId);
-    return row ? clone(row) : null;
-  }
-
-  async getByProposal(proposalId: string): Promise<GrantRecord | null> {
-    for (const row of this.#rows.values()) {
-      if (row.proposalId === proposalId) return clone(row);
-    }
-    return null;
-  }
-
-  async insert(record: GrantRecord): Promise<GrantRecord | null> {
-    for (const row of this.#rows.values()) {
-      if (row.proposalId === record.proposalId) return null; // one per proposal
-    }
-    this.#rows.set(record.grantId, clone(record));
-    return clone(record);
-  }
-
-  async update(record: GrantRecord): Promise<GrantRecord | null> {
-    if (!this.#rows.has(record.grantId)) return null;
-    this.#rows.set(record.grantId, clone(record));
-    return clone(record);
-  }
-
-  async applyMilestoneTransition(
-    grantId: string,
-    milestoneId: string,
-    fromState: GrantMilestoneRecord['state'],
-    toState: GrantMilestoneRecord['state'],
-    paymentIntentId: string | null,
-  ): Promise<GrantRecord | null> {
-    const row = this.#rows.get(grantId);
-    if (row === undefined) return null;
-    const milestone = row.milestones.find((m) => m.milestoneId === milestoneId);
-    if (milestone === undefined || milestone.state !== fromState) return null;
-    milestone.state = toState;
-    if (paymentIntentId !== null) milestone.paymentIntentId = paymentIntentId;
-    const aggregates = projectGrantAggregates(row.milestones, row.payoutState);
-    row.milestoneState = aggregates.milestoneState;
-    row.payoutState = aggregates.payoutState;
-    return clone(row);
-  }
-
-  async setPayoutState(
-    grantId: string,
-    payoutState: GrantRecord['payoutState'],
-    auditSummary?: string,
-  ): Promise<boolean> {
-    const row = this.#rows.get(grantId);
-    if (row === undefined) return false;
-    row.payoutState = payoutState;
-    if (auditSummary !== undefined) row.auditSummary = auditSummary;
-    return true;
-  }
-
-  async setReviewState(grantId: string, reviewState: GrantRecord['reviewState']): Promise<boolean> {
-    const row = this.#rows.get(grantId);
-    if (row === undefined) return false;
-    row.reviewState = reviewState;
-    return true;
-  }
-
-  async listUnsettledByRecipient(recipientRef: string, limit: number): Promise<GrantRecord[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) =>
-          r.recipientRef === recipientRef &&
-          r.payoutState !== 'paid' &&
-          r.payoutState !== 'clawed_back' &&
-          r.payoutState !== 'closed',
-      )
-      .slice(0, limit)
-      .map(clone);
-  }
-
-  async listUnsettledByTreasury(
-    treasuryId: string,
-    limit: number,
-    afterId: string | null = null,
-  ): Promise<GrantRecord[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) =>
-          r.treasuryId === treasuryId &&
-          r.payoutState !== 'paid' &&
-          r.payoutState !== 'clawed_back' &&
-          r.payoutState !== 'closed',
-      )
-      .sort((a, b) => (a.grantId < b.grantId ? -1 : 1))
-      .filter((r) => afterId === null || r.grantId > afterId)
-      .slice(0, limit)
-      .map(clone);
-  }
-
-  async listByRoom(roomId: string, limit: number): Promise<GrantRecord[]> {
-    return [...this.#rows.values()]
-      .filter((r) => r.roomId === roomId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, limit)
-      .map(clone);
   }
 
   async clear(): Promise<void> {
@@ -1201,86 +867,70 @@ export class InMemoryActionBudgetStore implements ActionBudgetStore {
   }
 }
 
-export class InMemoryDelegationStore implements DelegationStore {
-  readonly #rows = new Map<string, DelegationRecordEntity>();
+export class InMemoryRoomVoterStore implements RoomVoterStore {
+  readonly #rows = new Map<string, RoomVoterRecord>();
 
-  async getById(delegationId: string): Promise<DelegationRecordEntity | null> {
-    const row = this.#rows.get(delegationId);
-    return row ? clone(row) : null;
-  }
-
-  async insert(record: DelegationRecordEntity): Promise<DelegationRecordEntity | null> {
-    for (const row of this.#rows.values()) {
-      if (
-        row.roomId === record.roomId &&
-        row.delegatorUserId === record.delegatorUserId &&
-        row.scopeKey === record.scopeKey &&
-        row.state === 'active'
-      ) {
-        return null; // one active per (room, delegator, scope)
-      }
+  async request(record: RoomVoterRecord): Promise<RoomVoterRecord | null> {
+    const rows = [...this.#rows.values()].filter((r) => r.roomId === record.roomId);
+    const same = rows.find((r) => r.actorId === record.actorId);
+    if (same !== undefined && same.userId !== record.userId && (same.wanted || same.member)) {
+      return null;
     }
-    this.#rows.set(record.delegationId, clone(record));
-    return clone(record);
-  }
-
-  async revoke(delegationId: string, revokedAt: string): Promise<DelegationRecordEntity | null> {
-    const row = this.#rows.get(delegationId);
-    if (row?.state !== 'active') return null;
-    row.state = 'revoked';
-    row.revokedAt = revokedAt;
+    if (rows.some((r) => r !== same && r.wanted && r.userId === record.userId)) return null;
+    const row: RoomVoterRecord = {
+      ...record,
+      voterId: same?.voterId ?? record.voterId,
+      wanted: true,
+      member: same?.member ?? false,
+    };
+    this.#rows.set(row.voterId, row);
     return clone(row);
   }
 
-  async listActiveByDelegate(
-    roomId: string,
-    delegateUserId: string,
-  ): Promise<DelegationRecordEntity[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) => r.roomId === roomId && r.delegateUserId === delegateUserId && r.state === 'active',
-      )
-      .map(clone);
+  async getByUser(roomId: string, userId: string): Promise<RoomVoterRecord | null> {
+    const rows = [...this.#rows.values()].filter((r) => r.roomId === roomId && r.userId === userId);
+    const row = rows.find((r) => r.wanted) ?? rows[0];
+    return row === undefined ? null : clone(row);
   }
 
-  async listActiveByDelegator(
-    roomId: string,
-    delegatorUserId: string,
-  ): Promise<DelegationRecordEntity[]> {
-    return [...this.#rows.values()]
-      .filter(
-        (r) => r.roomId === roomId && r.delegatorUserId === delegatorUserId && r.state === 'active',
-      )
-      .map(clone);
+  async listAll(): Promise<RoomVoterRecord[]> {
+    return [...this.#rows.values()].map(clone);
   }
 
-  async listByDelegator(
-    roomId: string,
-    delegatorUserId: string,
-  ): Promise<DelegationRecordEntity[]> {
-    return [...this.#rows.values()]
-      .filter((r) => r.roomId === roomId && r.delegatorUserId === delegatorUserId)
-      .map(clone);
-  }
-  async listByDelegators(
-    roomId: string,
-    delegatorUserIds: readonly string[],
-  ): Promise<DelegationRecordEntity[]> {
-    if (delegatorUserIds.length === 0) return [];
-    const wanted = new Set(delegatorUserIds);
-    return [...this.#rows.values()]
-      .filter(
-        (r) => r.roomId === roomId && r.delegatorUserId !== null && wanted.has(r.delegatorUserId),
-      )
-      .map(clone);
+  async withdraw(roomId: string, userId: string, updatedAt: string): Promise<void> {
+    for (const row of this.#rows.values()) {
+      if (row.roomId !== roomId || row.userId !== userId || !row.wanted) continue;
+      row.wanted = false;
+      row.updatedAt = updatedAt;
+    }
   }
 
-  async listByRoom(roomId: string, limit: number): Promise<DelegationRecordEntity[]> {
-    return [...this.#rows.values()]
-      .filter((r) => r.roomId === roomId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, limit)
-      .map(clone);
+  async withdrawUser(userId: string): Promise<number> {
+    const rows = [...this.#rows.values()].filter((r) => r.userId === userId);
+    for (const row of rows) {
+      row.userId = null;
+      row.walletAccountId = null;
+      row.wanted = false;
+    }
+    return rows.length;
+  }
+
+  async setMember(
+    roomId: string,
+    actorId: string,
+    member: boolean,
+    updatedAt: string,
+  ): Promise<void> {
+    for (const row of this.#rows.values()) {
+      if (row.roomId !== roomId || row.actorId !== actorId) continue;
+      row.member = member;
+      row.updatedAt = updatedAt;
+    }
+  }
+
+  async deleteSettled(voterId: string): Promise<void> {
+    const row = this.#rows.get(voterId);
+    if (row !== undefined && !row.wanted && !row.member) this.#rows.delete(voterId);
   }
 
   async clear(): Promise<void> {

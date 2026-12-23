@@ -7,8 +7,13 @@
 // this table (WS-D.3.2 isolation).  Charges are optimistic-CAS loops so a
 // concurrent double-spend of the same units loses the write and re-reads.
 
-import { type ActionBudgetRules, chargeActionBudget, refillBudget } from '@licio/governance';
-import type { ActionBudgetStatus } from '@licio/shared';
+import {
+  type ActionBudgetRules,
+  type BudgetState,
+  chargeActionBudget,
+  refillBudget,
+} from '@licio/governance';
+import type { ProposalBudget } from '@licio/shared';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { ActionBudgetRecord, ActionBudgetStore } from './stores.js';
 
@@ -37,6 +42,23 @@ export const NO_BUDGET_RULES: ActionBudgetRules = {
   refill: { periodSeconds: 86_400, units: 0, max: 0 },
 };
 
+/** The action-type key a law pack prices opening a proposal under. */
+export const PROPOSAL_SUBMISSION = 'proposal_submission';
+
+/** What a member has before any refill that is due.  One who never spent
+ *  anything starts at the refill maximum (full capacity). */
+const budgetState = (
+  existing: ActionBudgetRecord | null,
+  rules: ActionBudgetRules,
+  nowMs: number,
+): BudgetState =>
+  existing === null
+    ? { availableUnits: rules.refill.max, lastRefillAtMs: nowMs }
+    : {
+        availableUnits: existing.availableUnits,
+        lastRefillAtMs: Date.parse(existing.lastRefillAt),
+      };
+
 /**
  * Charge one budgeted action for a (room, user).  Atomic with acceptance by
  * CONTRACT: the caller charges FIRST and only proceeds on success, and the
@@ -53,14 +75,7 @@ export async function chargeRoomActionBudget(
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
     const nowMs = deps.now();
     const existing = await deps.budgets.get(input.roomId, actorKey);
-    const state =
-      existing === null
-        ? // A fresh subject starts at the refill maximum (full capacity).
-          { availableUnits: input.rules.refill.max, lastRefillAtMs: nowMs }
-        : {
-            availableUnits: existing.availableUnits,
-            lastRefillAtMs: Date.parse(existing.lastRefillAt),
-          };
+    const state = budgetState(existing, input.rules, nowMs);
     const result = chargeActionBudget(state, input.rules, input.actionType, nowMs);
     if (!result.ok) {
       return tgErr(
@@ -111,28 +126,16 @@ export async function refundActionBudget(
   }
 }
 
-/** The §17.7 status view (consumption shown BEFORE signing). */
-export async function actionBudgetStatus(
+/** What opening a proposal would take out of this member's budget (§17.7), or
+ *  null where it is free. */
+export async function proposalBudget(
   deps: BudgetDeps,
   input: { roomId: string; userId: string; rules: ActionBudgetRules },
-): Promise<ActionBudgetStatus> {
-  const existing = await deps.budgets.get(input.roomId, `user:${input.userId}`);
+): Promise<ProposalBudget | null> {
+  const cost = input.rules.costs[PROPOSAL_SUBMISSION] ?? 0;
+  if (cost === 0) return null;
   const nowMs = deps.now();
-  const state =
-    existing === null
-      ? { availableUnits: input.rules.refill.max, lastRefillAtMs: nowMs }
-      : refillBudget(
-          {
-            availableUnits: existing.availableUnits,
-            lastRefillAtMs: Date.parse(existing.lastRefillAt),
-          },
-          input.rules,
-          nowMs,
-        );
-  return {
-    room_id: input.roomId,
-    available_units: state.availableUnits,
-    costs: { ...input.rules.costs },
-    transferable: false,
-  };
+  const existing = await deps.budgets.get(input.roomId, `user:${input.userId}`);
+  const state = refillBudget(budgetState(existing, input.rules, nowMs), input.rules, nowMs);
+  return { cost, available_units: state.availableUnits };
 }

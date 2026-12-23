@@ -12,7 +12,12 @@
 // signing in with a wallet can never be correlated with a linked financial
 // wallet across contexts.
 
-import type { UnlinkObligation, WalletRiskState, WalletSummary } from '@licio/shared';
+import type {
+  KnomosisSignedActionType,
+  UnlinkObligation,
+  WalletRiskState,
+  WalletSummary,
+} from '@licio/shared';
 import type { AuditStore } from '../identity/audit.js';
 import type { EphemeralStore } from '../identity/ephemeral-store.js';
 import {
@@ -27,7 +32,6 @@ import type { CompliancePort, TreasuryObligationsPort } from './ports.js';
 import type {
   FinancialWalletRecord,
   FinancialWalletStore,
-  GovernanceSignatureStore,
   KnomosisActionStore,
   WalletAbuseLimiterPort,
 } from './stores.js';
@@ -38,7 +42,6 @@ const NONCE_PREFIX = 'finwallet';
 export interface WalletServiceDeps {
   wallets: FinancialWalletStore;
   actions: KnomosisActionStore;
-  proposalSignatures: GovernanceSignatureStore;
   compliance: CompliancePort;
   treasuryObligations: TreasuryObligationsPort;
   /** Identity TTL'd single-use store (SIWE nonces). */
@@ -439,18 +442,21 @@ export async function setWalletLabel(
   return { ok: true, wallet: { ...wallet, label: args.label } };
 }
 
+const FUND_MOVES: ReadonlySet<KnomosisSignedActionType> = new Set([
+  'treasury_deposit',
+  'bounty_contribution',
+  'grant_payout',
+]);
+
 /** Map an open signed action to its blocking-obligation description. */
-function actionObligation(actionType: string, ref: string): UnlinkObligation {
-  const isProposalish =
-    actionType === 'proposal_sign' ||
-    actionType === 'charter_update' ||
-    actionType === 'steward_rotation';
+function actionObligation(actionType: KnomosisSignedActionType, ref: string): UnlinkObligation {
+  const pays = FUND_MOVES.has(actionType);
   return {
-    type: isProposalish ? 'active_proposal' : 'pending_payment',
+    type: pays ? 'pending_payment' : 'active_proposal',
     ref,
-    description: isProposalish
-      ? 'A governance action signed by this wallet has not reached a final state.'
-      : 'A payment action signed by this wallet has not reached a final state.',
+    description: pays
+      ? 'A payment action signed by this wallet has not reached a final state.'
+      : 'A governance action signed by this wallet has not reached a final state.',
   };
 }
 
@@ -461,27 +467,14 @@ export type UnlinkRequestOutcome =
 
 /** WS-L.2.5b — collect every OPEN unlink obligation for a wallet (fail closed). */
 async function collectUnlinkObligations(
-  deps: Pick<WalletServiceDeps, 'actions' | 'proposalSignatures' | 'treasuryObligations'>,
+  deps: Pick<WalletServiceDeps, 'actions' | 'treasuryObligations'>,
   walletAccountId: string,
 ): Promise<UnlinkObligation[]> {
   const obligations: UnlinkObligation[] = [];
   for (const action of await deps.actions.listOpenByWallet(walletAccountId)) {
     obligations.push(actionObligation(action.actionType, action.actionRecordId));
   }
-  for (const signature of await deps.proposalSignatures.listOpenByWallet(walletAccountId)) {
-    obligations.push({
-      type: 'active_proposal',
-      ref: signature.proposalId,
-      description: 'This wallet signed a governance proposal whose vote is still open.',
-    });
-  }
-  for (const external of await deps.treasuryObligations.obligationsForWallet(walletAccountId)) {
-    obligations.push({
-      type: external.type === 'pending_grant' ? 'pending_grant' : 'pending_payment',
-      ref: external.ref,
-      description: external.description,
-    });
-  }
+  obligations.push(...(await deps.treasuryObligations.obligationsForWallet(walletAccountId)));
   return obligations;
 }
 
@@ -534,7 +527,7 @@ export async function requestUnlink(
 export async function finalizeElapsedUnlinks(
   deps: Pick<
     WalletServiceDeps,
-    'wallets' | 'audit' | 'now' | 'log' | 'actions' | 'proposalSignatures' | 'treasuryObligations'
+    'wallets' | 'audit' | 'now' | 'log' | 'actions' | 'treasuryObligations'
   >,
 ): Promise<number> {
   const nowIso = new Date(deps.now()).toISOString();

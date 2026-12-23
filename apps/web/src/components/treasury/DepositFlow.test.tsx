@@ -70,7 +70,6 @@ const TREASURY = {
   freeze_reason: null,
   pause_flags: { deposits: false, proposals: false, executions: false },
   reconciliation_state: 'synced' as const,
-  reserved_by_category: {},
   created_at: '2026-06-01T00:00:00.000Z',
 };
 

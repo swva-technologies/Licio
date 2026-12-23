@@ -35,6 +35,7 @@ import {
   knomosisDeployments,
 } from './knomosis-gateway.js';
 import { users } from './user.js';
+import { walletAccounts } from './wallet/wallet-account.js';
 
 // ---------------------------------------------------------------------------
 // Enums.
@@ -53,8 +54,6 @@ export const treasuryReconciliationStateEnum = knomosisSchema.enum(
 export const paymentTargetTypeEnum = knomosisSchema.enum('payment_target_type', [
   'treasury_deposit',
   'bounty_contribution',
-  'grant_payout',
-  'steward_compensation',
 ]);
 
 /** The thirteen §22.2 payment-intent execution states (WS-M.3.1a/b). */
@@ -87,42 +86,6 @@ export const paymentComplianceStateEnum = knomosisSchema.enum('payment_complianc
   'blocked',
 ]);
 
-export const treasuryReservationStateEnum = knomosisSchema.enum('treasury_reservation_state', [
-  'reserved',
-  'consumed',
-  'released',
-]);
-
-export const grantMilestoneStateEnum = knomosisSchema.enum('grant_milestone_state', [
-  'none',
-  'pending',
-  'in_progress',
-  'submitted',
-  'accepted',
-  'rejected',
-]);
-
-export const grantReviewStateEnum = knomosisSchema.enum('grant_review_state', [
-  'pending',
-  'independent_review',
-  'cleared',
-  'flagged',
-]);
-
-export const grantPayoutStateEnum = knomosisSchema.enum('grant_payout_state', [
-  'not_started',
-  'scheduled',
-  'partially_paid',
-  'paid',
-  // TERMINAL-BUT-UNPAID (migration 0109): every milestone was rejected, so the
-  // payable set is empty and nothing can ever pay.  Neither `paid` (money moved)
-  // nor `clawed_back` (money returned), and no longer `not_started` — it is
-  // FINISHED, which is what lets the unsettled predicates stop counting it
-  // against the recipient's last wallet unlink.
-  'closed',
-  'clawed_back',
-]);
-
 export const governanceChallengeTypeEnum = knomosisSchema.enum('governance_challenge_type', [
   'coi',
   'fraud',
@@ -135,8 +98,6 @@ export const governanceChallengeRecordStateEnum = knomosisSchema.enum(
   'governance_challenge_record_state',
   ['open', 'upheld', 'dismissed', 'escalated'],
 );
-
-export const delegationStateEnum = knomosisSchema.enum('delegation_state', ['active', 'revoked']);
 
 export const treasurySnapshotResultEnum = knomosisSchema.enum('treasury_snapshot_result', [
   'synced',
@@ -244,37 +205,6 @@ export const roomTreasuries = knomosisSchema.table(
 export type RoomTreasuryRow = typeof roomTreasuries.$inferSelect;
 
 // ---------------------------------------------------------------------------
-// Reservation sub-ledger (WS-M.2.3a-1): cap headroom = cap − consumed − reserved.
-// One reservation per proposal (idempotent by construction).
-// ---------------------------------------------------------------------------
-
-export const treasuryReservations = knomosisSchema.table(
-  'treasury_reservation',
-  {
-    reservationId: uuid('reservation_id').primaryKey().defaultRandom(),
-    treasuryId: uuid('treasury_id')
-      .notNull()
-      .references(() => roomTreasuries.treasuryId, { onDelete: 'restrict' }),
-    proposalId: uuid('proposal_id')
-      .notNull()
-      .references(() => governanceProposals.proposalId, { onDelete: 'restrict' }),
-    category: text('category').notNull(),
-    asset: text('asset').notNull(),
-    amount: numeric('amount', { precision: 78, scale: 0 }).notNull(),
-    state: treasuryReservationStateEnum('state').notNull().default('reserved'),
-    createdAt: instant('created_at').notNull().defaultNow(),
-    updatedAt: instant('updated_at').notNull().defaultNow(),
-  },
-  (t) => [
-    // One reservation per proposal: a double-approval races into this index,
-    // never into a double-count (WS-M.2.3a-1 idempotency).
-    uniqueIndex('treasury_reservation_proposal_uq').on(t.proposalId),
-    index('treasury_reservation_headroom_idx').on(t.treasuryId, t.category, t.state),
-  ],
-);
-export type TreasuryReservationRow = typeof treasuryReservations.$inferSelect;
-
-// ---------------------------------------------------------------------------
 // PaymentIntent (WS-M.3.1a) — 13-state lifecycle, fail-closed compliance.
 // ---------------------------------------------------------------------------
 
@@ -290,7 +220,7 @@ export const paymentIntents = knomosisSchema.table(
       .notNull()
       .references(() => roomTreasuries.treasuryId, { onDelete: 'restrict' }),
     targetType: paymentTargetTypeEnum('target_type').notNull(),
-    /** Soft target ref (treasury / grant milestone / proposal id). */
+    /** Soft target ref (treasury or bounty). */
     targetId: uuid('target_id').notNull(),
     asset: text('asset').notNull(),
     amount: numeric('amount', { precision: 78, scale: 0 }).notNull(),
@@ -318,16 +248,6 @@ export const paymentIntents = knomosisSchema.table(
     // Idempotency scope (user, room, key) — WS-M.3.1c.  The key row is written
     // in the same transaction as the intent (the unique index IS the record).
     uniqueIndex('payment_intent_idem_uq').on(t.userId, t.roomId, t.idempotencyKey),
-    // ROOM-owned intents (user_id NULL by DESIGN: the payout classes) scope
-    // idempotency to (room, key) — NULLs are distinct under the index above,
-    // so the milestone-keyed dedup needs its own partial unique.  Scoped to
-    // the payout target types (0086): account erasure also nulls user_id on
-    // member deposits, which must never join this uniqueness.
-    uniqueIndex('payment_intent_room_idem_uq')
-      .on(t.roomId, t.idempotencyKey)
-      .where(
-        sql`${t.userId} IS NULL AND ${t.targetType} IN ('grant_payout', 'steward_compensation')`,
-      ),
     // ONE intent per WS-L action record (0087): the attach race's loser hits
     // this instead of double-settling a single transfer.
     uniqueIndex('payment_intent_action_uq')
@@ -339,42 +259,6 @@ export const paymentIntents = knomosisSchema.table(
   ],
 );
 export type PaymentIntentRow = typeof paymentIntents.$inferSelect;
-
-// ---------------------------------------------------------------------------
-// TreasuryGrant (WS-M.5.1a) — milestone-gated disbursement.
-// ---------------------------------------------------------------------------
-
-export const treasuryGrants = knomosisSchema.table(
-  'treasury_grant',
-  {
-    grantId: uuid('grant_id').primaryKey().defaultRandom(),
-    roomId: uuid('room_id').notNull(), // soft ref
-    treasuryId: uuid('treasury_id')
-      .notNull()
-      .references(() => roomTreasuries.treasuryId, { onDelete: 'restrict' }),
-    proposalId: uuid('proposal_id')
-      .notNull()
-      .references(() => governanceProposals.proposalId, { onDelete: 'restrict' }),
-    /** Opaque recipient reference (user id / entity ref) — soft. */
-    recipientRef: text('recipient_ref').notNull(),
-    purpose: text('purpose').notNull(),
-    amount: numeric('amount', { precision: 78, scale: 0 }).notNull(),
-    asset: text('asset').notNull(),
-    /** grantMilestoneSchema[] — per-tranche state + payment-intent linkage. */
-    milestones: jsonb('milestones').notNull(),
-    milestoneState: grantMilestoneStateEnum('milestone_state').notNull().default('none'),
-    reviewState: grantReviewStateEnum('review_state').notNull().default('pending'),
-    payoutState: grantPayoutStateEnum('payout_state').notNull().default('not_started'),
-    auditSummary: text('audit_summary'),
-    createdAt: instant('created_at').notNull().defaultNow(),
-  },
-  (t) => [
-    // One grant per approving proposal (the proposal IS the authorization).
-    uniqueIndex('treasury_grant_proposal_uq').on(t.proposalId),
-    index('treasury_grant_room_idx').on(t.roomId, t.createdAt),
-  ],
-);
-export type TreasuryGrantRow = typeof treasuryGrants.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // ActionBudget (WS-M.3.2a; §17.7) — capacity units, NEVER transferable, and
@@ -399,46 +283,34 @@ export const actionBudgets = knomosisSchema.table(
 export type ActionBudgetRow = typeof actionBudgets.$inferSelect;
 
 // ---------------------------------------------------------------------------
-// DelegationRecord (WS-M.4.2c-3) — revocable, public-audit-logged.
+// The ledger's voters, as Licio asked for them (GL.7).
 // ---------------------------------------------------------------------------
 
-export const delegationRecords = knomosisSchema.table(
-  'delegation_record',
+export const roomVoters = knomosisSchema.table(
+  'room_voter',
   {
-    delegationId: uuid('delegation_id').primaryKey().defaultRandom(),
+    voterId: uuid('voter_id').primaryKey().defaultRandom(),
     roomId: uuid('room_id').notNull(), // soft ref
-    delegatorUserId: uuid('delegator_user_id').references(() => users.userId, {
+    /** Null once the account is erased: the registrar still takes the role back. */
+    userId: uuid('user_id').references(() => users.userId, { onDelete: 'set null' }),
+    walletAccountId: uuid('wallet_account_id').references(() => walletAccounts.walletAccountId, {
       onDelete: 'set null',
     }),
-    delegateUserId: uuid('delegate_user_id').references(() => users.userId, {
-      onDelete: 'set null',
-    }),
-    /** delegationScopeSchema ({all:true} | {proposal_type}). */
-    scope: jsonb('scope').notNull(),
-    /** Deterministic scope key (`all` | `type:<x>`) backing the active-uniqueness. */
-    scopeKey: text('scope_key').notNull(),
-    state: delegationStateEnum('state').notNull().default('active'),
-    createdAt: instant('created_at').notNull().defaultNow(),
-    revokedAt: instant('revoked_at'),
+    /** The wallet's account on the ledger. */
+    actorId: text('actor_id').notNull(),
+    /** Does the member ask to be a voter? */
+    wanted: boolean('wanted').notNull(),
+    /** Is the account one, by the ledger's last word? */
+    member: boolean('member').notNull().default(false),
+    updatedAt: instant('updated_at').notNull().defaultNow(),
   },
   (t) => [
-    // One ACTIVE delegation per (room, delegator, scope): re-delegating the same
-    // scope requires revoking first (no silent supersede races).
-    uniqueIndex('delegation_active_uq')
-      .on(t.roomId, t.delegatorUserId, t.scopeKey)
-      .where(sql`${t.state} = 'active'`),
-    index('delegation_delegate_idx').on(t.roomId, t.delegateUserId, t.state),
-    // The DOUBLE-COUNT guard's read: every delegation granted by a set of
-    // delegators in a room, across ALL states.  Neither index above serves it —
-    // `delegation_active_uq` is partial on `state = 'active'` and so cannot answer
-    // a query that must see revoked rows (a revocation after the delegate signed
-    // is precisely what the guard looks for), and the other is keyed on the
-    // DELEGATE.  Without this the guard scanned a history a member can grow
-    // without limit by revoking and re-creating a delegation.
-    index('delegation_delegator_idx').on(t.roomId, t.delegatorUserId),
+    uniqueIndex('room_voter_actor_uq').on(t.roomId, t.actorId),
+    // One member, one vote: one wallet each.
+    uniqueIndex('room_voter_user_uq').on(t.roomId, t.userId).where(sql`${t.wanted}`),
   ],
 );
-export type DelegationRecordRow = typeof delegationRecords.$inferSelect;
+export type RoomVoterRow = typeof roomVoters.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // GovernanceChallenge (WS-M.4.3a).

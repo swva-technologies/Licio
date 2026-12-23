@@ -47,16 +47,23 @@ export function switchConfigKey(id: KillSwitchId): string {
 
 /** The NARROWER emergency switch that governs each signed action type (checked
  *  in addition to the broad `action_submission` switch): a treasury-execution
- *  pause stops grant/deposit/bounty submissions, and a governance-voting pause
- *  stops proposal-signature submissions — on both the HTTP submit path AND the
+ *  pause stops deposits, contributions and payouts, and a governance-voting
+ *  pause stops what a room does by vote — on both the HTTP submit path AND the
  *  scheduler's resubmit sweep (WS-L.3.5c). */
-export const ACTION_KILL_SWITCH: Readonly<Partial<Record<KnomosisSignedActionType, KillSwitchId>>> =
-  {
-    treasury_deposit: 'treasury_execution',
-    grant_payout: 'treasury_execution',
-    bounty_contribution: 'treasury_execution',
-    proposal_sign: 'governance_voting',
-  };
+export const ACTION_KILL_SWITCH: Readonly<Record<KnomosisSignedActionType, KillSwitchId | null>> = {
+  treasury_deposit: 'treasury_execution',
+  bounty_contribution: 'treasury_execution',
+  grant_payout: 'treasury_execution',
+  room_open: 'governance_voting',
+  payout_proposal: 'governance_voting',
+  charter_proposal: 'governance_voting',
+  officers_proposal: 'governance_voting',
+  proposal_vote: 'governance_voting',
+  // The one action that stops money: a pause of voting must not take it away.
+  proposal_cancel: null,
+  charter_update: 'governance_voting',
+  steward_rotation: 'governance_voting',
+};
 
 const switchEntrySchema = z
   .object({

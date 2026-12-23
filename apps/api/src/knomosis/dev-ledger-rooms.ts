@@ -12,25 +12,13 @@ import {
   ledgerTreasuryAccount,
 } from '@licio/shared';
 import type { GatewayProposal, GatewayRoom } from './gateway-schemas.js';
-
-type RoomAction = Extract<
-  LedgerAction,
-  {
-    kind:
-      | 'openRoom'
-      | 'setRole'
-      | 'proposeCharter'
-      | 'proposeOfficers'
-      | 'proposePayout'
-      | 'castVote'
-      | 'cancelProposal'
-      | 'enactCharter'
-      | 'enactOfficers'
-      | 'enactPayout';
-  }
->;
-type CharterFields = Omit<Extract<LedgerAction, { kind: 'proposeCharter' }>, 'kind' | 'proposal'>;
-type Effect = GatewayProposal['effect'];
+import {
+  canonicalText,
+  charterOf,
+  effectOf,
+  type LedgerEffect,
+  type LedgerRoomAction,
+} from './room-events.js';
 
 /** A payment out of a room's treasury, which the caller makes. */
 export interface LedgerPayout {
@@ -50,59 +38,13 @@ interface Room {
   readonly proposals: Map<string, Proposal>;
 }
 
-const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString('hex')}`;
-
-function charterOf(a: CharterFields): GatewayRoom['charter'] {
-  return {
-    charterHash: hex(a.charterHash),
-    exitAddress: hex(a.exitAddress),
-    charterRule: {
-      quorumBps: a.charterQuorumBps,
-      thresholdBps: a.charterThresholdBps,
-      window: a.charterWindow,
-      delay: a.charterDelay,
-      grace: a.charterGrace,
-    },
-    payoutRule: {
-      quorumBps: a.payoutQuorumBps,
-      thresholdBps: a.payoutThresholdBps,
-      window: a.payoutWindow,
-      delay: a.payoutDelay,
-      grace: a.payoutGrace,
-    },
-  };
-}
-
 const validRule = (r: LedgerVoteRule): boolean =>
   r.quorumBps <= 10_000n && r.thresholdBps <= 10_000n && r.window > 0n && r.grace > 0n;
 const validCharter = (c: GatewayRoom['charter']): boolean =>
   validRule(c.charterRule) && validRule(c.payoutRule);
 
-function effectOf(a: RoomAction): Effect | null {
-  switch (a.kind) {
-    case 'proposeCharter':
-    case 'enactCharter':
-      return { kind: 'charter', charter: charterOf(a) };
-    case 'proposeOfficers':
-    case 'enactOfficers':
-      return { kind: 'officers', registrar: `${a.registrar}`, steward: `${a.steward}` };
-    case 'proposePayout':
-    case 'enactPayout':
-      return {
-        kind: 'payout',
-        resource: `${a.resource}`,
-        recipient: `${a.recipient}`,
-        amount: a.amount,
-      };
-    default:
-      return null;
-  }
-}
-
-const sameEffect = (a: Effect, b: Effect): boolean => {
-  const text = (e: Effect) => JSON.stringify(e, (_, v) => (typeof v === 'bigint' ? `${v}` : v));
-  return text(a) === text(b);
-};
+const sameEffect = (a: LedgerEffect, b: LedgerEffect): boolean =>
+  canonicalText(a) === canonicalText(b);
 
 const count = (p: Proposal, choice: LedgerVoteChoice): Proposal => ({
   ...p,
@@ -114,15 +56,11 @@ export class DevLedgerRooms {
   /** The turn the ledger's next entry falls in. */
   turn = 1n;
 
-  has(room: string): boolean {
-    return this.#rooms.has(room);
-  }
-
   /** Apply a room action: why it is refused, or the payment it makes, if any.
    *  `canPay` is asked before anything changes. */
   apply(
     signer: string,
-    action: RoomAction,
+    action: LedgerRoomAction,
     canPay: (payment: LedgerPayout) => boolean,
   ): string | LedgerPayout | null {
     const number = `${action.room}`;
@@ -132,16 +70,14 @@ export class DevLedgerRooms {
     if (action.kind === 'setRole') return this.#setRole(room, signer, action);
     const id = `${action.proposal}`;
     const proposal = room.proposals.get(id);
-    const effect = effectOf(action);
     switch (action.kind) {
       case 'proposeCharter':
       case 'proposeOfficers':
       case 'proposePayout': {
         if (!room.roles.has(signer)) return 'not a member';
         if (proposal !== undefined) return 'proposal exists';
-        if (effect === null || (effect.kind === 'charter' && !validCharter(effect.charter))) {
-          return 'invalid rule';
-        }
+        const effect = effectOf(action);
+        if (effect.kind === 'charter' && !validCharter(effect.charter)) return 'invalid rule';
         const { charterRule, payoutRule } = room.record.charter;
         room.proposals.set(id, {
           room: number,
@@ -176,7 +112,8 @@ export class DevLedgerRooms {
         room.proposals.set(id, { ...proposal, outcome: 'cancelled' });
         return null;
       default: {
-        if (proposal === undefined || effect === null) return 'no such proposal';
+        if (proposal === undefined) return 'no such proposal';
+        const effect = effectOf(action);
         if (!sameEffect(proposal.effect, effect)) return 'another effect than was voted';
         if (this.#standing(proposal).state !== 'enactable') return 'not enactable';
         const payment = effect.kind === 'payout' ? effect : null;

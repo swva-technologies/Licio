@@ -13,24 +13,32 @@
 // pinned deployment (WS-L.1.1b-1), never guessed at the call site.
 
 import { z } from 'zod';
-import type { LedgerTypedData } from './ledger-action.js';
-import {
-  KNOMOSIS_TYPED_DATA_REGISTRY,
-  type KnomosisSignedActionType,
-  type KnomosisTypedDataPayload,
-} from './typed-data.js';
+import type { LedgerTypedData, LedgerVoteChoice } from './ledger-action.js';
+import { KNOMOSIS_SIGNED_ACTIONS, type KnomosisSignedActionType } from './typed-data.js';
 
-/** What `eth_signTypedData_v4` is given: Licio's own struct, or a ledger action. */
-export type SignableTypedData = KnomosisTypedDataPayload | LedgerTypedData;
-
-/** Plain-language labels for a ledger action's own fields (WS-L.2.6a). */
-const LEDGER_FIELD_LABELS: Readonly<Record<string, string>> = {
+/** Plain-language labels for the fields a wallet shows (WS-L.2.6a). */
+const FIELD_LABELS: Readonly<Record<string, string>> = {
   resource: 'Asset number on the ledger',
   sender: 'From account',
   recipient: 'To account',
   amount: 'Amount (minor units)',
   room: 'Room number on the ledger',
   proposal: 'Proposal number on the ledger',
+  choice: 'Your vote',
+  registrar: 'Account that registers voters',
+  steward: 'Steward’s account',
+  charterHash: 'Charter and law pack (hash)',
+  exitAddress: 'L1 address the money goes to if the ledger stops',
+  charterQuorumBps: 'Charter votes: share of voters needed (1/100 %)',
+  charterThresholdBps: 'Charter votes: approval to exceed (1/100 %)',
+  charterWindow: 'Charter votes: turns to vote',
+  charterDelay: 'Charter votes: turns to wait afterwards',
+  charterGrace: 'Charter votes: turns to act on the result',
+  payoutQuorumBps: 'Payout votes: share of voters needed (1/100 %)',
+  payoutThresholdBps: 'Payout votes: approval to exceed (1/100 %)',
+  payoutWindow: 'Payout votes: turns to vote',
+  payoutDelay: 'Payout votes: turns to wait afterwards',
+  payoutGrace: 'Payout votes: turns to act on the result',
   signer: 'Signing account',
   nonce: 'Account nonce',
 };
@@ -78,12 +86,8 @@ export interface TransactionPreview {
   readonly jurisdiction_status: string;
   readonly risk_label: PreviewRiskLabel;
   readonly wallet_address_truncated: string;
-  /** Null for a ledger action, whose signature names no chain. */
-  readonly chain_id: number | null;
   readonly chain_name: string;
   readonly contract_domain: string;
-  /** Null for a ledger action, which does not expire. */
-  readonly expiration: string | null;
   readonly nonce: string;
   readonly related_link: string | null;
   readonly support_contact: string;
@@ -115,32 +119,35 @@ export function formatMinorUnits(amount: string, decimals: number): string {
   return frac.length > 0 ? `${whole}.${frac}` : whole;
 }
 
+const VOTE_LABELS: Readonly<Record<LedgerVoteChoice, string>> = {
+  approve: 'Vote to approve',
+  reject: 'Vote to reject',
+  abstain: 'Abstain',
+};
+
 /** Exact-outcome primary button labels (WS-L.2.6c: never vague verbs). */
 export function primaryButtonLabel(
   actionType: KnomosisSignedActionType,
+  message: Readonly<Record<string, string>>,
   displayAmount: string | null,
-  asset: string | null,
 ): string {
-  const amount = displayAmount !== null && asset !== null ? `${displayAmount} ${asset}` : null;
+  const asset = message['asset'];
+  const amount = displayAmount !== null && asset !== undefined ? `${displayAmount} ${asset}` : null;
   switch (actionType) {
-    case 'proposal_sign':
-      return 'Sign proposal';
     case 'treasury_deposit':
       return amount !== null
         ? `Contribute ${amount} to the treasury`
         : 'Contribute to the treasury';
-    case 'grant_payout':
-      return amount !== null ? `Execute grant payout of ${amount}` : 'Execute grant payout';
-    case 'charter_update':
-      return 'Sign charter update';
     case 'bounty_contribution':
       return amount !== null ? `Contribute ${amount} to the bounty` : 'Contribute to the bounty';
-    case 'steward_rotation':
-      return 'Approve steward rotation';
-    default: {
-      const exhaustive: never = actionType;
-      throw new Error(`unhandled action type: ${String(exhaustive)}`);
-    }
+    case 'grant_payout':
+      return amount !== null ? `Pay out ${amount}` : 'Execute the payout';
+    case 'payout_proposal':
+      return amount !== null ? `Open the vote on paying ${amount}` : 'Open the vote on the payout';
+    case 'proposal_vote':
+      return VOTE_LABELS[message['choice'] as LedgerVoteChoice] ?? 'Cast this vote';
+    default:
+      return KNOMOSIS_SIGNED_ACTIONS[actionType].actionName;
   }
 }
 
@@ -154,39 +161,32 @@ const fieldValue = (message: Record<string, string>, name: string): string => {
  * Assemble the full-disclosure preview (WS-L.2.6a/b) of `signed`, the typed
  * data that goes to the wallet, which was built from `message`.  Every signed
  * field is shown with its label, read from `signed` itself.  Throws when the
- * two disagree on the amount or the nonce.
+ * two disagree on a field that both name.
  */
 export function assembleTransactionPreview(
   actionType: KnomosisSignedActionType,
-  signed: SignableTypedData,
+  signed: LedgerTypedData,
   message: Record<string, string>,
   context: PreviewContext,
 ): TransactionPreview {
-  const struct = KNOMOSIS_TYPED_DATA_REGISTRY[actionType];
-  const parsed = struct.messageSchema.parse(message);
-  for (const shared of ['amount', 'nonce']) {
+  const { messageSchema, actionName } = KNOMOSIS_SIGNED_ACTIONS[actionType];
+  const parsed = messageSchema.parse(message);
+  for (const shared of ['amount', 'choice', 'nonce']) {
     if (signed.message[shared] !== parsed[shared]) {
       throw new Error(`the signed ${shared} is not the previewed one`);
     }
   }
-
-  const asset = parsed['asset'] ?? null;
   const amount = parsed['amount'] ?? null;
   const { domain } = signed;
-  const labels: Readonly<Record<string, string>> =
-    'salt' in domain
-      ? LEDGER_FIELD_LABELS
-      : Object.fromEntries(struct.fields.map((field) => [field.name, field.label]));
+  const { recipient, room } = signed.message;
 
   return {
-    action_name: struct.actionName,
+    action_name: actionName,
     room_name: context.roomName,
     room_id: fieldValue(parsed, 'roomId'),
     recipient_or_contract:
-      'salt' in domain
-        ? `Ledger account ${String(signed.message['recipient'])}`
-        : truncateForDisplay(domain.verifyingContract),
-    asset,
+      recipient === undefined ? `Ledger room ${String(room)}` : `Ledger account ${recipient}`,
+    asset: parsed['asset'] ?? null,
     // The user-facing amount is the HUMAN-READABLE display value (e.g. `1.05`),
     // not the raw minor-unit integer (`1050000`) — the raw value stays only in
     // `signed_fields` (the anti-confusion purpose of the preview, WS-L.2.6a/b).
@@ -198,16 +198,14 @@ export function assembleTransactionPreview(
     jurisdiction_status: context.jurisdictionStatus,
     risk_label: context.riskLabel,
     wallet_address_truncated: truncateForDisplay(fieldValue(parsed, 'actor')),
-    chain_id: 'salt' in domain ? null : domain.chainId,
     chain_name: context.chainName,
-    contract_domain: `${domain.name} v${domain.version} @ ${truncateForDisplay('salt' in domain ? domain.salt : domain.verifyingContract)}`,
-    expiration: parsed['expiration'] ?? null,
+    contract_domain: `${domain.name} v${domain.version} @ ${truncateForDisplay(domain.salt)}`,
     nonce: fieldValue(parsed, 'nonce'),
     related_link: context.relatedLink,
     support_contact: context.supportContact,
-    primary_button_label: primaryButtonLabel(actionType, context.displayAmount, asset),
+    primary_button_label: primaryButtonLabel(actionType, parsed, context.displayAmount),
     signed_fields: (signed.types[signed.primaryType] ?? []).map(({ name }) => ({
-      label: labels[name] ?? name,
+      label: FIELD_LABELS[name] ?? name,
       name,
       value: String(signed.message[name]),
     })),

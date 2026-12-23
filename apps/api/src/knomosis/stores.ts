@@ -177,24 +177,13 @@ export interface GovernanceProposalRecord {
   // --- WS-M production lifecycle (migration 0082; null on sim rows). ---------
   /** The law-pack version PINNED at publication (WS-M.1.3d). */
   lawPackVersionId?: string | null;
-  /** Spend category for treasury proposals (kernel cap category). */
-  category?: string | null;
+  /** When the discussion ends and the vote may be opened.  Null on a
+   *  proposal somebody opened on the ledger without Licio. */
   deliberationEndsAt?: string | null;
-  votingEndsAt?: string | null;
-  challengeWindowEndsAt?: string | null;
-  /** The quorum DENOMINATOR frozen at `deliberation → open` (migration 0100).
-   *  Null ⇒ no basis recorded (a row opened before it existed), and the tally
-   *  falls back to the live membership count those rows always used. */
-  eligibleBasisCount?: number | null;
-  /** WHEN that basis was frozen (migration 0107): the ACTUAL deliberation→open
-   *  transition instant, which scheduler lag puts AFTER the scheduled
-   *  `deliberationEndsAt`.  The ballot cutoff reads this so the denominator and
-   *  the numerator answer to one instant — otherwise members who joined during
-   *  the lag are counted in the basis and refused a ballot, and enough of them
-   *  make quorum unreachable.  Null on rows opened before the column existed. */
-  eligibleBasisAt?: string | null;
-  /** The settled tally snapshot (proposalTallyWireSchema shape). */
-  tallySnapshot?: Record<string, unknown> | null;
+  /** The proposal's number in its ledger room, in decimal. */
+  ledgerNumber?: string | null;
+  /** What it does if it passes, in the ledger's own form, as plain JSON. */
+  ledgerEffect?: Record<string, unknown> | null;
 }
 
 export type ProposalVoteChoice = 'approve' | 'reject' | 'abstain';
@@ -204,38 +193,6 @@ export interface ProposalVoteRecord {
   voterUserId: string;
   choice: ProposalVoteChoice;
   castAt: string;
-}
-
-export interface GovernanceSignatureRecord {
-  signatureId: string;
-  proposalId: string;
-  userId: string;
-  walletAccountId: string;
-  signatureType: 'eip712_ecdsa' | 'eip712_eip1271';
-  typedDataHash: string;
-  signatureRef: string;
-  weightSnapshot: string;
-  eligibilityReason: string;
-  createdAt: string;
-  // --- WS-M.2.3b-1 (migration 0082; defaults cover WS-L.4 rows). -------------
-  /** What the signature authorizes (the crypto scheme stays in signatureType). */
-  purpose?: 'vote' | 'approval' | 'multisig' | 'delegation';
-  /** Vote choice for purpose=vote (null otherwise). */
-  choice?: ProposalVoteChoice | null;
-  /** Per-proposal single-use nonce (anti-replay). */
-  nonce?: string | null;
-  // --- WS-M.4.2c-3 (migration 0105). ----------------------------------------
-  /**
-   * Under the `delegated` model, the delegators whose unit this ballot's
-   * weight snapshot ACTUALLY consumed — the fold stops at the per-account cap,
-   * so a delegation can exist at signing time and still confer nothing.
-   *
-   * `null` for every other model, and for rows written before the column
-   * existed; readers fall back to the conservative "any live delegation was
-   * consumed" test there, which over-counts consumption but never
-   * double-counts weight.
-   */
-  countedDelegatorIds?: readonly string[] | null;
 }
 
 export interface SimTreasuryRecord {
@@ -578,17 +535,18 @@ export interface GovernanceProposalStore {
   insert(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord>;
   getById(proposalId: string): Promise<GovernanceProposalRecord | null>;
   listByRoom(roomId: string, limit: number): Promise<GovernanceProposalRecord[]>;
-  /** PRODUCTION rows with live settle work (deliberation/open voting, or a
-   *  passed row still timelocked/executing) — bounded by open work, never by
-   *  history, so the sweep can't starve behind a full newest-N page (WS-M). */
-  /** Keyset-paged (proposalId ascending): the settle sweep walks EVERY
-   *  unsettled row — a fixed newest-first slice would let a busy room's
-   *  not-yet-due proposals starve older due ones (PR #144 W7). */
-  listUnsettledByRoom(
+  /** The row of a ledger proposal. */
+  getByLedgerNumber(roomId: string, ledgerNumber: string): Promise<GovernanceProposalRecord | null>;
+  /** The room's payouts through the ledger, except those that were made before
+   *  `enactedSince`: what its spending caps and its books count. */
+  listLedgerPayouts(
     roomId: string,
-    limit: number,
-    afterId?: string | null,
+    enactedSince: string | null,
   ): Promise<GovernanceProposalRecord[]>;
+  /** Give a row another ledger number, while it still has the one it had. */
+  renumber(proposalId: string, from: string, to: string): Promise<boolean>;
+  /** Record that the ledger enacted it; false when that was known. */
+  markEnacted(proposalId: string, executedAt: string): Promise<boolean>;
   update(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord>;
   /** ATOMICALLY claim a passed, timelocked proposal for execution: CAS the
    *  executionState `timelocked` → `executing`, returning the claimed row, or null
@@ -622,51 +580,10 @@ export interface GovernanceProposalStore {
       | { votingState: 'passed'; executionState: 'timelocked'; executableAfter: string }
       | { votingState: 'rejected' },
   ): Promise<GovernanceProposalRecord | null>;
-  /** WS-M.4.2d — generalized voting-state CAS for the PRODUCTION lifecycle:
-   *  apply `patch` only while `votingState` still equals `from`, returning the
-   *  updated row or null on a lost race.  Drives `deliberation → open` and
-   *  `open → passed/rejected/quorum_not_met` (with tally snapshot, challenge
-   *  window, and timelock columns) without racing a concurrent settle. */
-  casVotingState(
+  /** COLUMN-scoped: a whole row read earlier could undo an enactment. */
+  setChallengeState(
     proposalId: string,
-    from: GovernanceProposalRecord['votingState'],
-    to: GovernanceProposalRecord['votingState'],
-    patch: Partial<
-      Pick<
-        GovernanceProposalRecord,
-        | 'executionState'
-        | 'executableAfter'
-        | 'challengeWindowEndsAt'
-        | 'votingEndsAt'
-        | 'eligibleBasisCount'
-        | 'eligibleBasisAt'
-        | 'tallySnapshot'
-        | 'challengeState'
-      >
-    >,
-  ): Promise<GovernanceProposalRecord | null>;
-  /** COLUMN-scoped execution-state CAS (sweep): the settle/expiry/failure
-   *  paths write ONLY the execution columns against an expected from-state —
-   *  a whole-row snapshot here could clobber a concurrent challenge
-   *  projection or vote settlement. */
-  casExecutionState(
-    proposalId: string,
-    fromStates: readonly GovernanceProposalRecord['executionState'][],
-    to: GovernanceProposalRecord['executionState'],
-    options?: { clearClaim?: boolean },
-  ): Promise<boolean>;
-  /** COLUMN-scoped challenge projection (PR #144 W11): challenge resolution
-   *  must never write a stale whole-row snapshot back over a concurrent
-   *  execution.  `blockExecution` blocks only a not-yet-executed row;
-   *  `executableAfterFloor` restarts the execution window for a still-
-   *  timelocked row whose window elapsed under challenge review. */
-  applyChallengeProjection(
-    proposalId: string,
-    projection: {
-      challengeState: GovernanceProposalRecord['challengeState'];
-      blockExecution?: boolean;
-      executableAfterFloor?: string;
-    },
+    challengeState: GovernanceProposalRecord['challengeState'],
   ): Promise<boolean>;
   /** Timelocked proposals whose executableAfter elapsed (simulated execution). */
   listExecutable(nowIso: string): Promise<GovernanceProposalRecord[]>;
@@ -701,48 +618,6 @@ export interface ProposalVoteStore {
   /** The user's own votes — DSAR export. */
   listByVoter(userId: string): Promise<ProposalVoteRecord[]>;
   /** WS-L data-rights: delete the user's votes on account deletion. */
-  purgeByUser(userId: string): Promise<number>;
-  clear(): Promise<void>;
-}
-
-/**
- * The outcome of recording a ballot, with the two ways it can be refused kept
- * APART.
- *
- * It used to be `record | null`, and one null meant "this wallet already signed".
- * Adding the delegated-unit claim gives a second, unrelated refusal — a unit this
- * ballot counted was won by a ballot that committed first — and collapsing the two
- * would have made the route answer `already_signed` to a voter who had not signed,
- * whose actual remedy is to re-submit against a view that now contains the winner.
- */
-export type GovernanceSignatureInsert =
-  | { readonly ok: true; readonly record: GovernanceSignatureRecord }
-  /** A (proposal, wallet, purpose), one-vote-per-user, or nonce collision. */
-  | { readonly ok: false; readonly reason: 'duplicate_signature' }
-  /** Delegated units already claimed for this proposal by another ballot. */
-  | {
-      readonly ok: false;
-      readonly reason: 'delegated_unit_claimed';
-      readonly delegatorUserIds: readonly string[];
-    };
-
-export interface GovernanceSignatureStore {
-  /**
-   * Insert-once per (proposal, wallet, purpose).
-   *
-   * ATOMIC WITH THE DELEGATED-UNIT CLAIMS.  Every id in `countedDelegatorIds` is
-   * claimed as a row keyed (proposal, delegator) in the SAME transaction, so two
-   * delegates resolving weight from the same uncommitted view cannot both record
-   * the same unit — the read-then-write `delegatorsAlreadyConsumed` check could
-   * only narrow that race, never close it.  The loser rolls back whole rather
-   * than persisting weight it did not win.
-   */
-  insert(record: GovernanceSignatureRecord): Promise<GovernanceSignatureInsert>;
-  listByProposal(proposalId: string): Promise<GovernanceSignatureRecord[]>;
-  /** Signatures by this wallet on proposals that are still open (obligations). */
-  listOpenByWallet(walletAccountId: string): Promise<GovernanceSignatureRecord[]>;
-  /** WS-L data-rights: hard-delete every proposal signature by a user on account
-   *  deletion; returns the rows removed. */
   purgeByUser(userId: string): Promise<number>;
   clear(): Promise<void>;
 }
@@ -1513,6 +1388,12 @@ export class InMemoryGovernanceProposalStore implements GovernanceProposalStore 
   readonly #rows = new Map<string, GovernanceProposalRecord>();
 
   async insert(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord> {
+    if (
+      record.ledgerNumber != null &&
+      (await this.getByLedgerNumber(record.roomId, record.ledgerNumber)) !== null
+    ) {
+      throw new UniqueViolationError('governance_proposal_ledger_number_uq');
+    }
     this.#rows.set(record.proposalId, structuredClone(record));
     return structuredClone(record);
   }
@@ -1522,25 +1403,46 @@ export class InMemoryGovernanceProposalStore implements GovernanceProposalStore 
     return row ? structuredClone(row) : null;
   }
 
-  async listUnsettledByRoom(
+  async getByLedgerNumber(
     roomId: string,
-    limit: number,
-    afterId: string | null = null,
+    ledgerNumber: string,
+  ): Promise<GovernanceProposalRecord | null> {
+    const row = [...this.#rows.values()].find(
+      (r) => r.roomId === roomId && r.ledgerNumber === ledgerNumber,
+    );
+    return row === undefined ? null : structuredClone(row);
+  }
+
+  async listLedgerPayouts(
+    roomId: string,
+    enactedSince: string | null,
   ): Promise<GovernanceProposalRecord[]> {
     return [...this.#rows.values()]
       .filter(
-        (row) =>
-          row.roomId === roomId &&
-          !row.simulationMode &&
-          (row.votingState === 'deliberation' ||
-            row.votingState === 'open' ||
-            (row.votingState === 'passed' &&
-              (row.executionState === 'timelocked' || row.executionState === 'executing'))),
+        (r) =>
+          r.roomId === roomId &&
+          r.ledgerEffect?.['kind'] === 'payout' &&
+          (enactedSince === null || r.executedAt === null || r.executedAt >= enactedSince),
       )
-      .sort((a, b) => (a.proposalId < b.proposalId ? -1 : 1))
-      .filter((row) => afterId === null || row.proposalId > afterId)
-      .slice(0, limit)
-      .map((row) => structuredClone(row));
+      .map((r) => structuredClone(r));
+  }
+
+  async renumber(proposalId: string, from: string, to: string): Promise<boolean> {
+    const row = this.#rows.get(proposalId);
+    if (row?.ledgerNumber !== from) return false;
+    if ([...this.#rows.values()].some((r) => r.roomId === row.roomId && r.ledgerNumber === to)) {
+      return false;
+    }
+    row.ledgerNumber = to;
+    return true;
+  }
+
+  async markEnacted(proposalId: string, executedAt: string): Promise<boolean> {
+    const row = this.#rows.get(proposalId);
+    if (row === undefined || row.executionState === 'executed') return false;
+    row.executionState = 'executed';
+    row.executedAt = executedAt;
+    return true;
   }
 
   async listByRoom(roomId: string, limit: number): Promise<GovernanceProposalRecord[]> {
@@ -1594,56 +1496,13 @@ export class InMemoryGovernanceProposalStore implements GovernanceProposalStore 
     return structuredClone(resolved);
   }
 
-  async casVotingState(
+  async setChallengeState(
     proposalId: string,
-    from: GovernanceProposalRecord['votingState'],
-    to: GovernanceProposalRecord['votingState'],
-    patch: Parameters<GovernanceProposalStore['casVotingState']>[3],
-  ): Promise<GovernanceProposalRecord | null> {
-    const row = this.#rows.get(proposalId);
-    if (row === undefined || row.votingState !== from) return null;
-    const updated = { ...row, ...patch, votingState: to };
-    this.#rows.set(proposalId, structuredClone(updated));
-    return structuredClone(updated);
-  }
-
-  async casExecutionState(
-    proposalId: string,
-    fromStates: readonly GovernanceProposalRecord['executionState'][],
-    to: GovernanceProposalRecord['executionState'],
-    options: { clearClaim?: boolean } = {},
-  ): Promise<boolean> {
-    const row = this.#rows.get(proposalId);
-    if (row === undefined || !fromStates.includes(row.executionState)) return false;
-    row.executionState = to;
-    if (options.clearClaim === true) row.executionClaimedAt = null;
-    return true;
-  }
-
-  async applyChallengeProjection(
-    proposalId: string,
-    projection: {
-      challengeState: GovernanceProposalRecord['challengeState'];
-      blockExecution?: boolean;
-      executableAfterFloor?: string;
-    },
+    challengeState: GovernanceProposalRecord['challengeState'],
   ): Promise<boolean> {
     const row = this.#rows.get(proposalId);
     if (row === undefined) return false;
-    row.challengeState = projection.challengeState;
-    if (
-      projection.blockExecution === true &&
-      (row.executionState === 'not_executed' || row.executionState === 'timelocked')
-    ) {
-      row.executionState = 'blocked';
-    }
-    if (
-      projection.executableAfterFloor !== undefined &&
-      row.executionState === 'timelocked' &&
-      (row.executableAfter === null || row.executableAfter < projection.executableAfterFloor)
-    ) {
-      row.executableAfter = projection.executableAfterFloor;
-    }
+    row.challengeState = challengeState;
     return true;
   }
 
@@ -1751,113 +1610,6 @@ export class InMemoryProposalVoteStore implements ProposalVoteStore {
 
   async clear(): Promise<void> {
     this.#rows.clear();
-  }
-}
-
-export class InMemoryGovernanceSignatureStore implements GovernanceSignatureStore {
-  readonly #rows = new Map<string, GovernanceSignatureRecord>();
-  readonly #proposals: GovernanceProposalStore;
-
-  constructor(proposals: GovernanceProposalStore) {
-    this.#proposals = proposals;
-  }
-
-  /** (proposal, delegator) → the signature that claimed that unit (migration 0114). */
-  readonly #claims = new Map<string, string>();
-
-  static #claimKey(proposalId: string, delegatorUserId: string): string {
-    return `${proposalId}\u0000${delegatorUserId}`;
-  }
-
-  async insert(record: GovernanceSignatureRecord): Promise<GovernanceSignatureInsert> {
-    // Emulate ALL THREE unique indexes from migrations 0059 + 0082 + 0084 so
-    // tests exercise database semantics: (proposal, wallet, PURPOSE) — a
-    // designated signer who voted can still record the execution co-signature
-    // — one VOTE per (proposal, user), and single-use nonce per proposal.
-    for (const row of this.#rows.values()) {
-      if (row.proposalId !== record.proposalId) continue;
-      if (
-        row.walletAccountId === record.walletAccountId &&
-        (row.purpose ?? 'vote') === (record.purpose ?? 'vote')
-      ) {
-        return { ok: false, reason: 'duplicate_signature' };
-      }
-      if (
-        (row.purpose ?? 'vote') === 'vote' &&
-        (record.purpose ?? 'vote') === 'vote' &&
-        row.userId === record.userId
-      ) {
-        return { ok: false, reason: 'duplicate_signature' };
-      }
-      if (
-        row.nonce !== undefined &&
-        row.nonce !== null &&
-        record.nonce !== undefined &&
-        record.nonce !== null &&
-        row.nonce === record.nonce
-      ) {
-        return { ok: false, reason: 'duplicate_signature' };
-      }
-    }
-    // …and the (proposal, delegator) primary key from migration 0114, ALL OR
-    // NOTHING like the transaction it stands for: a partially-claimed ballot would
-    // record weight for units it lost.
-    const wanted = [...new Set(record.countedDelegatorIds ?? [])];
-    const taken = wanted.filter((id) =>
-      this.#claims.has(InMemoryGovernanceSignatureStore.#claimKey(record.proposalId, id)),
-    );
-    if (taken.length > 0) {
-      return { ok: false, reason: 'delegated_unit_claimed', delegatorUserIds: taken.sort() };
-    }
-    for (const id of wanted) {
-      this.#claims.set(
-        InMemoryGovernanceSignatureStore.#claimKey(record.proposalId, id),
-        record.signatureId,
-      );
-    }
-    this.#rows.set(record.signatureId, { ...record });
-    return { ok: true, record: { ...record } };
-  }
-
-  /** ON DELETE CASCADE from `governance_signature`: a removed ballot RELEASES its
-   *  claims, or the delegator's unit is disenfranchised for that proposal for ever. */
-  #releaseClaims(signatureId: string): void {
-    for (const [key, owner] of this.#claims) {
-      if (owner === signatureId) this.#claims.delete(key);
-    }
-  }
-
-  async listByProposal(proposalId: string): Promise<GovernanceSignatureRecord[]> {
-    return [...this.#rows.values()]
-      .filter((r) => r.proposalId === proposalId)
-      .map((r) => ({ ...r }));
-  }
-
-  async listOpenByWallet(walletAccountId: string): Promise<GovernanceSignatureRecord[]> {
-    const open: GovernanceSignatureRecord[] = [];
-    for (const row of this.#rows.values()) {
-      if (row.walletAccountId !== walletAccountId) continue;
-      const proposal = await this.#proposals.getById(row.proposalId);
-      if (proposal && proposal.votingState === 'open') open.push({ ...row });
-    }
-    return open;
-  }
-
-  async purgeByUser(userId: string): Promise<number> {
-    let removed = 0;
-    for (const [key, row] of this.#rows) {
-      if (row.userId === userId) {
-        this.#rows.delete(key);
-        this.#releaseClaims(row.signatureId);
-        removed += 1;
-      }
-    }
-    return removed;
-  }
-
-  async clear(): Promise<void> {
-    this.#rows.clear();
-    this.#claims.clear();
   }
 }
 

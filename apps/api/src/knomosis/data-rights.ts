@@ -10,13 +10,11 @@
 // wallet projection.  Reporter/counterparty identities are never included.
 
 import { leaveUnconfirmedReceipt, type ReceiptDeps } from './receipts.js';
-import type { ActionNonceStore } from './services.js';
 import {
   type ComprehensionStore,
   type FinancialWalletStore,
   type GovernanceAuditStore,
   type GovernanceProposalStore,
-  type GovernanceSignatureStore,
   type KnomosisActionStore,
   type ProposalVoteStore,
   type SimTreasuryStore,
@@ -26,7 +24,6 @@ import {
 export interface WalletDataRightsDeps extends ReceiptDeps {
   wallets: FinancialWalletStore;
   actions: KnomosisActionStore;
-  proposalSignatures: GovernanceSignatureStore;
   // WS-L.4 simulated-governance personal rows (WS-D tombstones users, so the DB
   // ON DELETE clauses never fire — these are purged/anonymized explicitly).
   proposals: GovernanceProposalStore;
@@ -34,7 +31,6 @@ export interface WalletDataRightsDeps extends ReceiptDeps {
   simTreasury: SimTreasuryStore;
   governanceAudit: GovernanceAuditStore;
   comprehension: ComprehensionStore;
-  nonces: ActionNonceStore;
 }
 
 /** A high ceiling that covers realistic per-user volume, so a DSAR export or an
@@ -122,7 +118,7 @@ export async function exportFinancialWalletData(
 
 /**
  * WS-L hard deletion: purge every personal financial row for a user — private
- * receipts, signed actions, proposal signatures, and the wallet links
+ * receipts, signed actions, and the wallet links
  * themselves.  Public receipts (no owner) are the public ledger and are left
  * intact.  A payout the ledger has not confirmed leaves one too: the treasury
  * still has to account for its money, and the event that would have settled it
@@ -142,17 +138,15 @@ export async function purgeFinancialWalletData(
     }
   }
   await deps.actions.purgeByUser(userId);
-  await deps.proposalSignatures.purgeByUser(userId);
   await deps.wallets.purgeByUser(userId);
   // WS-L.4 simulated-governance personal rows: DELETE the user's OWN votes /
-  // comprehension / anti-replay nonces, ANONYMIZE the proposer link on proposals
-  // they authored (deleting the proposal would cascade-remove OTHER members'
-  // votes/signatures via the §0059 FKs), and ANONYMIZE the append-only ledgers
+  // comprehension, ANONYMIZE the proposer link on proposals they authored
+  // (deleting the proposal would cascade-remove OTHER members' votes via the
+  // §0059 FKs), and ANONYMIZE the append-only ledgers
   // (audit log + sim-treasury entries) — scrub the actor, keep the row.
   await deps.votes.purgeByUser(userId);
   await deps.proposals.anonymizeProposer(userId);
   await deps.comprehension.purgeByUser(userId);
-  await deps.nonces.purgeByUser(userId);
   await deps.simTreasury.anonymizeActor(userId);
   await deps.governanceAudit.anonymizeActor(userId);
 }

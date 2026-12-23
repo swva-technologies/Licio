@@ -1,0 +1,590 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A room with real money for the tests: the WS-M container wired like the boot,
+// over the in-memory ledger.  `act` takes a member's action the whole way, as
+// their browser and the ingest worker would: the server drafts the message, the
+// ledger takes the action, and its event comes back.
+
+import { randomUUID } from 'node:crypto';
+import type { LawPack } from '@licio/governance';
+import {
+  type GovernanceMode,
+  type LedgerVoteChoice,
+  ledgerActionFor,
+  ledgerTreasuryAccount,
+  type ProductionProposalCreate,
+  type RoomActionType,
+} from '@licio/shared';
+import { expect } from 'vitest';
+import { createInMemoryGovernanceStores, type GovernanceStores } from '../governance/stores.js';
+import { hashFinancialWalletAddress } from '../identity/siwe.js';
+import { ledgerBinding } from '../knomosis/pin.js';
+import type { RoomActionDraft } from '../knomosis/ports.js';
+import type { FinancialWalletStore, GovernanceProposalRecord } from '../knomosis/stores.js';
+import { createCharterVersion } from '../treasury/charter.js';
+import { adoptLawPack, registerLawPack } from '../treasury/law-packs.js';
+import { type ProposalStanding, proposalStanding } from '../treasury/proposal-standing.js';
+import { createProductionProposal } from '../treasury/proposals.js';
+import { loadRegistrar } from '../treasury/registrar.js';
+import {
+  buildRoomLedgerPort,
+  buildRoomTreasuryPort,
+  createInMemoryTreasuryServices,
+  setTreasuryServices,
+  type TreasuryServices,
+} from '../treasury/services.js';
+import type { RoomVoterStore, TreasuryRecord } from '../treasury/stores.js';
+import { createTreasury } from '../treasury/treasury.js';
+import { type MembershipFactsPort, registerVoter, syncVoters } from '../treasury/voters.js';
+import {
+  freshKnomosisServices,
+  type KnomosisFixture,
+  LOCAL_DEPLOYMENT,
+  USDC,
+} from './knomosis-test-helpers.js';
+
+export const ROOM = '77777777-7777-4777-8777-777777777777';
+
+/** Somebody with one linked wallet. */
+export interface Person {
+  readonly userId: string;
+  readonly address: string;
+  readonly walletAccountId: string;
+}
+export const person = (n: number): Person => ({
+  userId: `${n}`.repeat(8).concat('-0000-4000-8000-000000000000'),
+  address: `0x${`${n}${n}`.repeat(20)}`,
+  walletAccountId: `${n}`.repeat(8).concat('-1111-4111-8111-111111111111'),
+});
+export const STEWARD = person(1);
+export const PROPOSER = person(2);
+export const VOTER = person(3);
+export const PAYEE = person(4);
+export const STRANGER = person(5);
+
+const SECTION =
+  'This section is written in plain language. It explains the rule simply. Everyone can read it.';
+export const SECTIONS = {
+  purpose: SECTION,
+  decision_making: SECTION,
+  fund_management: SECTION,
+  member_rights: SECTION,
+  dispute_resolution: SECTION,
+  amendment_process: SECTION,
+  safety_override_acknowledgment: SECTION,
+  appeals_path: SECTION,
+};
+
+export const DAY = 86_400_000;
+
+/** A pack that may govern real money: grants up to 5000, 10000 a day. */
+export const lawPackDocument = (overrides: Partial<LawPack> = {}): Record<string, unknown> => ({
+  lawPackId: 'placeholder',
+  version: '1.0.0',
+  allowedProposalTypes: ['capped_grant', 'charter_update', 'law_pack_upgrade', 'steward_rotation'],
+  permittedCapabilities: ['treasury.grant'],
+  treasury: {
+    caps: [
+      { category: 'grant', perActionMax: '5000', perWindowMax: '10000', windowSeconds: 86_400 },
+    ],
+    minIntervalSeconds: 0,
+    timelockSeconds: 0,
+    materialThreshold: '1000000',
+    requireCoiFor: ['grant'],
+    investment: null,
+  },
+  election: {
+    weightModel: 'one_civic_account_one_vote',
+    perAccountCap: 1,
+    minQuorum: 1,
+    minTurnout: 0,
+    termSeconds: 31_536_000,
+  },
+  humanSummary: 'Grants with a conflict-of-interest review.',
+  weightModel: 'one_civic_account_one_vote',
+  ...rulesFor(['capped_grant', 'charter_update', 'law_pack_upgrade', 'steward_rotation']),
+  eligibility: {
+    minMembershipDays: 0,
+    minContributions: 0,
+    requireVerifiedIdentity: false,
+    newWalletCoolingOffDays: 7,
+  },
+  coiRequirements: {
+    disclosureTriggers: ['financial relationship'],
+    independentReviewFor: ['capped_grant'],
+  },
+  appealRules: { whoCanAppeal: ['any_member'], timelineSeconds: 604_800, process: 'Floor.' },
+  forkExitRules: { conditions: 'Vote.', process: 'Fork.', fundHandling: 'Return.' },
+  emergencyConstraints: { freezeTriggers: ['divergence'], escalation: 'Security.' },
+  actionBudgetRules: {
+    costs: { proposal_submission: 5 },
+    refill: { periodSeconds: 86_400, units: 5, max: 50 },
+  },
+  testFixtureCorpusRef: 'corpus-1',
+  ...overrides,
+});
+
+export function rulesFor(types: readonly string[]) {
+  const all = <T>(rule: T) => Object.fromEntries(types.map((type) => [type, rule]));
+  return {
+    quorumRules: all({ basis: 'eligible_voters' as const, minFraction: 0.2 }),
+    thresholdRules: all({ minAffirmativeFraction: 0.5 }),
+    timelockRules: all({ seconds: 3_600 }),
+  };
+}
+
+/** The scenarios that prove a pack, as adoption with real money asks. */
+export function corpusFor(document: Record<string, unknown>): Record<string, unknown> {
+  const types = document['allowedProposalTypes'] as string[];
+  const { caps } = document['treasury'] as { caps: { category: string }[] };
+  return {
+    fixtures: [
+      ...types.map((proposalType) => ({
+        kind: 'proposal_tally',
+        label: `${proposalType} passes`,
+        proposalType,
+        voters: 3,
+        approve: 3,
+        reject: 0,
+        abstain: 0,
+        deadlinePassed: true,
+        expect: 'passed',
+      })),
+      ...caps.map(({ category }) => ({
+        kind: 'treasury_action',
+        label: `${category} within its caps`,
+        action: {
+          category,
+          amount: '1',
+          asset: 'USDC',
+          coiDeclared: true,
+          proposedAt: '2026-07-01T00:00:00.000Z',
+          targetAllocation: null,
+        },
+        history: [],
+        now: '2026-07-02T00:00:00.000Z',
+        expect: 'accepted',
+      })),
+      {
+        kind: 'eligibility',
+        label: 'a new wallet waits',
+        facts: {
+          userId: 'v1',
+          membershipDays: 60,
+          contributionCount: 10,
+          verifiedIdentity: true,
+          walletAgeDays: 0,
+        },
+        expect: 'wallet_cooling_off',
+      },
+    ],
+  };
+}
+
+export interface RoomFixture extends KnomosisFixture {
+  treasury: TreasuryServices;
+  governanceStores: GovernanceStores;
+  mode: { value: GovernanceMode };
+  members: Set<string>;
+  stewards: Set<string>;
+  /** Moves the ledger's turns and the clock together. */
+  pass: (ms: number) => void;
+}
+
+/** The container over an in-memory ledger; nothing is in the room yet. */
+export async function freshRoomServices(
+  options: { mode?: GovernanceMode; membership?: MembershipFactsPort } = {},
+): Promise<RoomFixture> {
+  let clock = Date.now();
+  const now = (): number => {
+    clock += 1;
+    return clock;
+  };
+  const mode: { value: GovernanceMode } = { value: options.mode ?? 'testnet' };
+  const members = new Set([STEWARD, PROPOSER, VOTER].map((p) => p.userId));
+  const stewards = new Set([STEWARD.userId]);
+  const fixture = await freshKnomosisServices({ now });
+  const { knomosis, gateway } = fixture;
+  knomosis.rooms = {
+    roomGovernance: async () => ({ mode: mode.value, name: 'Governed Room' }),
+    isMember: async (_room, userId) => members.has(userId),
+    isSteward: async (_room, userId) => stewards.has(userId),
+    contentVisibleToUser: async () => true,
+  };
+  knomosis.roomMode = {
+    currentMode: async () => mode.value,
+    setMode: async (_room, next) => {
+      mode.value = next;
+      return true;
+    },
+    setModeIf: async (_room, expected, next) => {
+      if (mode.value !== expected) return false;
+      mode.value = next;
+      return true;
+    },
+  };
+  const governanceStores = createInMemoryGovernanceStores();
+  const treasury = createInMemoryTreasuryServices({
+    knomosis,
+    governanceStores,
+    membership: options.membership ?? {
+      memberFacts: async () => ({
+        membershipDays: 60,
+        contributionCount: 10,
+        verifiedIdentity: true,
+      }),
+    },
+    registrar: loadRegistrar({ NODE_ENV: 'test' }, knomosis.gateway),
+  });
+  treasury.governanceEligibility = async () => null;
+  knomosis.roomTreasuries = buildRoomTreasuryPort(treasury);
+  knomosis.roomLedger = buildRoomLedgerPort(treasury);
+  setTreasuryServices(treasury);
+  return Object.assign(fixture, {
+    treasury,
+    governanceStores,
+    mode,
+    members,
+    stewards,
+    pass: (ms: number) => {
+      clock += ms;
+      gateway.rooms.turn += BigInt(Math.ceil(ms / 360_000));
+    },
+  });
+}
+
+/** The ledger account a person's wallet signs for. */
+export async function accountOf(room: RoomFixture, who: Person): Promise<string> {
+  const read = await room.gateway.getAccountByAddress(who.address);
+  if (read.kind !== 'ok') throw new Error('the test ledger is away');
+  return read.value.actorId;
+}
+
+/** Link a person's wallet, long enough ago to vote with unless told otherwise. */
+export async function linkWallet(
+  deps: { wallets: FinancialWalletStore; masterSecret: string; now: () => number },
+  who: Person,
+  ageDays = 30,
+): Promise<void> {
+  await deps.wallets.insert({
+    walletAccountId: who.walletAccountId,
+    userId: who.userId,
+    addressHashHex: hashFinancialWalletAddress(deps.masterSecret, who.address),
+    addressTruncated: `${who.address.slice(0, 6)}…${who.address.slice(-4)}`,
+    chainId: LOCAL_DEPLOYMENT.chain_id,
+    walletType: 'eoa',
+    unlinkState: 'active',
+    riskState: 'normal',
+    label: null,
+    linkedAt: new Date(deps.now() - ageDays * DAY).toISOString(),
+    lastUsedAt: null,
+    unlinkRequestedAt: null,
+    unlinkFinalizeAfter: null,
+    unlinkedAt: null,
+  });
+}
+
+export function draft(
+  room: RoomFixture,
+  who: Person,
+  actionType: RoomActionType,
+  of: { proposalId?: string; choice?: LedgerVoteChoice; exitAddress?: string } = {},
+): Promise<RoomActionDraft> {
+  return room.knomosis.roomLedger.draft({
+    actionType,
+    roomId: ROOM,
+    userId: who.userId,
+    deploymentId: LOCAL_DEPLOYMENT.deployment_id,
+    actor: who.address,
+    proposalId: of.proposalId ?? null,
+    choice: of.choice ?? null,
+    exitAddress: of.exitAddress ?? null,
+  });
+}
+
+/** Give Licio every event the ledger has logged since `since`. */
+export async function deliver(room: RoomFixture, since: string | null = null): Promise<void> {
+  const page = await room.gateway.getEvents(since, 1_000);
+  if (page.kind !== 'events') throw new Error(`no events: ${page.kind}`);
+  for (const event of page.events) {
+    await room.knomosis.roomLedger.onEvent(LOCAL_DEPLOYMENT.deployment_id, event);
+  }
+}
+
+/** Have the ledger take an action, and give Licio its answer.  Throws when refused. */
+export async function take(
+  room: RoomFixture,
+  actionType: RoomActionType,
+  message: Record<string, string>,
+): Promise<void> {
+  const treasury = await room.treasury.treasuries.getByRoom(ROOM);
+  const account = ledgerTreasuryAccount(treasury?.ledgerRoom ?? message['ledgerRoom'] ?? '');
+  const verdict = await room.gateway.submitAction({
+    signedAction: {
+      ...ledgerActionFor(actionType, message, ledgerBinding(LOCAL_DEPLOYMENT, account)),
+      signature: new Uint8Array(65),
+    },
+    idempotencyKey: crypto.randomUUID(),
+  });
+  if (verdict.kind !== 'accepted') {
+    throw new Error(`${actionType} by ${message['actor']}: ${JSON.stringify(verdict)}`);
+  }
+  await deliver(room);
+}
+
+/** Draft an action and have the ledger take it. */
+export async function act(...args: Parameters<typeof draft>): Promise<Record<string, string>> {
+  const [room, , actionType] = args;
+  const drafted = await draft(...args);
+  if (!drafted.ok) throw new Error(`${actionType}: ${drafted.code} ${drafted.message}`);
+  await take(room, actionType, drafted.message);
+  return drafted.message;
+}
+
+/** Publish a pack with its proof; the room does not follow it yet. */
+export async function publishPack(
+  room: RoomFixture,
+  document: Record<string, unknown> = lawPackDocument(),
+): Promise<string> {
+  const registered = await registerLawPack(room.treasury, {
+    roomId: ROOM,
+    actorUserId: STEWARD.userId,
+    document,
+    fixtures: corpusFor(document),
+  });
+  if (!registered.ok) throw new Error(JSON.stringify(registered));
+  return registered.record.lawPackId;
+}
+
+/** Open the room on the ledger as its steward does, and attach it. */
+export async function openTreasury(room: RoomFixture): Promise<TreasuryRecord> {
+  const { ledgerRoom } = await act(room, STEWARD, 'room_open', {
+    exitAddress: `0x${'ee'.repeat(20)}`,
+  });
+  const created = await createTreasury(room.treasury, {
+    roomId: ROOM,
+    deploymentId: LOCAL_DEPLOYMENT.deployment_id,
+    ledgerRoom: ledgerRoom ?? '',
+    acceptedAssets: ['USDC'],
+    depositLimits: {
+      perUserPerPeriod: '1000000',
+      perRoomPerPeriod: '10000000',
+      perDepositMax: '500000',
+      periodSeconds: 86_400,
+    },
+    actorUserId: STEWARD.userId,
+  });
+  if (!created.ok) throw new Error(JSON.stringify(created));
+  return created.treasury;
+}
+
+/** A treasury row for ledger room 7, for tests that need no vote. */
+export async function attachedTreasury(
+  deps: Pick<TreasuryServices, 'treasuries'>,
+  overrides: Partial<TreasuryRecord> = {},
+): Promise<TreasuryRecord> {
+  const record = await deps.treasuries.insert({
+    treasuryId: crypto.randomUUID(),
+    roomId: ROOM,
+    deploymentId: LOCAL_DEPLOYMENT.deployment_id,
+    ledgerRoom: '7',
+    acceptedAssets: ['USDC'],
+    balanceSnapshot: null,
+    balancesReconciledAt: null,
+    depositLimits: {
+      perUserPerPeriod: '1000',
+      perRoomPerPeriod: '5000',
+      perDepositMax: '100',
+      periodSeconds: 86_400,
+    },
+    freezeState: 'active',
+    freezeReason: null,
+    freezeCascade: false,
+    pauseFlags: { deposits: false, proposals: false, executions: false },
+    reconciliationState: 'synced',
+    createdAt: new Date().toISOString(),
+    ...overrides,
+  });
+  if (record === null) throw new Error('the room has a treasury already');
+  return record;
+}
+
+/** Put these people on the room's list of voters. */
+export async function registerVoters(room: RoomFixture, ...people: Person[]): Promise<void> {
+  for (const { userId, walletAccountId, address } of people) {
+    const asked = await registerVoter(room.treasury, {
+      roomId: ROOM,
+      userId,
+      walletAccountId,
+      actor: address,
+    });
+    if (!asked.ok) throw new Error(JSON.stringify(asked));
+  }
+  await syncVoters(room.treasury, (error) => {
+    throw error;
+  });
+  room.pass(360_000);
+}
+
+type RoomOptions = Parameters<typeof freshRoomServices>[0] & { pack?: Partial<LawPack> };
+
+/** A room with a charter, a pack and its people's wallets, not on the ledger yet. */
+export async function readyRoom(options: RoomOptions = {}): Promise<RoomFixture> {
+  const room = await freshRoomServices(options);
+  for (const who of [STEWARD, PROPOSER, VOTER]) await linkWallet(room.treasury, who);
+  const charter = await createCharterVersion(room.treasury, {
+    roomId: ROOM,
+    sections: SECTIONS,
+    actorUserId: STEWARD.userId,
+  });
+  if ('code' in charter) throw new Error(JSON.stringify(charter));
+  const adopted = await adoptLawPack(room.treasury, {
+    roomId: ROOM,
+    lawPackId: await publishPack(room, lawPackDocument(options.pack)),
+    actorUserId: STEWARD.userId,
+  });
+  if ('code' in adopted) throw new Error(JSON.stringify(adopted));
+  return room;
+}
+
+export type OpenedRoom = RoomFixture & { record: TreasuryRecord };
+
+/** The same room open on the ledger with money in it, and the steward, the
+ *  proposer and another member as its voters. */
+export async function openedRoom(options: RoomOptions = {}): Promise<OpenedRoom> {
+  const room = await readyRoom(options);
+  const record = await openTreasury(room);
+  await registerVoters(room, STEWARD, PROPOSER, VOTER);
+  room.gateway.setBalance(ledgerTreasuryAccount(record.ledgerRoom), USDC, '100000');
+  return Object.assign(room, { record });
+}
+
+export const grantDraft = (
+  overrides: Partial<ProductionProposalCreate> = {},
+): ProductionProposalCreate => ({
+  proposal_type: 'capped_grant',
+  title: 'Fund the translation sprint',
+  plain_language_summary: 'Pay a contributor to translate the charter.',
+  category: 'grant',
+  requested_amount: '4000',
+  asset: 'USDC',
+  recipient_ref: PAYEE.address,
+  conflict_disclosures: 'None: no relationship with the recipient.',
+  risk_assessment: 'Low: capped, and paid once.',
+  requested_action: { kind: 'grant' },
+  expected_deliverable: 'A published translation.',
+  idempotency_key: crypto.randomUUID(),
+  ...overrides,
+});
+
+/** The fields of a proposal that spends nothing. */
+export const NO_SPEND = {
+  category: null,
+  requested_amount: null,
+  asset: null,
+  recipient_ref: null,
+  conflict_disclosures: null,
+} as const;
+
+/** Propose as the ordinary member, whose own disclosure would cost them their
+ *  ballot, so tests that need votes have the others cast them. */
+export async function propose(
+  room: RoomFixture,
+  overrides: Partial<ProductionProposalCreate> = {},
+  who: Person = PROPOSER,
+): Promise<GovernanceProposalRecord> {
+  const made = await createProductionProposal(room.treasury, {
+    roomId: ROOM,
+    userId: who.userId,
+    create: grantDraft(overrides),
+  });
+  if (!made.ok) throw new Error(JSON.stringify(made));
+  return made.proposal;
+}
+
+/** Let the discussion end. */
+export const endDiscussion = (room: RoomFixture): void =>
+  room.pass(room.knomosis.config().wsmDeliberationSeconds * 1_000);
+
+export async function standingOf(
+  room: RoomFixture,
+  { proposalId }: Pick<GovernanceProposalRecord, 'proposalId'>,
+): Promise<ProposalStanding> {
+  const row = await room.treasury.proposals.getById(proposalId);
+  if (row === null) throw new Error('no such proposal');
+  return proposalStanding(room.treasury, row);
+}
+
+const OPENING: Partial<Record<string, RoomActionType>> = {
+  charter_update: 'charter_proposal',
+  law_pack_upgrade: 'charter_proposal',
+  steward_rotation: 'officers_proposal',
+};
+
+/** Propose, discuss, open the vote and carry it to where it can be enacted. */
+export async function passedProposal(
+  room: RoomFixture,
+  overrides: Partial<ProductionProposalCreate> = {},
+  who: Person = PROPOSER,
+): Promise<GovernanceProposalRecord> {
+  const proposal = await propose(room, overrides, who);
+  const of = { proposalId: proposal.proposalId };
+  endDiscussion(room);
+  await act(room, STEWARD, OPENING[proposal.proposalType] ?? 'payout_proposal', of);
+  for (const voter of [STEWARD, VOTER]) {
+    await act(room, voter, 'proposal_vote', { ...of, choice: 'approve' });
+  }
+  const vote = (await standingOf(room, proposal)).vote;
+  if (vote === null) throw new Error('no vote');
+  room.pass(Date.parse(vote.enactable_from) - room.knomosis.now());
+  return proposal;
+}
+
+/** What both voter stores promise.  Two members, each with a wallet or none. */
+export async function voterStoreContract(
+  store: RoomVoterStore,
+  of: { room: string; users: [string, string]; wallets: [string | null, string | null] },
+): Promise<void> {
+  const at = new Date().toISOString();
+  const ask = (member: 0 | 1, actorId: string) =>
+    store.request({
+      voterId: randomUUID(),
+      roomId: of.room,
+      userId: of.users[member],
+      walletAccountId: of.wallets[member],
+      actorId,
+      // The store sets both: a request is wanted, and the ledger has the last word.
+      wanted: false,
+      member: true,
+      updatedAt: at,
+    });
+  const mine = () => store.getByUser(of.room, of.users[0]);
+  const listed = async () => (await store.listAll()).filter((row) => row.roomId === of.room);
+
+  const first = await ask(0, '18446744073709551615');
+  expect(first).toMatchObject({ wanted: true, member: false, actorId: '18446744073709551615' });
+  // Asking again is the same row; another wallet, or another member's account, is refused.
+  expect((await ask(0, '18446744073709551615'))?.voterId).toBe(first?.voterId);
+  expect(await ask(0, '2')).toBeNull();
+  expect(await ask(1, '18446744073709551615')).toBeNull();
+  expect(await store.getByUser(of.room, of.users[1])).toBeNull();
+
+  await store.setMember(of.room, '18446744073709551615', true, at);
+  await store.withdraw(of.room, of.users[0], at);
+  expect(await mine()).toMatchObject({ wanted: false, member: true });
+  // Still on the ledger's list, so the row stays and nobody else gets the account.
+  await store.deleteSettled(first?.voterId ?? '');
+  expect(await listed()).toHaveLength(1);
+  expect(await ask(1, '18446744073709551615')).toBeNull();
+
+  await store.setMember(of.room, '18446744073709551615', false, at);
+  // Now the account is free.
+  expect(await ask(1, '18446744073709551615')).toMatchObject({ userId: of.users[1] });
+  // A row that is wanted stays; an erased member's goes once the ledger dropped it.
+  await store.deleteSettled(first?.voterId ?? '');
+  expect(await listed()).toHaveLength(1);
+  expect(await store.withdrawUser(of.users[1])).toBe(1);
+  expect(await listed()).toMatchObject([{ userId: null, walletAccountId: null, wanted: false }]);
+  await store.deleteSettled(first?.voterId ?? '');
+  expect(await listed()).toHaveLength(0);
+}

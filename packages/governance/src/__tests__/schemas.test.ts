@@ -81,15 +81,12 @@ describe('schemas', () => {
     expect(verdictSchema.parse({ accepted: true, evidence: { checks: [] } }).accepted).toBe(true);
     expect(
       treasuryActionSchema.safeParse({
-        actionId: 'a',
-        roomId: 'r',
         category: 'grant',
         amount: 1,
         asset: null,
-        timestamp: 'not-a-date',
-        proposedAt: '2026-06-19T00:00:00.000Z',
+        proposedAt: 'not-a-date',
         coiDeclared: true,
-        proposalRef: null,
+        targetAllocation: null,
       }).success,
     ).toBe(false);
   });

@@ -2,14 +2,13 @@
 //
 // WS-L data-rights (review fix): the financial wallet footprint is folded into
 // the WS-D DSAR export + hard-deletion lifecycle.  Export carries the TRUNCATED
-// address only (never the hash); deletion purges wallets + actions + signatures
+// address only (never the hash); deletion purges wallets + actions
 // + private receipts, leaving the ownerless public receipts intact.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { exportFinancialWalletData, purgeFinancialWalletData } from '../knomosis/data-rights.js';
 import type {
   FinancialWalletRecord,
-  GovernanceSignatureRecord,
   KnomosisActionRecordEntity,
   KnomosisReceiptRecord,
 } from '../knomosis/stores.js';
@@ -67,21 +66,6 @@ function action(userId: string, id: string): KnomosisActionRecordEntity {
     paymentIntentId: null,
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
-  };
-}
-
-function signature(userId: string, id: string): GovernanceSignatureRecord {
-  return {
-    signatureId: id,
-    proposalId: `p-${id}`,
-    userId,
-    walletAccountId: 'w1',
-    signatureType: 'eip712_ecdsa',
-    typedDataHash: `0x${id}`,
-    signatureRef: '0xsig',
-    weightSnapshot: '1',
-    eligibilityReason: 'member',
-    createdAt: '2026-07-01T00:00:00.000Z',
   };
 }
 
@@ -175,14 +159,12 @@ describe('WS-L financial wallet data-rights', () => {
     expect(json).not.toContain('act-other');
   });
 
-  it('purges wallets + actions + signatures + private receipts; keeps public receipts + other users', async () => {
+  it('purges wallets + actions + private receipts; keeps public receipts + other users', async () => {
     const { knomosis } = await freshKnomosisServices();
     await knomosis.wallets.insert(wallet(USER, 'w-user', USER_HASH));
     await knomosis.wallets.insert(wallet(OTHER, 'w-other', OTHER_HASH));
     await knomosis.actions.insert(action(USER, 'a-user'));
     await knomosis.actions.insert(action(OTHER, 'a-other'));
-    await knomosis.proposalSignatures.insert(signature(USER, 's-user'));
-    await knomosis.proposalSignatures.insert(signature(OTHER, 's-other'));
     await knomosis.receipts.upsert(receipt(USER, 'r-priv', 'private'));
     await knomosis.receipts.upsert(receipt(null, 'r-pub', 'public'));
 
@@ -211,8 +193,8 @@ describe('WS-L financial wallet data-rights', () => {
   it('exports + erases the SIMULATED-GOVERNANCE personal rows (WS-L review fix)', async () => {
     const { knomosis } = await freshKnomosisServices();
     const now = '2026-07-01T00:00:00.000Z';
-    // The user's own simulated proposal, vote, comprehension, audit + treasury
-    // entry, and an anti-replay nonce.
+    // The user's own simulated proposal, vote, comprehension, audit and treasury
+    // entry.
     await knomosis.proposals.insert({
       proposalId: 'p-user',
       roomId: ROOM,
@@ -297,7 +279,6 @@ describe('WS-L financial wallet data-rights', () => {
       idempotencyKey: null,
       createdAt: now,
     });
-    await knomosis.nonces.tryConsume(USER, 'local', 'n1');
 
     // Export carries the user's simulated-governance activity.
     const out = await exportFinancialWalletData(knomosis, USER);
@@ -307,10 +288,9 @@ describe('WS-L financial wallet data-rights', () => {
 
     await purgeFinancialWalletData(knomosis, USER);
 
-    // DELETED: the user's OWN votes / comprehension / nonces.
+    // DELETED: the user's OWN votes / comprehension.
     expect(await knomosis.votes.listByVoter(USER)).toHaveLength(0);
     expect(await knomosis.comprehension.listByUser(USER)).toHaveLength(0);
-    expect(await knomosis.nonces.isUsed(USER, 'local', 'n1')).toBe(false);
     // ANONYMIZED (row kept, actor scrubbed): the append-only ledgers AND the
     // authored proposal — the proposal is NOT deleted, so it no longer surfaces
     // by proposer but the row + OTHER members' votes survive (R7-1).

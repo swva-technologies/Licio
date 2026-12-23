@@ -12,7 +12,6 @@
 
 import { z } from 'zod';
 import { SIM_ASSET_PREFIX } from '../knomosis/assets.js';
-import { previewRiskLabelSchema } from '../knomosis/preview.js';
 import {
   hexAddressSchema,
   knomosisSignedActionTypeSchema,
@@ -94,14 +93,10 @@ export const knomosisManifestResponseSchema = z
     chain_id: z.number().int().positive(),
     chain_name: z.string().min(1).max(64),
     l1_bridge_address: lowercaseAddressSchema,
-    /** The EIP-712 `verifyingContract` for Licio signed actions (WS-L.2.4c). */
-    verifying_contract_address: lowercaseAddressSchema,
     contract_manifest_hash: hash32Schema,
     abi_manifest_hash: hash32Schema,
     pinned_knomosis_commit: z.string().regex(/^[0-9a-f]{40}$/),
     /** EIP-712 domain `version` for this deployment. */
-    eip712_domain_version: z.string().min(1).max(16),
-    typed_data_registry_version: z.string().min(1).max(16),
     /** The salt of the ledger's own EIP-712 domain: the keccak-256 of its id. */
     ledger_salt: hash32Schema,
     /** The ledger's number for each asset code this deployment carries. */
@@ -465,15 +460,9 @@ export type ProposalType = (typeof PROPOSAL_TYPES)[number];
 export const proposalTypeSchema = z.enum(PROPOSAL_TYPES);
 
 export const PROPOSAL_PREFLIGHT_STATES = ['pending', 'passed', 'failed'] as const;
-/** Sim rows use open→settled; WS-M production rows prefix draft→deliberation. */
-export const PROPOSAL_VOTING_STATES = [
-  'open',
-  'passed',
-  'rejected',
-  'quorum_not_met',
-  'draft',
-  'deliberation',
-] as const;
+/** Simulated rows go from open to a verdict.  A real-asset row stays in
+ *  deliberation: its vote is on the ledger. */
+export const PROPOSAL_VOTING_STATES = ['open', 'passed', 'rejected', 'deliberation'] as const;
 export const PROPOSAL_CHALLENGE_STATES = [
   'none',
   'open',
@@ -490,8 +479,6 @@ export const PROPOSAL_EXECUTION_STATES = [
   'executing',
   'executed',
   'blocked',
-  // WS-M: a passed proposal whose execution window lapsed.
-  'expired',
 ] as const;
 export type ProposalVotingState = (typeof PROPOSAL_VOTING_STATES)[number];
 export type ProposalChallengeColumnState = (typeof PROPOSAL_CHALLENGE_STATES)[number];
@@ -641,12 +628,9 @@ export const GOVERNANCE_AUDIT_ACTION_TYPES = [
   'comprehension_passed',
   // --- WS-M production governance (docs/planning/14-treasury-and-governance.md).
   'proposal_published',
-  'vote_signature_recorded',
-  'proposal_voting_settled',
   'challenge_filed',
   'challenge_resolved',
   'proposal_executed',
-  'proposal_execution_failed',
   'treasury_created',
   'deposit_recorded',
   'payment_intent_created',
@@ -654,14 +638,10 @@ export const GOVERNANCE_AUDIT_ACTION_TYPES = [
   'treasury_freeze_set',
   'treasury_freeze_cleared',
   'treasury_pause_changed',
-  'grant_created',
-  'grant_milestone_updated',
   'law_pack_registered',
   'law_pack_adopted',
   'charter_version_created',
   'readiness_attested',
-  'delegation_created',
-  'delegation_revoked',
   'reconciliation_snapshot',
 ] as const;
 export type GovernanceAuditActionType = (typeof GOVERNANCE_AUDIT_ACTION_TYPES)[number];
@@ -839,46 +819,3 @@ export const governanceTabResponseSchema = z
   })
   .strict();
 export type GovernanceTabResponse = z.infer<typeof governanceTabResponseSchema>;
-
-// ---------------------------------------------------------------------------
-// Transaction preview wire shape (WS-L.2.6a/b — serialized TransactionPreview)
-// ---------------------------------------------------------------------------
-
-export const transactionPreviewSchema = z
-  .object({
-    action_name: z.string().min(1).max(200),
-    room_name: z.string().min(1).max(100),
-    room_id: uuidSchema,
-    recipient_or_contract: z.string().min(1).max(64),
-    asset: z.string().min(1).max(32).nullable(),
-    amount: z.string().min(1).max(100).nullable(),
-    estimated_fee: z.string().min(1).max(100),
-    reversibility_statement: z.string().min(1).max(500),
-    timelock: z.string().min(1).max(200).nullable(),
-    public_visibility_disclosure: z.string().min(1).max(500),
-    jurisdiction_status: z.string().min(1).max(200),
-    risk_label: previewRiskLabelSchema,
-    wallet_address_truncated: z.string().min(1).max(64),
-    chain_id: z.number().int().positive(),
-    chain_name: z.string().min(1).max(64),
-    contract_domain: z.string().min(1).max(120),
-    expiration: z.string().min(1).max(100),
-    nonce: z.string().min(1).max(100),
-    related_link: z.string().min(1).max(500).nullable(),
-    support_contact: z.string().min(1).max(200),
-    primary_button_label: z.string().min(1).max(120),
-    signed_fields: z
-      .array(
-        z
-          .object({
-            label: z.string().min(1).max(120),
-            name: z.string().min(1).max(64),
-            value: z.string().min(1).max(4_000),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(32),
-  })
-  .strict();
-export type TransactionPreviewWire = z.infer<typeof transactionPreviewSchema>;

@@ -96,33 +96,15 @@ export type ElectionRules = z.infer<typeof electionRulesSchema>;
 // layer (`validateLawPackBundle`) requires them for real-asset governance.
 // ---------------------------------------------------------------------------
 
-/** The seven permitted §17.5 voting weight models.  `one_civic_account_one_vote`
- *  is the shipped WS-U identifier ("one verified civic account, one vote"). */
-export const WEIGHT_MODELS = [
-  'one_civic_account_one_vote',
-  'reputation_bounded',
-  'role_based_quorum',
-  'capped_token',
-  'quadratic_capped',
-  'delegated',
-  'multisig_steward',
-] as const;
-export const weightModelSchema = z.enum(WEIGHT_MODELS);
-export type WeightModel = z.infer<typeof weightModelSchema>;
-
-/** §17.5 token-denominated models require Sybil controls + anti-bribery
- *  monitoring + legal review before a room may enable them (fail-closed). */
-export const GATED_WEIGHT_MODELS: ReadonlySet<WeightModel> = new Set([
-  'capped_token',
-  'quadratic_capped',
-]);
+/** Who votes in a room with real money.  The ledger gives each voter one vote:
+ *  every member who qualifies, or only the signers a multisig policy names. */
+export const weightModelSchema = z.enum(['one_civic_account_one_vote', 'multisig_steward']);
 
 const proposalTypeKeySchema = z.string().min(1).max(64);
 
-/** Per-proposal-type quorum rule: the minimum participating fraction of the
- *  basis population for a vote to be valid. */
+/** Per-proposal-type quorum rule: the share of the room's voters who must vote
+ *  for the vote to be valid. */
 export const quorumRuleSchema = z.object({
-  basis: z.enum(['eligible_voters', 'role_class']),
   minFraction: z.number().min(0).max(1),
 });
 export type QuorumRule = z.infer<typeof quorumRuleSchema>;
@@ -157,7 +139,6 @@ export type EligibilityRules = z.infer<typeof eligibilityRulesSchema>;
 /** §16.5/§17.5 conflict-of-interest requirements for proposals. */
 export const coiRequirementsSchema = z.object({
   disclosureTriggers: z.array(z.string().min(1).max(200)).max(16),
-  recusalRequired: z.boolean(),
   /** Proposal types requiring at least one reviewer with no disclosed COI. */
   independentReviewFor: z.array(proposalTypeKeySchema).max(32),
 });
@@ -243,10 +224,8 @@ export const lawPackSchema = z.object({
   quorumRules: z.record(proposalTypeKeySchema, quorumRuleSchema).optional(),
   thresholdRules: z.record(proposalTypeKeySchema, thresholdRuleSchema).optional(),
   timelockRules: z.record(proposalTypeKeySchema, timelockRuleSchema).optional(),
-  /** The §17.5 weight model for PROPOSAL votes (elections use `election.weightModel`). */
+  /** Who may be a voter on proposals (elections use `election.weightModel`). */
   weightModel: weightModelSchema.optional(),
-  /** Anti-capture: the per-account (and per-cluster) voting-weight ceiling. */
-  maxVotingWeightPerAccount: z.number().positive().optional(),
   eligibility: eligibilityRulesSchema.optional(),
   coiRequirements: coiRequirementsSchema.optional(),
   appealRules: appealRulesSchema.optional(),

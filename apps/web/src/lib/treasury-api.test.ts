@@ -12,26 +12,26 @@ import {
   createCharter,
   createPaymentIntent,
   createProductionProposal,
-  executeProposal,
+  createTreasury,
+  draftRoomAction,
   fetchAccountingExport,
   fetchAuditChainVerification,
   fetchCharterHistory,
-  fetchDelegations,
   fetchGovernanceProfile,
-  fetchGrants,
   fetchPaymentIntent,
   fetchProposals,
   fetchReadinessForTarget,
   fetchTreasuryTab,
+  fetchVoterRegistration,
   fileChallenge,
   isProductionProposal,
   isSimTreasury,
   ModeTransitionBlockedError,
   recordAttestation,
+  registerVoter,
   requestModeTransition,
   setGovernanceFreeze,
-  signProposal,
-  updateGrantMilestone,
+  withdrawVoter,
 } from './treasury-api.js';
 
 const ROOM = '77777777-7777-4777-8777-777777777777';
@@ -67,23 +67,31 @@ const PRODUCTION_PROPOSAL = {
   category: 'grant',
   requested_amount: '1000000',
   asset: 'USDC',
-  recipient_ref: 'coop',
+  recipient_ref: `0x${'44'.repeat(20)}`,
   conflict_disclosures: null,
   risk_assessment: 'Low.',
   requested_action: {},
   expected_deliverable: 'Report.',
   law_pack_version_id: null,
-  preflight_state: 'passed',
-  voting_state: 'open',
+  opened_elsewhere: false,
+  state: 'voting',
+  vote: {
+    approve: '3',
+    reject: '1',
+    abstain: '0',
+    electorate: '9',
+    quorum_bps: '2000',
+    threshold_bps: '5000',
+    passing: true,
+    voting_ends_at: '2026-07-08T00:00:00.000Z',
+    enactable_from: '2026-07-10T00:00:00.000Z',
+    enactable_until: '2026-07-24T00:00:00.000Z',
+  },
   challenge_state: 'none',
-  execution_state: 'not_executed',
-  tally: null,
-  deliberation_ends_at: null,
-  voting_ends_at: null,
-  challenge_window_ends_at: null,
-  executable_after: null,
+  deliberation_ends_at: '2026-07-02T00:00:00.000Z',
+  viewer_conflicted: false,
   created_at: '2026-07-01T00:00:00.000Z',
-  executed_at: null,
+  enacted_at: null,
 };
 
 const SIM_PROPOSAL = {
@@ -221,11 +229,15 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
   it('discriminates production vs simulated proposals in one list', async () => {
     mockRoutes({
       [`GET /v1/rooms/${ROOM}/governance/proposals`]: () =>
-        jsonResponse({ proposals: [PRODUCTION_PROPOSAL] }),
+        jsonResponse({
+          proposals: [PRODUCTION_PROPOSAL],
+          proposal_budget: { cost: 5, available_units: 10 },
+        }),
     });
     const production = await fetchProposals(ROOM);
-    expect(production).toHaveLength(1);
-    const first = production[0];
+    expect(production.budget).toEqual({ cost: 5, available_units: 10 });
+    expect(production.proposals).toHaveLength(1);
+    const first = production.proposals[0];
     expect(first !== undefined && isProductionProposal(first)).toBe(true);
 
     mockRoutes({
@@ -233,7 +245,8 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
         jsonResponse({ proposals: [SIM_PROPOSAL] }),
     });
     const simulated = await fetchProposals(ROOM);
-    const firstSim = simulated[0];
+    expect(simulated.budget).toBeNull();
+    const firstSim = simulated.proposals[0];
     expect(firstSim !== undefined && isProductionProposal(firstSim)).toBe(false);
   });
 
@@ -268,35 +281,50 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
     expect(quoted.quote).toEqual({ estimated_fee: '1000' });
   });
 
-  it('parses the sign response (weight snapshot + live tally)', async () => {
-    const proposalId = PRODUCTION_PROPOSAL.proposal_id;
+  it('opens the room, asks for a message to sign, and keeps the voter’s place', async () => {
+    const deployment_id = '66666666-6666-4666-8666-666666666666';
+    const actor = `0x${'cd'.repeat(20)}`;
+    const place = (state: string) => ({ registration: { state, ineligible_reason: null } });
     mockRoutes({
-      [`POST /v1/rooms/${ROOM}/governance/proposals/${proposalId}/sign`]: () =>
-        jsonResponse({
-          signature_id: '55555555-5555-4555-8555-555555555555',
-          weight_snapshot: '1',
-          eligibility_reason: 'eligible',
-          tally: {
-            outcome: 'open',
-            quorum_met: false,
-            approve: '1',
-            reject: '0',
-            abstain: '0',
-            distinct_voters: 1,
-            turnout: 0.25,
-          },
-        }),
+      [`POST /v1/rooms/${ROOM}/treasury`]: (body) => {
+        expect(body).toMatchObject({ ledger_room: '7' });
+        return jsonResponse({ treasury_id: deployment_id }, 201);
+      },
+      [`POST /v1/rooms/${ROOM}/governance/actions/draft`]: (body) =>
+        jsonResponse({ message: { actor: (body as { actor: string }).actor, nonce: '3' } }),
+      [`GET /v1/rooms/${ROOM}/governance/voter`]: () => jsonResponse(place('none')),
+      [`POST /v1/rooms/${ROOM}/governance/voter`]: () => jsonResponse(place('registering'), 202),
+      [`DELETE /v1/rooms/${ROOM}/governance/voter`]: () => jsonResponse(place('leaving'), 202),
     });
-    const result = await signProposal(ROOM, proposalId, {
-      purpose: 'vote',
-      choice: 'approve',
-      deployment_id: '66666666-6666-4666-8666-666666666666',
-      wallet_account_id: '99999999-9999-4999-8999-999999999999',
-      typed_data_message: { roomId: ROOM },
-      signature: `0x${'ab'.repeat(65)}`,
+    await createTreasury(ROOM, {
+      deployment_id,
+      ledger_room: '7',
+      accepted_assets: ['USDC'],
+      deposit_limits: {
+        per_user_per_period: '1',
+        per_room_per_period: '1',
+        per_deposit_max: '1',
+        period_seconds: 86_400,
+      },
     });
-    expect(result.weight_snapshot).toBe('1');
-    expect(result.tally.outcome).toBe('open');
+    expect(
+      await draftRoomAction(ROOM, {
+        action_type: 'proposal_vote',
+        deployment_id,
+        actor,
+        proposal_id: PRODUCTION_PROPOSAL.proposal_id,
+        choice: 'approve',
+        exit_address: null,
+      }),
+    ).toEqual({ actor, nonce: '3' });
+    expect((await fetchVoterRegistration(ROOM)).state).toBe('none');
+    const joined = await registerVoter(ROOM, {
+      wallet_account_id: deployment_id,
+      actor,
+      accepts_public_record: true,
+    });
+    expect(joined.state).toBe('registering');
+    expect((await withdrawVoter(ROOM)).state).toBe('leaving');
   });
 
   it('parses the audit-chain verification verdict', async () => {
@@ -370,57 +398,9 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
     ).toBe('frozen');
   });
 
-  it('reads grants, delegations, one intent, and the accounting export', async () => {
-    const grantId = '11111111-1111-4111-8111-111111111111';
-    const milestoneId = '22222222-2222-4222-8222-222222222222';
+  it('reads one intent and the accounting export', async () => {
     const intentId = '33333333-3333-4333-8333-333333333333';
     mockRoutes({
-      [`GET /v1/rooms/${ROOM}/treasury/grants`]: () =>
-        jsonResponse({
-          grants: [
-            {
-              grant_id: grantId,
-              room_id: ROOM,
-              treasury_id: intentId,
-              proposal_id: PRODUCTION_PROPOSAL.proposal_id,
-              recipient_ref: 'coop',
-              purpose: 'Survey',
-              amount: '1000',
-              asset: 'USDC',
-              milestones: [
-                {
-                  milestone_id: milestoneId,
-                  description: 'All',
-                  amount: '1000',
-                  state: 'pending',
-                  payment_intent_id: null,
-                },
-              ],
-              milestone_state: 'pending',
-              review_state: 'pending',
-              payout_state: 'not_started',
-              audit_summary: null,
-              created_at: '2026-07-01T00:00:00.000Z',
-            },
-          ],
-        }),
-      [`POST /v1/rooms/${ROOM}/treasury/grants/${grantId}/milestones/${milestoneId}`]: () =>
-        jsonResponse({ milestone_state: 'accepted' }),
-      [`GET /v1/rooms/${ROOM}/governance/delegations`]: () =>
-        jsonResponse({
-          delegations: [
-            {
-              delegation_id: '44444444-4444-4444-8444-444444444444',
-              room_id: ROOM,
-              delegator_user_id: null,
-              delegate_user_id: null,
-              scope: { all: true },
-              state: 'active',
-              created_at: '2026-07-01T00:00:00.000Z',
-              revoked_at: null,
-            },
-          ],
-        }),
       [`GET /v1/rooms/${ROOM}/treasury/payment-intents/${intentId}`]: () =>
         jsonResponse({
           intent: {
@@ -454,12 +434,6 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
         });
       },
     });
-    expect((await fetchGrants(ROOM))[0]?.purpose).toBe('Survey');
-    expect(
-      (await updateGrantMilestone(ROOM, grantId, milestoneId, { state: 'accepted', note: null }))
-        .milestone_state,
-    ).toBe('accepted');
-    expect((await fetchDelegations(ROOM))[0]?.state).toBe('active');
     expect((await fetchPaymentIntent(ROOM, intentId)).execution_state).toBe('finalized');
     const accounting = await fetchAccountingExport(
       ROOM,
@@ -469,17 +443,13 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
     expect(accounting.excluded_unreconciled).toBe(2);
   });
 
-  it('creates, executes, and challenges production proposals', async () => {
+  it('creates and challenges production proposals', async () => {
     const proposalId = PRODUCTION_PROPOSAL.proposal_id;
     mockRoutes({
       [`POST /v1/rooms/${ROOM}/governance/proposals`]: (body) => {
         expect((body as { title: string }).title).toBe('Fund the survey');
         return jsonResponse({ proposal: PRODUCTION_PROPOSAL }, 201);
       },
-      [`POST /v1/rooms/${ROOM}/governance/proposals/${proposalId}/execute`]: () =>
-        jsonResponse({
-          proposal: { ...PRODUCTION_PROPOSAL, execution_state: 'timelocked' },
-        }),
       [`POST /v1/rooms/${ROOM}/governance/proposals/${proposalId}/challenge`]: (body) => {
         expect((body as { challenge_type: string }).challenge_type).toBe('coi');
         return jsonResponse({ challenge_id: '66666666-6666-4666-8666-666666666666' }, 201);
@@ -492,7 +462,7 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
       category: null,
       requested_amount: '1000000',
       asset: 'USDC',
-      recipient_ref: 'coop',
+      recipient_ref: PRODUCTION_PROPOSAL.recipient_ref,
       conflict_disclosures: 'None.',
       risk_assessment: 'Low.',
       requested_action: {},
@@ -500,7 +470,6 @@ describe('WS-M treasury client (zod-validated, mode-aware)', () => {
       idempotency_key: '77777777-7777-4777-8777-777777777777',
     });
     expect(created.proposal_id).toBe(proposalId);
-    expect((await executeProposal(ROOM, proposalId)).execution_state).toBe('timelocked');
     expect(
       (
         await fileChallenge(ROOM, proposalId, {

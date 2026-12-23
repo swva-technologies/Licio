@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-M.5.2a — the treasury side of three-source reconciliation, consuming the
-// shipped WS-L machinery.  Per (treasury, asset) the worker snapshots:
+// shipped WS-L machinery.  Per (treasury, asset) the worker compares:
 //
-//   1. the PRODUCT LEDGER — finalized deposit-class intents minus finalized
-//      payout-class intents (the WS-M intent store);
-//   2. KNOMOSIS RECEIPTS — the same sums restricted to intents whose finality
+//   1. the PRODUCT LEDGER — finalized deposits minus the payouts the ledger made;
+//   2. KNOMOSIS RECEIPTS — the same, with only the deposits whose finality
 //      receipt was actually written (WS-L.3.4c);
-//   3. the OBSERVED stream — restricted to intents whose action record carries
-//      an INDEXED gateway/on-chain event (WS-L.3.3), the mediated third source
-//      under the gateway contract.
+//   3. the OBSERVED balance — what the ledger says the treasury account holds.
 //
-// The result is ZERO-OR-EXPLAINED (§28.3): a gap equal to zero is `synced`
-// (and republishes the dashboard balance snapshot); a non-zero gap fully
-// attributable to SETTLEMENT LAG — intents finalized within the grace window
-// whose receipt or event linkage has not caught up yet, plus in-flight
-// movements at the confirmed→finalized boundary — is `explained`, with the
-// concrete intent ids in the explanation payload.  A gap larger than the lag
-// can explain, or one carried by intents OLDER than the grace window (a
-// receipt that never arrived is an incomplete audit trail, exactly what
-// WS-L.3.4a flags as a mismatch), is `divergent` — a critical alert, the
-// treasury row marked divergent, and a HARD BLOCK on cap/mode expansion
-// (consumed by the WS-M.1.1b transition gate).  Snapshots are append-only.
+// The result is ZERO-OR-EXPLAINED (§28.3).  The treasury account has no key, so
+// nothing but a deposit or a passed payout moves it, and anybody may pay into it
+// without Licio.  So MORE money than the books say is `explained`; LESS is
+// `divergent`, and so is a receipt that never arrived within the grace window
+// (an incomplete audit trail, what WS-L.3.4a flags as a mismatch): a critical
+// alert, the treasury row marked divergent, and a HARD BLOCK on cap/mode
+// expansion (consumed by the WS-M.1.1b transition gate).  Snapshots are
+// append-only.
 
 import { decCompare, decSub, decSum } from '@licio/governance';
+import { ledgerTreasuryAccount } from '@licio/shared';
+import type { KnomosisGateway } from '../knomosis/gateway.js';
+import { pinnedDeployment } from '../knomosis/pin.js';
+import type { GovernanceProposalRecord, GovernanceProposalStore } from '../knomosis/stores.js';
 import { appendChainedAudit } from './audit-chain.js';
 import type { IntentDeps } from './intents.js';
+import { proposalStanding } from './proposal-standing.js';
 import type {
   PaymentIntentRecord,
   PaymentIntentStore,
@@ -51,35 +50,29 @@ export async function allIntentsForTreasury(
 
 export interface TreasuryReconciliationDeps extends IntentDeps {
   snapshots: SnapshotStore;
+  proposals: GovernanceProposalStore;
+  gateway: () => KnomosisGateway | null;
   alert: (event: string, meta: Record<string, unknown>) => void;
-  /** How long receipt/event linkage may lag a finalized intent before the gap
-   *  stops being explainable (default: one reconciliation cadence). */
+  /** How long a receipt may lag a finalized deposit before the gap stops being
+   *  explainable (default: one reconciliation cadence). */
   reconciliationGraceMs: () => number;
 }
 
-const DEPOSIT_TARGETS = new Set(['treasury_deposit', 'bounty_contribution']);
-
-/** Signed contribution of one intent to a balance (+deposit / −payout). */
-function signedAmount(intent: PaymentIntentRecord): string {
-  return DEPOSIT_TARGETS.has(intent.targetType) ? intent.amount : `-${intent.amount}`;
+/** `a − b`, or zero when that is less: a payout of money that came in without
+ *  Licio would otherwise make the books negative. */
+function booked(deposits: string[], payouts: string): string {
+  const net = decSub(decSum(deposits), payouts);
+  return net.startsWith('-') ? '0' : net;
 }
 
-function absDiff(a: string, b: string): string {
-  // decSub (not decSum([a, `-${b}`])): when `b` is already a negative balance
-  // string, string-concatenating a sign builds an unparseable `--` literal and
-  // reconcileTreasury would throw.  A balance source is negative whenever payouts
-  // exceed deposits, so this path is reachable.
-  const diff = decSub(a, b);
-  return diff.startsWith('-') ? diff.slice(1) : diff;
-}
+const total = (rows: readonly GovernanceProposalRecord[]): string =>
+  decSum(rows.map((row) => row.requestedAmount ?? '0'));
 
-function maxDec(values: string[]): string {
-  return values.reduce((acc, v) => (decCompare(v, acc) > 0 ? v : acc), '0');
-}
+const larger = (a: string, b: string): string => (decCompare(a, b) > 0 ? a : b);
 
 /**
  * Reconcile ONE treasury across every asset it has ever moved.  Returns the
- * appended snapshots.  Runs after every sequenced treasury action and on the
+ * appended snapshots, none while the ledger cannot be read.  Runs on the
  * scheduler cadence (WS-M.5.2a).
  */
 export async function reconcileTreasury(
@@ -88,98 +81,81 @@ export async function reconcileTreasury(
 ): Promise<SnapshotRecord[]> {
   const treasury = await deps.treasuries.getById(treasuryId);
   if (treasury === null) return [];
-  // The treasury's FULL intent history via keyset pages — a fixed newest-N
-  // slice would silently drop older finalized rows from the product ledger
-  // and mask real divergences on busy treasuries.
+  // The books first and the ledger second: money that moves in between then
+  // shows as a surplus, or as a payout that is looked up below.
+  // The FULL intent history via keyset pages — a fixed newest-N slice would
+  // silently drop older finalized rows and mask divergences on busy treasuries.
   const intents = await allIntentsForTreasury(deps.intents, treasuryId);
+  const payouts = await deps.proposals.listLedgerPayouts(treasury.roomId, null);
+  const held = await deps.gateway()?.getBalances(ledgerTreasuryAccount(treasury.ledgerRoom));
+  if (held === undefined || held.kind === 'unavailable') return [];
+  const balances = held.kind === 'ok' ? held.value.balances : {};
+  const resources = pinnedDeployment(treasury.deploymentId)?.resources ?? {};
+
   const assets = new Set<string>([...treasury.acceptedAssets, ...intents.map((i) => i.asset)]);
+  for (const { asset } of payouts) if (asset !== null) assets.add(asset);
   const snapshots: SnapshotRecord[] = [];
   const observedBalances: Record<string, string> = {};
   let anyDivergent = false;
-  let anyExplained = false;
+  let anyLagging = false;
 
   const graceCutoffMs = deps.now() - deps.reconciliationGraceMs();
   for (const asset of assets) {
-    const ofAsset = intents.filter((intent) => intent.asset === asset);
-    const finalized = ofAsset.filter((intent) => intent.executionState === 'finalized');
-    const productLedger = decSum(finalized.map(signedAmount));
-    const receipted = decSum(
-      finalized.filter((intent) => intent.receiptId !== null).map(signedAmount),
-    );
-    // Source 3: only finalized intents whose action record carries an INDEXED
-    // event count as observed (the gateway-mediated stream).  While walking,
-    // classify every linkage gap as RECENT lag (explainable) or PERSISTENT
-    // (a real divergence — the receipt/indexer never caught up).
-    const observedParts: string[] = [];
-    const laggedIntentIds: string[] = [];
-    const laggedTotalParts: string[] = [];
-    let persistentGap = false;
-    for (const intent of finalized) {
-      const action =
-        intent.actionRecordId === null ? null : await deps.actions.getById(intent.actionRecordId);
-      const indexed = action !== null && action.indexedEventRef !== null;
-      if (indexed) observedParts.push(signedAmount(intent));
-      const missingLinkage = intent.receiptId === null || !indexed;
-      if (missingLinkage) {
-        if (Date.parse(intent.updatedAt) >= graceCutoffMs) {
-          laggedIntentIds.push(intent.paymentIntentId);
-          laggedTotalParts.push(intent.amount);
-        } else {
-          persistentGap = true;
-        }
-      }
-    }
-    const observed = decSum(observedParts);
+    const observed = balances[resources[asset] ?? ''] ?? '0';
     observedBalances[asset] = observed;
-
-    const inFlight = ofAsset.filter((intent) =>
-      ['submitted', 'pending', 'confirmed'].includes(intent.executionState),
+    const deposits = intents.filter(
+      (intent) => intent.asset === asset && intent.executionState === 'finalized',
     );
-    const inFlightTotal = decSum(inFlight.map((intent) => intent.amount));
-    const laggedTotal = decSum(laggedTotalParts);
-    const explainable = decSum([laggedTotal, inFlightTotal]);
-    const gap = maxDec([
-      absDiff(productLedger, receipted),
-      absDiff(productLedger, observed),
-      absDiff(receipted, observed),
-    ]);
+    const ofAsset = payouts.filter((row) => row.asset === asset);
+    let paid = total(ofAsset.filter((row) => row.executedAt !== null));
+    const amounts = deposits.map((intent) => intent.amount);
+    let product = booked(amounts, paid);
+    if (decCompare(observed, product) < 0) {
+      // A payout may have been made whose event has not been read yet.
+      const unread: GovernanceProposalRecord[] = [];
+      for (const row of ofAsset) {
+        if (row.executedAt !== null) continue;
+        if ((await proposalStanding(deps, row)).state === 'enacted') unread.push(row);
+      }
+      paid = decSum([paid, total(unread)]);
+      product = booked(amounts, paid);
+    }
+    const unreceipted = deposits.filter((intent) => intent.receiptId === null);
+    const receipts = booked(
+      deposits.filter((intent) => intent.receiptId !== null).map((intent) => intent.amount),
+      paid,
+    );
+    // The smallest and the largest of the three are never further apart than
+    // this: receipts never exceed the product ledger.
+    const high = larger(product, observed);
+    const low = decCompare(receipts, observed) < 0 ? receipts : observed;
+    const missing = decCompare(observed, product) < 0;
+    const overdue = unreceipted.some((intent) => Date.parse(intent.updatedAt) < graceCutoffMs);
 
-    let result: SnapshotRecord['result'];
+    let result: SnapshotRecord['result'] = 'synced';
     let explanation: Record<string, unknown> | null = null;
-    // A zero NET gap is not enough: old finalized movements whose receipt/
-    // event linkage never arrived can offset each other to zero while the
-    // audit trail stays incomplete (WS-L.3.4a) — any persistent missing
-    // linkage blocks `synced` regardless of the arithmetic.
-    if (decCompare(gap, 0) === 0 && !persistentGap) {
-      result = 'synced';
-    } else if (
-      !persistentGap &&
-      decCompare(explainable, '0') > 0 &&
-      decCompare(gap, explainable) <= 0
-    ) {
+    if (missing || overdue) {
+      result = 'divergent';
+      anyDivergent = true;
+    } else if (unreceipted.length > 0 || decCompare(observed, product) > 0) {
       // Explained REQUIRES the concrete items (WS-M.5.2a: an `explained`
       // result must reference what explains it, never a bare label).
       result = 'explained';
+      if (unreceipted.length > 0) anyLagging = true;
       explanation = {
-        cause: 'settlement_lag',
-        lagged_payment_intent_ids: laggedIntentIds,
-        in_flight_payment_intent_ids: inFlight.map((intent) => intent.paymentIntentId),
-        explainable_total: explainable,
+        awaiting_receipt_payment_intent_ids: unreceipted.map((intent) => intent.paymentIntentId),
+        received_beyond_the_books: decSub(observed, product),
       };
-    } else {
-      result = 'divergent';
-      anyDivergent = true;
     }
-    if (result === 'explained') anyExplained = true;
 
     const snapshot: SnapshotRecord = {
       snapshotId: deps.uuid(),
       treasuryId,
       asset,
-      productLedgerBalance: productLedger,
-      receiptsBalance: receipted,
+      productLedgerBalance: product,
+      receiptsBalance: receipts,
       onchainObservedBalance: observed,
-      gap,
+      gap: decSub(high, low),
       explanation,
       result,
       observedAt: new Date(deps.now()).toISOString(),
@@ -189,8 +165,8 @@ export async function reconcileTreasury(
   }
 
   // Publish the treasury-level state: any divergent asset marks the treasury
-  // divergent (the expansion blocker); explained-only keeps it pending; fully
-  // synced republishes the OBSERVED balances as the dashboard snapshot.
+  // divergent (the expansion blocker); a receipt still on its way keeps it
+  // pending; otherwise the OBSERVED balances become the dashboard's.
   const nowIso = new Date(deps.now()).toISOString();
   if (anyDivergent) {
     await deps.treasuries.setReconciliation(treasuryId, 'divergent', null, null);
@@ -199,7 +175,7 @@ export async function reconcileTreasury(
       room_id: treasury.roomId,
       action: 'treasury_freeze_review_requested',
     });
-  } else if (anyExplained) {
+  } else if (anyLagging) {
     await deps.treasuries.setReconciliation(treasuryId, 'pending', null, null);
   } else {
     await deps.treasuries.setReconciliation(treasuryId, 'synced', observedBalances, nowIso);

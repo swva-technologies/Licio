@@ -8,9 +8,9 @@
 // The drift is silent in the direction that matters.  A value the STORE can
 // produce but the migration lacks fails only when a row is written; a value the
 // MIGRATION carries but the TS list lacks type-checks everywhere and then fails
-// at the first `z.enum` parse of a row that holds it — which is how a terminal
-// `grant_payout_state` of `closed` came to answer every read of a room's grants
-// with a 500.  `z.parse` takes `unknown`, so the compiler had nothing to say.
+// at the first `z.enum` parse of a row that holds it — which is how a
+// terminal state once came to answer every read of a room's grants with a 500.
+// `z.parse` takes `unknown`, so the compiler had nothing to say.
 //
 // This asserts set equality for all of them at once, so the next enum to gain a
 // value cannot reach the remote half-added.  Order is deliberately NOT compared:
@@ -161,14 +161,14 @@ describe('Postgres enum schema↔migration parity', () => {
  *
  * The gate above proves the Drizzle schema and Postgres agree; it says nothing
  * about `@licio/shared`, which is where the same list is spelled a THIRD time
- * for `z.enum` — and that is the copy that broke.  `grant_payout_state` gained
- * `closed` in the DB enum, the migration and the store's row type, and the
+ * for `z.enum` — and that is the copy that broke.  A state enum gained
+ * a value in the DB enum, the migration and the store's row type, and the
  * shared list was left behind; because the grants route parses its whole answer
  * through that list server-side and a `ZodError` is not an `HTTPException`, one
  * settled grant turned every read of that room's grants into a 500, for good.
  *
- * Pairing is BY NAME (`GRANT_PAYOUT_STATES` → `grant_payout_state`) rather than
- * from a hand-maintained table, so a vocabulary added to both sides is checked
+ * Pairing is BY NAME (`PROPOSAL_CHALLENGE_STATES` → `proposal_challenge_state`)
+ * rather than from a hand-maintained table, so a vocabulary added to both sides is checked
  * from the moment it exists instead of when someone remembers to list it.
  */
 const SHARED_ENUM_EXCEPTIONS: Readonly<Record<string, { sharedOnly: string[]; why: string }>> = {
@@ -207,7 +207,7 @@ describe('Postgres enum↔@licio/shared wire vocabulary parity', () => {
     // Same premise guard as above: a singularization rule that stopped matching
     // would leave every assertion below iterating over nothing.
     expect(pairs.length).toBeGreaterThan(45);
-    expect(pairs.map(([, enumName]) => enumName)).toContain('grant_payout_state');
+    expect(pairs.map(([, enumName]) => enumName)).toContain('proposal_challenge_state');
   });
 
   it.each(pairs)('%s matches the %s enum', (_name, enumName, sharedValues, dbValues) => {

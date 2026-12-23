@@ -24,14 +24,10 @@ export function sha256Hex(input: string): string {
 export interface GovernanceServiceOptions {
   stores?: GovernanceStores;
   config?: GovernanceConfig;
-  /** LIVE crypto-flag reader (boot wires the shared knomosis runtime config); a
-   *  runtime disable then stops treasury execution without a reboot. */
-  cryptoFlag?: () => boolean;
   now?: () => Date;
   uuid?: () => string;
   /** WS-L.3.5d/e kill-switch guards (boot wires the knomosis registry in). */
   killSwitches?: {
-    treasuryExecutionBlocked(roomId: string): Promise<boolean>;
     votingBlocked(roomId: string, voterUserId: string | null): Promise<boolean>;
   };
   /** ADR-3 governed NL provider (boot wires the fail-closed LLM backend when
@@ -68,7 +64,6 @@ export function createGovernanceService(opts: GovernanceServiceOptions = {}): Go
     // The deterministic proposer is the ADR-3 default; boot overrides it with the
     // LLM proposer when a backend is configured.
     moderationProposer: opts.moderationProposer ?? createDeterministicModerationProposer(),
-    ...(opts.cryptoFlag ? { cryptoFlag: opts.cryptoFlag } : {}),
     ...(opts.killSwitches ? { killSwitches: opts.killSwitches } : {}),
     ...(opts.nlProvider ? { nlProvider: opts.nlProvider } : {}),
     ...(opts.onModerationDeferred ? { onModerationDeferred: opts.onModerationDeferred } : {}),

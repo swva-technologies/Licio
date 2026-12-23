@@ -1,6 +1,7 @@
 # Room votes on the Knomosis ledger (GL.7)
 
-Status: approved by the owner (2026-12-23).
+Status: approved by the owner (2026-12-23) and built.  The implementation
+reference is `docs/treasury/README.md`.
 
 Knomosis remediation-plan unit GL.7.  The ledger's side is built and proved
 (Knomosis `docs/planning/governance_laws_design.md`); this note says what
@@ -87,9 +88,14 @@ The threat model and `docs/SPEC.md` §17.4 to §17.6 say so with the change.
 |---|---|---|
 | a | Gateway client reads proposals; the state of a proposal from the record and the turn | Table test over every state, against the gateway's demo ledger |
 | b | The binding table for the six room actions | Every row held to Lean's signing corpus |
-| c | Opening a room, and the registrar with voter registration | Contract test: a room opened by a wallet takes a role from the registrar |
-| d | Propose, vote, cancel and enact, API and page; migration | Contract test: propose, vote, enact and payout against `knomosis-gateway` |
+| c | Opening a room, and the registrar with voter registration | A room opened by a wallet takes a role from the registrar |
+| d | Propose, vote, cancel and enact, API and page; migration | Propose, vote, enact and payout run through the routes and the client |
 | e | Delete the old ballots, delegations, tallies and reservations | No code decides a real-asset vote without reading the ledger |
+
+The tests run on the development ledger, which follows the ledger's rules for
+rooms, roles, votes and payouts.  `knomosis-gateway` in its demo mode accepts
+every action and changes nothing, so the same flow against a real ledger is part
+of the run on the Sepolia stack (Knomosis plan unit LI.4).
 
 The plan sizes GL.7 as M.  It is an L: steps c to e are each about a week.
 

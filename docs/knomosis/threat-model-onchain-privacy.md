@@ -58,6 +58,20 @@ and the wallet-api "no full address / no seed-phrase field" schema test.
 
 ## 3. Linkage attacks
 
+### 3.0 Voting is public
+
+*Everybody can read which wallet votes in which room, and how.*
+
+- **Likelihood:** certain — a voter's address, their role in a room and each
+  ballot are on L1 for good.
+- **Impact:** high for a member who did not expect it.
+- **Mitigations:** nobody is on the list who did not ask; the page says before
+  joining that it is public for good, and the server refuses a request without
+  that acknowledgement (`voterRegisterRequestSchema`); a member who never joins
+  can still read, discuss and propose. Nothing about a member's Licio account,
+  identity check or contributions goes to the ledger. Leaving the list removes
+  the role and not the history.
+
 ### 3.1 Address clustering
 
 *An observer clusters on-chain addresses (common input ownership, funding
@@ -70,11 +84,9 @@ civic account via any Licio surface that exposes it.*
 - **Mitigations:**
   - No Licio wire schema exposes a full address for a user wallet.
     `packages/shared/src/schemas/wallet-api.ts` is truncation-only
-    (`address_truncated`, first-6+last-4; header invariant, unit-tested);
-    `packages/shared/src/schemas/knomosis-api.ts` proposal-signature
-    records carry an "opaque actor reference (wallet account id) — never
-    an address". The only full addresses in the API contracts are
-    platform contract/bridge addresses from the pinned manifest.
+    (`address_truncated`, first-6+last-4; header invariant, unit-tested); A full address appears where the ledger makes it public: a
+    payout's recipient and the message a member is about to sign. The other full
+    addresses are platform contract/bridge addresses from the pinned manifest.
   - At rest, the wallet record stores the financial-domain HMAC + the
     truncation, never the full address
     (`apps/api/src/knomosis/stores.ts` `FinancialWalletRecord`;
