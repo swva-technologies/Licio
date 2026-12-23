@@ -14,17 +14,26 @@ const BOB = '11';
 const room = 7n;
 
 // Half must vote, more than half approve; one turn to vote, one to wait, one to enact.
-const rule = { quorumBps: 5_000n, thresholdBps: 5_000n, window: 1n, delay: 1n, grace: 1n };
+const rule = {
+  quorumBps: 5_000n,
+  thresholdBps: 5_000n,
+  minApprovals: 1n,
+  window: 1n,
+  delay: 1n,
+  grace: 1n,
+};
 const charter = {
   charterHash: new Uint8Array(32),
   exitAddress: new Uint8Array(20),
   charterQuorumBps: rule.quorumBps,
   charterThresholdBps: rule.thresholdBps,
+  charterMinApprovals: rule.minApprovals,
   charterWindow: rule.window,
   charterDelay: rule.delay,
   charterGrace: rule.grace,
   payoutQuorumBps: 0n,
   payoutThresholdBps: 0n,
+  payoutMinApprovals: 0n,
   payoutWindow: 2n,
   payoutDelay: 0n,
   payoutGrace: 1n,

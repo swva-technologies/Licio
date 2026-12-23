@@ -5,7 +5,14 @@ import { type LedgerVoteRecord, ledgerVoteStanding } from '../ledger-vote.js';
 // Ten members, a fifth must vote, more than half must approve; the vote takes
 // turns 5 and 6, the delay turn 7, and it may be enacted in turns 8 and 9.
 const record = (over: Partial<LedgerVoteRecord> = {}): LedgerVoteRecord => ({
-  rule: { quorumBps: 2_000n, thresholdBps: 5_000n, window: 2n, delay: 1n, grace: 2n },
+  rule: {
+    quorumBps: 2_000n,
+    thresholdBps: 5_000n,
+    minApprovals: 1n,
+    window: 2n,
+    delay: 1n,
+    grace: 2n,
+  },
   opened: 5n,
   turn: 5n,
   electorate: 10n,
@@ -45,6 +52,13 @@ describe('ledgerVoteStanding', () => {
     expect(ledgerVoteStanding(record({ ...over, turn: 7n })).state).toBe(
       passing ? 'waiting' : 'rejected',
     );
+  });
+
+  it('counts approvals, not votes, where 2 of 3 must approve', () => {
+    const rule = { ...record().rule, minApprovals: 2n };
+    const three = { rule, electorate: 3n, reject: 0n };
+    expect(ledgerVoteStanding(record({ ...three, approve: 1n, abstain: 2n })).passing).toBe(false);
+    expect(ledgerVoteStanding(record({ ...three, approve: 2n })).passing).toBe(true);
   });
 
   it('says what was done, whatever the turn', () => {

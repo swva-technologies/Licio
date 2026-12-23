@@ -499,6 +499,7 @@ const LawPackBundle = z.object({
   })),
   thresholdRules: z.record(ProposalType, z.object({
     minAffirmativeFraction: z.number().min(0).max(1), // >0.5 majority, ~0.667 supermajority
+    minApprovals: z.number().int().min(1).max(100).optional(), // N of M signers
   })),
   timelockRules: z.record(ProposalType, z.object({
     seconds: z.number().int().positive().max(90 * 24 * 3600),
@@ -2170,9 +2171,9 @@ Consumed cross-workstream endpoints: `POST /knomosis/actions/preflight`, `POST /
 
 These structures are stored inside the law-pack bundle (WS-M.1.3a) and referenced by `RoomGovernanceProfile` policy refs:
 - **Quorum policy:** `{ basis: 'eligible_voters' | 'role_class', minFraction: 0..1 }` per proposal type.
-- **Threshold policy:** `{ minAffirmativeFraction }` per proposal type, above 0 and at most 0.9999, the highest bar the ledger holds (>0.5 majority, ~0.667 supermajority).
+- **Threshold policy:** `{ minAffirmativeFraction, minApprovals? }` per proposal type: the fraction is above 0 and at most 0.9999, the highest bar the ledger holds (>0.5 majority, ~0.667 supermajority), and `minApprovals` is the least number of approvals, 1 where it is left out.
 - **Timelock policy:** `{ seconds: positive, max 90d }` per proposal type.
-- **Multisig policy (role definitions):** `{ signers: address[], n: required, m: total, signingRequired: true }` per role/action.
+- **N of M signers:** `minApprovals: N` in the threshold policy of a room whose voters are the signers (note 24, section 2).
 - **Anti-capture policy:** `{ maxVotingWeightPerAccount, eligibility: { minMembershipDays, minContributions, requireVerifiedIdentity, newWalletCoolingOffDays } }`.
 
 ---

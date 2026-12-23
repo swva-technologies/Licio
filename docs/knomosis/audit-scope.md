@@ -261,7 +261,7 @@ on any of:
 4. **Typed-data or gateway contract version bump** —
    `KNOMOSIS_TYPED_DATA_REGISTRY_VERSION`
    (`packages/shared/src/knomosis/typed-data.ts`) or the pinned
-   `gateway_contract_version` (currently 0.14.22, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
+   `gateway_contract_version` (currently 0.14.28, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
    or how verdicts are interpreted.
 5. **Custody model change** — leaving the non-custodial connector model
    (§17.10) re-opens the full scope.

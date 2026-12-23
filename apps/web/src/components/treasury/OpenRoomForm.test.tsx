@@ -62,7 +62,10 @@ import { OpenRoomForm } from './OpenRoomForm.js';
 
 const rules = Object.fromEntries(
   ['charter', 'payout'].flatMap((kind) =>
-    ['QuorumBps', 'ThresholdBps', 'Window', 'Delay', 'Grace'].map((rule) => [kind + rule, '2000']),
+    ['QuorumBps', 'ThresholdBps', 'MinApprovals', 'Window', 'Delay', 'Grace'].map((rule) => [
+      kind + rule,
+      '2000',
+    ]),
   ),
 );
 

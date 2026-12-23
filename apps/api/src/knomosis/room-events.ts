@@ -36,6 +36,7 @@ export function charterOf(a: CharterFields): GatewayRoom['charter'] {
     charterRule: {
       quorumBps: a.charterQuorumBps,
       thresholdBps: a.charterThresholdBps,
+      minApprovals: a.charterMinApprovals,
       window: a.charterWindow,
       delay: a.charterDelay,
       grace: a.charterGrace,
@@ -43,6 +44,7 @@ export function charterOf(a: CharterFields): GatewayRoom['charter'] {
     payoutRule: {
       quorumBps: a.payoutQuorumBps,
       thresholdBps: a.payoutThresholdBps,
+      minApprovals: a.payoutMinApprovals,
       window: a.payoutWindow,
       delay: a.payoutDelay,
       grace: a.payoutGrace,

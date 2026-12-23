@@ -53,6 +53,9 @@ function strictest(pack: LawPack, types: string[], timing: LedgerVoteTiming): Le
         of((type) => pack.thresholdRules?.[type]?.minAffirmativeFraction),
       ),
     ),
+    minApprovals: BigInt(
+      Math.max(1, ...types.map((type) => pack.thresholdRules?.[type]?.minApprovals ?? 1)),
+    ),
     window: turns(timing.votingSeconds),
     delay: turns(delay),
     grace: turns(timing.executionSeconds),
