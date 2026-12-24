@@ -23,6 +23,7 @@ The working document for workstream TB of [`23-remediation-plan.md`](23-remediat
 - **TB.0 tags the audited commit, not the tip of `main`.** `main` moved after the audit (0.10.6 to 0.10.8), so a tag on its tip would break the acceptance line. The tag goes on `3cb697b`.
 - **TB.5 has an acceptance half that cannot close yet.** The external reader has not been recruited. The document merges on the owner's review, and the external review stays open in this file until it happens. Nothing else waits for it.
 - **Status claims are checked against the current `main`, not the audited commit.** Where a later pull request has already fixed something the audit reported, the unit records it as closed with that evidence.
+- **TB.4 found the July register mostly closed.** The plan's units CR.2, CR.4, CR.5, CR.7 and most of CR.6, CR.8, PF.3 and SG.3 were costed from entries that had already been fixed. `residuals.yaml` carries the evidence. The owner re-costed the plan for this on 2026-12-23, and `23-remediation-plan.md` carries the new figures.
 
 ## Order
 

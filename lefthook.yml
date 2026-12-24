@@ -63,5 +63,7 @@ pre-push:
       run: pnpm lint
     lockfile-lint:
       run: pnpm lint:lockfile
+    residual-register:
+      run: pnpm check:residuals
     policy-doctrine:
       run: pnpm check:policy

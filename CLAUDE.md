@@ -68,6 +68,10 @@ pnpm lint:lockfile                  # lockfile integrity + the pin table matches
 pnpm audit:advisories               # dependency advisories (npm BULK endpoint; classic `pnpm audit` is retired)
 pnpm check:deps                     # dependency budgets      · check:workspace-deps — boundary enforcement
 pnpm check:policy                   # doctrine documents      · check:prod-parity — dev↔prod adapter/env parity
+pnpm check:residuals                # the residual register (docs/planning/residuals.yaml): every entry
+                                    #   has a status, an owner in the plan and evidence STILL in the tree,
+                                    #   so fixing an open entry means updating it in the same change;
+                                    #   `--write` regenerates residuals.md
 pnpm check:audited-writes           # a durable change and its audit row commit in ONE unit
                                     #   (route handlers; NO allowlist — every domain has a transactor,
                                     #   so a new violation has nowhere to be recorded as acceptable)
