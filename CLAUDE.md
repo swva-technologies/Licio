@@ -719,32 +719,47 @@ non-overridable platform legal floor** — it re-scopes WS-K into the
 platform eval/transparency substrate and preserves the pay-to-rank
 firewall + fail-closed crypto in full
 (`docs/planning/22-ai-governed-rooms.md`, `docs/governance/README.md`).
-Status:
 
-| Workstream | Title | Status |
-|------------|-------|--------|
-| WS-0 | Repository foundation | Complete |
-| WS-A | Doctrine and policy | Complete |
-| WS-B | Design system | Complete |
-| WS-C | PWA client application | Complete |
-| WS-D | Identity and privacy | Complete |
-| WS-E | Event pipeline and PWAtt scoring | Complete |
-| WS-F | Ingestion, source model, and search | Complete |
-| WS-G | Forum and conversation | Complete |
-| WS-H | Invariant services (MERI, MFCI, SCOI, GWEI, PHI) | Complete |
-| WS-I | Ranking and distribution | Complete |
-| WS-J | Trust, safety, and abuse operations | Complete (residuals tracked, `docs/trust-safety/README.md`) |
-| WS-K | AI and model governance | Complete (residuals: `docs/ai-governance/README.md`); **re-scoped by WS-U** into the platform eval/transparency substrate |
-| WS-L | Knomosis and wallets | Complete (residuals: `docs/knomosis/README.md`; external debt: EXT-001); behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
-| WS-M | Treasury and governance | Complete (residuals: `docs/treasury/README.md`; external debt: EXT-001, EXT-002, EXT-003); behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
-| WS-N | Compliance | Complete (residuals: `docs/compliance/README.md`); fail-closed with ZERO policies populated until counsel authors them |
-| WS-O | Security and reliability | Planned (WS-O.4.5 adversarial hardening shipped) |
-| WS-P | Experimentation and launch | Planned |
-| WS-Q | Content–room ownership and visibility | Complete |
-| WS-R | Offline content availability (LCAP v0.2) | Core + transports shipped; physical-device field confirmation remains |
-| WS-S | Private P2P rooms (E2EE) | Shipped through the live WebRTC carrier + update channel; residuals tracked (`docs/private-p2p/README.md`) |
-| WS-T | Conversation as comments | Complete (incl. challenge resolution — the governed debate adjudicator) |
-| WS-U | AI-governed rooms (redesign) | Runtime shipped (see `docs/governance/README.md`; external debt: EXT-002) |
+Status is a claim about evidence, not about how much is written:
+
+| Status | Meaning |
+|--------|---------|
+| Proved | A machine-checked theorem holds and is tied to the shipped code.  Nothing in Licio is there yet |
+| Real | Built, and tested in CI against the real system it runs on (Postgres, Redis, browsers, the Knomosis gateway) |
+| Fake | Built, but an outside system it needs is replaced by a stand-in in every test |
+| Shadow | Computed and stored; it changes neither the feed nor any enforcement |
+| Frozen | No new work until its unfreeze condition holds |
+| Planned | Not built |
+
+A row may name more than one, each with the part it covers; `Real; Fake: email`
+means everything but email is tested for real.  Every row cites a test, a gate
+or an entry of `docs/planning/residuals.md`, and `scripts/status-table.test.ts`
+fails when a citation is gone or `README.md` states another status.
+
+| Workstream | Title | Status | Evidence |
+|------------|-------|--------|----------|
+| WS-0 | Repository foundation | Real | `scripts/gate-fixtures.test.ts`, `.github/workflows/ci.yml`; nothing is deployed yet (DEC-007) |
+| WS-A | Doctrine and policy | Real | `check:policy` |
+| WS-B | Design system | Real | `apps/web/e2e/design-system.spec.ts`, `check:a11y-hue-usage` |
+| WS-C | PWA client application | Real | `apps/web/e2e/smoke.test.ts`, `apps/web/e2e/offline.spec.ts`, `apps/web/e2e/csp.test.ts`; some components are not mounted (JUL-114 to JUL-117) |
+| WS-D | Identity and privacy | Real; Fake: email, object storage | `apps/api/src/identity/__tests__/drizzle-store.integration.test.ts`, `apps/api/src/identity/__tests__/redis-stores.integration.test.ts`; DEC-005, JUL-068 |
+| WS-E | Event pipeline and PWAtt scoring | Real | `apps/api/src/events/__tests__/drizzle-event-stores.integration.test.ts`, `apps/api/src/events/__tests__/redis-event-stores.integration.test.ts`; the scoring has never been validated (DEC-001, DEC-002, DEC-004, DEC-010) |
+| WS-F | Ingestion, source model, and search | Real; Fake: publisher sites, embedding server | `apps/api/src/__tests__/ingestion-integration.test.ts`, `apps/api/src/__tests__/ingestion-robots-fetch.test.ts`; JUL-050 |
+| WS-G | Forum and conversation | Real; Fake: object storage | `apps/api/src/__tests__/forum-integration.test.ts`; JUL-043 |
+| WS-H | Invariant services (MERI, MFCI, SCOI, GWEI, PHI) | Real: MERI; Shadow: every other invariant | `apps/api/src/invariants/__tests__/drizzle-invariant-stores.integration.test.ts`; DEC-002, JUL-112 |
+| WS-I | Ranking and distribution | Real | `apps/api/src/__tests__/ranking-integration.test.ts`, `check:neutrality`; DEC-002, DEC-008 |
+| WS-J | Trust, safety, and abuse operations | Real; Fake: malware reputation, on-call paging | `apps/api/src/__tests__/moderation-integration.test.ts`; residuals: `docs/trust-safety/README.md` |
+| WS-K | AI and model governance | Real; Fake: the models | `apps/api/src/__tests__/ai-governance-integration.test.ts`; residuals: `docs/ai-governance/README.md`; **re-scoped by WS-U** into the platform eval/transparency substrate |
+| WS-L | Knomosis and wallets | Real: the gateway; Fake: the ledger behind it | `apps/api/src/__tests__/knomosis-gateway-contract.test.ts`; external debt: EXT-001; residuals: `docs/knomosis/README.md`; behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
+| WS-M | Treasury and governance | Real: the database; Fake: the ledger | `apps/api/src/__tests__/treasury-integration.test.ts`; external debt: EXT-001, EXT-002, EXT-003; residuals: `docs/treasury/README.md`; behind the same flags |
+| WS-N | Compliance | Real; Fake: sanctions screening, identity checks | `apps/api/src/__tests__/compliance-integration.test.ts`; DEC-012; residuals: `docs/compliance/README.md`; fail-closed with ZERO policies populated until counsel authors them |
+| WS-O | Security and reliability | Planned | `docs/planning/16-security-and-reliability.md`; only the adversarial corpus exists (`check:adversarial`) |
+| WS-P | Experimentation and launch | Planned | `docs/planning/17-experimentation-and-launch.md` |
+| WS-Q | Content–room ownership and visibility | Real | `apps/web/e2e/content-room.bff.spec.ts`, `apps/api/src/ingestion/__tests__/private-room-story-visibility.integration.test.ts` |
+| WS-R | Offline content availability (LCAP v0.2) | Real: core, server and WebRTC; Fake: phone radios; Frozen: the Android courier | `apps/api/src/__tests__/lcap-store-contract.test.ts`, `apps/web/e2e/webrtc-loopback.spec.ts`, `check:lcap-scheduler`; physical-device field confirmation remains |
+| WS-S | Private P2P rooms (E2EE) | Frozen | JUL-063; `apps/web/e2e/private-mesh.realwebrtc.spec.ts` stays green; residuals: `docs/private-p2p/README.md` |
+| WS-T | Conversation as comments | Real; Fake: the debate model | `apps/web/e2e/comments.bff.spec.ts`, `apps/api/src/__tests__/debate-store-contract.test.ts` |
+| WS-U | AI-governed rooms (redesign) | Real; Fake: the models | `apps/api/src/__tests__/governance-integration.test.ts`, `check:governance-kyc`; external debt: EXT-002; DEC-012; residuals: `docs/governance/README.md` |
 
 Read the per-workstream planning document under `docs/planning/`
 before starting new work.  The master index at
@@ -827,9 +842,8 @@ Concretely:
   workstream document or the per-workstream `docs/*/README.md` residual
   note (where this project already tracks residuals).  Never leave in-source
   TODOs that age out with the surrounding workstream.
-- A capability or status claim (a "Complete" workstream in the
-  Implementation-roadmap table, a "production binding", a lifted shadow
-  gate) while the path is non-functional → **make the path functional**,
+- A capability or status claim (a status in the Implementation-roadmap
+  table, a "production binding", a lifted shadow gate) while the path is non-functional → **make the path functional**,
   never qualify the claim with a stub-status caveat.
 
 The single legitimate exception is when the documentation describes a

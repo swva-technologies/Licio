@@ -1557,7 +1557,7 @@ entries:
       - path: apps/api/src/knomosis/pin.config.json
         contains: '"chain_name": "Knomosis ledger (in-memory gateway)"'
       - path: CLAUDE.md
-        contains: "external debt: EXT-001);"
+        contains: "external debt: EXT-001; residuals"
       - path: README.md
         contains: "waiting on Knomosis: EXT-001 in"
       - path: docs/knomosis/README.md
@@ -1577,7 +1577,7 @@ entries:
       - path: apps/api/src/treasury/payout-limits.ts
         contains: const verdict = evaluateTreasuryAction(
       - path: CLAUDE.md
-        contains: "external debt: EXT-001, EXT-002, EXT-003)"
+        contains: "external debt: EXT-001, EXT-002, EXT-003; residuals"
       - path: README.md
         contains: "waiting on Knomosis: EXT-002 in"
       - path: docs/governance/README.md

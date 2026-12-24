@@ -306,25 +306,36 @@ adapter.
 
 ### Workstream status
 
-| Workstream | Status |
-| --- | --- |
-| WS-0 – WS-C — repository foundation, doctrine/policy, design system, PWA client | Complete |
-| WS-D — identity, accounts, and privacy | Complete |
-| WS-E — event pipeline and PWAtt | Complete; PWAtt shadow stage lifted into a bounded ranking input |
-| WS-F — ingestion, source model, and search | Complete |
-| WS-G / WS-T — forum, conversation-as-comments, and challenge resolution | Complete; the debate adjudicator runs the governed LLM leg with a deterministic fallback |
-| WS-H — core invariant services | Complete; MERI enforced live in every environment, the rest promotion-gated |
-| WS-I — ranking and distribution | Complete |
-| WS-J — trust, safety, and abuse operations | Complete; selected residual E2E/affordance work tracked in docs |
-| WS-K — AI and model governance | Complete; re-scoped by WS-U into the platform evaluation/transparency substrate for community models; residuals tracked in docs |
-| WS-Q — content-room ownership and visibility | Complete |
-| WS-U — AI-governed rooms | Doctrine ratified; the bounded-autonomy runtime shipped — elections, model proposal/ratification, the LLM moderation model in its deterministic wrapper, lawmaking facilitation, and the kernel-backed treasury core behind the fail-closed crypto flags; external debt, waiting on Knomosis: EXT-002 in [the register](docs/planning/residuals.md) |
-| WS-R — LCAP offline content availability | Core protocol, client/server I/O, transport seams, native courier shell, and simulator-tested live transports shipped; remaining emphasis is physical-device field confirmation |
-| WS-S — private-P2P rooms | Foundation, crypto, reducer, sync plane, blind rendezvous, live WebRTC carrier (real-browser convergence E2E included), hardened update channel, and server→private migration shipped; residuals (physical-radio field confirmation, an audited MLS build) tracked in docs |
-| WS-L — Knomosis gateway, wallets, and receipts | Complete behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags: wallet link (SIWE + ECDSA/EIP-1271), no-blind-signing EIP-712 preview, the `knomosis-gateway` preflight→submit→reconcile pipeline, ranking-firewalled standing reads, five emergency kill switches, and K1 governance simulation; residuals tracked in `docs/knomosis/README.md`; external debt, waiting on Knomosis: EXT-001 in [the register](docs/planning/residuals.md) |
-| WS-M — treasury and governance | Complete behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags: the governance lifecycle (charters, law-packs, live readiness + the full mode machine), the real-asset room treasury with payment intents and three-source reconciliation, proposals with challenges whose votes and payouts are on the Knomosis ledger, action budgets, the hash-chained audit log, and the member/steward web surfaces; residuals tracked in `docs/treasury/README.md`; external debt, waiting on Knomosis: EXT-001, EXT-002 and EXT-003 in [the register](docs/planning/residuals.md) |
-| WS-N — compliance | Complete, fail-closed by construction: the identity-free jurisdiction engine (region is **declared, never detected** — §19.1), the real sanctions/fraud/jurisdiction compliance port behind the WS-L/WS-M preflights, the guarded financial-compliance case system + fraud queue, SAR and lawful-access records (counsel-gated), versioned risk disclosures with an acknowledgment gate, hash-chained erasure-safe audit, and compliance-grade retention; every region stays blocked until counsel populates its jurisdiction policy — residuals tracked in `docs/compliance/README.md` |
-| WS-O / WS-P | Planned or partially seeded; the WS-O adversarial suite, WS-P Core-Web-Vitals telemetry sink, and BFF-in-the-loop E2E harness exist |
+Each status says what the evidence is: **Real** is tested in CI against the real
+system it runs on; **Fake** has only been tested against a stand-in for an outside
+system; **Shadow** is computed but changes neither the feed nor any enforcement;
+**Frozen** gets no new work; **Planned** is not built. The tests and open debts behind each row are
+in the roadmap table of [`CLAUDE.md`](CLAUDE.md).
+
+| Workstream | Status | What is built |
+| --- | --- | --- |
+| WS-0 — Repository foundation | Real | Monorepo, toolchain, CI and the static gates |
+| WS-A — Doctrine and policy | Real | Doctrine and policy documents |
+| WS-B — Design system | Real | Tokens, themes and accessible primitives |
+| WS-C — PWA client application | Real | The installable, offline-first client |
+| WS-D — Identity and privacy | Real; Fake: email, object storage | Accounts, sessions, passkeys, wallet sign-in and data rights |
+| WS-E — Event pipeline and PWAtt scoring | Real | Aggregate-only event pipeline; PWAtt is a bounded ranking input |
+| WS-F — Ingestion, source model, and search | Real; Fake: publisher sites, embedding server | Submission, safe fetching, deduplication and search |
+| WS-G — Forum and conversation | Real; Fake: object storage | Rooms, threads, evidence and the composer |
+| WS-H — Invariant services (MERI, MFCI, SCOI, GWEI, PHI) | Real: MERI; Shadow: every other invariant | MERI is enforced live in every environment; the others are computed and logged until the promotion gate admits them |
+| WS-I — Ranking and distribution | Real | The eight-stage, replayable feed pipeline |
+| WS-J — Trust, safety, and abuse operations | Real; Fake: malware reputation, on-call paging | Reports, moderation, appeals and incidents; selected residuals tracked in docs |
+| WS-K — AI and model governance | Real; Fake: the models | Re-scoped by WS-U into the platform evaluation and transparency substrate for community models; residuals tracked in docs |
+| WS-L — Knomosis and wallets | Real: the gateway; Fake: the ledger behind it | Behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags: wallet link (SIWE + ECDSA/EIP-1271), no-blind-signing EIP-712 preview, the `knomosis-gateway` preflight→submit→reconcile pipeline, ranking-firewalled standing reads, five emergency kill switches, and K1 governance simulation; residuals tracked in `docs/knomosis/README.md`; external debt, waiting on Knomosis: EXT-001 in [the register](docs/planning/residuals.md) |
+| WS-M — Treasury and governance | Real: the database; Fake: the ledger | Behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags: the governance lifecycle (charters, law-packs, live readiness + the full mode machine), the real-asset room treasury with payment intents and three-source reconciliation, proposals with challenges whose votes and payouts are on the Knomosis ledger, action budgets, the hash-chained audit log, and the member/steward web surfaces; residuals tracked in `docs/treasury/README.md`; external debt, waiting on Knomosis: EXT-001, EXT-002 and EXT-003 in [the register](docs/planning/residuals.md) |
+| WS-N — Compliance | Real; Fake: sanctions screening, identity checks | Fail-closed by construction: the identity-free jurisdiction engine (region is **declared, never detected** — §19.1), the real sanctions/fraud/jurisdiction compliance port behind the WS-L/WS-M preflights, the guarded financial-compliance case system + fraud queue, SAR and lawful-access records (counsel-gated), versioned risk disclosures with an acknowledgment gate, hash-chained erasure-safe audit, and compliance-grade retention; every region stays blocked until counsel populates its jurisdiction policy — residuals tracked in `docs/compliance/README.md` |
+| WS-O — Security and reliability | Planned | The adversarial suite and the BFF-in-the-loop E2E harness exist |
+| WS-P — Experimentation and launch | Planned | The Core Web Vitals telemetry sink exists |
+| WS-Q — Content–room ownership and visibility | Real | Every story and thread belongs to a room, whose visibility governs it |
+| WS-R — Offline content availability (LCAP v0.2) | Real: core, server and WebRTC; Fake: phone radios; Frozen: the Android courier | Core protocol, client/server I/O, transport seams, native courier shell, and simulator-tested live transports shipped; remaining emphasis is physical-device field confirmation |
+| WS-S — Private P2P rooms (E2EE) | Frozen | Foundation, crypto, reducer, sync plane, blind rendezvous, live WebRTC carrier (real-browser convergence E2E included), hardened update channel, and server→private migration shipped; residuals (physical-radio field confirmation, an audited MLS build) tracked in docs |
+| WS-T — Conversation as comments | Real; Fake: the debate model | Comments and challenge resolution; the debate adjudicator runs the governed LLM leg with a deterministic fallback |
+| WS-U — AI-governed rooms (redesign) | Real; Fake: the models | Doctrine ratified; the bounded-autonomy runtime shipped — elections, model proposal/ratification, the LLM moderation model in its deterministic wrapper, lawmaking facilitation, and the kernel-backed treasury core behind the fail-closed crypto flags; external debt, waiting on Knomosis: EXT-002 in [the register](docs/planning/residuals.md) |
 
 ## Architecture
 
