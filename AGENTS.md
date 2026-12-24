@@ -114,7 +114,8 @@ pnpm check:no-p2p-server-content    # WS-S umbrella: no private-room content on 
                                     #   p2p-endpoint-rejections, p2p-ranking-exclusion, p2p-search-exclusion, p2p-mls-wrapper
 pnpm check:update-channel           # private-mode bundle verified BEFORE activation (untrusted ⇒ rooms locked)
 pnpm check:no-applause              # no likes/votes/karma/reactions anywhere user-facing
-pnpm check:no-raw-egress            # no raw attention traces leave the browser (all planes)
+pnpm check:no-raw-egress            # no raw attention traces leave the browser (all planes); only
+                                    #   apps/web/src/lib/attention-egress.ts may send attention data
 pnpm check:knomosis-pins            # non-local Knomosis deployments pin real finality values
 pnpm check:sw                       # service-worker security scan (run after a web build)
 pnpm run sbom                       # CycloneDX SBOM (`run` required — pnpm 11's builtin `sbom` shadows it)
@@ -602,7 +603,7 @@ write code here.
 | Network | Strict CSP, CORS, HSTS | `security-headers.ts` middleware + `check:csp-parity` | `middleware/security-headers.ts` |
 | Session | HttpOnly `__Host-` cookies, serialized CSRF | `csrf.ts` middleware + `api.ts` client | `middleware/csrf.ts`, `lib/api.ts` |
 | Data | AES-256-GCM draft encryption (non-extractable key) | `draft-crypto.ts` + zod on every boundary | `offline/draft-crypto.ts` |
-| Privacy | assertNoRawEgress + bucketed aggregates only | `check:no-raw-egress` CI gate | `signals/privacy.ts` |
+| Privacy | assertNoRawEgress + bucketed aggregates only | `check:no-raw-egress` CI gate | `signals/privacy.ts`, `lib/attention-egress.ts` |
 | Resilience | Eviction detection, quarantine, rage-loop dampening | Unit + E2E tests | `offline/eviction.ts`, `signals/return-tracker.ts` |
 | Service worker | Same-origin importScripts, TT policy injection | `check:sw` CI gate | `scripts/inject-sw-trusted-types.ts` |
 

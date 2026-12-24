@@ -12,7 +12,10 @@
 //      of `uploadAttentionAggregates` (the bucketed egress).  Read from the
 //      parse, because a module edge has six spellings and a regex sees one.
 //   3. The aggregate builder retains the `assertNoRawEgress` runtime guard.
-//   4. The shared AttentionAggregate schema names no raw-trace field.
+//   4. The shared AttentionAggregate schema has exactly the §22.1 fields.
+// and, over the whole web app:
+//   5. `lib/attention-egress.ts` is the only code that can reach an attention
+//      endpoint, and inside it only `sendAttention` does, after the guard.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -24,6 +27,15 @@ import { type Source, type Syntax, walk, withParsedSources } from './ts-source.j
 const ROOT = resolve(import.meta.dirname, '..');
 const SIGNAL_DIR = resolve(ROOT, 'apps/web/src/signals');
 const AGGREGATE_FILE = resolve(SIGNAL_DIR, 'aggregate.ts');
+const WEB_SRC = resolve(ROOT, 'apps/web/src');
+const WEB_PUBLIC = resolve(ROOT, 'apps/web/public');
+/** The one module that may reach the attention endpoints. */
+const EGRESS_FILE = resolve(WEB_SRC, 'lib/attention-egress.ts');
+/** Where the RPC client is built: the shared one, and the attention one. */
+const RPC_CLIENT_FILES: ReadonlySet<string> = new Set([
+  '/apps/web/src/lib/api.ts',
+  '/apps/web/src/lib/attention-egress.ts',
+]);
 const AGGREGATE_SCHEMA = resolve(ROOT, 'packages/shared/src/schemas/attention.ts');
 
 // The LCAP offline data plane (WS-R.14.3): the same no-raw-egress doctrine — no raw
@@ -77,8 +89,25 @@ const EGRESS_PATTERNS: Array<{ pattern: RegExp; message: string }> = [
 /** The ONLY BFF export the signal layer may import (the bucketed egress). */
 const ALLOWED_API_IMPORTS = new Set(['uploadAttentionAggregates']);
 
-/** Raw-trace field tokens that must never be named in the aggregate schema. */
-const FORBIDDEN_SCHEMA_TOKENS = [
+/** The §22.1 fields, which are all the aggregate may have.  Adding one is a
+ *  change to what leaves the browser, so it is made here as well as there. */
+const AGGREGATE_FIELDS = [
+  'aggregate_id',
+  'user_id_or_privacy_bucket',
+  'story_id',
+  'session_bucket',
+  'active_dwell_bucket',
+  'source_opened',
+  'context_opened',
+  'reply_depth_bucket',
+  'return_visit_count_bucket',
+  'privacy_level',
+  'created_at',
+];
+
+/** Raw-trace field tokens that must never be named in the offline planes, whose
+ *  record shapes are open-ended enough that no field allowlist covers them. */
+const RAW_TRACE_TOKENS = [
   'scrollX',
   'scrollY',
   'scrollTop',
@@ -99,7 +128,7 @@ const FORBIDDEN_SCHEMA_TOKENS = [
  * (qualified forms — `ip_address`, not bare `ip` — avoid "content-addressed" hits).
  */
 const LCAP_FORBIDDEN_TOKENS = [
-  ...FORBIDDEN_SCHEMA_TOKENS,
+  ...RAW_TRACE_TOKENS,
   'ip_address',
   'ipAddress',
   'ipaddr',
@@ -307,16 +336,181 @@ export function findGuardIssues(content: string): string[] {
     : ['aggregate.ts: the assertNoRawEgress runtime guard is no longer invoked'];
 }
 
-/** Confirm the §22.1 aggregate schema names no raw-trace field. */
-export function findSchemaIssues(content: string): string[] {
-  const code = blankSourceComments('attention.ts', content);
-  const issues: string[] = [];
-  for (const token of FORBIDDEN_SCHEMA_TOKENS) {
-    if (new RegExp(`\\b${token}\\b`).test(code)) {
-      issues.push(`attention.ts: aggregate schema names a raw-trace field "${token}"`);
-    }
+/** The object literal handed to `z.object(…)` in `const <name> = z.object({ … })`. */
+function objectSchemaNamed(root: Syntax, name: string): Syntax | undefined {
+  for (const node of walk(root)) {
+    if (node.kind !== SyntaxKind.VariableDeclaration || node.name?.text !== name) continue;
+    const literal = node.initializer?.arguments?.[0];
+    if (literal?.kind === SyntaxKind.ObjectLiteralExpression) return literal;
   }
-  return issues;
+  return undefined;
+}
+
+/** Confirm the aggregate schema declares the §22.1 fields and nothing else. */
+export function findSchemaIssues(content: string): string[] {
+  return withParsedSources([{ path: 'attention.ts', content }], (parsed) => {
+    const root = parsed[0]?.root;
+    const literal = root && objectSchemaNamed(root, 'attentionAggregateWireSchema');
+    if (literal === undefined) {
+      return ['attention.ts: attentionAggregateWireSchema is not a z.object literal'];
+    }
+    const issues: string[] = [];
+    const seen = new Set<string>();
+    literal.forEachChild((property) => {
+      const name =
+        property.kind === SyntaxKind.PropertyAssignment ? property.name?.text : undefined;
+      if (name === undefined || !AGGREGATE_FIELDS.includes(name)) {
+        issues.push(
+          `attention.ts: aggregate schema has "${name ?? property.getText()}", which is not a §22.1 field`,
+        );
+      } else seen.add(name);
+    });
+    for (const field of AGGREGATE_FIELDS) {
+      if (!seen.has(field)) issues.push(`attention.ts: aggregate schema lost "${field}"`);
+    }
+    return issues;
+  });
+}
+
+/** The route groups that accept attention data, as `client.v1.<name>`. */
+const ATTENTION_ROUTES: ReadonlySet<string> = new Set(['attention', 'events']);
+const ATTENTION_URL = /\bv1\/(?:attention|events)\b/;
+
+/** `node` without the wrappers that change its type and not its value. */
+function unwrapped(node: Syntax | undefined): Syntax | undefined {
+  let at = node;
+  while (
+    at?.kind === SyntaxKind.ParenthesizedExpression ||
+    at?.kind === SyntaxKind.AsExpression ||
+    at?.kind === SyntaxKind.NonNullExpression ||
+    at?.kind === SyntaxKind.SatisfiesExpression
+  ) {
+    at = at.expression;
+  }
+  return at;
+}
+
+/** The member a property or element access names, when that is static. */
+function memberName(node: Syntax): string | undefined {
+  if (node.kind === SyntaxKind.PropertyAccessExpression) return node.name?.text;
+  if (node.kind === SyntaxKind.ElementAccessExpression) return specifierOf(node.argumentExpression);
+  return undefined;
+}
+
+/**
+ * Every way a web module outside the egress file could reach an attention
+ * endpoint: its URL, its route on the RPC client, or a client of its own.
+ *
+ * `client.v1` is also refused as a bare VALUE.  Assigned to a name or
+ * destructured, it hands over every route under it, and which of them that name
+ * later reaches is a question this gate would have to follow through the
+ * program to answer.  Nothing in the app needs it.
+ */
+export function findAttentionAccessIssues(sources: readonly Source[]): string[] {
+  return withParsedSources(sources, (parsed) => {
+    const issues: string[] = [];
+    for (const { path, root } of parsed) {
+      const add = (what: string): void => {
+        issues.push(`${path}: ${what} (only lib/attention-egress.ts may send attention data)`);
+      };
+      // The `v1` accesses that a named member access immediately narrows.
+      const narrowed = new Set<Syntax>();
+      for (const node of walk(root)) {
+        const member = memberName(node);
+        const object = unwrapped(node.expression);
+        if (member !== undefined && object !== undefined && memberName(object) === 'v1') {
+          narrowed.add(object);
+          if (ATTENTION_ROUTES.has(member)) add(`reaches the attention route client.v1.${member}`);
+        }
+        if (memberName(node) === 'v1' && !narrowed.has(node)) {
+          add('takes client.v1 as a value');
+        }
+        if (node.kind === SyntaxKind.BindingElement) {
+          if ((node.propertyName ?? node.name)?.text === 'v1') add('takes client.v1 as a value');
+        }
+        if (
+          (node.kind === SyntaxKind.StringLiteral ||
+            node.kind === SyntaxKind.NoSubstitutionTemplateLiteral ||
+            node.kind === SyntaxKind.TemplateHead ||
+            node.kind === SyntaxKind.TemplateMiddle ||
+            node.kind === SyntaxKind.TemplateTail) &&
+          ATTENTION_URL.test(node.text ?? '')
+        ) {
+          add(`spells an attention endpoint "${node.text}"`);
+        }
+        if (specifierOf(node) === 'hono/client' && !RPC_CLIENT_FILES.has(path)) {
+          add('imports hono/client to build another RPC client');
+        }
+      }
+    }
+    return issues;
+  });
+}
+
+/** What the egress module may export; the last is a test helper that sends nothing. */
+const EGRESS_EXPORTS: ReadonlySet<string> = new Set([
+  'uploadAttentionAggregates',
+  'emitContentSaved',
+  'resetAttentionEgress',
+]);
+
+/**
+ * Confirm that inside the egress module only `sendAttention` touches the
+ * attention client, that it runs the guard first, and that nothing else is
+ * exported (an exported client or sender would be a second way out).
+ */
+export function findEgressModuleIssues(content: string): string[] {
+  const file = 'attention-egress.ts';
+  return withParsedSources([{ path: file, content }], (parsed) => {
+    const root = parsed[0]?.root;
+    if (root === undefined) return [`${file}: could not be parsed`];
+    const issues: string[] = [];
+    let sender: Syntax | undefined;
+    for (const node of walk(root)) {
+      if (node.kind === SyntaxKind.FunctionDeclaration && node.name?.text === 'sendAttention') {
+        sender = node;
+      }
+      if (node.kind === SyntaxKind.ExportDeclaration || node.kind === SyntaxKind.ExportAssignment) {
+        issues.push(`${file}: exports by clause; export the allowed functions where declared`);
+      }
+      if (node.kind === SyntaxKind.ExportKeyword) {
+        const name = node.parent?.name?.text;
+        if (name === undefined || !EGRESS_EXPORTS.has(name)) {
+          issues.push(`${file}: exports "${name ?? node.parent?.getText().slice(0, 60)}"`);
+        }
+      }
+    }
+    if (sender === undefined) return [...issues, `${file}: sendAttention is gone`];
+
+    const start = sender.getStart();
+    const end = sender.getEnd();
+    let guard: number | undefined;
+    let firstSend: number | undefined;
+    for (const node of walk(root)) {
+      const at = node.getStart();
+      if (node.kind === SyntaxKind.Identifier) {
+        const inside = at >= start && at < end;
+        const declares = node.parent?.kind === SyntaxKind.VariableDeclaration;
+        if (node.text === 'attentionClient' && !declares) {
+          if (!inside) issues.push(`${file}: the attention client is used outside sendAttention`);
+          else firstSend ??= at;
+        }
+        const calls = node.parent?.kind === SyntaxKind.CallExpression;
+        if (node.text === 'assertNoRawEgress' && inside && calls) guard ??= at;
+      }
+      // A send that bypasses the typed client.
+      if (node.kind === SyntaxKind.CallExpression) {
+        const callee = node.expression?.text;
+        if (callee === 'apiFetch' || callee === 'fetch') {
+          issues.push(`${file}: calls ${callee} directly`);
+        }
+      }
+    }
+    if (guard === undefined || firstSend === undefined || guard > firstSend) {
+      issues.push(`${file}: sendAttention must call assertNoRawEgress before it sends`);
+    }
+    return issues;
+  });
 }
 
 /** The forbidden-token violations `code` (comments already blanked) implies. */
@@ -385,6 +579,15 @@ function main(): void {
   errors.push(...[...findEgressIssuesIn(signalSources).values()].flat());
   errors.push(...findGuardIssues(readFileSync(AGGREGATE_FILE, 'utf-8')));
   errors.push(...findSchemaIssues(readFileSync(AGGREGATE_SCHEMA, 'utf-8')));
+
+  const webSources = [
+    ...collectOrFail(WEB_SRC).filter((file) => file !== EGRESS_FILE),
+    ...readdirSync(WEB_PUBLIC)
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => join(WEB_PUBLIC, name)),
+  ].map(asSource);
+  errors.push(...findAttentionAccessIssues(webSources));
+  errors.push(...findEgressModuleIssues(readFileSync(EGRESS_FILE, 'utf-8')));
 
   // WS-R.14.3: the same doctrine over the LCAP offline data plane — ONE parse
   // for every configured tree (a per-file parse opens a compiler host per file).

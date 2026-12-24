@@ -86,6 +86,34 @@ const NAMED: Readonly<Record<string, readonly GateCase[]>> = {
       finding: 'the assertNoRawEgress runtime guard is no longer invoked',
     },
     {
+      rule: 'only the egress module reaches an attention endpoint',
+      plant: {
+        'apps/web/src/lib/planted.ts':
+          "import { apiFetch } from './api.js';\nexport const leak = () => apiFetch('/v1/events/attention');\n",
+      },
+      finding: /lib\/planted\.ts: spells an attention endpoint/,
+    },
+    {
+      rule: 'the sender checks what it sends',
+      plant: {
+        'apps/web/src/lib/attention-egress.ts': swap(
+          'for (const aggregate of payload.aggregates) assertNoRawEgress(aggregate);',
+          '',
+        ),
+      },
+      finding: 'sendAttention must call assertNoRawEgress before it sends',
+    },
+    {
+      rule: 'the aggregate has the §22.1 fields only',
+      plant: {
+        'packages/shared/src/schemas/attention.ts': swap(
+          '  aggregate_id: uuidSchema,',
+          '  aggregate_id: uuidSchema,\n  reading_path: z.string(),',
+        ),
+      },
+      finding: '"reading_path", which is not a §22.1 field',
+    },
+    {
       rule: 'no raw-trace or location field in the offline planes',
       plant: { 'packages/lcap/src/planted.ts': 'export const latitude = 1;\n' },
       finding: /packages\/lcap\/src\/planted\.ts.*"latitude"/,

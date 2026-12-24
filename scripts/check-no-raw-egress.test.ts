@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  findAttentionAccessIssues,
   findEgressIssues,
+  findEgressModuleIssues,
   findGuardIssues,
   findLcapEgressIssues,
   findSchemaIssues,
@@ -109,16 +113,108 @@ describe('findGuardIssues', () => {
 });
 
 describe('findSchemaIssues', () => {
-  it('passes a bucket-only schema', () => {
-    const content =
-      'z.object({ active_dwell_bucket: dwellBucketSchema, source_opened: z.boolean() })';
-    expect(findSchemaIssues(content)).toEqual([]);
+  const real = readFileSync(
+    resolve(import.meta.dirname, '../packages/shared/src/schemas/attention.ts'),
+    'utf-8',
+  );
+
+  it('passes the shipped schema', () => {
+    expect(findSchemaIssues(real)).toEqual([]);
   });
 
-  it('flags a raw-trace field in the schema', () => {
-    expect(findSchemaIssues('z.object({ scrollY: z.number() })')).toEqual([
-      expect.stringContaining('scrollY'),
+  it.each([
+    ['a field with a raw-trace name', 'scrollY: z.number(),'],
+    ['a field with an innocent name', 'reading_path: z.string(),'],
+    ['a spread', '...moreFields,'],
+  ])('flags %s', (_name, field) => {
+    const widened = real.replace(
+      '  aggregate_id: uuidSchema,',
+      `  aggregate_id: uuidSchema,\n  ${field}`,
+    );
+    expect(findSchemaIssues(widened)).toEqual([expect.stringContaining('not a §22.1 field')]);
+  });
+
+  it('flags a lost field, and a schema it cannot find', () => {
+    expect(findSchemaIssues(real.replace('  aggregate_id: uuidSchema,', ''))).toEqual([
+      expect.stringContaining('lost "aggregate_id"'),
     ]);
+    expect(findSchemaIssues('export const other = 1;')).toHaveLength(1);
+  });
+});
+
+describe('findAttentionAccessIssues', () => {
+  const issuesIn = (content: string, path = '/apps/web/src/lib/leak.ts') =>
+    findAttentionAccessIssues([{ path, content }]);
+
+  it.each([
+    ['the RPC route', 'void client.v1.attention.aggregates.$post({ json });'],
+    ['the events route', 'void client.v1.events.attention.$post({ json });'],
+    ['a computed member', "void client['v1']['attention'];"],
+    ['a cast', 'void (client.v1 as any).attention;'],
+    ['a cast of the client', 'void (client as any).v1.events;'],
+    ['optional chaining', 'void client?.v1?.attention;'],
+    ['an alias of v1', 'const v = client.v1 as any; v.attention.aggregates.$post({ json });'],
+    ['destructuring', 'const { attention } = client.v1 as any;'],
+    ['nested destructuring', 'const { v1: { attention } } = client as any;'],
+    ['a computed route name', 'void (client.v1 as any)[name];'],
+    ['a URL', "void apiFetch('/v1/attention/aggregates', init);"],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the placeholder is the source under test
+    ['a templated URL', 'void apiFetch(`${API_BASE}/v1/events/attention`, init);'],
+    ['a beacon', "navigator.sendBeacon('/v1/events/attention', blob);"],
+    ['a client of its own', "import { hc } from 'hono/client';"],
+    ['a lazy client of its own', "const { hc } = await import('hono/client');"],
+  ])('flags %s', (_name, content) => {
+    expect(issuesIn(content)).not.toEqual([]);
+  });
+
+  it.each([
+    ['another route', 'void client.v1.feed.$get({ query });'],
+    ['an unrelated member of the same name', 'void state.events.length; void item.attention;'],
+    ['another URL', "void apiFetch('/v1/private-rooms');"],
+    ['a comment', '// see POST /v1/events/attention\nexport const x = 1;'],
+  ])('permits %s', (_name, content) => {
+    expect(issuesIn(content)).toEqual([]);
+  });
+
+  it('permits the shared client module to build the RPC client', () => {
+    expect(issuesIn("import { hc } from 'hono/client';", '/apps/web/src/lib/api.ts')).toEqual([]);
+  });
+});
+
+describe('findEgressModuleIssues', () => {
+  const real = readFileSync(
+    resolve(import.meta.dirname, '../apps/web/src/lib/attention-egress.ts'),
+    'utf-8',
+  );
+  const guard = 'for (const aggregate of payload.aggregates) assertNoRawEgress(aggregate);';
+
+  it('passes the shipped module', () => {
+    expect(findEgressModuleIssues(real)).toEqual([]);
+  });
+
+  it.each([
+    ['the guard removed', real.replace(guard, ''), 'must call assertNoRawEgress'],
+    [
+      'the guard only named',
+      real.replace(guard, 'void assertNoRawEgress;'),
+      'must call assertNoRawEgress',
+    ],
+    [
+      'a second sender',
+      `${real}\nasync function other() { await attentionClient.v1.attention.aggregates.$post({} as never); }`,
+      'outside sendAttention',
+    ],
+    ['a send around the client', `${real}\nvoid apiFetch('/x');`, 'calls apiFetch directly'],
+    [
+      'an exported client',
+      real.replace('const attentionClient', 'export const attentionClient'),
+      'exports',
+    ],
+    ['an export clause', `${real}\nexport { sendAttention };`, 'exports by clause'],
+    ['the sender renamed', real.replaceAll('sendAttention', 'send'), 'sendAttention is gone'],
+  ])('flags %s', (_name, content, message) => {
+    expect(content).not.toBe(real);
+    expect(findEgressModuleIssues(content)).toContainEqual(expect.stringContaining(message));
   });
 });
 

@@ -464,11 +464,22 @@ uploaded (to `attention.aggregate`).
   single request instead of a burst that would re-trip the per-account limit.
 - **Privacy (4.1d):** personalization-off stops collection (and the return tracker)
   entirely; minimum privacy replaces the user id with a coarse bucket.
-  `assertNoRawEgress` is the **runtime** half of the no-raw-egress guarantee — every
-  aggregate is checked for raw-trace keys before it is queued or uploaded — and
-  `scripts/check-no-raw-egress.ts` is the **build-failing static** half (the signal
+  `lib/attention-egress.ts` is the **only code that sends attention data**: one
+  function, `sendAttention`, makes every request to an attention endpoint. It can
+  express two bodies, a batch of `AttentionAggregate`s and the "Save for later"
+  signal (which names one story and nothing about how it was read), and it checks
+  each against a closed schema immediately before sending. The shared RPC `client`
+  has no attention routes in its type, so any other call is a compile error.
+  `assertNoRawEgress` is the **runtime** half of the guarantee: an allowlist
+  (`attentionAggregateEgressSchema`), so an aggregate must have exactly the eleven
+  §22.1 fields, each a UUID, the shared pseudonym, a bucket label, a boolean or a
+  timestamp. It runs when an aggregate is buffered and again when it is sent.
+  `scripts/check-no-raw-egress.ts` is the **build-failing static** half: the signal
   layer may use no network-egress primitive and no BFF import but the bucketed
-  uploader).  The static half pins the runtime half's **invocation**, not merely
+  uploader; no other web module may name an attention endpoint, take `client.v1` as
+  a value or build its own RPC client; and the aggregate schema has the §22.1
+  fields only. It reads source, so a URL assembled from separate pieces is beyond
+  it.  The static half pins the runtime half's **invocation**, not merely
   its name: it strips import statements and requires an `assertNoRawEgress(` call
   expression, because the guard is the only check that inspects the VALUE about to
   egress (the other three are structural), and a bare identifier test was
