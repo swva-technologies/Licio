@@ -8,7 +8,11 @@ ALTER TABLE "knomosis"."knomosis_action_record" ADD COLUMN "ledger_seq" bigint;-
 --    the ledger could still undo was `settled`; one in doubt is sent again, which
 --    its nonce makes safe.  The event that says it is final may lie behind the
 --    cursor already, so the ledger's events are read again from the first one,
---    which changes nothing that they were applied to.
+--    which changes nothing that they were applied to.  What was stored of an entry
+--    that L1 could take back goes too: the final events write it again.
+DELETE FROM "knomosis"."knomosis_receipt" WHERE "action_record_id" IN (SELECT "action_record_id" FROM "knomosis"."knomosis_action_record" WHERE "submission_state"::text IN ('accepted', 'settled', 'challenged', 'frozen'));--> statement-breakpoint
+DELETE FROM "knomosis"."on_chain_event" WHERE "event_id" IN (SELECT "indexed_event_ref" FROM "knomosis"."knomosis_action_record" WHERE "submission_state"::text IN ('accepted', 'settled', 'challenged', 'frozen'));--> statement-breakpoint
+UPDATE "knomosis"."knomosis_action_record" SET "indexed_event_ref" = NULL, "reconciliation_state" = 'pending' WHERE "submission_state"::text IN ('accepted', 'settled', 'challenged', 'frozen');--> statement-breakpoint
 DELETE FROM "knomosis"."knomosis_gateway_cursor" WHERE "deployment_id" IN (SELECT "deployment_id" FROM "knomosis"."knomosis_action_record" WHERE "submission_state"::text IN ('accepted', 'settled', 'challenged', 'frozen'));--> statement-breakpoint
 DROP INDEX "knomosis"."knomosis_action_intent_uq";--> statement-breakpoint
 DROP INDEX "knomosis"."knomosis_action_ledger_nonce_uq";--> statement-breakpoint
