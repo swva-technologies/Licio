@@ -136,22 +136,25 @@ export function createCredentialRoutes(resolve: () => IdentityServices) {
           });
           if (!result.ok)
             return c.json(err('registration_failed', 'Could not register passkey.'), 400);
-          await services.store.addWebauthn({
-            credentialId: result.credential.credentialId,
-            userId: auth.userId,
-            publicKey: result.credential.publicKey,
-            counter: result.credential.counter,
-            deviceType: result.credential.deviceType,
-            deviceName: device_name ?? null,
-            transports: result.credential.transports,
-            backedUp: result.credential.backedUp,
-            createdAt: new Date().toISOString(),
-            lastUsedAt: null,
-          });
-          await services.audit.append({
-            actorUserId: auth.userId,
-            eventType: 'auth_method_add',
-            context: { auth_method: 'webauthn' },
+          // The passkey and the record of it are one fact, as in the removal below.
+          await services.transact(async (tx) => {
+            await tx.store.addWebauthn({
+              credentialId: result.credential.credentialId,
+              userId: auth.userId,
+              publicKey: result.credential.publicKey,
+              counter: result.credential.counter,
+              deviceType: result.credential.deviceType,
+              deviceName: device_name ?? null,
+              transports: result.credential.transports,
+              backedUp: result.credential.backedUp,
+              createdAt: new Date().toISOString(),
+              lastUsedAt: null,
+            });
+            await tx.audit.append({
+              actorUserId: auth.userId,
+              eventType: 'auth_method_add',
+              context: { auth_method: 'webauthn' },
+            });
           });
           await rotateAndSet(services, c);
           return c.json({ status: 'registered' as const });

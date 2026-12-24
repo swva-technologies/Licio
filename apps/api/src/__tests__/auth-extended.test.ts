@@ -244,6 +244,32 @@ describe('email factor verify/resend gating', () => {
 });
 
 describe('credential management + last-method guard', () => {
+  it('adds no passkey when its audit row cannot be written', async () => {
+    const { app, sid } = await passkeySignup('unrecorded');
+    const userId = (await services.store.getUserByHandle('unrecorded'))?.userId as string;
+    const opt = await app.request('/v1/auth/webauthn/register/options', {
+      method: 'POST',
+      headers: headers(sid),
+    });
+    const options = await readJson<{ challenge: string }>(opt);
+
+    const realAppend = services.audit.append.bind(services.audit);
+    services.audit.append = async () => {
+      throw new Error('audit store down');
+    };
+    const add = await app.request('/v1/auth/webauthn/register/verify', {
+      method: 'POST',
+      headers: headers(sid),
+      body: JSON.stringify({
+        response: new SoftwareAuthenticator().register(options.challenge, RP, ORIGIN),
+      }),
+    });
+    services.audit.append = realAppend;
+
+    expect(add.status).toBe(500);
+    expect(await services.store.listWebauthn(userId)).toHaveLength(1);
+  });
+
   it('lists, adds, renames, and removes passkeys with the last-method guard', async () => {
     const { app, sid } = await passkeySignup('creduser');
     const userId = (await services.store.getUserByHandle('creduser'))?.userId as string;
