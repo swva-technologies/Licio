@@ -7,9 +7,9 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
 | open | 2 | 6 | 9 | 12 | 29 |
-| partial | 0 | 0 | 4 | 4 | 8 |
+| partial | 0 | 0 | 4 | 3 | 7 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 39 | 41 | 95 |
+| closed | 0 | 15 | 39 | 42 | 96 |
 
 ## Open
 
@@ -54,7 +54,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-009 | medium | WS-S | WS-S was launch-blocking with open metadata leaks, and WS-R had two open authorisation bugs. *WS-S left the launch bar and both WS-R bugs are fixed. The metadata mitigations stay unwired.* | `CLAUDE.md`, `packages/lcap/src/__tests__/records.test.ts` |
 | DEC-013 | medium | TB.6 | Scope is far ahead of validation. *The freeze is decided. TB.6 records it with unfreeze conditions.* | `docs/planning/23-remediation-plan.md` |
 | JUL-021 | low | CR.8 | smoke.test.ts and routing.spec.ts drop the wcag21aa tag every other spec includes. *`routing.spec.ts` is fixed. `smoke.test.ts` still omits `wcag21aa`.* | `apps/web/e2e/routing.spec.ts`, `apps/web/e2e/smoke.test.ts` |
-| JUL-038 | low | SG.3 | `MAX_URL_LENGTH` is the documented URL bound but every production consumer spells the literal `2048`. *The shared URL schemas use the constant. The two debate sites still spell the number.* | `packages/shared/src/schemas/common.ts`, `packages/shared/src/schemas/debate.ts`, `apps/api/src/ai-governance/llm/debate.ts` |
 | JUL-053 | low | PF.5 | /rooms/:roomId/join-requests: unbounded SELECT plus one user lookup per pending request. *Handle lookups are batched. The queue read itself has no limit.* | `apps/api/src/__tests__/rooms.test.ts`, `apps/api/src/forum/drizzle-forum-stores.ts` |
 | DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. The counts remain.* | `.claude/hooks/session-start.sh`, `CLAUDE.md` |
 
@@ -135,6 +134,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-032 | low | CR.6 | `VITE_LCAP_NETWORK_ID` is read at runtime but absent from `clientEnvSchema`, so it is silently unvalidated | `packages/shared/src/__tests__/env.test.ts` |
 | JUL-036 | low | SG.3 | Five implementations of canonical JSON, provably disagreeing, including a verbatim inline copy in apps/web that is load-bearing for member bundle verification | `packages/shared/src/utils/canonical-json.ts`, `packages/shared/src/__tests__/canonical-json.test.ts` |
 | JUL-037 | low | SG.3 | `KNOMOSIS_SIGNED_ACTION_TYPES` re-spelled in the CI pin gate, under a header claiming the gate imports the app's schema | `scripts/knomosis-pin-checks.ts` |
+| JUL-038 | low | SG.3 | `MAX_URL_LENGTH` is the documented URL bound but every production consumer spells the literal `2048`. *Fixed with SG.3. Every URL bound uses the constant, and `pnpm check:duplicate-literals` refuses a second list or exported constant.* | `packages/shared/src/schemas/common.ts`, `packages/shared/src/schemas/debate.ts`, `apps/api/src/ai-governance/llm/debate.ts` |
 | JUL-039 | low | SG.3 | `MAX_CONTRIBUTION_BODY_WIRE_LENGTH` is documented as derived from the per-type caps but hard-codes 5_000, which `contributionUpdateSchema` then spells a third time | `packages/shared/src/schemas/contribution.ts` |
 | JUL-040 | low | SG.3 | The moderation SSOT points at a drift test that does not exist under that name | `packages/shared/src/constants/moderation.ts`, `apps/api/src/__tests__/moderation-doctrine-consistency.test.ts` |
 | JUL-052 | low | PF.5 | LCAP /exchange: one request drives up to 4096 sequential single-row DB probes (remote amplification DoS) | `apps/api/src/lcap/routes.ts`, `apps/api/src/__tests__/lcap-store-contract.test.ts` |

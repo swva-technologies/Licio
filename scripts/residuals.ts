@@ -27,6 +27,7 @@ export const REGISTER_PATH = 'docs/planning/residuals.yaml';
 export const RENDERED_PATH = 'docs/planning/residuals.md';
 const PLAN_PATH = 'docs/planning/23-remediation-plan.md';
 
+// duplicate-literal: how bad a defect is, not how risky a compliance case is
 const SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
 const STATUSES = ['open', 'partial', 'accepted', 'closed'] as const;
 
