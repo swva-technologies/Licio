@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { createHash, randomBytes } from 'node:crypto';
+import { STATE_CHANGING_METHODS } from '@licio/shared';
 import type { MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { constantTimeEqual } from '../identity/crypto.js';
@@ -232,7 +234,7 @@ const EXEMPT_PATHS = new Set([
 // not use the WS-C double-submit token (WS-D.1.3b). Pre-auth flows (login/register)
 // have no session to scope a token against in any case.
 const EXEMPT_PREFIXES = ['/v1/auth/', '/v1/privacy/'];
-const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'DELETE', 'PUT']);
+const STATE_CHANGING: ReadonlySet<string> = new Set(STATE_CHANGING_METHODS);
 
 function isTokenExemptPrefix(path: string): boolean {
   return EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix));
@@ -301,7 +303,7 @@ export function csrfTokenRoute(
 
 export function csrfMiddleware(): MiddlewareHandler {
   return async (c, next) => {
-    if (!STATE_CHANGING_METHODS.has(c.req.method)) {
+    if (!STATE_CHANGING.has(c.req.method)) {
       await next();
       return;
     }

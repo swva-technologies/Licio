@@ -28,7 +28,7 @@ const TABLE: Readonly<Record<LcapPriority, PriorityRow>> = {
 };
 
 /** Lanes in scheduling order (C0 first, B4 last). */
-export const LANE_ORDER: readonly LcapLane[] = ['C0', 'T1', 'E2', 'M3', 'B4'];
+export const LANE_ORDER = ['C0', 'T1', 'E2', 'M3', 'B4'] as const satisfies readonly LcapLane[];
 
 /**
  * The priority of all trust/liveness control records (revocations, checkpoints,

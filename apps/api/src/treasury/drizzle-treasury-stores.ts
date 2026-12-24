@@ -19,6 +19,7 @@ import {
   roomVoters,
   treasuryReconciliationSnapshots,
 } from '@licio/db';
+import { PAYMENT_INTENT_TIMED_STATES } from '@licio/governance';
 import type { PauseFlags, PaymentIntentState } from '@licio/shared';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
 import {
@@ -681,7 +682,7 @@ export class DrizzlePaymentIntentStore implements PaymentIntentStore {
       .from(paymentIntents)
       .where(
         and(
-          inArray(paymentIntents.executionState, ['created', 'preflighted', 'quoted', 'signed']),
+          inArray(paymentIntents.executionState, [...PAYMENT_INTENT_TIMED_STATES]),
           lte(paymentIntents.expiresAt, new Date(nowIso)),
           afterId === null ? undefined : gt(paymentIntents.paymentIntentId, afterId),
         ),

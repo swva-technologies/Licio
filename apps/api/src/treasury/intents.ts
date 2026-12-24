@@ -17,7 +17,12 @@
 // enforced at creation against per-user/per-room rolling-period aggregates
 // computed with exact decimal math.
 
-import { decCompare, decSum, paymentIntentTransitionAllowed } from '@licio/governance';
+import {
+  decCompare,
+  decSum,
+  PAYMENT_INTENT_TIMED_STATES,
+  paymentIntentTransitionAllowed,
+} from '@licio/governance';
 import type { PaymentIntentState, PaymentTargetType } from '@licio/shared';
 import {
   featureCellForAction,
@@ -274,12 +279,7 @@ export async function createPaymentIntent(
 }
 
 /** Pre-submission states whose TTL gates further advancement (WS-M.3.1b). */
-const TIMED_STATES: ReadonlySet<PaymentIntentState> = new Set([
-  'created',
-  'preflighted',
-  'quoted',
-  'signed',
-]);
+const TIMED_STATES: ReadonlySet<PaymentIntentState> = new Set(PAYMENT_INTENT_TIMED_STATES);
 
 /** Advancing targets a COMPLIANCE HOLD blocks (WS-N.2.2c): a `flagged` or
  *  `blocked` intent cannot proceed toward execution — release (`→ cleared`)

@@ -1337,6 +1337,7 @@ change.
 | `pnpm check:lcap-schema-egress` | an IP/location/attention/applause field appears in an LCAP schema |
 | `pnpm check:p2p-mls-wrapper` | `ts-mls` is imported outside the single `crypto/mls.ts` wrapper |
 | `pnpm check:dead-exports` | an exported **value** is referenced nowhere (named exports only — see `CLAUDE.md` → "Unreferenced exports") |
+| `pnpm check:duplicate-literals` | a list of four or more strings is written out in two places, or a file re-declares a constant another file exports. A deliberate copy carries `// duplicate-literal: <reason>`; database enums are held by `enum-vocab-parity.test.ts` instead |
 
 **Dev↔prod parity, data, and policy posture**
 

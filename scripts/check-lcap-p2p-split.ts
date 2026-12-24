@@ -7,12 +7,13 @@
 // would pull it onto the synchronous path.  A bare `import type … from '@licio/lcap-p2p'`
 // is erased at build and is allowed.  This gate fails the build on a static value import
 // in apps/web/src (the "deliberately mis-placed import fails a gate" acceptance check).
+
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { blankCommentsIn, blankSourceComments } from './gate-comments.js';
+import { WEB_SRC } from './scan-paths.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const WEB_SRC = 'apps/web/src';
 const SPECIFIER = '@licio/lcap-p2p';
 
 /**

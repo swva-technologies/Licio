@@ -6,10 +6,12 @@
 // including in route-level page copy such as the front-page framing (WS-Q.5.4b).
 // This is defense in depth alongside the type-level and runtime tests in
 // StoryCard.no-applause.test.tsx.
+
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { APPLAUSE_TOKEN_PATTERNS } from './applause-tokens.js';
 import { blankCommentsIn } from './gate-comments.js';
+import { SKIP_DIRS } from './scan-paths.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SCAN_DIRS = [
@@ -28,9 +30,6 @@ const SCAN_DIRS = [
   'packages/private-p2p/src',
   'apps/web/src/private-p2p',
 ];
-
-// Directories never worth walking (deps + generated native/build output).
-const SKIP_DIRS = new Set(['node_modules', 'build', '.gradle', 'dist']);
 
 // Curated to avoid false positives ("looks like", "Save", "Bridge Active").
 const FORBIDDEN: Array<{ pattern: RegExp; message: string }> = [

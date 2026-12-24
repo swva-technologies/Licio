@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  AUTH_METHODS,
   type AuditContext,
   type AuditEntry,
   type AuditEventType,
@@ -34,7 +35,7 @@ const IPV4 = /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/;
 // Two or more colon groups ⇒ IPv6 (incl. `::` compression).  A single-colon value
 // like a "22:00" quiet-hours time has only one group and is NOT masked.
 const IPV6 = /(?:[0-9a-f]{0,4}:){2,}[0-9a-f]{0,4}/i;
-const AUTH_METHODS = new Set(['webauthn', 'email_otp', 'wallet']);
+const KNOWN_AUTH_METHODS: ReadonlySet<string> = new Set(AUTH_METHODS);
 
 function maskIfSensitive(value: string | null): string | null {
   if (value === null) return null;
@@ -62,7 +63,7 @@ export function redactContext(raw: Record<string, unknown> | undefined): AuditCo
     if (value === undefined || value === null) continue;
     if (key === 'auth_method') {
       base.auth_method =
-        typeof value === 'string' && AUTH_METHODS.has(value)
+        typeof value === 'string' && KNOWN_AUTH_METHODS.has(value)
           ? (value as AuditContext['auth_method'])
           : null;
     } else if (typeof value === 'string') {

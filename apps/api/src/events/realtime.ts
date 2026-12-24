@@ -20,6 +20,14 @@ import type {
 import { HyperLogLog } from './hll.js';
 import type { StoredEvent } from './stores.js';
 
+/** The topics the window counts, live and when it is rebuilt from the log. */
+export const REALTIME_TOPICS = [
+  'attention.aggregate',
+  'source.opened.aggregate',
+  'contribution.created',
+  'content.saved',
+] as const;
+
 /** The 1-hour real-time window (aligned with the shared session bucket). */
 export const REALTIME_WINDOW_MS = 3_600_000;
 /** Counter lifetime: the live window plus one window of slack. */

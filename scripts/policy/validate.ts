@@ -15,6 +15,9 @@
 
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { REPORT_SEVERITIES } from '../../packages/shared/src/constants/moderation.js';
+import { JURISDICTION_CELL_STATES } from '../../packages/shared/src/schemas/jurisdiction.js';
+import { STEWARD_ROLE_IDS } from '../../packages/shared/src/schemas/steward-roles.js';
 
 // --- Shared shapes ---------------------------------------------------------------------
 
@@ -49,7 +52,7 @@ const SLA_BY_SEVERITY: Record<string, string> = {
   severe: '4h',
   critical: '1h',
 };
-const SEVERITY_ORDER = ['minor', 'moderate', 'severe', 'critical'];
+const SEVERITY_ORDER: readonly string[] = REPORT_SEVERITIES;
 
 // --- Small typed accessors (no `any`) --------------------------------------------------
 
@@ -525,13 +528,7 @@ function validateStewardRoles(doc: PolicyDoc, push: Push): void {
   const roles = records(getArray(doc.json, 'roles'));
   if (roles.length !== 5) push(`STEWARD_ROLES: expected 5 roles, found ${roles.length}`);
 
-  const expected = new Set([
-    'ROLE_COMMUNITY',
-    'ROLE_EVIDENCE',
-    'ROLE_SAFETY',
-    'ROLE_APPEALS',
-    'ROLE_INTEGRITY',
-  ]);
+  const expected = new Set<string>(STEWARD_ROLE_IDS);
   const ids: string[] = [];
   const actionsByRole = new Map<string, string[]>();
   for (const r of roles) {
@@ -608,7 +605,7 @@ function validateCryptoMatrix(doc: PolicyDoc, push: Push): void {
 function validateJurisdictionMatrix(doc: PolicyDoc, push: Push): void {
   if (!doc.json) return;
   const vocab = getStringArray(doc.json, 'cell_vocabulary');
-  const expectedVocab = ['enabled', 'disabled', 'simulated', 'testnet', 'pending-legal', 'blocked'];
+  const expectedVocab = JURISDICTION_CELL_STATES;
   if (
     new Set(vocab).size !== expectedVocab.length ||
     !expectedVocab.every((v) => vocab.includes(v))

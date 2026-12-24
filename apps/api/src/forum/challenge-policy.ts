@@ -36,11 +36,11 @@
 //     incumbent never engaged — a misclick retracted before anyone argued.
 
 import type { ChallengeStandingPolicy } from '@licio/shared';
+import { DAY_MS } from '../events/privacy-gate.js';
 import type { ForumRuntimeConfig } from './config.js';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
 
 /** The trailing window the per-day open budget counts over. */
 export const CHALLENGE_OPENS_WINDOW_MS = DAY_MS;

@@ -8,13 +8,9 @@
 // SCOI always means "travel with context", never suppression of the content
 // as false.
 
-export const SCOI_CONTEXT_STATES = [
-  'coherent',
-  'ambiguous',
-  'split',
-  'obstructed',
-  'weaponized',
-] as const;
+import { SCOI_CONTEXT_STATES_WIRE } from '@licio/shared';
+
+export const SCOI_CONTEXT_STATES = SCOI_CONTEXT_STATES_WIRE;
 export type ScoiContextState = (typeof SCOI_CONTEXT_STATES)[number];
 
 export interface ScoiStateThresholds {

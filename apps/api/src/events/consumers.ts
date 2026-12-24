@@ -12,13 +12,19 @@
 //     forwards integrity signals to the MFCI and review-queue hooks
 //     (WS-E.2.2a). Restricted topics are deliverable ONLY to consumers like
 //     this one holding the corresponding access (WS-E.1.5 acceptance).
+
 import type {
   AttentionAggregateEvent,
   ContentSavedAggregateEvent,
   IntegritySignalDetectedEvent,
   SourceOpenedAggregateEvent,
 } from '@licio/shared';
-import { REALTIME_TTL_MS, REALTIME_WINDOW_MS, realtimeWindowStart } from './realtime.js';
+import {
+  REALTIME_TOPICS,
+  REALTIME_TTL_MS,
+  REALTIME_WINDOW_MS,
+  realtimeWindowStart,
+} from './realtime.js';
 import { actorKeyOfPayload, type EventPipelineServices } from './services.js';
 
 export interface TriggerOptions {
@@ -65,12 +71,7 @@ export function registerDefaultConsumers(
 
   events.router.register({
     name: 'realtime-aggregation',
-    topics: [
-      'attention.aggregate',
-      'source.opened.aggregate',
-      'contribution.created',
-      'content.saved',
-    ],
+    topics: REALTIME_TOPICS,
     accessClassifications: ['public', 'aggregated'],
     scoring: true,
     handle: async (event) => {

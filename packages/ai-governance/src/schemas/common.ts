@@ -6,10 +6,10 @@
 // WS-K.1.2e), and the eight canonical AI use cases (WS-K.1.1c inventory). All
 // schemas are zod-defined and co-located with their types so the client and
 // server validate identically.
+import { SEMVER_PATTERN } from '@licio/shared';
 import { z } from 'zod';
 
 /** Semantic-version string (major.minor.patch) — shared with InvariantCard. */
-export const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export const semverSchema = z
   .string()
   .regex(SEMVER_PATTERN, 'version must be semver (major.minor.patch)');
@@ -19,6 +19,7 @@ export const semverSchema = z
  * the index in this tuple IS the severity order, used to gate the harness's
  * required-evaluation set (high/critical require the full set, WS-K.1.2e).
  */
+// duplicate-literal: the NIST risk scale, not the moderation or compliance one.
 export const AI_RISK_LEVELS = ['low', 'medium', 'high', 'critical'] as const;
 export type AiRiskLevel = (typeof AI_RISK_LEVELS)[number];
 export const aiRiskLevelSchema = z.enum(AI_RISK_LEVELS);

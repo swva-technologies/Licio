@@ -6,6 +6,7 @@
 // private room (§18.1).  Cross-member shard sync is never required; same-member
 // cross-device sync MAY be supported but must not leak metadata.
 import { z } from 'zod';
+import { SEARCH_INDEX_KINDS } from '../reducer/search.js';
 import { base64UrlSchema, privateIdSchema } from './common.js';
 
 export const privateLocalSearchShardSchema = z
@@ -15,7 +16,7 @@ export const privateLocalSearchShardSchema = z
     /** The snapshot root the shard was built against (rebuild on mismatch). */
     snapshot_root: base64UrlSchema,
     shard_id: privateIdSchema,
-    index_kind: z.enum(['title', 'body', 'citation', 'attachment_alt']),
+    index_kind: z.enum(SEARCH_INDEX_KINDS),
     /** The implementation-specific encrypted index payload (opaque here). */
     terms: z.unknown(),
   })

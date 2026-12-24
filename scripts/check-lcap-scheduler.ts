@@ -11,7 +11,7 @@
 
 import { resolve } from 'node:path';
 import type { LcapLane, LcapPriority, ScheduledCandidate } from '../packages/lcap/src/index.js';
-import { scheduleTransfer } from '../packages/lcap/src/index.js';
+import { LANE_ORDER, scheduleTransfer } from '../packages/lcap/src/index.js';
 
 type Candidate = ScheduledCandidate;
 type Scheduler = typeof scheduleTransfer;
@@ -103,13 +103,12 @@ export function findSchedulerViolations(schedule: Scheduler): string[] {
   }
 
   // Fixtures 4..N — seeded random adversarial mixes.
-  const lanes: LcapLane[] = ['C0', 'T1', 'E2', 'M3', 'B4'];
   for (let scenario = 0; scenario < 300; scenario++) {
     const rng = mulberry32(scenario + 1);
     const n = 5 + Math.floor(rng() * 40);
     const candidates: Candidate[] = [];
     for (let i = 0; i < n; i++) {
-      const lane = lanes[Math.floor(rng() * lanes.length)] as LcapLane;
+      const lane = LANE_ORDER[Math.floor(rng() * LANE_ORDER.length)] as LcapLane;
       const bytes = 100 + Math.floor(rng() * 20_000);
       // A closure dependency always points to EQUAL-OR-HIGHER-priority material
       // (content depends on its trust closure, never the reverse) and to an earlier

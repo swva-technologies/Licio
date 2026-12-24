@@ -29,6 +29,7 @@ import type {
   ParsedPack,
   ReaderCaps,
 } from '@licio/lcap';
+import { LANE_ORDER } from '@licio/lcap';
 import { LCAP_STORE } from './db.js';
 import {
   bytesToHex,
@@ -41,8 +42,6 @@ import {
   putBlock,
   type RecordRow,
 } from './store.js';
-
-const LANES: readonly LcapLane[] = ['C0', 'T1', 'E2', 'M3', 'B4'];
 
 export interface BundleSummary {
   readonly totalObjects: number;
@@ -90,7 +89,7 @@ export function summarizeBundle(pack: ParsedPack): BundleSummary {
     totalObjects: pack.entries.length,
     byKind,
     byLane,
-    containsLanes: pack.header.contains_lanes.filter((lane) => LANES.includes(lane)),
+    containsLanes: pack.header.contains_lanes.filter((lane) => LANE_ORDER.includes(lane)),
     totalPayloadBytes,
     criticalCount,
     rooms: [...rooms].sort(),

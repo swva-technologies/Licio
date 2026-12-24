@@ -8,7 +8,12 @@
 // assembled server-side from REPLY_PREVIEW-bounded fetches, then projected
 // holistically (one visibility pass, one child-count batch, one author/media
 // batch) so the recursion never fans out into N+1 round-trips.
-import { type CommentItem, type ContributionPublic, isAnimatableImage } from '@licio/shared';
+import {
+  CONTRIBUTION_MODERATION_STATES,
+  type CommentItem,
+  type ContributionPublic,
+  isAnimatableImage,
+} from '@licio/shared';
 import type { IngestionServices } from '../ingestion/services.js';
 import type { MediaUrlMinter } from '../lib/media-urls.js';
 import type { ForumServices } from './services.js';
@@ -30,7 +35,7 @@ export const REPLY_PREVIEW = 3;
 
 /** Every renderable state — tombstones (removed/hidden parents of visible rows)
  *  are kept so a subtree never orphans (see `visibleRows`). */
-const RENDERABLE_STATES = ['published', 'under_review', 'hidden', 'removed'] as const;
+const RENDERABLE_STATES = CONTRIBUTION_MODERATION_STATES;
 
 interface Bundle {
   forum: ForumServices;

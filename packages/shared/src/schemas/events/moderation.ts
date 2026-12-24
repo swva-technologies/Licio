@@ -6,7 +6,9 @@
 // peer-visible, or aggregated output (SPEC §19.5). `integrity.signal.detected`
 // topics are inputs to safety freezes and are protected so adversaries cannot
 // learn detection thresholds.
+
 import { z } from 'zod';
+import { MODERATION_CATEGORIES } from '../../constants/moderation.js';
 import { uuidSchema } from '../common.js';
 import { eventBaseShape } from './envelope.js';
 
@@ -18,20 +20,7 @@ import { eventBaseShape } from './envelope.js';
  * drift`); the crypto-abuse plane (`MOD_CRYPTO_*`, WS-A.1.2d / §18.5) is a
  * separate namespace accepted by {@link moderationReasonCodeSchema} below.
  */
-export const MODERATION_CATEGORY_IDS = [
-  'MOD_ILLEGAL',
-  'MOD_THREAT',
-  'MOD_HARASS',
-  'MOD_HATE',
-  'MOD_CSE',
-  'MOD_GRAPHIC',
-  'MOD_MISINFO',
-  'MOD_IMPERS',
-  'MOD_SPAM',
-  'MOD_PRIVACY',
-  'MOD_SYNTH',
-  'MOD_IP',
-] as const;
+export const MODERATION_CATEGORY_IDS = MODERATION_CATEGORIES;
 
 /**
  * The crypto-abuse plane namespace (SPEC §18.5 / WS-A.1.2d).  Ratified crypto
@@ -72,6 +61,8 @@ export const moderationReasonCodeSchema = z
     { message: 'reason_code namespace must be a SPEC §18.1 category or the crypto plane' },
   );
 
+// duplicate-literal: the event scale.  AI risk and compliance-case risk are
+// separate vocabularies that happen to use the same four words.
 export const MODERATION_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 export type ModerationSeverity = (typeof MODERATION_SEVERITIES)[number];
 export const moderationSeveritySchema = z.enum(MODERATION_SEVERITIES);

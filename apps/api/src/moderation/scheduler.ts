@@ -4,9 +4,11 @@
 // fail-closed config, auto-lifts expired mutes (WS-J.1.2b), prunes the ephemeral
 // submission window, and emits queue-depth / SLA-breach observability gauges
 // (WS-J.2.1a).  One instance runs per window via the distributed lease.
+
 import { hostname } from 'node:os';
 import type { ConsoleAction } from '@licio/shared';
 import { OPEN_CASE_STATUSES } from '@licio/shared';
+import { DAY_MS } from '../events/privacy-gate.js';
 import type { JobLeaseStore } from '../identity/job-lease.js';
 import { accountStateFor, parseDurationDays, restoreStateFrom } from './actions.js';
 import type { ModerationServices } from './services.js';
@@ -18,8 +20,6 @@ export type ModerationSchedulerTask =
   | 'account_expiry'
   | 'submission_prune'
   | 'queue_metrics';
-
-const DAY_MS = 86_400_000;
 
 export const MODERATION_JOB_LEASE = 'moderation:maintenance';
 export const MODERATION_SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // hourly

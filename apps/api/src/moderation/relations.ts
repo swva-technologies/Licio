@@ -6,6 +6,7 @@
 // thread viewing filter) and ranking reads (feed viewing filter) at serving
 // time, so blocks/mutes are authorization + filtering, never client-only
 // (WS-J.1.2a/b).  Lists are private to the owner and never published (§19.5).
+
 import type {
   BlockListResponse,
   BlockRecordView,
@@ -13,11 +14,10 @@ import type {
   MuteListResponse,
   MuteRecordView,
 } from '@licio/shared';
+import { DAY_MS } from '../events/privacy-gate.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from '../lib/keyset-cursor.js';
 import type { ModerationServices } from './services.js';
 import type { AccountBlockRecord, AccountMuteRecord } from './stores.js';
-
-const DAY_MS = 86_400_000;
 
 /** Resolve a mute duration to an absolute expiry ISO (null = forever). */
 export function muteExpiry(duration: MuteDuration | undefined, nowMs: number): string | null {

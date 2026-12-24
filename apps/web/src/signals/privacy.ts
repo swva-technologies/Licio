@@ -6,10 +6,12 @@
 // collection entirely; minimum privacy replaces the user id with a coarse bucket
 // so a single aggregate cannot re-identify the reader. `assertNoRawEgress` is the
 // runtime half of the no-raw-egress guarantee (the CI network harness is the other).
+
 import type { PrivacyLevel, UserSettings } from '@licio/shared';
+import { PRIVACY_BUCKET } from '@licio/shared';
 
 /** Coarse bucket used in place of the user id at minimum privacy (§19.2). */
-export const PRIVACY_BUCKET = 'privacy-bucket';
+export { PRIVACY_BUCKET };
 
 export interface CollectionPolicy {
   /** Whether attention collection runs at all (personalization toggle). */

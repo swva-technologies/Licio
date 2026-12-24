@@ -33,6 +33,7 @@ import {
   takedownRequests,
 } from '@licio/db';
 import { type TakedownOracle, takedownInForce } from '@licio/lcap-p2p';
+import { TAKEDOWN_STATUSES } from '@licio/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 
 /** A content-entity coordinate — the SAME `(type, id)` a WS-J takedown targets. */
@@ -92,9 +93,9 @@ export function makeTakedownOracle(
  * here keeps the rule single-sourced — if `takedownInForce` ever broadens, this set tracks
  * it automatically.
  */
-const IN_FORCE_STATUSES: readonly TakedownRequestRow['status'][] = (
-  ['received', 'under_review', 'actioned', 'rejected'] satisfies TakedownRequestRow['status'][]
-).filter((status) => takedownInForce(status));
+const IN_FORCE_STATUSES: readonly TakedownRequestRow['status'][] = TAKEDOWN_STATUSES.filter(
+  (status) => takedownInForce(status),
+);
 
 /** The gated Postgres provenance store (parameterized Drizzle only; no string SQL). */
 export class DrizzleBlockProvenanceStore implements BlockProvenanceStore {

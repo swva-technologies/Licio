@@ -20,6 +20,7 @@
 // schema-validated (a corrupt value is discarded → the wizard starts clean).
 // The progress carries NO UGC — only ids, the phase index, and the mode.
 
+import { migrationImportModeSchema } from '@licio/shared';
 import { z } from 'zod';
 import { clearPersisted, loadPersisted, savePersisted } from '../../../stores/persist.js';
 
@@ -42,7 +43,7 @@ export const migrationProgressSchema = z.object({
   /** The created destination P2P room id, or null before phase 2 completes. */
   destinationRoomId: z.string().min(1).nullable(),
   /** The chosen §24.2 import mode (defaults `fresh`). */
-  mode: z.enum(['fresh', 'selected', 'full', 'redacted']),
+  mode: migrationImportModeSchema,
   /** The chosen phase-6 minimization. */
   purgeMode: z.enum(['purge', 'anonymize']),
   /** Whether the §24.3 blocking disclosure was acknowledged. */

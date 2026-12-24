@@ -12,12 +12,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  findBareHueTextUses,
-  isScannedPath,
-  type SourceFile,
-  WEB_SRC,
-} from './check-a11y-hue-usage.js';
+import { findBareHueTextUses, isScannedPath, type SourceFile } from './check-a11y-hue-usage.js';
+import { WEB_SRC } from './scan-paths.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const file = (content: string, path = 'apps/web/src/x.tsx'): SourceFile[] => [{ path, content }];
