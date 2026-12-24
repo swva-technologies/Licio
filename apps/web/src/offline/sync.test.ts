@@ -13,11 +13,12 @@ vi.mock('../lib/api.js', async (importOriginal) => {
     ...actual,
     createContribution: vi.fn(),
     createReport: vi.fn(),
-    uploadAttentionAggregates: vi.fn(),
   };
 });
+vi.mock('../lib/attention-egress.js', () => ({ uploadAttentionAggregates: vi.fn() }));
 
 const api = await import('../lib/api.js');
+const egress = await import('../lib/attention-egress.js');
 const {
   MAX_QUEUE_ATTEMPTS,
   processPendingQueue,
@@ -42,7 +43,7 @@ const STORY_C = '33333333-3333-4333-8333-333333333333';
 function attentionPayload(storyId: string): { aggregates: unknown[] } {
   const input: AggregateInput = {
     storyId,
-    identifier: 'user-1',
+    identifier: '99999999-9999-4999-8999-999999999999',
     privacyLevel: 'standard',
     sessionBucketLabel: '2026-06-09T13:00:00.000Z',
     cappedDwellMs: 45_000,
@@ -212,7 +213,7 @@ describe('processPendingQueue', () => {
 
   describe('attention coalescing + backoff (WS-C.4.4)', () => {
     it('coalesces every queued attention batch into ONE upload', async () => {
-      vi.mocked(api.uploadAttentionAggregates).mockResolvedValue({ accepted: 3 } as never);
+      vi.mocked(egress.uploadAttentionAggregates).mockResolvedValue({ accepted: 3 } as never);
       await queue.enqueue('attention-aggregate', attentionPayload(STORY_A), 'a-1');
       await queue.enqueue('attention-aggregate', attentionPayload(STORY_B), 'a-2');
       await queue.enqueue('attention-aggregate', attentionPayload(STORY_C), 'a-3');
@@ -221,8 +222,8 @@ describe('processPendingQueue', () => {
 
       // One request carrying all three aggregates — not a burst of three that
       // would re-trip the per-account rate limit that filled this queue.
-      expect(api.uploadAttentionAggregates).toHaveBeenCalledOnce();
-      expect(vi.mocked(api.uploadAttentionAggregates).mock.calls[0]?.[0]).toHaveLength(3);
+      expect(egress.uploadAttentionAggregates).toHaveBeenCalledOnce();
+      expect(vi.mocked(egress.uploadAttentionAggregates).mock.calls[0]?.[0]).toHaveLength(3);
       expect(result.sent).toBe(3);
       expect(await queue.count()).toBe(0);
     });
@@ -233,7 +234,7 @@ describe('processPendingQueue', () => {
 
       const result = await processPendingQueue();
 
-      expect(api.uploadAttentionAggregates).not.toHaveBeenCalled();
+      expect(egress.uploadAttentionAggregates).not.toHaveBeenCalled();
       expect(result).toEqual({ sent: 0, retried: 0, failed: 0 });
       const op = await queue.get('a-4');
       expect(op?.status).toBe('pending');
@@ -241,7 +242,7 @@ describe('processPendingQueue', () => {
     });
 
     it('retries a transient attention failure without dropping the idempotent batch', async () => {
-      vi.mocked(api.uploadAttentionAggregates).mockRejectedValue(
+      vi.mocked(egress.uploadAttentionAggregates).mockRejectedValue(
         new ApiClientError('rate_limited', 'slow down', 429),
       );
       await queue.enqueue('attention-aggregate', attentionPayload(STORY_A), 'a-5');
@@ -255,7 +256,7 @@ describe('processPendingQueue', () => {
     });
 
     it('parks a corrupt attention payload as terminal while coalescing the valid ones', async () => {
-      vi.mocked(api.uploadAttentionAggregates).mockResolvedValue({ accepted: 1 } as never);
+      vi.mocked(egress.uploadAttentionAggregates).mockResolvedValue({ accepted: 1 } as never);
       await queue.enqueue('attention-aggregate', { aggregates: [{ bad: true }] }, 'a-6');
       await queue.enqueue('attention-aggregate', attentionPayload(STORY_A), 'a-7');
 
@@ -265,13 +266,13 @@ describe('processPendingQueue', () => {
       expect(result.sent).toBe(1);
       expect((await queue.get('a-6'))?.status).toBe('failed');
       expect(await queue.get('a-7')).toBeUndefined(); // sent + removed
-      expect(vi.mocked(api.uploadAttentionAggregates).mock.calls[0]?.[0]).toHaveLength(1);
+      expect(vi.mocked(egress.uploadAttentionAggregates).mock.calls[0]?.[0]).toHaveLength(1);
     });
 
     it('isolates a terminal batch rejection so a poisoned op never fails valid ones', async () => {
       // One queued op belongs to a prior user (server 403s any batch containing
       // it); coalescing must not drop the other user's valid hints with it.
-      vi.mocked(api.uploadAttentionAggregates).mockImplementation(async (aggs) => {
+      vi.mocked(egress.uploadAttentionAggregates).mockImplementation(async (aggs) => {
         if (aggs.some((a) => a.story_id === STORY_B)) {
           throw new ApiClientError('forbidden', 'owner mismatch', 403);
         }
@@ -297,7 +298,7 @@ describe('processPendingQueue', () => {
 
       await processPendingQueue();
 
-      expect(api.uploadAttentionAggregates).not.toHaveBeenCalled();
+      expect(egress.uploadAttentionAggregates).not.toHaveBeenCalled();
       // A retry is scheduled for roughly the remaining window (no other lifecycle
       // event would otherwise drain the backlog on an online/visible client).
       expect(setTimeoutSpy.mock.calls.some(([, delay]) => (delay ?? 0) >= 40_000)).toBe(true);

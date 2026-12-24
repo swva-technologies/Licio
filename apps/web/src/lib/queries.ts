@@ -44,6 +44,7 @@ import { getSignalProcessor } from '../signals/runtime.js';
 import { selectCollectionUserId, useAuthStore } from '../stores/auth.js';
 import { useFeatureFlagStore } from '../stores/feature-flags.js';
 import * as api from './api.js';
+import { emitContentSaved } from './attention-egress.js';
 import { fetchCredentials, fetchSecurityActivity, fetchSessions } from './auth-api.js';
 import { fetchFeatureAvailability } from './compliance-api.js';
 import * as governanceApi from './governance-api.js';
@@ -707,13 +708,11 @@ export function useToggleSavedStoryMutation() {
           // Stamp the reader's CURRENT collection privacy level so a
           // minimum-privacy save folds under the same actor key as their
           // attention (never a distinct pseudonymous UUID).
-          void api
-            .emitContentSaved(
-              input.story.story_id,
-              collectionUserId,
-              processor.collectionPrivacyLevel(),
-            )
-            .catch(() => {});
+          void emitContentSaved(
+            input.story.story_id,
+            collectionUserId,
+            processor.collectionPrivacyLevel(),
+          ).catch(() => {});
         }
       }
     },

@@ -12,7 +12,7 @@ import { type AggregateInput, AggregateUploader, buildAggregate } from './aggreg
 import { CadenceTracker } from './cadence.js';
 import { DEFAULT_DWELL_CAP_MS, DwellCapTracker } from './caps.js';
 import { type Clock, DwellAccumulator } from './dwell.js';
-import type { CollectionPolicy } from './privacy.js';
+import { type CollectionPolicy, PRIVACY_BUCKET } from './privacy.js';
 import { ReturnTracker, TraversalTracker } from './return-tracker.js';
 import { OpenTracker } from './source-tracker.js';
 import { EngagementTracker } from './visibility.js';
@@ -20,7 +20,7 @@ import { EngagementTracker } from './visibility.js';
 const COLLECTION_OFF: CollectionPolicy = {
   collect: false,
   privacyLevel: 'standard',
-  identifier: 'privacy-bucket',
+  identifier: PRIVACY_BUCKET,
 };
 
 /** Default batched-upload cadence (WS-C.4.4: batched at intervals, not per-event). */
