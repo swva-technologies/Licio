@@ -860,7 +860,17 @@ export async function resubmitPendingActions(
   if (gateway === null) return 0;
   const pending = await deps.actions.listSubmittedRetryable(deploymentId, limit);
   let forwarded = 0;
-  for (const record of pending) {
+  for (const listed of pending) {
+    // Every one listed goes to the back of the queue, sent or not, so the next
+    // sweep starts with the others.  One that has moved on needs no retry.
+    const record = await deps.actions.updateIfState(listed.actionRecordId, 'submitted', {
+      submissionState: 'submitted',
+      ledgerSeq: listed.ledgerSeq,
+      failureReason: listed.failureReason,
+      indexedEventRef: listed.indexedEventRef,
+      updatedAt: new Date(deps.now()).toISOString(),
+    });
+    if (record === null) continue;
     // An incident pause must stop the SCHEDULER's retries too, not just the HTTP
     // submit route — including the ACTION-TYPE-specific switch (a treasury_execution
     // pause must stop a payout resubmit even if action_submission is off).

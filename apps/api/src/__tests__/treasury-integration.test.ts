@@ -585,6 +585,17 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect(await upTo('392640')).toEqual([]);
     expect(await upTo('392641')).toEqual([live.actionRecordId]);
 
+    // The retry queue starts with the one that was updated longest ago.
+    const queued = async (updatedAt: string) => {
+      const record = { ...actionOf('submitted'), paymentIntentId: null, updatedAt };
+      await actions.insert(record);
+      return record.actionRecordId;
+    };
+    const later = await queued('2026-01-02T00:00:00.000Z');
+    const sooner = await queued('2026-01-01T00:00:00.000Z');
+    const queue = await actions.listSubmittedRetryable(deploymentId, 2);
+    expect(queue.map((record) => record.actionRecordId)).toEqual([sooner, later]);
+
     // Only what is public, final and has an amount counts towards a balance.
     const receipts = new DrizzleKnomosisReceiptStore(db);
     const receiptOf = (

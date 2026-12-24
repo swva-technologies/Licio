@@ -696,6 +696,31 @@ describe('WS-L.3.2a a verdict that never came back', () => {
     });
   });
 
+  it('gives every waiting action its turn, past those that get no answer', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    const pausedRoom = crypto.randomUUID();
+    const waiting: string[] = [];
+    for (const [nonce, roomId] of [pausedRoom, ROOM, ROOM].entries()) {
+      const record = actionRecord(await depositMessage(gateway, { nonce: `${nonce}` }), {
+        roomId,
+        updatedAt: new Date(nonce).toISOString(),
+      });
+      await knomosis.actions.insert(record);
+      waiting.push(record.actionRecordId);
+    }
+    const sent: string[] = [];
+    gateway.submitAction = async ({ idempotencyKey }) => {
+      sent.push(idempotencyKey);
+      return { kind: 'nonce_spent' };
+    };
+    const submissionPaused = async (roomId: string) => roomId === pausedRoom;
+    for (const _ of waiting) {
+      await resubmitPendingActions({ ...knomosis, submissionPaused }, DEPLOYMENT, 1);
+    }
+    expect(sent).toEqual(waiting.slice(1));
+  });
+
   it('fails a new action when the gateway is another one, or its nonce is gone', async () => {
     const h = await setup();
     const { gateway } = h.fixture;

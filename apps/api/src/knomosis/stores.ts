@@ -447,8 +447,9 @@ export interface KnomosisActionStore {
     ledgerSeq: string,
     limit: number,
   ): Promise<KnomosisActionRecordEntity[]>;
-  /** Actions STUCK in `submitted` (the scheduler's idempotent retry set), oldest
-   *  first — queried directly so retries cannot starve behind older in-flight rows. */
+  /** Actions STUCK in `submitted` (the scheduler's idempotent retry set), the one
+   *  updated longest ago first: a sweep updates each one it takes, so every one
+   *  gets its turn however many there are. */
   listSubmittedRetryable(
     deploymentId: string,
     limit: number,
@@ -1198,7 +1199,7 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
   ): Promise<KnomosisActionRecordEntity[]> {
     return [...this.#rows.values()]
       .filter((r) => r.deploymentId === deploymentId && r.submissionState === 'submitted')
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
       .slice(0, limit)
       .map((r) => structuredClone(r));
   }

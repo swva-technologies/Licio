@@ -769,7 +769,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
           eq(knomosisActionRecords.submissionState, 'submitted'),
         ),
       )
-      .orderBy(asc(knomosisActionRecords.createdAt))
+      .orderBy(asc(knomosisActionRecords.updatedAt))
       .limit(limit);
     return rows.map(mapAction);
   }
