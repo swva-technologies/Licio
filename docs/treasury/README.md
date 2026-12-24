@@ -1,7 +1,8 @@
 # WS-M — Treasury and Governance: implementation reference
 
 **Status: shipped** (2026-07-14) behind the fail-closed `cryptoEnabled` /
-`governanceEnabled` flags.  This is the production application layer over the
+`governanceEnabled` flags (external debt: EXT-001, EXT-002 and EXT-003 in
+[`residuals.md`](../planning/residuals.md)).  This is the production application layer over the
 shipped WS-L Knomosis gateway (`docs/knomosis/README.md`) and the WS-U
 AI-governed-rooms runtime (`docs/governance/README.md`): room governance
 lifecycle, charters, law-packs, the real-asset room treasury, payment intents,

@@ -47,8 +47,8 @@ The platform supports **bounded in-room AI governance** (SPEC §16.6, §24.6;
 layers, and these doctrine documents pin the floor:
 
 1. **Room sovereignty** — an **elected room steward** (the creator at first, then a yearly
-   Knomosis election) may propose a community-approved, member-downloadable AI model and its
-   prompt; the room's members ratify both by a Knomosis governance vote. `STEWARD_ROLES.md`
+   election) may propose a community-approved, member-downloadable AI model and its
+   prompt; the room's members ratify both by a governance vote. `STEWARD_ROLES.md`
    defines this seat as distinct from the five platform `ROLE_*` stewards.
 2. **Knomosis-bounded AI agent** — the approved agent may moderate, manage the room treasury,
    and facilitate lawmaking, but only within community-voted, **kernel-enforced** bounds, holding

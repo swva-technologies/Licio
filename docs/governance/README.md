@@ -7,7 +7,9 @@ ADR-1…8 architectural decisions).
 
 ## What is implemented
 
-The bounded-autonomy runtime, deterministic and gate-green, across four layers:
+The bounded-autonomy runtime, deterministic and gate-green, across four layers
+(external debt: EXT-002 in [`residuals.md`](../planning/residuals.md), the
+ledger's own limits on what the AI may do with a treasury):
 
 | Layer | Where | Status |
 |---|---|---|

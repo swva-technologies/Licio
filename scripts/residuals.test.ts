@@ -79,6 +79,21 @@ describe('check:residuals', () => {
     expect(problemsFor({ ...GOOD, status, note: 'What remains.' })).toEqual([]);
   });
 
+  it('requires an EXT entry, and no other, to say what it waits for', () => {
+    const external = { system: 'Knomosis', closes_when: 'The testnet manifest is pinned here.' };
+    const waiting = { ...GOOD, id: 'EXT-001', external };
+    expect(problemsFor(waiting)).toEqual([]);
+    expect(problemsFor({ ...GOOD, id: 'EXT-001' })[0]).toContain('entries.0.external');
+    expect(problemsFor({ ...GOOD, external })[0]).toContain('entries.0.external');
+    expect(
+      problemsFor({ ...waiting, external: { ...external, closes_when: 'later' } })[0],
+    ).toContain('closes_when');
+    const { entries } = readRegister(stringify({ entries: [waiting] }), PLAN, root);
+    expect(renderRegister(entries)).toContain(
+      '**Waits for Knomosis.** Closes when: The testnet manifest is pinned here.',
+    );
+  });
+
   it('rejects an unknown key and text that is not YAML', () => {
     expect(problemsFor({ ...GOOD, sevrity: 'low' })).toHaveLength(1);
     expect(readRegister('entries: [', PLAN, root).problems[0]).toContain('not valid YAML');

@@ -1,6 +1,7 @@
 # WS-L — Knomosis gateway, wallets, and receipts (implementation reference)
 
-**Status:** Complete (residuals tracked below).  **Milestone:** M4.  **Spec:**
+**Status:** Complete (residuals tracked below; external debt: EXT-001 in
+[`residuals.md`](../planning/residuals.md)).  **Milestone:** M4.  **Spec:**
 `docs/SPEC.md` §17, §19.5, §22.2, §23.4/23.5, §25.6, §28.3, §30.7.  **Plan:**
 `docs/planning/13-knomosis-and-wallets.md`.
 

@@ -55,13 +55,13 @@ existing SPEC §17.1 boundary 5 ("No DAO supremacy over safety"), made load-bear
 Distinct from the five platform `ROLE_*` roles, every room has exactly one elected steward seat
 (identified as `ELECTED_ROOM_STEWARD`; deliberately **outside** the platform `ROLE_*` namespace
 because it is not a platform role and holds no platform capabilities). It is bootstrapped to the
-room's first member at creation and re-elected yearly by a **Knomosis governance vote** of the
+room's first member at creation and re-elected yearly by a **governance vote** of the
 room's members. It holds **exactly two powers**, and **neither takes effect without a member
 vote**:
 
-| Seat | Identifier | The two powers (both member-ratified by Knomosis vote) | What it explicitly is **not** | Accountability |
+| Seat | Identifier | The two powers (both member-ratified) | What it explicitly is **not** | Accountability |
 |---|---|---|---|---|
-| Elected room steward | `ELECTED_ROOM_STEWARD` | (1) propose a community-approved, hash-pinned, member-downloadable governance/moderation AI model; (2) propose the in-room prompt for it | **No** direct moderation, treasury, account, or lawmaking authority; **no** platform `ROLE_*` capability; **cannot** countermand the platform legal floor | Yearly Knomosis election; both powers require a member ratifying vote; the approved model + prompt are member-downloadable and reproducible; removable by the platform floor |
+| Elected room steward | `ELECTED_ROOM_STEWARD` | (1) propose a community-approved, hash-pinned, member-downloadable governance/moderation AI model; (2) propose the in-room prompt for it | **No** direct moderation, treasury, account, or lawmaking authority; **no** platform `ROLE_*` capability; **cannot** countermand the platform legal floor | Yearly election; both powers require a member ratifying vote; the approved model + prompt are member-downloadable and reproducible; removable by the platform floor |
 
 Because the steward only *proposes* (members ratify, the kernel enforces, the floor overrides),
 capturing the seat confers agenda-setting only — not rule. The **approved AI agent** (SPEC §24.6),

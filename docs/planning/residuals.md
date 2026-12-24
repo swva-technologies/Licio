@@ -2,11 +2,11 @@
 
 <!-- GENERATED from docs/planning/residuals.yaml by `pnpm check:residuals --write`. Do not edit. -->
 
-Every known defect and piece of debt, with the plan unit that owns it and the files that show its state. The evidence is checked in CI: each entry in the YAML names a string its files must contain, so an entry cannot stay as it is once the code it cites changes. Owners are units of [the remediation plan](./23-remediation-plan.md).
+Every known defect and piece of debt, with the plan unit that owns it and the files that show its state. The evidence is checked in CI: each entry in the YAML names a string its files must contain, so an entry cannot stay as it is once the code it cites changes. Owners are units of [the remediation plan](./23-remediation-plan.md). An `EXT-` entry is a claim that waits for a system outside this repository.
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 6 | 9 | 12 | 29 |
+| open | 2 | 9 | 9 | 12 | 32 |
 | partial | 0 | 0 | 4 | 3 | 7 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
 | closed | 0 | 15 | 39 | 42 | 96 |
@@ -23,6 +23,9 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-005 | high | AB.1 | The global sign-up limiter lets one client deny registration to everyone | `apps/api/src/routes/auth-register.ts` |
 | DEC-007 | high | OB.1 | No deployment artefacts: no application image, infrastructure definition, runbook, metrics or tracing. *The Compose file covers development services only.* | `docker-compose.yml` |
 | DEC-008 | high | PF.2 | Feed serving does not scale as written, and the schedulers run in the API process. *PF.6 owns the schedulers.* | `apps/api/src/ranking/retrievers.ts` |
+| EXT-001 | high | KI.6 | Wallet, treasury and room-vote actions have only ever settled on a local Knomosis ledger. *CI already runs the client against the real gateway in demo mode. No testnet deployment exists to run against.* **Waits for Knomosis M4.** Closes when: Knomosis unit OP.4 publishes the Sepolia manifest, `pin.config.json` holds its real hashes, and the Knomosis contract suite passes against that deployment. | `apps/api/src/knomosis/pin.config.json`, `CLAUDE.md`, `README.md`, `docs/knomosis/README.md` |
+| EXT-002 | high | TM.2 | The limits on what a room's AI may do with a treasury are checked by Licio alone, and no ledger law enforces them. *Today the AI can only draft a payout, which the members vote on. Spending within a voted budget needs the ledger to hold the limits. The spending and trading laws are in no Knomosis plan yet. TM.0 writes the scope note that puts them there.* **Waits for Knomosis M4.** Closes when: The ledger refuses an agent payment over the voted cap and a trade outside the voted bands, with Licio's own checks switched off. | `apps/api/src/treasury/payout-limits.ts`, `CLAUDE.md`, `README.md`, `docs/governance/README.md` |
+| EXT-003 | high | LM.1 | Real-money treasuries rest on a ledger that has had no external audit and has no production deployment. *The crypto flags are off by default and no production deployment is pinned.* **Waits for Knomosis M5.** Closes when: The Knomosis readiness review (OP.8) is signed, its external audit has no critical or high finding open, and Licio pins the mainnet manifest. | `docs/knomosis/audit-scope.md`, `docs/knomosis/README.md`, `README.md`, `docs/treasury/README.md` |
 | JUL-049 | medium | PF.2 | The user's 30-day attention history is re-queried three times per feed serve, with no supporting composite index. *Three separate reads per serve, and the only owner index has no time column.* | `apps/api/src/ranking/services.ts`, `packages/db/drizzle/0003_ws_e_events.sql` |
 | JUL-050 | medium | PF.5 | MinHash candidate retrieval has no LIMIT — a hot LSH band degenerates the "sub-linear" dedup screen | `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
 | JUL-063 | medium | WS-S | The §15.3.2 announce-jitter, cover-record and risk-tier discovery mitigations have no runtime consumer, so the rendezvous server sees an exact, un-decoyed, synchronized per-room online-device count. *Only the package and its own test use the mitigations. Frozen with WS-S; it must close before WS-S unfreezes.* | `packages/private-p2p/src/sync/rendezvous.ts` |
