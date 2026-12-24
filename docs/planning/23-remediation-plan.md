@@ -125,7 +125,7 @@ Phase 0 changes no product behaviour. It makes the documents say what is true an
 | SG.6 | Property-based tests with `fast-check` (development dependency, passed through the addition checklist): bucketing monotonicity and totality, saturation monotonicity and bounds, matroid rank axioms, pipeline permutation invariance | Replaces the seeded hand-rolled checks; counter-examples shrink. Done |
 | SG.7 | CI fidelity: run the three WS-S real-WebRTC specs in a scheduled job, pin the gated suites to CI's pgvector image locally, and make a skipped gated suite visible in the summary | No suite self-skips silently in CI. The WebRTC specs already run on every pull request. Done: `scripts/skip-report.ts` fails the test job on an unlisted skip, CI and Compose run the same images by digest, and `webrtc.yml` repeats the WebRTC specs weekly without retries |
 | SG.8 | Branch protection on `main` with the nine CI jobs required. Coordinate with Knomosis QG.7, which names both repositories | Done: a ruleset already requires all nine CI jobs and CodeQL |
-| SG.9 | Pull request template section "Claims introduced or changed": each theorem statement, hypothesis or acceptance threshold in full, with its witness or its failing fixture | Used from AM onward |
+| SG.9 | Pull request template section "Claims introduced or changed": each theorem statement, hypothesis or acceptance threshold in full, with its witness or its failing fixture | Used from AM onward. Done: `.github/pull_request_template.md` |
 
 **Phase 0 exit.** TB.0 to TB.8 and SG.1 to SG.9 merged; all nine CI jobs green on `main`; every row of the status table carries evidence; `v0.10.5-audit` tagged.
 
