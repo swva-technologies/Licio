@@ -27,7 +27,7 @@ debt has an owner, and that no section of the two documents was left out.
 | CL-04 | Ranking by attention and participation is better than ranking by votes | SPEC §1, §2.1, §2.2 | Debt | XP.5; DEC-002. It has never been compared with a baseline |
 | CL-05 | A score combines five components whose weights sum to 100 and stay in their stated ranges | SPEC §5.4, §5.5 | Gate | `packages/ranking/src/__tests__/profiles.test.ts`, `packages/ranking/src/__tests__/scoring.test.ts` |
 | CL-06 | Those ranges are the right ones | SPEC §5.5 | Designed | XP.2 replays recorded traffic with other weights |
-| CL-07 | Improving shared context raises a story's score | SPEC §5.4, §5.5 | Debt | XP.5; CLM-002. The weight is reserved, 10 to 15% of the total, and nothing feeds it |
+| CL-07 | Improving shared context raises a story's score | SPEC §5.4, §5.5 | Debt | CR.6; CLM-002. The weight is reserved, 10 to 15% of the total, and nothing feeds it yet |
 | CL-08 | Weights vary by surface, topic sensitivity, freshness and risk | SPEC §5.5 | Gate | `packages/ranking/src/__tests__/profiles.test.ts` |
 | CL-09 | Weights vary by age group and jurisdiction | SPEC §5.5 | Debt | LR.5; CLM-008. A profile can name either, but neither shipped profile does, and ranking is always told the jurisdiction is unknown |
 | CL-10 | Attention counts active reading: idle time earns nothing, an immediate return from a source earns nothing, and each reader is capped | SPEC §1, §5.2, §5.3 | Gate | `packages/invariants/src/__tests__/pwatt-scoring.test.ts` |
