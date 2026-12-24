@@ -15,7 +15,7 @@ import {
   replyDepthBucket,
   returnVisitCountBucket,
 } from '@licio/shared';
-import { uploadAttentionAggregates } from '../lib/api.js';
+import { uploadAttentionAggregates } from '../lib/attention-egress.js';
 import * as queue from '../offline/queue.js';
 import { attentionUploadsCoolingDown } from './attention-cooldown.js';
 import { assertNoRawEgress } from './privacy.js';

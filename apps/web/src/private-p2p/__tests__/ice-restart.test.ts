@@ -301,7 +301,10 @@ async function connectPair(
 
 describe('WS-S.4.3 connectPrivatePeer — §15.4 ICE-restart recovery', () => {
   it('recovers a transient disconnect IN PLACE (re-offer; same channel + session key)', async () => {
-    const { a, b, offerer } = await connectPair();
+    // A generous grace + retry budget: the heal crosses several async signaling hops, and on a
+    // loaded CI runner the default 3 ms x 3 give-up can close the connection before it lands.
+    // Production waits 3 s per attempt; exhaustion has its own test below.
+    const { a, b, offerer } = await connectPair({ iceRestartGraceMs: 25, maxIceRestarts: 50 });
     const off = offerer();
     expect(off.isOfferer).toBe(true);
     expect(off.iceRestartOffers).toBe(0); // no restart yet

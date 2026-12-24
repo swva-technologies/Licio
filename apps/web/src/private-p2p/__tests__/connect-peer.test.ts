@@ -1019,9 +1019,22 @@ describe('WS-S.4.3 connectPrivatePeer (live carrier)', () => {
     expect(rtcCreated).toBe(0);
 
     // WITHOUT the cap: the carrier would pick a fake and attempt to dial it — the cap is
-    // exactly what prevents the flooder from consuming the dial budget.
+    // exactly what prevents the flooder from consuming the dial budget.  The FIRST dial ends the
+    // connect, so the long deadline is only a backstop: reaching a dial takes a chain of real key
+    // derivations and decryptions, and a loaded CI runner can need longer than 400 ms for it.
     rtcCreated = 0;
-    await expect(connectPrivatePeer({ ...base })).rejects.toThrow();
+    const dialed = new AbortController();
+    await expect(
+      connectPrivatePeer({
+        ...base,
+        timeoutMs: 20_000,
+        signal: dialed.signal,
+        rtcFactory: () => {
+          dialed.abort();
+          return base.rtcFactory();
+        },
+      }),
+    ).rejects.toThrow();
     expect(rtcCreated).toBeGreaterThan(0);
     // Real BBS verification over a 20-announcement flood, polled across the timeout window, is
     // legitimately CPU-heavy — give it ample headroom over the 5s default so slower CI isn't flaky.

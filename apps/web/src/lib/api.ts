@@ -9,20 +9,14 @@
 // defense, §25.2) — and an anti-CSRF token is attached to state-changing requests.
 
 import {
-  type AttentionAggregate,
-  type AttentionIngestAck,
   type AuthStatusResponse,
   apiErrorSchema,
-  attentionAggregateBatchSchema,
-  attentionAggregateSchema,
-  attentionIngestAckSchema,
   authStatusResponseSchema,
   type ChallengeStandingResponse,
   type ContributionCreateResponse,
   type ContributionWriteCreate,
   type CreateReportRequest,
   challengeStandingResponseSchema,
-  contentSavedAggregateEventSchema,
   contributionCreateResponseSchema,
   type DebateArenaResponse,
   type DebateOverrideRequest,
@@ -39,7 +33,6 @@ import {
   type NotificationPreferences,
   notificationPreferencesSchema,
   okAckSchema,
-  type PrivacyLevel,
   type PushSubscriptionJson,
   type ReportCreatedResponse,
   type RoomCreateRequest,
@@ -82,11 +75,6 @@ import {
 import type { AppType } from 'api';
 import { hc } from 'hono/client';
 import { z } from 'zod';
-import {
-  attentionUploadsCoolingDown,
-  noteAttentionRateLimited,
-  noteAttentionUploadOk,
-} from '../signals/attention-cooldown.js';
 import { useAuthStore } from '../stores/auth.js';
 
 /**
@@ -203,10 +191,9 @@ async function fetchCsrfToken(): Promise<string | null> {
   }
 }
 
-/** Reset client request state (the mutation + attention serialization chains). Test helper. */
+/** Reset client request state (the mutation serialization chain). Test helper. */
 export function resetApiClientState(): void {
   mutationQueue = Promise.resolve();
-  attentionUploadChain = Promise.resolve();
 }
 
 /** Send one request, attaching credentials (+ a CSRF token for mutations). */
@@ -260,10 +247,19 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   return run;
 }
 
+type RpcClient = ReturnType<typeof hc<AppType>>;
+
 /** The typed RPC client. All app calls go through {@link apiFetch}.  The
  *  explicit annotation keeps the (very large) inferred structural type out of
- *  the declaration emit (TS7056) without weakening any call-site typing. */
-export const client: ReturnType<typeof hc<AppType>> = hc<AppType>(API_BASE, { fetch: apiFetch });
+ *  the declaration emit (TS7056) without weakening any call-site typing.
+ *
+ *  The two attention route groups are absent from the type: attention data
+ *  leaves through `attention-egress.ts` or not at all, and reaching for them
+ *  here is a compile error.  `check:no-raw-egress` covers the spellings a cast
+ *  or a hand-written URL would use. */
+export const client: Omit<RpcClient, 'v1'> & {
+  readonly v1: Omit<RpcClient['v1'], 'attention' | 'events'>;
+} = hc<AppType>(API_BASE, { fetch: apiFetch });
 
 async function normalizeError(response: Response): Promise<ApiClientError> {
   let code = `http_${response.status}`;
@@ -528,123 +524,6 @@ export async function fetchChallengeStanding(
 export async function createReport(request: CreateReportRequest): Promise<ReportCreatedResponse> {
   const response = await client.v1.reports.$post({ json: request });
   return parseResponse(response, reportCreatedResponseSchema);
-}
-
-/** Parse a `Retry-After` header (delta-seconds form) with a 1 s floor. */
-function retryAfterSeconds(response: Response): number {
-  const raw = response.headers.get('Retry-After');
-  const parsed = raw !== null ? Number.parseInt(raw, 10) : Number.NaN;
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
-}
-
-/** The wire cap on one attention batch (`attentionAggregateBatchSchema.max`). */
-const MAX_ATTENTION_BATCH = 200;
-
-// Attention uploads are SERIALIZED through this chain so a 429's Retry-After —
-// armed by the prior upload — is observed by the next BEFORE it leaves: apiFetch's
-// generic mutation queue advances when the Response returns, which is too early to
-// close the gate, so the cooldown check and the POST must be atomic per batch.
-let attentionUploadChain: Promise<unknown> = Promise.resolve();
-
-/** Send ONE ≤200 batch, serialized, re-checking + arming the cooldown gate. */
-async function postAttentionBatch(batch: AttentionAggregate[]): Promise<AttentionIngestAck> {
-  const run = attentionUploadChain.then(async () => {
-    // Re-checked INSIDE the serialized turn (not just by the caller): the prior
-    // upload may have armed the window while this one waited its turn.
-    if (attentionUploadsCoolingDown()) {
-      throw new ApiClientError('rate_limited', 'Attention uploads are cooling down', 429);
-    }
-    const response = await client.v1.attention.aggregates.$post({
-      json: attentionAggregateBatchSchema.parse({ aggregates: batch }),
-    });
-    if (response.status === 429) {
-      noteAttentionRateLimited(retryAfterSeconds(response));
-    } else if (response.ok) {
-      noteAttentionUploadOk();
-    }
-    return parseResponse(response, attentionIngestAckSchema);
-  });
-  // Keep the chain alive regardless of this batch's outcome.
-  attentionUploadChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
-
-/**
- * The single network egress for attention aggregates. Idempotent, durable HINTS
- * (§25.5), so the client honours backpressure rather than hammering: a 429 arms a
- * shared Retry-After window (`signals/attention-cooldown.ts`) that BOTH upload
- * paths consult, and uploads are serialized so the window closes before the next
- * leaves. A coalesced replay can exceed the per-batch wire cap, so the set is
- * split into ≤200 batches sent in order; a failed batch throws and the caller
- * keeps the idempotent remainder queued (the server dedupes any re-send by
- * `aggregate_id`, so a partial send is safe to retry whole).
- */
-export async function uploadAttentionAggregates(
-  aggregates: AttentionAggregate[],
-): Promise<AttentionIngestAck> {
-  const valid = z.array(attentionAggregateSchema).min(1).parse(aggregates);
-  let accepted = 0;
-  for (let i = 0; i < valid.length; i += MAX_ATTENTION_BATCH) {
-    const ack = await postAttentionBatch(valid.slice(i, i + MAX_ATTENTION_BATCH));
-    accepted += ack.accepted;
-  }
-  return attentionIngestAckSchema.parse({ accepted });
-}
-
-/**
- * Emit the §5.3 "Save for later" attention signal (`content.saved`) for one
- * story on behalf of the authenticated session user. Rides the SAME
- * attention-ingestion privacy pipeline (`POST /v1/events/attention`): the server
- * verifies ownership against the session, applies the user's identification
- * floor + retention preference, and DISCARDS the event entirely when
- * personalization is off (§19.2). The saved COLLECTION never leaves the browser
- * — only this one deduped, privacy-leveled signal does. Best-effort by contract:
- * the caller fires it after the local save succeeds and never blocks on it.
- *
- * `privacyLevel` is the reader's CURRENT collection level (from the signal
- * processor): stamping it here makes the server fold the save under the SAME
- * actor key as the reader's aggregates (`actorKeyOfPayload` keys on
- * `privacy_level`), so a minimum-privacy reader is not split into two actors.
- * The server still strengthens (never weakens) to the durable floor.
- */
-export async function emitContentSaved(
-  storyId: string,
-  userId: string,
-  privacyLevel: PrivacyLevel,
-): Promise<void> {
-  const now = Date.now();
-  const event = contentSavedAggregateEventSchema.parse({
-    event_id: crypto.randomUUID(),
-    event_type: 'content.saved',
-    timestamp: new Date(now).toISOString(),
-    schema_version: '1',
-    nonce: crypto.randomUUID(),
-    user_id: userId,
-    privacy_level: privacyLevel,
-    story_id: storyId,
-    privacy_classification: 'aggregated',
-    retention_tier: 'attention_aggregated',
-  });
-  // Ride the SAME serialized cooldown gate as aggregate uploads: this hits the
-  // same per-account attention endpoint, so honor an armed Retry-After window
-  // and arm/clear it from the response (shared backpressure, §25.5) instead of
-  // hammering the endpoint while it cools down.
-  const run = attentionUploadChain.then(async () => {
-    if (attentionUploadsCoolingDown()) {
-      throw new ApiClientError('rate_limited', 'Attention uploads are cooling down', 429);
-    }
-    const response = await client.v1.events.attention.$post({ json: event });
-    if (response.status === 429) noteAttentionRateLimited(retryAfterSeconds(response));
-    else if (response.ok) noteAttentionUploadOk();
-  });
-  attentionUploadChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  await run;
 }
 
 export async function fetchVapidPublicKey(): Promise<string> {

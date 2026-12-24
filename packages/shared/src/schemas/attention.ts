@@ -234,6 +234,35 @@ export const attentionAggregateSchema = z.preprocess((value) => {
 
 export type AttentionAggregate = z.infer<typeof attentionAggregateSchema>;
 
+/** The one pseudonym every reader shares at minimum privacy (§19.2).  The client
+ *  sends it in place of the user id and the server keys on it. */
+export const PRIVACY_BUCKET = 'privacy-bucket';
+
+/**
+ * What may LEAVE the browser: an allowlist, where the wire schema above is a
+ * parser.  The server strips a field it does not know, so for it an extra field
+ * is harmless; for the sender it is the leak itself, so here it is refused.
+ *
+ * The two free-text fields of the wire shape are closed as well.  Every value
+ * is a UUID, the shared pseudonym, a bucket label, a boolean or a timestamp, so
+ * no field can carry a trace under an innocent name.
+ */
+export const attentionAggregateEgressSchema = attentionAggregateWireSchema
+  .extend({
+    user_id_or_privacy_bucket: z.union([uuidSchema, z.literal(PRIVACY_BUCKET)]),
+    session_bucket: isoTimestampSchema.refine(
+      (label) => sessionBucket(Date.parse(label)) === label,
+      'must be the start of a session window',
+    ),
+  })
+  .strict()
+  .refine(
+    (aggregate) =>
+      aggregate.privacy_level !== 'minimum' ||
+      aggregate.user_id_or_privacy_bucket === PRIVACY_BUCKET,
+    { path: ['user_id_or_privacy_bucket'], message: 'minimum privacy never names the reader' },
+  );
+
 /** A batch of aggregates uploaded together to `attention.aggregate` (§21.3).
  *  Non-empty: an empty upload would spend a rate-limit token for nothing (the
  *  client uploader and sync queue never send empty batches). */
@@ -245,7 +274,3 @@ export type AttentionAggregateBatch = z.infer<typeof attentionAggregateBatchSche
 /** Server acknowledgement of an ingested batch (count accepted as hints, §6.11). */
 export const attentionIngestAckSchema = z.object({ accepted: z.number().int().nonnegative() });
 export type AttentionIngestAck = z.infer<typeof attentionIngestAckSchema>;
-
-/** The one pseudonym every reader shares at minimum privacy (§19.2).  The client
- *  sends it in place of the user id and the server keys on it. */
-export const PRIVACY_BUCKET = 'privacy-bucket';

@@ -64,7 +64,11 @@ function setup(options: { capMs?: number; flushIntervalMs?: number; tickMs?: num
   };
 }
 
-const ENABLED = { collect: true, privacyLevel: 'standard' as const, identifier: 'user-1' };
+const ENABLED = {
+  collect: true,
+  privacyLevel: 'standard' as const,
+  identifier: '99999999-9999-4999-8999-999999999999',
+};
 
 describe('SignalProcessor collection gating', () => {
   it('captures nothing while collection is disabled', async () => {

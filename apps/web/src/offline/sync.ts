@@ -15,12 +15,8 @@ import {
   createReportRequestSchema,
 } from '@licio/shared';
 import { ZodError, z } from 'zod';
-import {
-  ApiClientError,
-  createContribution,
-  createReport,
-  uploadAttentionAggregates,
-} from '../lib/api.js';
+import { ApiClientError, createContribution, createReport } from '../lib/api.js';
+import { uploadAttentionAggregates } from '../lib/attention-egress.js';
 import { track } from '../lib/telemetry.js';
 import {
   attentionCooldownRemainingMs,

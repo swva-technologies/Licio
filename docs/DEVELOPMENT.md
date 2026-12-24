@@ -1298,7 +1298,7 @@ change.
 | Command | Fails if… |
 |---------|-----------|
 | `pnpm check:no-applause` | like/vote/karma/reaction affordances appear in components |
-| `pnpm check:no-raw-egress` | raw attention traces or forbidden network primitives appear in the signals layer (all planes) |
+| `pnpm check:no-raw-egress` | raw attention traces or forbidden network primitives appear in the signals layer (all planes), or any web module but `lib/attention-egress.ts` reaches an attention endpoint |
 | `pnpm check:neutrality` | any of the fourteen ranking-neutrality tests fail (the ten SPEC §30.6 pay-to-rank properties + four WS-Q/WS-T containment tests) |
 | `pnpm check:governance-kyc` | a governance-participation POST does not enforce the KYC eligibility floor |
 
