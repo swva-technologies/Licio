@@ -445,6 +445,7 @@ export const ledgerVoteWireSchema = z
     electorate: ledgerCountSchema,
     quorum_bps: ledgerCountSchema,
     threshold_bps: ledgerCountSchema,
+    min_approvals: ledgerCountSchema,
     /** Whether it would pass with these counts. */
     passing: z.boolean(),
     voting_ends_at: isoTimestampSchema,

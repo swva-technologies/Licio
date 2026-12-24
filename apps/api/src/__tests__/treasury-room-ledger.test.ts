@@ -39,6 +39,7 @@ import {
   type RoomFixture,
   readyRoom,
   registerVoters,
+  rulesFor,
   SECTIONS,
   STEWARD,
   STRANGER,
@@ -96,6 +97,7 @@ describe('opening the room on the ledger', () => {
         charterHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
         payoutQuorumBps: '2000',
         payoutThresholdBps: '5000',
+        payoutMinApprovals: '1',
       },
     });
     expect(await open(room)).toEqual(drafted);
@@ -302,7 +304,14 @@ describe('what a member may sign about a proposal', () => {
 describe('the moment a payout could first be paid', () => {
   it('is never after the ledger would pay it, however late in a turn the vote opens', () => {
     const turn = LEDGER_TURN_SECONDS * 1000;
-    const rule = { quorumBps: 0n, thresholdBps: 0n, window: 1n, delay: 1n, grace: 1n };
+    const rule = {
+      quorumBps: 0n,
+      thresholdBps: 0n,
+      minApprovals: 1n,
+      window: 1n,
+      delay: 1n,
+      grace: 1n,
+    };
     for (const late of [0, 1, turn / 2, turn - 1]) {
       const opened = 5 * turn + late;
       // One turn of voting and one of waiting, after the turn it opens in.
@@ -436,6 +445,38 @@ describe('the charter and the officers', () => {
     expect(adopted.map((entry) => entry.actionType)).toContain('law_pack_adopted');
   });
 
+  it('takes no proposal for a law pack that asks for more approvals than there are voters', async () => {
+    const room = await openedRoom();
+    const vote = async (minApprovals: number) => {
+      const rules = rulesFor(['capped_grant', 'charter_update', 'law_pack_upgrade']);
+      const lawPackId = await publishPack(
+        room,
+        lawPackDocument({
+          version: `${minApprovals}.0.0`,
+          allowedProposalTypes: Object.keys(rules.quorumRules),
+          ...rules,
+          thresholdRules: {
+            ...rules.thresholdRules,
+            capped_grant: { minAffirmativeFraction: 0.5, minApprovals },
+          },
+        }),
+      );
+      const change = {
+        ...NO_SPEND,
+        proposal_type: 'law_pack_upgrade' as const,
+        requested_action: { kind: 'law_pack_upgrade', law_pack_id: lawPackId },
+      };
+      const { proposalId } = await propose(room, change, STEWARD);
+      endDiscussion(room);
+      return draft(room, VOTER, 'charter_proposal', { proposalId });
+    };
+    expect(await vote(2)).toMatchObject({
+      ok: true,
+      message: { charterMinApprovals: '1', payoutMinApprovals: '2' },
+    });
+    await expect(vote(4)).rejects.toThrow('approvals_out_of_reach');
+  });
+
   it('publishes a charter with its audit entry, or not at all', async () => {
     const room = await openedRoom();
     const { proposalId } = await passedProposal(room, charterChange);
@@ -523,10 +564,18 @@ describe('the charter and the officers', () => {
     const alerts: string[] = [];
     room.treasury.alert = (event) => alerts.push(event);
     const before = await room.treasury.profiles.get(ROOM);
-    const rule = { QuorumBps: 0n, ThresholdBps: 0n, Window: 1n, Delay: 0n, Grace: 1_000n };
+    const rule = {
+      QuorumBps: 0n,
+      ThresholdBps: 0n,
+      MinApprovals: 0n,
+      Window: 1n,
+      Delay: 0n,
+      Grace: 1_000n,
+    };
     const rules = (name: 'charter' | 'payout') => ({
       [`${name}QuorumBps`]: rule.QuorumBps,
       [`${name}ThresholdBps`]: rule.ThresholdBps,
+      [`${name}MinApprovals`]: rule.MinApprovals,
       [`${name}Window`]: rule.Window,
       [`${name}Delay`]: rule.Delay,
       [`${name}Grace`]: rule.Grace,

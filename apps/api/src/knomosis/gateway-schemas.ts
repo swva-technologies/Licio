@@ -48,6 +48,7 @@ export const gatewayBudgetSchema = z.object({
 const voteRule = z.object({
   quorumBps: count,
   thresholdBps: count,
+  minApprovals: count,
   window: count,
   delay: count,
   grace: count,
