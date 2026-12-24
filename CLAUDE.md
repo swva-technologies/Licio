@@ -287,7 +287,8 @@ licio/
 │                               (00-index.md), per-workstream + policy references
 └── .github/workflows/      -- ci.yml (10 jobs), codeql.yml, advisories.yml
                             (weekly advisory audit of main; dependabot
-                            RAISES update PRs but never auto-merges them)
+                            RAISES update PRs but never auto-merges them),
+                            webrtc.yml (weekly repeated real-WebRTC specs)
 ```
 
 ## Workspace dependency graph
@@ -929,7 +930,10 @@ suites that run only with `DATABASE_URL`/`REDIS_URL` set (CI provisions
 `pgvector/pgvector:pg16` + `redis:7`).  Locally they are provisioned by the
 `.claude/hooks/session-start.sh` SessionStart hook (Postgres 16 + the
 `vector` extension + Redis on the CI ports); without either service the
-suites self-skip, so a bare run proves strictly less than CI does.
+suites self-skip, so a bare run proves strictly less than CI does; the run ends
+with the list of what skipped.  In CI a skip that `EXPECTED_SKIPS`
+(`scripts/skip-report.ts`) does not name fails the test job, so a new gated suite
+that cannot run there needs an entry with its reason.
 
 **Coverage.**  The 80% gate is only ENFORCED when coverage is actually
 enabled — `pnpm test --coverage`, never `pnpm test -- --coverage` (pnpm

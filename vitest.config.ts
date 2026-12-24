@@ -10,6 +10,8 @@ import { nodeProjectTest, policyProjectTest, webProjectTest } from './vitest.sha
 
 export default defineConfig({
   test: {
+    // The second names every skipped suite, so a run without the services says so.
+    reporters: ['default', './scripts/skip-report.ts'],
     coverage: {
       provider: 'v8',
       include: [

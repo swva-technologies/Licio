@@ -359,8 +359,8 @@ This starts:
 
 | Service | Image | Port | Credentials / config |
 |---------|-------|------|----------------------|
-| **postgres** | `pgvector/pgvector:pg16` | `5432` | user `licio`, password `licio_dev`, db `licio_dev` |
-| **redis** | `redis:7.0-alpine` (digest-pinned) | `6379` | append-only on, 256 MB cap, `allkeys-lru` eviction |
+| **postgres** | `pgvector/pgvector:pg16` (digest-pinned, the one CI runs) | `5432` | user `licio`, password `licio_dev`, db `licio_dev` |
+| **redis** | `redis:7-alpine` (digest-pinned, the one CI runs) | `6379` | append-only on, 256 MB cap, `allkeys-lru` eviction |
 
 Both have health checks and `restart: unless-stopped`. Named volumes
 (`postgres-data`, `redis-data`) persist their data across restarts.
@@ -1448,7 +1448,15 @@ REDIS_URL=redis://:licio_dev@localhost:6379 \
 ```
 
 These exercise the real migration chain (including the partitioned DDL and
-pgvector) against a live database — the same containers CI provisions.
+pgvector) against a live database — the same containers CI provisions, by
+digest (`scripts/ci-fidelity.test.ts` compares `docker-compose.yml` with
+`ci.yml`).
+
+`pnpm test` ends with a list of the suites it skipped, so a run without the
+services says what it did not prove. In CI the same list is in the run summary,
+and a skip with no reason in `EXPECTED_SKIPS` (`scripts/skip-report.ts`) fails
+the job: a gated suite cannot drop out unnoticed. To judge a local run the same
+way, start both services and set `REFUSE_SILENT_SKIPS=1`.
 
 ### End-to-end tests (Playwright)
 

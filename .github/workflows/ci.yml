@@ -130,7 +130,10 @@ jobs:
     # chain installs the `vector` extension.
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # Both images are pinned by digest to the ones docker-compose.yml runs, so
+        # a gated suite meets the same servers here and on a developer's machine
+        # (scripts/ci-fidelity.test.ts compares the two files).
+        image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
         env:
           POSTGRES_USER: licio
           POSTGRES_PASSWORD: licio_ci
@@ -150,7 +153,7 @@ jobs:
         # ephemeral runner with no such peers, and a GitHub Actions service
         # container has no supported way to pass `command` args to the image.
         # The code path is identical either way — REDIS_URL is just an env var.
-        image: redis:7-alpine
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -174,7 +177,14 @@ jobs:
       # ran the suite with coverage DISABLED, never computed the 80% thresholds,
       # and silently dropped the JUnit reporter too (no test-results/junit.xml was
       # ever produced). The gate this job is named for only exists without the `--`.
-      - run: pnpm test --coverage --reporter=default --reporter=junit --outputFile=test-results/junit.xml
+      # skip-report lists every skipped test in the run summary and, under
+      # REFUSE_SILENT_SKIPS, fails on one it has no reason for: a gated suite that
+      # lost its service would otherwise skip itself and leave this job green.
+      - run: >-
+          pnpm test --coverage --reporter=default --reporter=junit
+          --reporter=./scripts/skip-report.ts --outputFile.junit=test-results/junit.xml
+        env:
+          REFUSE_SILENT_SKIPS: '1'
       # WS-I.3: the ten ranking-neutrality tests as an EXPLICIT, named gate
       # (they also run inside the full suite above; this step makes the
       # pay-to-rank guarantee a visible required check on every PR and
