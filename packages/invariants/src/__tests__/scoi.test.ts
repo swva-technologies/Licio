@@ -46,8 +46,8 @@ describe('SCOI coboundary and Laplacian (WS-H.4.2a/b)', () => {
     expect(residuals[0]?.residual).toEqual([0, 0]);
   });
 
-  it('L0 = d0ᵀ d0 is positive semi-definite (property)', () => {
-    forAll(
+  it('L0 = d0ᵀ d0 is positive semi-definite (property)', async () => {
+    await forAll(
       17,
       40,
       (rng) => {
@@ -118,8 +118,8 @@ describe('SCOI normalized Dirichlet energy (WS-H.4.2c)', () => {
     expect(result.scoi).toBeCloseTo(0.5, 9);
   });
 
-  it('SCOI stays in [0, 1] for random structures (property)', () => {
-    forAll(
+  it('SCOI stays in [0, 1] for random structures (property)', async () => {
+    await forAll(
       23,
       60,
       (rng) =>

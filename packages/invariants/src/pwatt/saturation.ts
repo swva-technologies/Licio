@@ -56,6 +56,9 @@ export function saturate(count: number, curve: SaturationCurve): number {
   const n = toNonNegative(count);
   if (n === 0) return 0;
   if (curve.kind === 'logarithmic') {
+    // Decided before the division: `n / scale` can overflow to Infinity, which
+    // would send the largest counts to 0 instead of 1.
+    if (n >= curve.saturationPoint) return 1;
     const ratio = Math.log(1 + n / curve.scale) / Math.log(1 + curve.saturationPoint / curve.scale);
     return clamp01(ratio);
   }

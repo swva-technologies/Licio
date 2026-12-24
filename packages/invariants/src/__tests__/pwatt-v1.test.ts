@@ -3,6 +3,7 @@
 // PWAtt v1 acceptance + property tests (WS-E.2.3a-e): saturation curves,
 // weight normalization with guardrails, the contribution hierarchy, penalty
 // separation (can drive below zero), and the safety-state machine.
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   applyPenalties,
@@ -27,7 +28,7 @@ import {
   validateSaturationDimensions,
   WEIGHT_GUARDRAILS,
 } from '../index.js';
-import { float, forAll, int, pick } from './prop.js';
+import { bool, type Draw, float, forAll, int, pick } from './prop.js';
 
 const LOG_CURVE: SaturationCurve = { kind: 'logarithmic', scale: 2, saturationPoint: 20 };
 const SIG_CURVE: SaturationCurve = { kind: 'sigmoid', scale: 4 };
@@ -52,15 +53,59 @@ describe('saturation curves (WS-E.2.3a)', () => {
     }
   });
 
-  it('property: monotone, bounded, and concave (diminishing marginals)', () => {
-    forAll(
+  /** Any curve `validateCurve` accepts within twelve orders of magnitude. */
+  const anyCurve = (draw: Draw): SaturationCurve =>
+    bool(draw)
+      ? {
+          kind: 'logarithmic',
+          scale: float(draw, 1e-6, 1e6),
+          saturationPoint: float(draw, 1e-6, 1e6),
+        }
+      : { kind: 'sigmoid', scale: float(draw, 1e-6, 1e6) };
+
+  it('property: total and bounded for every number, NaN and the infinities included', async () => {
+    await forAll(
+      610,
+      1000,
+      (draw) => ({ curve: anyCurve(draw), n: draw(fc.double) }),
+      ({ curve, n }) => {
+        const f = saturate(n, curve);
+        if (!(f >= 0 && f <= 1)) return `out of range: f(${n})=${f}`;
+        return n > 0 || f === 0 || `f(${n})=${f}, expected 0`;
+      },
+    );
+  });
+
+  it('property: monotone between any two counts, not only neighbours', async () => {
+    await forAll(
+      611,
+      1000,
+      (draw) => ({
+        curve: anyCurve(draw),
+        a: float(draw, 0, Number.MAX_VALUE),
+        b: float(draw, 0, Number.MAX_VALUE),
+      }),
+      ({ curve, a, b }) => {
+        const low = saturate(Math.min(a, b), curve);
+        const high = saturate(Math.max(a, b), curve);
+        return low <= high || `f fell from ${low} to ${high}`;
+      },
+    );
+  });
+
+  it('property: monotone, bounded, and concave (diminishing marginals)', async () => {
+    await forAll(
       606,
       400,
-      (rng) => ({
-        curve: (rng() < 0.5
-          ? { kind: 'logarithmic', scale: float(rng, 0.5, 10), saturationPoint: float(rng, 5, 100) }
-          : { kind: 'sigmoid', scale: float(rng, 0.5, 10) }) as SaturationCurve,
-        n: int(rng, 0, 200),
+      (draw) => ({
+        curve: (bool(draw)
+          ? {
+              kind: 'logarithmic',
+              scale: float(draw, 0.5, 10),
+              saturationPoint: float(draw, 5, 100),
+            }
+          : { kind: 'sigmoid', scale: float(draw, 0.5, 10) }) as SaturationCurve,
+        n: int(draw, 0, 200),
       }),
       ({ curve, n }) => {
         const fN = saturate(n, curve);
@@ -99,19 +144,19 @@ describe('saturation curves (WS-E.2.3a)', () => {
     ).not.toThrow();
   });
 
-  it('property: no dimension ever exceeds 50% of the total positive budget', () => {
+  it('property: no dimension ever exceeds 50% of the total positive budget', async () => {
     const dimensions = {
       dwell: { weightPct: 50, curve: LOG_CURVE },
       source: { weightPct: 30, curve: SIG_CURVE },
       context: { weightPct: 20, curve: LOG_CURVE },
     } as const;
-    forAll(
+    await forAll(
       707,
       300,
-      (rng) => ({
-        dwell: int(rng, 0, 1_000_000),
-        source: int(rng, 0, 1_000_000),
-        context: int(rng, 0, 1_000_000),
+      (draw) => ({
+        dwell: int(draw, 0, 1_000_000),
+        source: int(draw, 0, 1_000_000),
+        context: int(draw, 0, 1_000_000),
       }),
       (counts) => {
         const { perDimension, total } = applySaturation(counts, dimensions);
@@ -123,15 +168,19 @@ describe('saturation curves (WS-E.2.3a)', () => {
     );
   });
 
-  it('property: adding more of any signal never decreases the total', () => {
+  it('property: adding more of any signal never decreases the total', async () => {
     const dimensions = {
       a: { weightPct: 50, curve: LOG_CURVE },
       b: { weightPct: 50, curve: SIG_CURVE },
     } as const;
-    forAll(
+    await forAll(
       808,
       300,
-      (rng) => ({ a: int(rng, 0, 500), b: int(rng, 0, 500), bump: pick(rng, ['a', 'b'] as const) }),
+      (draw) => ({
+        a: int(draw, 0, 500),
+        b: int(draw, 0, 500),
+        bump: pick(draw, ['a', 'b'] as const),
+      }),
       ({ a, b, bump }) => {
         const before = applySaturation({ a, b }, dimensions).total;
         const after = applySaturation(
@@ -302,23 +351,23 @@ describe('penalty integration (WS-E.2.3d)', () => {
     }
   });
 
-  it('property: penalties never increase the score', () => {
-    forAll(
+  it('property: penalties never increase the score', async () => {
+    await forAll(
       909,
       300,
-      (rng) => ({
-        positive: float(rng, 0, 2),
+      (draw) => ({
+        positive: float(draw, 0, 2),
         coeffs: {
-          pM: float(rng, 0, 3),
-          pH: float(rng, 0, 3),
-          pT: float(rng, 0, 3),
-          pR: float(rng, 0, 3),
+          pM: float(draw, 0, 3),
+          pH: float(draw, 0, 3),
+          pT: float(draw, 0, 3),
+          pR: float(draw, 0, 3),
         },
         inputs: {
-          coordination: float(rng, 0, 1),
-          holonomy: float(rng, 0, 1),
-          tension: float(rng, 0, 1),
-          redundancy: float(rng, 0, 1),
+          coordination: float(draw, 0, 1),
+          holonomy: float(draw, 0, 1),
+          tension: float(draw, 0, 1),
+          redundancy: float(draw, 0, 1),
         },
       }),
       ({ positive, coeffs, inputs }) => {

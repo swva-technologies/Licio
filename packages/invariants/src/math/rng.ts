@@ -9,8 +9,7 @@
 // outputs, CI failures replay exactly, and per-(target, window) seeds make
 // scheduled production runs idempotent (the WS-E determinism discipline).
 //
-// mulberry32 is a small, well-distributed 32-bit PRNG — the same generator
-// the repository's deterministic property-test harness uses. It is NOT a
+// mulberry32 is a small, well-distributed 32-bit PRNG. It is NOT a
 // cryptographic source and must never be used for tokens, nonces, or keys
 // (those live in `node:crypto` / WebCrypto on the server side).
 

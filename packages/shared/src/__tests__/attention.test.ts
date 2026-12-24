@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   activeDwellBucket,
   attentionAggregateSchema,
   coherentAttentionItem,
   DWELL_BUCKETS,
+  REPLY_DEPTH_BUCKETS,
+  RETURN_VISIT_BUCKETS,
   replyDepthBucket,
   returnVisitCountBucket,
+  SESSION_BUCKET_WINDOW_MS,
   sessionBucket,
 } from '../schemas/attention.js';
-
-/** Bucket order index, used to assert monotonicity of the mappings. */
-function rank<const T extends readonly string[]>(order: T, value: T[number]): number {
-  return order.indexOf(value);
-}
 
 describe('activeDwellBucket', () => {
   it('maps representative durations to the expected bucket', () => {
@@ -33,15 +32,6 @@ describe('activeDwellBucket', () => {
     expect(activeDwellBucket(-1)).toBe('none');
     expect(activeDwellBucket(Number.NEGATIVE_INFINITY)).toBe('none');
     expect(activeDwellBucket(Number.POSITIVE_INFINITY)).toBe('extended');
-  });
-
-  it('is monotone non-decreasing across the whole positive range', () => {
-    let previous = -1;
-    for (let ms = 0; ms <= 360_000; ms += 1_000) {
-      const current = rank(DWELL_BUCKETS, activeDwellBucket(ms));
-      expect(current).toBeGreaterThanOrEqual(previous);
-      previous = current;
-    }
   });
 });
 
@@ -105,6 +95,68 @@ describe('sessionBucket', () => {
     expect(() => sessionBucket(1e16)).not.toThrow();
     expect(() => sessionBucket(-1e16)).not.toThrow();
     expect(typeof sessionBucket(1e16)).toBe('string');
+  });
+});
+
+describe('bucketing properties', () => {
+  // Every double: NaN, the infinities, -0 and the subnormals are all drawn.
+  const anyNumber = fc.double();
+  const ordered = fc
+    .tuple(fc.double({ noNaN: true }), fc.double({ noNaN: true }))
+    .map(([a, b]): [number, number] => (a <= b ? [a, b] : [b, a]));
+
+  describe.each([
+    ['activeDwellBucket', activeDwellBucket, DWELL_BUCKETS],
+    ['replyDepthBucket', replyDepthBucket, REPLY_DEPTH_BUCKETS],
+    ['returnVisitCountBucket', returnVisitCountBucket, RETURN_VISIT_BUCKETS],
+  ] as [string, (n: number) => string, readonly string[]][])('%s', (_name, bucket, buckets) => {
+    it('is total', async () => {
+      await fc.assert(
+        fc.property(anyNumber, (n) => buckets.includes(bucket(n))),
+        { seed: 1, numRuns: 1000 },
+      );
+    });
+
+    it('is monotone: a larger input never lands in an earlier bucket', async () => {
+      await fc.assert(
+        fc.property(
+          // Wide draws rarely fall between two boundaries, so small ones join them.
+          fc.oneof(
+            ordered,
+            fc
+              .tuple(fc.integer({ min: -5, max: 400_000 }), fc.nat(400_000))
+              .map(([a, step]): [number, number] => [a, a + step]),
+            fc
+              .tuple(fc.integer({ min: -2, max: 12 }), fc.nat(12))
+              .map(([a, step]): [number, number] => [a, a + step]),
+          ),
+          ([low, high]) => buckets.indexOf(bucket(low)) <= buckets.indexOf(bucket(high)),
+        ),
+        { seed: 2, numRuns: 1000 },
+      );
+    });
+  });
+
+  it('sessionBucket is total for any instant and any window', async () => {
+    await fc.assert(
+      fc.property(anyNumber, anyNumber, (at, window) =>
+        Number.isFinite(Date.parse(sessionBucket(at, window))),
+      ),
+      { seed: 3, numRuns: 1000 },
+    );
+  });
+
+  it('sessionBucket labels the start of the window that holds the instant', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 4_102_444_800_000 }), (at) => {
+        const start = Date.parse(sessionBucket(at));
+        expect(start).toBeLessThanOrEqual(at);
+        expect(at - start).toBeLessThan(SESSION_BUCKET_WINDOW_MS);
+        // Relabelling a label changes nothing, which the egress schema relies on.
+        expect(sessionBucket(start)).toBe(sessionBucket(at));
+      }),
+      { seed: 4, numRuns: 1000 },
+    );
   });
 });
 

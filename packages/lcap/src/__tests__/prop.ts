@@ -1,88 +1,66 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Deterministic property-test harness for the LCAP codec (the same mulberry32
-// approach as `@licio/invariants`).  A seeded PRNG keeps every run reproducible;
-// the LDC value generator only produces *encodable* values (ASCII/NFC text,
-// in-range integers, string-keyed maps) so the round-trip properties exercise
-// the codec, not its input guards (those are tested explicitly elsewhere).
+// Property tests of the LCAP codec over `fast-check`, with a fixed seed per
+// property.  The LDC value generator only produces *encodable* values (ASCII/NFC
+// text, in-range integers, string-keyed maps) so the round-trip properties
+// exercise the codec, not its input guards (those are tested explicitly elsewhere).
 
+import * as fc from 'fast-check';
 import type { LdcKey, LdcValue } from '../cbor/types.js';
 
-export type Rng = () => number;
+/** The source a generator draws from. */
+export type Draw = fc.GeneratorValue;
 
-/** mulberry32: a small, well-distributed 32-bit PRNG. */
-export function mulberry32(seed: number): Rng {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export function int(rng: Rng, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
-}
-
-export function pick<T>(rng: Rng, values: readonly T[]): T {
-  const value = values[int(rng, 0, values.length - 1)];
-  if (value === undefined) throw new Error('pick from empty array');
-  return value;
-}
-
-export function bool(rng: Rng): boolean {
-  return rng() < 0.5;
-}
+const int = (draw: Draw, min: number, max: number): number => draw(fc.integer, { min, max });
 
 const LOWER = 'abcdefghijklmnopqrstuvwxyz';
 
 /** A short ASCII string (always valid UTF-8 and NFC). */
-export function genAscii(rng: Rng, maxLen = 6): string {
-  const len = int(rng, 0, maxLen);
+export function genAscii(draw: Draw, maxLen = 6): string {
+  const len = int(draw, 0, maxLen);
   let out = '';
-  for (let i = 0; i < len; i++) out += LOWER[int(rng, 0, LOWER.length - 1)];
+  for (let i = 0; i < len; i++) out += LOWER[int(draw, 0, LOWER.length - 1)];
   return out;
 }
 
-function genBytes(rng: Rng, maxLen = 8): Uint8Array {
-  const len = int(rng, 0, maxLen);
+function genBytes(draw: Draw, maxLen = 8): Uint8Array {
+  const len = int(draw, 0, maxLen);
   const out = new Uint8Array(len);
-  for (let i = 0; i < len; i++) out[i] = int(rng, 0, 255);
+  for (let i = 0; i < len; i++) out[i] = int(draw, 0, 255);
   return out;
 }
 
 /** Generate an encodable LDC value of bounded depth (maps use string keys). */
-export function genValue(rng: Rng, depth: number): LdcValue {
+export function genValue(draw: Draw, depth: number): LdcValue {
   const leaf = ['uint', 'nint', 'tstr', 'bstr', 'bool', 'null'] as const;
   const branch = ['array', 'map'] as const;
-  const kind = depth > 0 ? pick(rng, [...leaf, ...branch]) : pick(rng, leaf);
+  const kind =
+    depth > 0 ? draw(fc.constantFrom, ...leaf, ...branch) : draw(fc.constantFrom, ...leaf);
   switch (kind) {
     case 'uint':
-      return int(rng, 0, 1_000_000);
+      return int(draw, 0, 1_000_000);
     case 'nint':
-      return -int(rng, 1, 1_000_000);
+      return -int(draw, 1, 1_000_000);
     case 'tstr':
-      return genAscii(rng);
+      return genAscii(draw);
     case 'bstr':
-      return genBytes(rng);
+      return genBytes(draw);
     case 'bool':
-      return bool(rng);
+      return draw(fc.boolean);
     case 'null':
       return null;
     case 'array': {
-      const n = int(rng, 0, 4);
+      const n = int(draw, 0, 4);
       const arr: LdcValue[] = [];
-      for (let i = 0; i < n; i++) arr.push(genValue(rng, depth - 1));
+      for (let i = 0; i < n; i++) arr.push(genValue(draw, depth - 1));
       return arr;
     }
     default: {
-      const n = int(rng, 0, 4);
+      const n = int(draw, 0, 4);
       const keys = new Set<string>();
-      while (keys.size < n) keys.add(genAscii(rng) + keys.size);
+      while (keys.size < n) keys.add(genAscii(draw) + keys.size);
       const map = new Map<LdcKey, LdcValue>();
-      for (const key of keys) map.set(key, genValue(rng, depth - 1));
+      for (const key of keys) map.set(key, genValue(draw, depth - 1));
       return map;
     }
   }
@@ -121,20 +99,18 @@ export function deepEqualLdc(a: LdcValue, b: LdcValue): boolean {
   return a === b;
 }
 
-/** Run `predicate` over `n` generated cases; throw with seed/case on failure. */
-export function forAll(
+/** Check `predicate` on `runs` generated values.  Must be awaited. */
+export async function forAll(
   seed: number,
-  n: number,
-  generate: (rng: Rng) => LdcValue,
+  runs: number,
+  generate: (draw: Draw) => LdcValue,
   predicate: (value: LdcValue) => boolean | string,
-): void {
-  const rng = mulberry32(seed);
-  for (let i = 0; i < n; i++) {
-    const value = generate(rng);
-    const result = predicate(value);
-    if (result !== true) {
-      const message = typeof result === 'string' ? result : 'property violated';
-      throw new Error(`${message} (seed=${seed}, case=${i})`);
-    }
-  }
+): Promise<void> {
+  await fc.assert(
+    fc.property(fc.gen(), (draw) => {
+      const result = predicate(generate(draw));
+      if (result !== true) throw new Error(result === false ? 'property violated' : result);
+    }),
+    { seed, numRuns: runs },
+  );
 }

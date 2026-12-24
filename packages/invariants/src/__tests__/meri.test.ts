@@ -33,7 +33,7 @@ import {
   selectedDimensionalIndependence,
   validateMeriGainConfig,
 } from '../meri/index.js';
-import { forAll, int, pick } from './prop.js';
+import { bool, type Draw, float, forAll, int, pick, someOf } from './prop.js';
 
 const fullInputs = {
   canonicalUrl: true,
@@ -88,12 +88,12 @@ describe('MERI partition matroid (WS-H.2.2b)', () => {
     expect(meriScore(matroid, ['a', 'b', 'c', 'd', 'e', 'f'])).toBeCloseTo(4 / 6, 12);
   });
 
-  function randomInstance(rng: () => number): { matroid: PartitionMatroid; ids: string[] } {
-    const n = int(rng as never, 1, 8);
+  function randomInstance(draw: Draw): { matroid: PartitionMatroid; ids: string[] } {
+    const n = int(draw, 1, 8);
     const exposures: MeriExposure[] = [];
     for (let i = 0; i < n; i += 1) {
-      const family = pick(rng as never, ['nd', 'src', 'ev', 'single'] as const);
-      const group = `g${int(rng as never, 0, 2)}`;
+      const family = pick(draw, ['nd', 'src', 'ev', 'single'] as const);
+      const group = `g${int(draw, 0, 2)}`;
       exposures.push(
         exposure(`x${i}`, {
           nearDuplicateGroupId: family === 'nd' ? group : null,
@@ -105,13 +105,13 @@ describe('MERI partition matroid (WS-H.2.2b)', () => {
     return { matroid: buildOrThrow(exposures), ids: exposures.map((e) => e.id) };
   }
 
-  it('rank is monotone over random subsets (property)', () => {
-    forAll(
+  it('rank is monotone over random subsets (property)', async () => {
+    await forAll(
       29,
       150,
-      (rng) => {
-        const { matroid, ids } = randomInstance(rng);
-        const subset = ids.filter(() => rng() < 0.5);
+      (draw) => {
+        const { matroid, ids } = randomInstance(draw);
+        const subset = ids.filter(() => bool(draw));
         const extra = ids.find((id) => !subset.includes(id));
         return { matroid, subset, extra };
       },
@@ -126,14 +126,14 @@ describe('MERI partition matroid (WS-H.2.2b)', () => {
     );
   });
 
-  it('rank is submodular: gain shrinks on supersets (property)', () => {
-    forAll(
+  it('rank is submodular: gain shrinks on supersets (property)', async () => {
+    await forAll(
       31,
       150,
-      (rng) => {
-        const { matroid, ids } = randomInstance(rng);
-        const small = ids.filter(() => rng() < 0.3);
-        const large = [...new Set([...small, ...ids.filter(() => rng() < 0.5)])];
+      (draw) => {
+        const { matroid, ids } = randomInstance(draw);
+        const small = ids.filter(() => bool(draw));
+        const large = [...new Set([...small, ...ids.filter(() => bool(draw))])];
         const x = ids.find((id) => !large.includes(id));
         return { matroid, small, large, x };
       },
@@ -146,11 +146,11 @@ describe('MERI partition matroid (WS-H.2.2b)', () => {
     );
   });
 
-  it('greedy basis size equals the brute-force maximum independent subset (property)', () => {
-    forAll(
+  it('greedy basis size equals the brute-force maximum independent subset (property)', async () => {
+    await forAll(
       37,
       80,
-      (rng) => randomInstance(rng),
+      (draw) => randomInstance(draw),
       ({ matroid, ids }) => {
         const greedy = greedyBasis(matroid, ids).length;
         // Brute force over all subsets (n ≤ 8).
@@ -160,6 +160,71 @@ describe('MERI partition matroid (WS-H.2.2b)', () => {
           if (isIndependent(matroid, subset)) best = Math.max(best, subset.length);
         }
         return greedy === best || `greedy ${greedy} != optimum ${best}`;
+      },
+    );
+  });
+
+  // The rank axioms, over exposures that may carry several groups at once and
+  // share URLs, so every rule that assigns a class takes part.
+  function overlappingInstance(draw: Draw): { matroid: PartitionMatroid; ids: string[] } | null {
+    const group = (name: string) => (bool(draw) ? `${name}${int(draw, 0, 2)}` : null);
+    const exposures = Array.from({ length: int(draw, 1, 8) }, (_, i) =>
+      exposure(`x${i}`, {
+        ...(bool(draw) ? { urlGroupId: `shared${int(draw, 0, 1)}` } : {}),
+        nearDuplicateGroupId: group('nd'),
+        sourceLineageGroupId: group('src'),
+        evidenceGroupId: group('ev'),
+      }),
+    );
+    const built = buildPartitionMatroid(exposures);
+    return built.kind === 'matroid' ? { matroid: built, ids: exposures.map((e) => e.id) } : null;
+  }
+
+  it('satisfies the matroid rank axioms (property)', async () => {
+    let judged = 0;
+    await forAll(
+      43,
+      1000,
+      (draw) => {
+        const instance = overlappingInstance(draw);
+        if (instance === null) return null;
+        return { ...instance, a: someOf(draw, instance.ids), b: someOf(draw, instance.ids) };
+      },
+      (instance) => {
+        if (instance === null) return true;
+        judged += 1;
+        const { matroid, ids, a, b } = instance;
+        const r = (s: readonly string[]) => matroidRank(matroid, s);
+        const union = ids.filter((id) => a.includes(id) || b.includes(id));
+        const both = a.filter((id) => b.includes(id));
+        if (!(r(a) >= 0 && r(a) <= a.length)) return `R1: r=${r(a)} for |S|=${a.length}`;
+        if (r(a) > r(union)) return `R2: r(A)=${r(a)} > r(A∪B)=${r(union)}`;
+        if (r(union) + r(both) > r(a) + r(b)) return 'R3: rank is not submodular';
+        return (
+          (r(a) === a.length) === isIndependent(matroid, a) || 'rank disagrees with the oracle'
+        );
+      },
+    );
+    // The contradictory groupings the builder refuses must not be most of the run.
+    expect(judged).toBeGreaterThan(500);
+  });
+
+  it('satisfies the exchange axiom (property)', async () => {
+    await forAll(
+      47,
+      1000,
+      (draw) => {
+        const { matroid, ids } = randomInstance(draw);
+        return { matroid, a: someOf(draw, ids), b: someOf(draw, ids) };
+      },
+      ({ matroid, a, b }) => {
+        const small = greedyBasis(matroid, a);
+        const large = greedyBasis(matroid, b);
+        if (small.length >= large.length) return true;
+        return (
+          large.some((x) => !small.includes(x) && isIndependent(matroid, [...small, x])) ||
+          `nothing in ${large} extends ${small}`
+        );
       },
     );
   });
@@ -434,18 +499,18 @@ describe('MERI independence dimensions (WS-H.2.2a)', () => {
     ).toBeCloseTo(0.5, 12);
   });
 
-  it('combined assessment validates weights and stays in [0, 1] (property)', () => {
-    forAll(
+  it('combined assessment validates weights and stays in [0, 1] (property)', async () => {
+    await forAll(
       41,
       100,
-      (rng) => ({
+      (draw) => ({
         a: {
           ...base,
-          publisherLineage: [pick(rng as never, ['o1', 'o2'])],
-          claimGroupIds: rng() > 0.5 ? ['c1'] : ['c2'],
-          framingSimilarity: rng(),
-          publishedAtMs: rng() * 1e7,
-          addsNewFacts: rng() > 0.5,
+          publisherLineage: [pick(draw, ['o1', 'o2'])],
+          claimGroupIds: bool(draw) ? ['c1'] : ['c2'],
+          framingSimilarity: float(draw, 0, 1),
+          publishedAtMs: int(draw, 0, 1e7),
+          addsNewFacts: bool(draw),
         },
       }),
       ({ a }) => {
