@@ -30,6 +30,10 @@ reaction bars, follower counts, or pay-to-rank paths anywhere in the product
 model. Those absences are enforced by wire schemas, runtime fail-closed
 guards, and CI gates — not by policy prose alone.
 
+[**What Licio claims, and what holds each claim up**](docs/CLAIMS.md) says, line
+by line, which of the claims below a check enforces today, which are untested,
+and which are not true yet.
+
 On top of that foundation, Licio ships four things most platforms don't have:
 **community-governed AI moderation** (each room elects its steward, and the
 members — not the platform — ratify the AI model and prompt that moderate
@@ -90,10 +94,11 @@ replay path execute the same deterministic pipeline.
 
 ### Communities govern their own AI moderation
 
-Every room can elect a **steward** whose only two powers are to propose a
-community AI **model** and its **prompt** — both ratified by a member vote
-before they take effect (WS-U). The ratified model then moderates the room
-inside hard, platform-enforced bounds:
+Any governance-eligible member can propose the AI **model** and **prompt** for
+their room, and the members adopt it by a vote (WS-U). The elected **steward**
+validates and never authors: they open the vote, can cancel an improper one, and
+can overrule a debate verdict afterwards. The ratified model then moderates the
+room inside hard, platform-enforced bounds:
 
 - The AI **proposes**; a deterministic wrapper **bounds**. Its ceiling is
   *escalate to human review* — the model can never remove content on its own,
