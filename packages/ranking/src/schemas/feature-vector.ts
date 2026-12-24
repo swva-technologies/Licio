@@ -39,6 +39,7 @@
 //   topic_relevance ............................... per-REQUEST personalization
 //                                                   (never stored; see below)
 
+import { MFCI_RISK_STATES } from '@licio/invariants';
 import { z } from 'zod';
 import { findDeniedFields } from '../denylist.js';
 
@@ -68,7 +69,7 @@ import { findDeniedFields } from '../denylist.js';
 export const FEATURE_SCHEMA_VERSION = 5;
 
 /** MFCI risk states as ranking features (SPEC §8.5). */
-export const MFCI_RISK_STATE_FEATURES = ['normal', 'elevated', 'high', 'severe'] as const;
+export const MFCI_RISK_STATE_FEATURES = MFCI_RISK_STATES;
 export type MfciRiskStateFeature = (typeof MFCI_RISK_STATE_FEATURES)[number];
 
 /**

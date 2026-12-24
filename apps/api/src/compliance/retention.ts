@@ -15,6 +15,7 @@
 // `scrubUserSubjectForErasure` — user subjects are NULLed EXCEPT under a
 // legal hold / counsel retention window; the skip itself is audited and the
 // data is erased when the hold lapses (this sweep re-scrubs resolved holds).
+import { CASE_REVIEW_STATES } from '@licio/shared';
 import { appendCaseAuditInTx, mustApply, runChainedUnit, UnitNotAppliedError } from './audit.js';
 import type { CaseDeps } from './cases.js';
 import type { ComplianceRuntimeConfig } from './config.js';
@@ -165,10 +166,7 @@ export async function runRetentionSweep(deps: RetentionSweepDeps): Promise<Reten
   if (discharge.failed > 0 || discharge.hasMore) summary.drained = false;
 
   // Held cases are visible in the report (never deleted).
-  const held = await deps.caseDeps.cases.listByStates(
-    ['open', 'assigned', 'investigating', 'resolved', 'escalated'],
-    2_000,
-  );
+  const held = await deps.caseDeps.cases.listByStates(CASE_REVIEW_STATES, 2_000);
   summary.held = held.filter(
     (record) => record.retentionPolicy.legal_hold && record.retentionPolicy.deletion_date <= nowIso,
   ).length;

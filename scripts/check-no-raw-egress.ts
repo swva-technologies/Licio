@@ -13,10 +13,12 @@
 //      parse, because a module edge has six spellings and a regex sees one.
 //   3. The aggregate builder retains the `assertNoRawEgress` runtime guard.
 //   4. The shared AttentionAggregate schema names no raw-trace field.
+
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { SyntaxKind } from 'typescript/unstable/ast';
 import { blankCommentsIn, blankParsedComments, blankSourceComments } from './gate-comments.js';
+import { SKIP_DIRS } from './scan-paths.js';
 import { type Source, type Syntax, walk, withParsedSources } from './ts-source.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -50,9 +52,6 @@ const LCAP_DIRS = [
   resolve(ROOT, 'apps/api/src/private-rendezvous'),
   resolve(ROOT, 'apps/api/src/routes/private-rendezvous.ts'),
 ];
-
-// Directories never worth walking (deps + generated native/build output).
-const SKIP_DIRS = new Set(['node_modules', 'build', '.gradle', 'dist']);
 
 // Specific generated/synced trees to skip by absolute path: the Capacitor `cap sync` copies
 // the WEB build (apps/web/dist) into the courier's `assets/public` — gitignored, generated,

@@ -9,7 +9,7 @@
 // deployment and major version upgrades; reproducible adversarial inputs that
 // surface defects are promoted into the WS-K.1.2c safety suite as regressions.
 
-import { SEMVER_PATTERN } from './schemas/common.js';
+import { SEMVER_PATTERN } from '@licio/shared';
 import {
   type DatasetVersionRef,
   RED_TEAM_CATEGORIES,

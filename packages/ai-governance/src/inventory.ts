@@ -13,6 +13,7 @@ import type { AiRiskLevel, AiUseCaseId, HumanOversightLevel } from './schemas/co
 import { type AiInventory, type AiUseCase, aiUseCaseSchema } from './schemas/inventory.js';
 import {
   type IdentifiedHarm,
+  NIST_RMF_FUNCTIONS,
   type NistRmfFunction,
   type RiskAssessment,
   riskAssessmentSchema,
@@ -156,7 +157,7 @@ export const CANONICAL_USE_CASES: Readonly<Record<AiUseCaseId, UseCaseSpec>> = {
     residual_risk:
       'Residual classifier error, contained by the mandatory human-in-the-loop before any enforcement (§24.1).',
     responsible_owner: OWNER,
-    nist_rmf_functions: ['GOVERN', 'MAP', 'MEASURE', 'MANAGE'],
+    nist_rmf_functions: [...NIST_RMF_FUNCTIONS],
     iso_42001_controls: [
       'ISO42001 A.5.2 (AI system impact assessment)',
       'ISO42001 A.9.2 (responsible use)',
@@ -293,7 +294,7 @@ export const CANONICAL_USE_CASES: Readonly<Record<AiUseCaseId, UseCaseSpec>> = {
     residual_risk:
       'Residual adjudication error, bounded by the mandatory steward-override window, the visible-not-hidden remedy, and the deterministic replayable record (§24.6).',
     responsible_owner: OWNER,
-    nist_rmf_functions: ['GOVERN', 'MAP', 'MEASURE', 'MANAGE'],
+    nist_rmf_functions: [...NIST_RMF_FUNCTIONS],
     iso_42001_controls: [
       'ISO42001 A.5.2 (AI system impact assessment)',
       'ISO42001 A.9.2 (responsible use)',
@@ -329,7 +330,7 @@ export const CANONICAL_USE_CASES: Readonly<Record<AiUseCaseId, UseCaseSpec>> = {
     residual_risk:
       'Residual advisory error, bounded by the pre-execution guard, mandatory citations, and steward contestability (§24.1/§24.5).',
     responsible_owner: OWNER,
-    nist_rmf_functions: ['GOVERN', 'MAP', 'MEASURE', 'MANAGE'],
+    nist_rmf_functions: [...NIST_RMF_FUNCTIONS],
     iso_42001_controls: [
       'ISO42001 A.5.2 (AI system impact assessment)',
       'ISO42001 A.9.2 (responsible use)',

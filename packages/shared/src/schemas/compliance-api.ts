@@ -10,6 +10,7 @@
 // Privacy boundary (WS-N.2.2d): NO schema in this file carries an attention,
 // reading, ranking, personalization, or social-graph field — compliance
 // surfaces are transaction-derived only, by construction.
+
 import { z } from 'zod';
 import { isoTimestampSchema, uuidSchema } from './common.js';
 import {
@@ -19,6 +20,7 @@ import {
   regionCodeSchema,
   regionResolutionBasisSchema,
 } from './jurisdiction.js';
+import { paymentComplianceStateSchema } from './treasury-governance-api.js';
 
 // ---------------------------------------------------------------------------
 // FinancialComplianceCase (SPEC §22.2 field list, exactly + subject_kind).
@@ -52,6 +54,11 @@ export const CASE_REVIEW_STATES = [
 ] as const;
 export type CaseReviewState = (typeof CASE_REVIEW_STATES)[number];
 export const caseReviewStateSchema = z.enum(CASE_REVIEW_STATES);
+
+/** Every review state that still needs someone's work. */
+export const OPEN_CASE_REVIEW_STATES = CASE_REVIEW_STATES.filter(
+  (state): state is Exclude<CaseReviewState, 'resolved'> => state !== 'resolved',
+);
 
 export const CASE_RESOLUTION_OUTCOMES = [
   'cleared',
@@ -366,7 +373,7 @@ export const fraudQueueItemSchema = z
   .object({
     case: financialComplianceCaseSchema,
     payment_intent_id: uuidSchema.nullable(),
-    payment_compliance_state: z.enum(['pending', 'cleared', 'flagged', 'blocked']).nullable(),
+    payment_compliance_state: paymentComplianceStateSchema.nullable(),
     sla_due_at: isoTimestampSchema,
   })
   .strict();

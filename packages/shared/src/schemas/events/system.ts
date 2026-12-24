@@ -6,8 +6,10 @@
 // internal-only; user-facing surfaces receive only `explanation_summary`
 // (SPEC §5.4 simplified explanation). Notification events deliberately exclude
 // message content so bodies are never persisted in the pipeline.
+
 import { z } from 'zod';
 import { uuidSchema } from '../common.js';
+import { THREAD_SAFETY_STATES } from '../thread.js';
 import { eventBaseShape } from './envelope.js';
 
 /** Invariant families (SPEC §7-§12 + PWAtt): 5 core + 6 supporting (WS-H). */
@@ -135,14 +137,6 @@ export type PrivacyRequestCreatedEvent = z.infer<typeof privacyRequestCreatedEve
 export const ITEM_SAFETY_STATES = ['normal', 'frozen', 'removed'] as const;
 export type ItemSafetyState = (typeof ITEM_SAFETY_STATES)[number];
 
-/** WS-G.1.1 thread-level safety vocabulary (distinct from item states). */
-const THREAD_SAFETY_DIMENSION_STATES = [
-  'normal',
-  'elevated',
-  'under_review',
-  'restricted',
-] as const;
-
 /**
  * Emitted when a thread's conversation_state or safety state changes.  Three
  * dimensions: `conversation` (WS-G.1.1 lifecycle), `safety` (the WS-E ITEM
@@ -179,8 +173,8 @@ export const threadStateChangedEventSchema = z
   .refine(
     (event) =>
       event.state_dimension !== 'thread_safety' ||
-      ((THREAD_SAFETY_DIMENSION_STATES as readonly string[]).includes(event.old_state) &&
-        (THREAD_SAFETY_DIMENSION_STATES as readonly string[]).includes(event.new_state)),
+      ((THREAD_SAFETY_STATES as readonly string[]).includes(event.old_state) &&
+        (THREAD_SAFETY_STATES as readonly string[]).includes(event.new_state)),
     {
       message: 'thread_safety states must be normal | elevated | under_review | restricted',
       path: ['new_state'],

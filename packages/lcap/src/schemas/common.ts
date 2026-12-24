@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import { type CidKind, parseCid } from '../cid/index.js';
+import { LANE_ORDER } from '../priority.js';
 import { isUint8Array } from '../runtime.js';
 
 /**
@@ -41,7 +42,7 @@ export const prioritySchema = z.union([
 ]);
 
 /** A scheduling lane (§15.1). */
-export const lcapLaneSchema = z.enum(['C0', 'T1', 'E2', 'M3', 'B4']);
+export const lcapLaneSchema = z.enum(LANE_ORDER);
 
 /** A content-addressed object kind (§9.2). */
 export const cidKindSchema = z.enum(['record', 'proof', 'block', 'chunk']);

@@ -10,10 +10,9 @@
 // `shadow_status` defaults to `shadow` and only the WS-H.1.2e promotion
 // gate may advance it — the schema cannot express an enforcement grant.
 
+import { SEMVER_PATTERN } from '@licio/shared';
 import { z } from 'zod';
 import { INVARIANT_TYPE_NAMES } from '../types.js';
-
-export const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 export const SHADOW_STATUSES = ['shadow', 'soft_constraint', 'hard_constraint'] as const;
 export type ShadowStatus = (typeof SHADOW_STATUSES)[number];

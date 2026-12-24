@@ -319,18 +319,7 @@ export function appealEligibility(
  * (WS-J.2.3a; cross-cutting invariant 2).  `clear`/`escalate` are workflow, not
  * sanctions, so they produce no user notice.
  */
-export const SIGNIFICANT_ACTION_TYPES: ReadonlySet<string> = new Set([
-  'warn',
-  'hide',
-  'remove',
-  'restrict',
-  'shadow',
-  'suspend',
-  'ban',
-  'emergency_restriction',
-  'room_governance_freeze',
-  'treasury_freeze',
-]);
+export const SIGNIFICANT_ACTION_TYPES: ReadonlySet<string> = new Set(ENFORCEMENT_ACTION_TYPES);
 
 /** Whether an action against a user is significant (notice required). */
 export function isSignificantAction(actionType: string): boolean {

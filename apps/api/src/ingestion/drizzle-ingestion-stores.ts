@@ -17,6 +17,7 @@
 //
 // Covered by gated integration tests (DATABASE_URL + pgvector) that run the
 // real migration chain.
+
 import {
   claims as claimsTable,
   type DbExecutor,
@@ -40,6 +41,7 @@ import type {
   StoryLifecycleState,
   StoryVisibility,
 } from '@licio/shared';
+import { SEARCH_RESULT_TYPES } from '@licio/shared';
 import {
   and,
   asc,
@@ -1693,7 +1695,7 @@ export class PostgresSearchIndex implements SearchIndex {
     // rows index `simple` — `to_tsquery(simple) || to_tsquery(english)` is the
     // tsquery OR, so either representation matches.
     const match = sql`(to_tsquery('simple', ${tsquery}) || to_tsquery('english', ${tsquery}))`;
-    const types: readonly string[] = request.type ?? ['story', 'claim', 'comment', 'room'];
+    const types: readonly string[] = request.type ?? SEARCH_RESULT_TYPES;
     // WS-T validation weighting (identical to the in-memory index): a
     // `validated` story/comment multiplies its textual relevance; an
     // `incorrect` one is excluded outright by the per-branch predicate below.

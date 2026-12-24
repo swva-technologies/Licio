@@ -245,3 +245,7 @@ export type AttentionAggregateBatch = z.infer<typeof attentionAggregateBatchSche
 /** Server acknowledgement of an ingested batch (count accepted as hints, §6.11). */
 export const attentionIngestAckSchema = z.object({ accepted: z.number().int().nonnegative() });
 export type AttentionIngestAck = z.infer<typeof attentionIngestAckSchema>;
+
+/** The one pseudonym every reader shares at minimum privacy (§19.2).  The client
+ *  sends it in place of the user id and the server keys on it. */
+export const PRIVACY_BUCKET = 'privacy-bucket';

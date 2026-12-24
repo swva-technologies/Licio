@@ -25,6 +25,7 @@ import {
   caseNoteRequestSchema,
   caseReasonRequestSchema,
   caseResolveRequestSchema,
+  caseReviewStateSchema,
   declarationVerifyRequestSchema,
   disclosureAcknowledgeRequestSchema,
   disclosureListResponseSchema,
@@ -41,6 +42,7 @@ import {
   lawfulAccessProduceRequestSchema,
   lawfulAccessRequestSchema,
   lawfulAccessReviewRequestSchema,
+  OPEN_CASE_REVIEW_STATES,
   policyChangeRequiresCounsel,
   policyCreateRequestSchema,
   policyListResponseSchema,
@@ -1100,16 +1102,13 @@ export function createComplianceRoutes() {
       zValidator(
         'query',
         z.object({
-          state: z.enum(['open', 'assigned', 'investigating', 'resolved', 'escalated']).optional(),
+          state: caseReviewStateSchema.optional(),
         }),
       ),
       async (c) => {
         const services = getComplianceServices();
         const { state } = c.req.valid('query');
-        const states =
-          state === undefined
-            ? (['open', 'assigned', 'investigating', 'escalated'] as const)
-            : ([state] as const);
+        const states = state === undefined ? OPEN_CASE_REVIEW_STATES : ([state] as const);
         const records = await services.cases.listByStates(states, 200);
         return c.json(caseListResponseSchema.parse({ cases: records.map(caseToWire) }));
       },
@@ -1310,7 +1309,7 @@ export function createComplianceRoutes() {
       // no queue row, no SLA, and no review action until enough unrelated cases
       // closed.
       const fraudClass = await services.cases.listByStatesAndTriggers(
-        ['open', 'assigned', 'investigating', 'escalated'],
+        OPEN_CASE_REVIEW_STATES,
         [...FRAUD_CLASS_TRIGGERS],
         200,
       );

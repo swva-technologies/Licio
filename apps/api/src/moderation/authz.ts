@@ -18,6 +18,7 @@
 //     freeze", …, "co_approver": "counsel"}`.
 import {
   CO_APPROVAL_CAPABILITIES,
+  CONSOLE_ACTIONS,
   type ModerationQueue,
   SENIOR_ONLY_CAPABILITIES,
   STEWARD_ROLE_IDS,
@@ -214,18 +215,7 @@ export function maySeeCoordinationDetail(actor: StewardActor): boolean {
  * what this offers.
  */
 export function availableConsoleActions(actor: StewardActor): StewardCapability[] {
-  const palette: StewardCapability[] = [
-    'warn',
-    'hide',
-    'remove',
-    'restrict',
-    'shadow',
-    'suspend',
-    'ban',
-    'escalate',
-    'clear',
-  ];
-  return palette.filter((capability) => grantsCapability(actor, capability));
+  return CONSOLE_ACTIONS.filter((capability) => grantsCapability(actor, capability));
 }
 
 /**

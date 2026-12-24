@@ -9,7 +9,12 @@
 // Registration/versioning require a complete card; deploy runs the gate (card +
 // passing harness decision + resolved risk assessment); every write is validated.
 
-import { modelCardSchema } from '@licio/ai-governance';
+import {
+  aiRiskLevelSchema,
+  biasSubgroupDimensionSchema,
+  modelCardSchema,
+  redTeamCategorySchema,
+} from '@licio/ai-governance';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -45,7 +50,6 @@ const REVIEW_REPORTS_PER_ITEM = 20;
 const deny = (code: string, message: string) => ({ error: { code, message } }) as const;
 
 const aiModalitySchema = z.enum(['classification', 'generation', 'embedding']);
-const aiRiskLevelSchema = z.enum(['low', 'medium', 'high', 'critical']);
 const datasetVersionSchema = z.object({ dataset_id: z.string(), version: z.string() });
 
 /** The evaluation-harness request body (WS-K.1.2e). */
@@ -61,13 +65,7 @@ const evaluateBodySchema = z
         metrics: z.array(
           z
             .object({
-              dimension: z.enum([
-                'language',
-                'region',
-                'topic_sensitivity',
-                'content_length',
-                'source_type',
-              ]),
+              dimension: biasSubgroupDimensionSchema,
               subgroup: z.string(),
               sample_size: z.number().int().nonnegative(),
               accuracy: z.number().min(0).max(1).optional(),
@@ -123,7 +121,7 @@ const evaluateBodySchema = z
         inputs: z.array(
           z
             .object({
-              category: z.enum(['adversarial_prompts', 'jailbreaks', 'bias_probing', 'edge_cases']),
+              category: redTeamCategorySchema,
               test_count: z.number().int().nonnegative(),
               critical_findings: z.number().int().nonnegative(),
             })

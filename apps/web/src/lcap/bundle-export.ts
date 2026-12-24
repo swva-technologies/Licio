@@ -20,6 +20,7 @@ import type {
   PackHeaderV2,
   PackObject,
 } from '@licio/lcap';
+import { LANE_ORDER } from '@licio/lcap';
 import { getLcapDb, LCAP_STORE } from './db.js';
 import {
   forEachByCursor,
@@ -31,8 +32,6 @@ import {
   roomHashToBytes,
 } from './store.js';
 
-const LANES: readonly LcapLane[] = ['C0', 'T1', 'E2', 'M3', 'B4'];
-
 /** Narrow a stored priority number to the wire 0..4 (default P1 if out of range). */
 function asPriority(value: number): LcapPriority {
   return value >= 0 && value <= 4 ? (value as LcapPriority) : 1;
@@ -40,7 +39,9 @@ function asPriority(value: number): LcapPriority {
 
 /** Narrow a stored lane string to an {@link LcapLane} (default the priority's lane). */
 function asLane(value: string, priority: LcapPriority): LcapLane {
-  return LANES.includes(value as LcapLane) ? (value as LcapLane) : (LANES[priority] as LcapLane);
+  return LANE_ORDER.includes(value as LcapLane)
+    ? (value as LcapLane)
+    : (LANE_ORDER[priority] as LcapLane);
 }
 
 /** Record kinds that carry identity/device material (a §26.2 disclosure). */

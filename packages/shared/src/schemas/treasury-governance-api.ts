@@ -36,6 +36,9 @@ import {
 // Canonical WS-M state vocabularies (consumed by @licio/governance lifecycle).
 // ---------------------------------------------------------------------------
 
+/** Where a payment stands with compliance review. */
+export const paymentComplianceStateSchema = z.enum(['pending', 'cleared', 'flagged', 'blocked']);
+
 /** The thirteen §22.2 payment-intent execution states (WS-M.3.1a/b). */
 export const PAYMENT_INTENT_STATES = [
   'created',
@@ -342,7 +345,7 @@ export const paymentIntentSchema = z
     asset: z.string().min(1).max(32),
     amount: positiveMinorUnitAmountSchema,
     jurisdiction_state: z.enum(['allowed', 'restricted', 'blocked']),
-    compliance_state: z.enum(['pending', 'cleared', 'flagged', 'blocked']),
+    compliance_state: paymentComplianceStateSchema,
     execution_state: paymentIntentStateSchema,
     /** Retries consumed against the bounded retry budget (WS-M.3.1b).  Also
      *  derives the WS-L action idempotency key for the CURRENT attempt: the

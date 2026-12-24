@@ -8,12 +8,14 @@
 // Small subgroups (below the minimum sample size) are excluded from the gap —
 // GWEI-style small-cohort protection — so a handful of examples cannot
 // manufacture or hide a disparity.
+
 import type {
   BiasAuditResult,
   BiasSubgroupDimension,
   Disparity,
   SubgroupMetric,
 } from './schemas/evaluation.js';
+import { BIAS_METRICS } from './schemas/evaluation.js';
 
 /** Standard normal CDF via the Abramowitz & Stegun 7.1.26 erf approximation
  *  (absolute error < 1.5e-7). */
@@ -51,8 +53,7 @@ export function twoProportionPValue(p1: number, n1: number, p2: number, n2: numb
 }
 
 /** A metric column that can carry a disparity. */
-const METRICS = ['accuracy', 'precision', 'recall', 'quality_score'] as const;
-type MetricKey = (typeof METRICS)[number];
+type MetricKey = (typeof BIAS_METRICS)[number];
 
 export interface BiasAuditOptions {
   /** Disparity threshold above which a significant gap blocks deployment. */
@@ -95,7 +96,7 @@ export function computeBiasAudit(
   }
 
   for (const [dimension, group] of byDimension) {
-    for (const metricKey of METRICS) {
+    for (const metricKey of BIAS_METRICS) {
       const present = group.filter((m) => m[metricKey] !== undefined);
       if (present.length < 2) continue; // need ≥2 subgroups to compare
       let best = present[0] as SubgroupMetric;

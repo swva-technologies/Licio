@@ -18,6 +18,7 @@ import {
   type ModerationCaseRow,
   type ModerationReasonCode,
   OPEN_CASE_STATUSES,
+  REPORT_CASE_STATUSES,
   type ReportQueueResponse,
   type SlaState,
   type UserHistory,
@@ -301,7 +302,7 @@ export async function buildUserHistory(
     // pattern is repeated content reports.  Bounded for the summary panel.
     services.cases.list({
       subjectUserId,
-      status: ['new', 'in_progress', 'resolved', 'escalated'],
+      status: [...REPORT_CASE_STATUSES],
       limit: 500,
     }),
   ]);

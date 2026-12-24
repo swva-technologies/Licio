@@ -18,8 +18,14 @@
 // `redriveDeadLetters` retries poisoned events after their cause is fixed —
 // the operational complement to dead-lettering, exposed to stewards via the
 // /v1/events/admin surface.
+
 import { type LicioEvent, parseEvent } from '@licio/shared';
-import { REALTIME_WINDOW_MS, realtimeWindowStart, rebuildRealtimeFromEvents } from './realtime.js';
+import {
+  REALTIME_TOPICS,
+  REALTIME_WINDOW_MS,
+  realtimeWindowStart,
+  rebuildRealtimeFromEvents,
+} from './realtime.js';
 import { actorKeyOfPayload, type EventPipelineServices } from './services.js';
 import type { StoredEvent } from './stores.js';
 
@@ -85,7 +91,7 @@ export async function recoverEventPipeline(
   //    otherwise report phantom volume until their TTL.
   const currentWindowStart = realtimeWindowStart(now);
   const rows = await events.eventStore.listByTopicsBetween(
-    ['attention.aggregate', 'source.opened.aggregate', 'contribution.created', 'content.saved'],
+    REALTIME_TOPICS,
     new Date(currentWindowStart - REALTIME_WINDOW_MS).toISOString(),
     new Date(now + 1).toISOString(),
   );

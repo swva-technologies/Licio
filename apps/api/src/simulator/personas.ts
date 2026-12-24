@@ -425,6 +425,8 @@ export function newcomerSpec(index: number): PersonaSpec {
   const generation = Math.floor(index / NEWCOMER_NAMES.length);
   const [handle, name] = base ?? (['arlo_fenn', 'Arlo Fenn'] as const);
   const suffix = generation === 0 ? '' : `_${generation + 1}`;
+  // duplicate-literal: this order is the rotation seeded personas follow, and it
+  // is not the order of DOMAIN_IDS.
   const affinityPool = ['health', 'climate', 'elections', 'local', 'science'] as const;
   const affinity = affinityPool[index % affinityPool.length] ?? 'local';
   return P(

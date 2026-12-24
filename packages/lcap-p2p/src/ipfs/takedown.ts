@@ -36,21 +36,10 @@
 //     at which removal is mandated, so it is the precise halt point.
 // `rejected` (the steward dismissed the claim) explicitly does NOT halt.
 
-/**
- * The WS-J takedown lifecycle status.  Mirrors `packages/db` `takedownStatusEnum`
- * (`received | under_review | actioned | rejected`); restated here because
- * `@licio/lcap-p2p` may not import `@licio/db` (workspace-boundary gate).  A no-drift
- * test pins the membership.
- */
-export type TakedownStatus = 'received' | 'under_review' | 'actioned' | 'rejected';
+import { TAKEDOWN_STATUSES, type TakedownStatus } from '@licio/shared';
 
-/** All takedown statuses, in lifecycle order (the SSOT this module reasons over). */
-export const TAKEDOWN_STATUSES: readonly TakedownStatus[] = [
-  'received',
-  'under_review',
-  'actioned',
-  'rejected',
-] as const;
+/** The WS-J takedown lifecycle, in order, from `@licio/shared`. */
+export { TAKEDOWN_STATUSES, type TakedownStatus };
 
 /**
  * The policy rule: does this takedown status halt public republication?

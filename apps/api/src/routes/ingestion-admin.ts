@@ -9,6 +9,7 @@
 // editing (WS-F.2.3a, append-mostly corrections), takedown review/actioning
 // (WS-F.1.4f), steward lifecycle triggers (WS-F.1.1c), runtime config, and
 // the re-embedding/backfill controls (WS-F.3.2f).
+
 import { randomUUID } from 'node:crypto';
 import {
   STORY_LIFECYCLE_TRIGGERS,
@@ -17,6 +18,7 @@ import {
   syndicationCreateRequestSchema,
   takedownActionRequestSchema,
   takedownRecordSchema,
+  takedownStatusSchema,
   uuidSchema,
 } from '@licio/shared';
 import { Hono } from 'hono';
@@ -302,7 +304,7 @@ export function createIngestionAdminRoutes() {
         zValidator(
           'query',
           z.object({
-            status: z.enum(['received', 'under_review', 'actioned', 'rejected']).optional(),
+            status: takedownStatusSchema.optional(),
           }),
         ),
         async (c) => {

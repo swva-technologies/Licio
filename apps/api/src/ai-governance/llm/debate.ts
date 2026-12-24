@@ -28,6 +28,7 @@ import {
   debateJudgeVerdictSchema,
 } from '@licio/ai-governance';
 import type { DebateJudgeInput, DebateJudgeSideInput } from '@licio/shared';
+import { MAX_URL_LENGTH } from '@licio/shared';
 import { z } from 'zod';
 import type { DebateRoomConditioning } from '../../governance/service.js';
 import type { LlmDebateJudge } from '../debate.js';
@@ -47,7 +48,7 @@ export const DEBATE_SYSTEM_PROMPT_VERSION = 2;
  *  schema-capped upstream: summaries ≤ 5000 chars, ≤ MAX_CITATIONS sources). */
 const SUMMARY_MAX_CHARS = 5_000;
 const CONTENT_MAX_CHARS = 8_000;
-const URL_MAX_CHARS = 2_048;
+const URL_MAX_CHARS = MAX_URL_LENGTH;
 /** The community-ratified room prompt cap inside the system prompt. */
 const ROOM_PROMPT_MAX_CHARS = 4_000;
 /** The rendered rationale cap (the arena shows it verbatim). */

@@ -447,7 +447,7 @@ entries:
   - id: JUL-038
     source: 2026-07-28 deep audit
     severity: low
-    status: partial
+    status: closed
     owner: SG.3
     title: "`MAX_URL_LENGTH` is the documented URL bound but every production consumer spells the literal `2048`"
     location: packages/shared/src/utils/url.ts:126
@@ -455,10 +455,10 @@ entries:
       - path: packages/shared/src/schemas/common.ts
         contains: Every site that used to re-spell `.max(2048)` inherits it now.
       - path: packages/shared/src/schemas/debate.ts
-        contains: "url: z.string().min(1).max(2_048)"
+        contains: "url: z.string().min(1).max(MAX_URL_LENGTH)"
       - path: apps/api/src/ai-governance/llm/debate.ts
-        contains: const URL_MAX_CHARS = 2_048;
-    note: The shared URL schemas use the constant. The two debate sites still spell the number.
+        contains: const URL_MAX_CHARS = MAX_URL_LENGTH;
+    note: Fixed with SG.3. Every URL bound uses the constant, and `pnpm check:duplicate-literals` refuses a second list or exported constant.
 
   - id: JUL-039
     source: 2026-07-28 deep audit

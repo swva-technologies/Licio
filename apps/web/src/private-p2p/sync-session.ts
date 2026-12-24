@@ -157,12 +157,14 @@ function boundedAdd(set: Set<string>, id: string): void {
  *  import would breach the `check:private-p2p-split` dynamic-only boundary).  A `block_request`
  *  rejects > this many CIDs at the zod boundary, so the media-want loop chunks by THIS, not the
  *  larger op-id cap — otherwise an attachment with > 1024 missing chunks throws before sending. */
+// duplicate-literal: check:private-p2p-split forbids a static value import.
 const MAX_CIDS_PER_BLOCK_REQUEST = 1_024;
 
 /** The largest §14.5 snapshot archive (raw bytes) the LIVE carrier serves in one `snapshot_response`
  *  (mirrors `MAX_LIVE_SNAPSHOT_ARCHIVE_BYTES` in the package — a value import would breach the
  *  `check:private-p2p-split` dynamic-only boundary).  A larger snapshot is declined here (the peer
  *  bootstraps via the §15.9 offline CAR archive instead) rather than emitting an unsendable frame. */
+// duplicate-literal: check:private-p2p-split forbids a static value import.
 const MAX_LIVE_SNAPSHOT_ARCHIVE_BYTES = 11 * 1024 * 1024;
 
 export class PrivateSyncSession {
