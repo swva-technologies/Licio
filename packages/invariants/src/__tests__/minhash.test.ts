@@ -5,6 +5,7 @@
 // curve, banding behavior at and below the 0.7 threshold, determinism of the
 // pinned hash family, and shingling normalization.
 import { describe, expect, it } from 'vitest';
+import { randomInt as int, mulberry32, type Rng } from '../math/rng.js';
 import {
   estimateJaccard,
   exactJaccard,
@@ -21,7 +22,6 @@ import {
   shingleHashes,
   universalHashMod,
 } from '../text/minhash.js';
-import { int, mulberry32, type Rng } from './prop.js';
 
 /** Random word of 3–8 lowercase letters. */
 function word(rng: Rng): string {
