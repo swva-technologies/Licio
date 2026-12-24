@@ -208,9 +208,9 @@ Mitigations — the domain-separator validation requirements:
   active-deployment allowlist (`identity/siwe.ts` `validateSiweFields`;
   `routes/wallet.ts` derives `chainAllowlist` from active pinned
   deployments). A SIWE message signed for a look-alike domain never validates.
-- A ledger action has no expiry yet: a harvested one is usable until its nonce
-  is spent (residual R5). A harvested ballot is worth less: the ledger refuses it
-  once the vote has ended.
+- A ledger action names the last turn it may run in, about an hour ahead, and
+  the most it may cost. So a harvested one is usable for an hour at most, or
+  until its nonce is spent (residual R5).
 
 ### 2.6 Blind signing
 
@@ -411,7 +411,7 @@ stage (generation → storage → validation → expiry/retirement).
 |---|---|---|
 | R1 | Runtime-internal memory safety unaudited by Licio | WS-L.1.3a external audit before mainnet funds (§17.11) |
 | R3 | Drainer phishing simulations not yet run | WS-O.1.4; required before the K4 real-funds pilot (§25.6) |
-| R5 | A ledger action has no expiry; a harvested signature is usable until its nonce is spent | Knomosis plan unit SQ.8b |
+| R5 | A harvested signature is usable for about an hour, or until its nonce is spent | Accepted; signing another action voids it |
 
 ## 6. Verification mapping
 

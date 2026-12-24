@@ -37,6 +37,7 @@ import {
   depositMessage,
   freshKnomosisServices,
   LOCAL_DEPLOYMENT,
+  NO_LIMITS,
   passPayout,
   resetKnomosisFixture,
   signedLedgerAction,
@@ -423,6 +424,8 @@ describe('WS-L.3.2 submission + state machine', () => {
             amount: '1000000',
             signer: '100',
             nonce: '0',
+            maxCharge: '2',
+            lastTurn: '11',
           },
         },
       },
@@ -721,6 +724,21 @@ describe('WS-L.3.2a a verdict that never came back', () => {
     expect(sent).toEqual(waiting.slice(1));
   });
 
+  it.each([
+    ['its last turn passes', {}, 11n],
+    ['it costs more than was signed', { maxCharge: '0' }, 0n],
+  ])('asks for a new signature when %s', async (_, limits, turns) => {
+    const h = await setup();
+    const request = await preflighted(h, await deposit(h, limits));
+    h.fixture.gateway.rooms.skip(turns);
+    expect(await submitAction(h.deps, request)).toMatchObject({
+      submissionState: 'failed',
+      reasonCode: 'EXPIRED',
+    });
+    // The nonce is free for the action signed again.
+    expect((await submitted(h, await deposit(h))).submissionState).toBe('accepted');
+  });
+
   it('fails a new action when the gateway is another one, or its nonce is gone', async () => {
     const h = await setup();
     const { gateway } = h.fixture;
@@ -785,6 +803,7 @@ async function spendElsewhere(h: Harness): Promise<void> {
       action: { kind: 'transfer', resource: BigInt(USDC), sender: 100n, recipient: 5n, amount: 9n },
       signer: 100n,
       nonce: BigInt(message['nonce'] ?? ''),
+      limits: NO_LIMITS,
       signature: new Uint8Array(65),
     },
     idempotencyKey: crypto.randomUUID(),
@@ -860,13 +879,14 @@ describe('WS-L.3.3 ingestion', () => {
   it('follows a payout out of the treasury', async () => {
     const h = await setup();
     h.fixture.gateway.setBalance(TEST_TREASURY_ACCOUNT, USDC, '6000');
-    const request = await payout(h);
+    const { recipientAccount = '' } = (await payout(h)).typedDataMessage;
     passPayout(h.fixture.gateway, '7', {
       resource: USDC,
-      recipient: request.typedDataMessage['recipientAccount'] ?? '',
+      recipient: recipientAccount,
       amount: '5000',
     });
-    const record = await submitted(h, request);
+    // The vote took longer than a signature lasts, so the enactment is signed now.
+    const record = await submitted(h, await payout(h));
     await ingest(h);
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
   });

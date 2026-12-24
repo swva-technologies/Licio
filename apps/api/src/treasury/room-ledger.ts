@@ -133,6 +133,8 @@ export async function draftRoomAction(
   const signer = await ledgerAccountOf(deps.gateway(), input.actor);
   if (!signer.ok) return refusalOf(signer);
   const { actorId, nextNonce } = signer.account;
+  const limits = await deps.gateway()?.getLimits();
+  if (limits?.kind !== 'ok') return LEDGER_AWAY;
   const built =
     actionType === 'room_open'
       ? await openRoom(deps, input, deployment, actorId)
@@ -146,6 +148,7 @@ export async function draftRoomAction(
       actor: input.actor,
       signer: actorId,
       nonce: nextNonce,
+      ...limits.value,
       deploymentId: input.deploymentId,
     },
   };

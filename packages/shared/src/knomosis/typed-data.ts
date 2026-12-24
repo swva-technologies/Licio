@@ -8,7 +8,9 @@
 // (`ledger-binding.ts`), so nobody can be shown one thing and sign another.
 //
 // Every message names the wallet, the ledger account it signs for and that
-// account's next nonce, which is what stops a replay.  The ledger has no expiry.
+// account's next nonce, which is what stops a replay.  It also names the most
+// the action may cost and the last turn it may run in: past either, the ledger
+// refuses it.
 //
 // Fail-closed: an action type absent from this registry has no message, so
 // preflight and submission reject it (`ACTION_TYPE_UNKNOWN`).
@@ -70,6 +72,8 @@ const envelope = {
   actor: hexAddressSchema,
   signer: uint64StringSchema,
   nonce: uint64StringSchema,
+  maxCharge: uint64StringSchema,
+  lastTurn: uint64StringSchema,
   deploymentId: uuidStringSchema,
 } as const;
 

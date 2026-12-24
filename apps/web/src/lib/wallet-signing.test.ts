@@ -19,6 +19,8 @@ const PAYLOAD = ledgerTypedDataFor(
     actor: ADDRESS,
     signer: '4',
     nonce: '42',
+    maxCharge: '115220',
+    lastTurn: '90',
     deploymentId: '66666666-6666-4666-8666-666666666666',
   },
   {

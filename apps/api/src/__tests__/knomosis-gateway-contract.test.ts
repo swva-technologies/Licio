@@ -123,11 +123,18 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
     ]);
   });
 
-  it('submits a signed action', async () => {
+  it('submits an action signed under the limits it proposes', async () => {
+    const limits = await client().getLimits();
+    if (limits.kind !== 'ok') throw new Error(JSON.stringify(limits));
     const signedAction = {
       action: { kind: 'transfer', resource: 0n, sender: 1n, recipient: 2n, amount: 3n },
       signer: 1n,
       nonce: 1n,
+      limits: {
+        maxCharge: BigInt(limits.value.maxCharge),
+        lastTurn: BigInt(limits.value.lastTurn),
+        relayOnly: false,
+      },
       signature: new Uint8Array(65),
     } as const;
     expect(

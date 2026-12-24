@@ -9,6 +9,7 @@
 import {
   type GovernanceMode,
   type KnomosisSignedActionType,
+  type LedgerLimits,
   type LedgerTypedData,
   ledgerTreasuryAccount,
   ledgerTypedDataFor,
@@ -151,6 +152,13 @@ export async function signedSiweLink(
   return { message, signature };
 }
 
+/** Limits that hold nothing back. */
+export const NO_LIMITS: LedgerLimits = {
+  maxCharge: (1n << 64n) - 1n,
+  lastTurn: (1n << 64n) - 1n,
+  relayOnly: false,
+};
+
 /** A deposit into the test treasury, from the account the ledger knows this key by. */
 export async function depositMessage(
   gateway: FakeKnomosisGateway,
@@ -158,7 +166,8 @@ export async function depositMessage(
   account: PrivateKeyAccount = testAccount,
 ): Promise<Record<string, string>> {
   const read = await gateway.getAccountByAddress(account.address);
-  if (read.kind !== 'ok') throw new Error('the test ledger has no such account');
+  const limits = await gateway.getLimits();
+  if (read.kind !== 'ok' || limits.kind !== 'ok') throw new Error('no such test account');
   return {
     roomId: '33333333-3333-4333-8333-333333333333',
     treasuryId: TEST_TREASURY_ID,
@@ -167,6 +176,7 @@ export async function depositMessage(
     actor: account.address,
     signer: read.value.actorId,
     nonce: read.value.nextNonce,
+    ...limits.value,
     deploymentId: LOCAL_DEPLOYMENT.deployment_id,
     ...overrides,
   };

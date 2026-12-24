@@ -40,6 +40,7 @@ gateway security), §30.7 (K2 testnet-gateway phase).
 | `POST /v1/actions` | submit a signed action, answered with a verdict | `submission.ts` |
 | `GET /v1/addresses/{address}`, `GET /v1/actors/{actorId}` | an account: its id, its key's address, its next nonce | the account lookup route, preflight, lost verdicts, the rebuild after a gap |
 | `GET /v1/actors/{actorId}/balances`, `…/budget` | what an account holds; its action budget | `standing.ts`, `preflight.ts`, `reconciliation.ts` |
+| `GET /v1/limits` | the most an action signed now should be allowed to cost, and until which turn | the account lookup route, `treasury/room-ledger.ts`, `treasury/registrar.ts` |
 | `GET /v1/rooms/{room}` | a ledger room, its steward and its treasury account | attaching a room treasury (`treasury/treasury.ts`) |
 | `GET /v1/events?since=&limit=` | the ledger's log, by cursor | `ingest.ts` |
 

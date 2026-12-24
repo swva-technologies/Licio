@@ -45,6 +45,8 @@ describe('ledger actions (LI.3)', () => {
     actor: testAccount.address,
     signer: '4',
     nonce: '0',
+    maxCharge: '100',
+    lastTurn: '9',
     deploymentId: LOCAL_DEPLOYMENT.deployment_id,
   };
   const binding = ledgerBinding(LOCAL_DEPLOYMENT, TEST_TREASURY_ACCOUNT);
