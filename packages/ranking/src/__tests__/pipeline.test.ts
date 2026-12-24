@@ -5,6 +5,8 @@
 // appear), profile sensitivity, the dedup/balancing composition, the
 // chronological fallback, and the replay diff.
 
+import { MFCI_RISK_STATES } from '@licio/invariants';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   chronologicalOrder,
@@ -159,24 +161,89 @@ describe('WS-I.2.3e deterministic scoring orchestrator', () => {
     expect(baseScored?.validation_boost.applied).toBe(0);
   });
 
-  it('input order does not change the result (deterministic merge)', () => {
-    const candidates = [1, 2, 3].map((n) => makeCandidate(n));
-    const features = featureMap([1, 2, 3].map((n) => makeFeatures(n)));
-    const a = rankFeasibleSet(
-      candidates,
-      features,
-      EVERGREEN_PROFILE,
-      FULL_ENFORCEMENT,
-      makeContext(),
+  // Coarse values on purpose: ties in score, time, source, topic, cluster and
+  // lens are where an order-dependent step would show.
+  const level = fc.constantFrom(0, 0.5, 1);
+  const itemArbitrary = fc.record({
+    ageHours: fc.nat(2),
+    source: fc.nat(2),
+    topic: fc.constantFrom('civics', 'science', 'self-harm'),
+    lens: fc.option(fc.constantFrom('a', 'b', 'c')),
+    hasFeatures: fc.boolean(),
+    features: fc.record(
+      {
+        active_attention: level,
+        constructive_participation: level,
+        redundancy_penalty: level,
+        dispute_penalty: level,
+        dispute_validation: level,
+        mfci_risk_state: fc.constantFrom(...MFCI_RISK_STATES),
+        duplicate_cluster_id: fc.constantFrom('c1', 'c2'),
+      },
+      { requiredKeys: [] },
+    ),
+  });
+
+  it('property: the order the pool and the features arrive in changes nothing', async () => {
+    const inputs = fc.array(itemArbitrary, { maxLength: 12 }).chain((items) => {
+      const indices = items.map((_, i) => i);
+      const shuffled = fc.shuffledSubarray(indices, { minLength: indices.length });
+      return fc.record({
+        items: fc.constant(items),
+        poolOrder: shuffled,
+        featureOrder: shuffled,
+        pageSize: fc.integer({ min: 1, max: 12 }),
+        phiRisk: fc.option(level),
+        surface: fc.constantFrom('front_page' as const, 'room' as const),
+        enforcement: fc.constantFrom(FULL_ENFORCEMENT, SHADOW_RANKING_ENFORCEMENT),
+      });
+    });
+    await fc.assert(
+      fc.property(inputs, (input) => {
+        const { items, poolOrder, featureOrder } = input;
+        const pool = items.map((item, i) =>
+          makeCandidate(i, {
+            source_id: uuidOf(9000 + item.source),
+            topic_ids: [item.topic],
+            freshness_timestamp: new Date(T0 - item.ageHours * 3_600_000).toISOString(),
+          }),
+        );
+        const vectors = items.map((item, i) =>
+          makeFeatures(i, {
+            source_id: uuidOf(9000 + item.source),
+            topic_ids: [item.topic],
+            created_at: new Date(T0 - item.ageHours * 3_600_000).toISOString(),
+            ...item.features,
+          }),
+        );
+        const run = (candidateOrder: number[], vectorOrder: number[]) => {
+          const result = rankFeasibleSet(
+            candidateOrder.flatMap((i) => pool[i] ?? []),
+            featureMap(
+              vectorOrder.flatMap((i) => (items[i]?.hasFeatures ? (vectors[i] ?? []) : [])),
+            ),
+            { ...EVERGREEN_PROFILE, page_size: input.pageSize },
+            input.enforcement,
+            makeContext({
+              surface: input.surface,
+              userPhiRisk: input.phiRisk,
+              lensByItem: new Map(
+                items.flatMap(({ lens }, i) => (lens === null ? [] : [[uuidOf(i), lens] as const])),
+              ),
+            }),
+          );
+          return {
+            ...result,
+            // The log lists the per-item evaluations as the items came in; WHAT
+            // it records may not depend on that.
+            applications: result.applications.map((entry) => JSON.stringify(entry)).sort(),
+          };
+        };
+        const indices = items.map((_, i) => i);
+        expect(run(poolOrder, featureOrder)).toEqual(run(indices, indices));
+      }),
+      { seed: 5, numRuns: 500 },
     );
-    const b = rankFeasibleSet(
-      [...candidates].reverse(),
-      features,
-      EVERGREEN_PROFILE,
-      FULL_ENFORCEMENT,
-      makeContext(),
-    );
-    expect(a.selected.map((s) => s.item_id)).toEqual(b.selected.map((s) => s.item_id));
   });
 
   it('a constraint-infeasible item NEVER appears in the output', () => {

@@ -22,7 +22,7 @@ import {
   temporalRhythmScore,
 } from '../behavior/index.js';
 import { estimateJaccard, minhashSignature } from '../text/index.js';
-import { forAll, int, pick } from './prop.js';
+import { float, forAll, int, pick } from './prop.js';
 
 const CONFIG = DEFAULT_BEHAVIOR_AUTHENTICITY_CONFIG;
 
@@ -75,13 +75,13 @@ function botWindows(count: number): ActorBehaviorWindow[] {
 }
 
 describe('normalizedEntropy', () => {
-  it('is 0 for degenerate, 1 for uniform, and always in [0, 1]', () => {
+  it('is 0 for degenerate, 1 for uniform, and always in [0, 1]', async () => {
     expect(normalizedEntropy([10, 0, 0, 0, 0], 5)).toBe(0);
     expect(normalizedEntropy([7, 7, 7, 7, 7], 5)).toBeCloseTo(1, 10);
-    forAll(
+    await forAll(
       41,
       300,
-      (rng) => Array.from({ length: 5 }, () => int(rng, 0, 50)),
+      (draw) => Array.from({ length: 5 }, () => int(draw, 0, 50)),
       (counts) => {
         const h = normalizedEntropy(counts, 5);
         return (h >= 0 && h <= 1) || `entropy ${h} out of range`;
@@ -105,17 +105,17 @@ describe('dwellVarietyScore', () => {
     expect(human.score).toBe(1);
   });
 
-  it('never leaves [componentFloor, 1] (total, bounded)', () => {
-    forAll(
+  it('never leaves [componentFloor, 1] (total, bounded)', async () => {
+    await forAll(
       42,
       200,
-      (rng) =>
-        Array.from({ length: int(rng, 0, 30) }, (_, i) =>
+      (draw) =>
+        Array.from({ length: int(draw, 0, 30) }, (_, i) =>
           windowAt(i, {
-            eventCount: int(rng, 0, 20),
+            eventCount: int(draw, 0, 20),
             dwellHistogram: {
-              [pick(rng, ['glance', 'short', 'medium', 'long', 'extended'] as const)]: int(
-                rng,
+              [pick(draw, ['glance', 'short', 'medium', 'long', 'extended'] as const)]: int(
+                draw,
                 0,
                 20,
               ),
@@ -188,18 +188,18 @@ describe('assessAuthenticity (composition)', () => {
     expect(a).toEqual(b);
   });
 
-  it('stays within [componentFloor, 1] over random histories (total)', () => {
-    forAll(
+  it('stays within [componentFloor, 1] over random histories (total)', async () => {
+    await forAll(
       7,
       150,
-      (rng) =>
-        Array.from({ length: int(rng, 0, 100) }, (_, i) =>
-          windowAt(i * int(rng, 1, 3), {
-            eventCount: int(rng, 0, 30),
-            itemsTouched: int(rng, 0, 20),
-            dwellHistogram: { short: int(rng, 0, 10), long: int(rng, 0, 5) },
-            sourceOpens: int(rng, 0, 3),
-            contributions: int(rng, 0, 2),
+      (draw) =>
+        Array.from({ length: int(draw, 0, 100) }, (_, i) =>
+          windowAt(i * int(draw, 1, 3), {
+            eventCount: int(draw, 0, 30),
+            itemsTouched: int(draw, 0, 20),
+            dwellHistogram: { short: int(draw, 0, 10), long: int(draw, 0, 5) },
+            sourceOpens: int(draw, 0, 3),
+            contributions: int(draw, 0, 2),
           }),
         ),
       (windows) => {
@@ -241,11 +241,11 @@ describe('duplicationFactor + effectiveAuthenticity', () => {
     expect(4 * duplicationFactor(4, CONFIG)).toBe(1);
   });
 
-  it('never returns an effective multiplier of zero (influence, not silence)', () => {
-    forAll(
+  it('never returns an effective multiplier of zero (influence, not silence)', async () => {
+    await forAll(
       11,
       200,
-      (rng) => ({ coherence: rng(), cluster: int(rng, 1, 500) }),
+      (draw) => ({ coherence: float(draw, 0, 1), cluster: int(draw, 1, 500) }),
       ({ coherence, cluster }) => {
         const effective = effectiveAuthenticity(coherence, cluster, CONFIG);
         return (

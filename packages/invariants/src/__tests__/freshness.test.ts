@@ -13,7 +13,7 @@ import {
   topicTauMs,
   validateFreshnessConfig,
 } from '../freshness/baseline.js';
-import { forAll, int } from './prop.js';
+import { bool, forAll, int } from './prop.js';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -35,16 +35,16 @@ describe('computeFreshnessScore (WS-F.1.4g)', () => {
     expect(FRESHNESS_FEATURE_VERSION).toBe(1);
   });
 
-  it('property: score is always in (0, 1] for arbitrary valid inputs', () => {
-    forAll(
+  it('property: score is always in (0, 1] for arbitrary valid inputs', async () => {
+    await forAll(
       11,
       400,
-      (rng) =>
+      (draw) =>
         input({
-          submittedAtMs: NOW - int(rng, 0, 60 * DAY),
-          lastMaterialUpdateMs: NOW - int(rng, 0, 60 * DAY),
-          eventTimeMs: rng() < 0.3 ? undefined : NOW - int(rng, 0, 90 * DAY),
-          topicMedianInterArrivalMs: rng() < 0.2 ? null : int(rng, 1, 7 * DAY),
+          submittedAtMs: NOW - int(draw, 0, 60 * DAY),
+          lastMaterialUpdateMs: NOW - int(draw, 0, 60 * DAY),
+          eventTimeMs: bool(draw) ? undefined : NOW - int(draw, 0, 90 * DAY),
+          topicMedianInterArrivalMs: bool(draw) ? null : int(draw, 1, 7 * DAY),
         }),
       (value) => {
         const score = computeFreshnessScore(value);
@@ -53,20 +53,20 @@ describe('computeFreshnessScore (WS-F.1.4g)', () => {
     );
   });
 
-  it('property: WEAKLY decreasing in every age over the full range (never increases)', () => {
+  it('property: WEAKLY decreasing in every age over the full range (never increases)', async () => {
     // Strict decrease cannot hold in IEEE-754 once a term decays below the
     // ulp of the score (e.g. exp(−60) added to 0.3 is absorbed) — see the
     // module header. Weak monotonicity is the exact float-level guarantee.
-    forAll(
+    await forAll(
       12,
       400,
-      (rng) => ({
+      (draw) => ({
         base: input({
-          submittedAtMs: NOW - int(rng, 0, 90 * DAY),
-          lastMaterialUpdateMs: NOW - int(rng, 0, 90 * DAY),
-          eventTimeMs: NOW - int(rng, 0, 90 * DAY),
+          submittedAtMs: NOW - int(draw, 0, 90 * DAY),
+          lastMaterialUpdateMs: NOW - int(draw, 0, 90 * DAY),
+          eventTimeMs: NOW - int(draw, 0, 90 * DAY),
         }),
-        extraAge: int(rng, 1_000, 30 * DAY),
+        extraAge: int(draw, 1_000, 30 * DAY),
       }),
       ({ base, extraAge }) => {
         const fresh = computeFreshnessScore(base);
@@ -90,19 +90,19 @@ describe('computeFreshnessScore (WS-F.1.4g)', () => {
     );
   });
 
-  it('property: STRICTLY decreasing within the fresh regime (ages ≤ 3 days)', () => {
+  it('property: STRICTLY decreasing within the fresh regime (ages ≤ 3 days)', async () => {
     // Within any practical ranking horizon every term is far above the ulp
     // of the score, so the exact-arithmetic strict decrease is observable.
-    forAll(
+    await forAll(
       13,
       400,
-      (rng) => ({
+      (draw) => ({
         base: input({
-          submittedAtMs: NOW - int(rng, 0, 3 * DAY),
-          lastMaterialUpdateMs: NOW - int(rng, 0, 3 * DAY),
-          eventTimeMs: NOW - int(rng, 0, 3 * DAY),
+          submittedAtMs: NOW - int(draw, 0, 3 * DAY),
+          lastMaterialUpdateMs: NOW - int(draw, 0, 3 * DAY),
+          eventTimeMs: NOW - int(draw, 0, 3 * DAY),
         }),
-        extraAge: int(rng, 60_000, DAY),
+        extraAge: int(draw, 60_000, DAY),
       }),
       ({ base, extraAge }) => {
         const fresh = computeFreshnessScore(base);
@@ -126,16 +126,16 @@ describe('computeFreshnessScore (WS-F.1.4g)', () => {
     );
   });
 
-  it('property: a slower topic cadence never scores lower (topic normalization)', () => {
-    forAll(
+  it('property: a slower topic cadence never scores lower (topic normalization)', async () => {
+    await forAll(
       14,
       300,
-      (rng) => ({
+      (draw) => ({
         base: input({
-          submittedAtMs: NOW - int(rng, 1, 20 * DAY),
-          topicMedianInterArrivalMs: int(rng, HOUR, DAY),
+          submittedAtMs: NOW - int(draw, 1, 20 * DAY),
+          topicMedianInterArrivalMs: int(draw, HOUR, DAY),
         }),
-        factor: 1 + int(rng, 1, 20),
+        factor: 1 + int(draw, 1, 20),
       }),
       ({ base, factor }) => {
         const fast = computeFreshnessScore(base);

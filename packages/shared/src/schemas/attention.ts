@@ -104,7 +104,10 @@ export function sessionBucket(
   epochMs: number,
   windowMs: number = SESSION_BUCKET_WINDOW_MS,
 ): string {
-  const safeWindow = windowMs > 0 ? windowMs : SESSION_BUCKET_WINDOW_MS;
+  // An infinite window has no start to name, so it gets the default like a
+  // non-positive one.
+  const safeWindow =
+    windowMs > 0 && Number.isFinite(windowMs) ? windowMs : SESSION_BUCKET_WINDOW_MS;
   const instant = Number.isFinite(epochMs) ? epochMs : 0;
   const floored = Math.floor(instant / safeWindow) * safeWindow;
   // Clamp to the valid ECMAScript Date range (±8.64e15 ms); beyond it

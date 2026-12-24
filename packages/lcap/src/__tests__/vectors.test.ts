@@ -48,22 +48,22 @@ describe('LDC conformance corpus (WS-R.0.2c)', () => {
 });
 
 describe('LDC determinism properties (WS-R.0.2c)', () => {
-  it('P1 — equal logical values encode to identical bytes', () => {
-    forAll(
+  it('P1 — equal logical values encode to identical bytes', async () => {
+    await forAll(
       1,
       400,
-      (rng) => genValue(rng, 3),
+      (draw) => genValue(draw, 3),
       (value) => {
         return compareBytes(encode(value), encode(value)) === 0 || 'encode not deterministic';
       },
     );
   });
 
-  it('P2 — decode∘encode = id on values; encode∘decode = id on bytes', () => {
-    forAll(
+  it('P2 — decode∘encode = id on values; encode∘decode = id on bytes', async () => {
+    await forAll(
       2,
       400,
-      (rng) => genValue(rng, 3),
+      (draw) => genValue(draw, 3),
       (value) => {
         const bytes = encode(value);
         if (!deepEqualLdc(decode(bytes), value)) return 'decode∘encode changed the value';
@@ -74,11 +74,11 @@ describe('LDC determinism properties (WS-R.0.2c)', () => {
     );
   });
 
-  it('P3 — a trailing byte appended to canonical bytes fails closed', () => {
-    forAll(
+  it('P3 — a trailing byte appended to canonical bytes fails closed', async () => {
+    await forAll(
       3,
       400,
-      (rng) => genValue(rng, 3),
+      (draw) => genValue(draw, 3),
       (value) => {
         const bytes = encode(value);
         const withTrailer = new Uint8Array(bytes.length + 1);

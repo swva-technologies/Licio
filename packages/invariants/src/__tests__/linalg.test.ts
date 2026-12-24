@@ -78,8 +78,8 @@ describe('linalg: determinant', () => {
     expect(determinant(identity(4))).toBeCloseTo(1, 12);
   });
 
-  it('is multiplicative on random matrices (property)', () => {
-    forAll(
+  it('is multiplicative on random matrices (property)', async () => {
+    await forAll(
       11,
       50,
       (rng) => {
@@ -139,8 +139,8 @@ describe('linalg: Jacobi eigendecomposition', () => {
     expect(values[1]).toBeCloseTo(1, 10);
   });
 
-  it('satisfies S v = λ v for every returned pair (property)', () => {
-    forAll(
+  it('satisfies S v = λ v for every returned pair (property)', async () => {
+    await forAll(
       13,
       40,
       (rng) => {
