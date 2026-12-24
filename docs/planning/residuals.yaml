@@ -1558,6 +1558,10 @@ entries:
         contains: '"chain_name": "Knomosis ledger (in-memory gateway)"'
       - path: CLAUDE.md
         contains: "external debt: EXT-001);"
+      - path: README.md
+        contains: "waiting on Knomosis: EXT-001 in"
+      - path: docs/knomosis/README.md
+        contains: "external debt: EXT-001 in"
     external:
       system: Knomosis M4
       closes_when: Knomosis unit OP.4 publishes the Sepolia manifest, `pin.config.json` holds its real hashes, and the Knomosis contract suite passes against that deployment.
@@ -1574,6 +1578,10 @@ entries:
         contains: const verdict = evaluateTreasuryAction(
       - path: CLAUDE.md
         contains: "external debt: EXT-001, EXT-002, EXT-003)"
+      - path: README.md
+        contains: "waiting on Knomosis: EXT-002 in"
+      - path: docs/governance/README.md
+        contains: "external debt: EXT-002 in"
     external:
       system: Knomosis M4
       closes_when: The ledger refuses an agent payment over the voted cap and a trade outside the voted bands, with Licio's own checks switched off.
@@ -1590,6 +1598,10 @@ entries:
         contains: before mainnet funds (SPEC §17.11
       - path: docs/knomosis/README.md
         contains: external audit (WS-L.1.3a)
+      - path: README.md
+        contains: "waiting on Knomosis: EXT-001, EXT-002 and EXT-003 in"
+      - path: docs/treasury/README.md
+        contains: "external debt: EXT-001, EXT-002 and EXT-003 in"
     external:
       system: Knomosis M5
       closes_when: The Knomosis readiness review (OP.8) is signed, its external audit has no critical or high finding open, and Licio pins the mainnet manifest.
