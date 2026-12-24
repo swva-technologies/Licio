@@ -11,7 +11,7 @@
 
 This plan takes Licio from v0.10.5 to a public launch in the United States and the European Union, by way of an invite-only beta. On 2026-12-23 the owner put AI-managed room treasuries into the first launch, and decided that the AI may spend within a voted budget and may invest. That ties the launch to the Knomosis testnet and adds a last stage in which approved rooms hold real money.
 
-The plan has 21 workstreams in six phases and about 60.5 weeks of focused effort for one person with agents: 57.5 to the public launch and 3 more for real money. The beta opens at about week 14.5 (early April 2027) and does not depend on Knomosis. The public launch lands near combined week 119 (April 2029), and real money near week 132 (July 2029). Those dates are arithmetic on estimates. Knomosis is running well ahead of its own, and the section on sequencing says what that does and does not change.
+The plan has 21 workstreams in six phases and about 58 weeks of focused effort for one person with agents: 55 to the public launch and 3 more for real money. The beta opens at about week 12 (mid-March 2027) and does not depend on Knomosis. The public launch lands near combined week 116 (March 2029), and real money near week 129 (June 2029). Those dates are arithmetic on estimates. Knomosis is running well ahead of its own, and the section on sequencing says what that does and does not change.
 
 The plan fixes six things, in this order:
 
@@ -36,7 +36,7 @@ The owner took these decisions between 2026-12-11 and 2026-12-23, by card, in a 
 | 2 | Launch shape | Invite-only beta, then public | L1 is the beta opening. L4 is public-launch readiness |
 | 3 | Legal scope of the first public launch | United States and European Union together | LR covers both regimes and grows to about 4 weeks plus counsel's time |
 | 4 | AI-governed rooms | Full AI-governed rooms at the first launch | GV grows to about 7 weeks. GPU model lanes become production infrastructure. Read here as: piloted in beta rooms, required for the public launch. Treasuries are included (decision 14) |
-| 5 | Time | Licio first until the beta opens; one third of the time after that | Knomosis is planned to pause for about 14.5 weeks, then take two thirds. The share no longer moves the launch date, because the launch needs work from both projects |
+| 5 | Time | Licio first until the beta opens; one third of the time after that | Knomosis is planned to pause for about 12 weeks, then take two thirds. The share no longer moves the launch date, because the launch needs work from both projects |
 | 6 | Lean ranking model | Keep it, off the critical path | RM and DT sit in Phase 3 and gate the public launch, not the beta |
 | 7 | Governance on the ledger | On the ledger (2026-12-14, in the Knomosis plan). This reverses the earlier choice to keep votes and charters in Licio | Proposals, votes, charters, steward changes and payouts become Knomosis laws (its workstream GL). Read here as: rooms with a treasury vote on the ledger; rooms without one keep Licio's own votes. Where model ratification votes run is open (GV.0) |
 | 8 | Attention reports | Anonymous credentials, with per-item deduplication kept by a nullifier scheme | AT is built on a pseudonym per credential per item, not on plain rate-limited tokens |
@@ -68,9 +68,9 @@ The 21 workstreams, with effort in focused weeks. Nineteen are on the road to th
 | ID | Workstream | Phase | Weeks | Needs | Done when |
 | --- | --- | --- | --- | --- | --- |
 | TB | Truthful baseline | 0 | 1 | none | Every status row carries evidence; the residual register is the single list of debt |
-| SG | Supply chain and gates | 0 | 1.5 | none | The advisory gate is green and every gate can fail |
-| CR | Correctness under concurrency | 1 | 2 | TB | No read-then-write or change-then-audit path is left in the unfrozen product |
-| PF | Serving performance | 1 | 2.5 | TB | p95 targets met under load and recorded in `docs/` |
+| SG | Supply chain and gates | 0 | 1 | none | The advisory gate is green and every gate can fail |
+| CR | Correctness under concurrency | 1 | 0.75 | TB | No read-then-write or change-then-audit path is left in the unfrozen product |
+| PF | Serving performance | 1 | 2 | TB | p95 targets met under load and recorded in `docs/` |
 | OB | Operations | 1 | 3 | SG | One hosted environment built from code, with dashboards, alerts, backups and a runbook |
 | XP | Experimentation and measurement | 1 | 2 | OB | Holdout arms run in the beta and a ranking ruling is signed at L3 |
 | AB | Abuse at sign-up | 1 | 1 | CR | Sign-up cost is measured and invite-gated |
@@ -93,11 +93,11 @@ Critical path to the beta: TB and SG, then CR, PF and OB, then XP, AB and AM, wi
 
 ## Phase 0: truth and gates
 
-Phase 0 changes no product behaviour. It makes the documents say what is true and makes the gates able to fail. It takes about 2.5 weeks and every later workstream is judged by what it builds.
+Phase 0 changes no product behaviour. It makes the documents say what is true and makes the gates able to fail. It takes about 2 weeks and every later workstream is judged by what it builds.
 
 ### TB: truthful baseline
 
-**Problem.** The roadmap marks WS-L and WS-M complete while they run only against a fake gateway. The README and SPEC call the attention pipeline privacy-safe and the ranking invariant-governed; the server holds identified reading records and four of five invariants are shadow-only. The residual register lists 100 open items and at least one is already fixed. Test counts in `CLAUDE.md` are stale, and the `check:neutrality` header says WS-L and WS-M do not exist.
+**Problem.** The roadmap marks WS-L and WS-M complete while they run only against a fake gateway. The README and SPEC call the attention pipeline privacy-safe and the ranking invariant-governed; the server holds identified reading records and four of five invariants are shadow-only. The July residual register lists 104 findings as open, and a re-check on 2026-12-23 found 89 of them already fixed. Test counts in `CLAUDE.md` are stale, and the `check:neutrality` header says WS-L and WS-M do not exist.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
@@ -113,40 +113,40 @@ Phase 0 changes no product behaviour. It makes the documents say what is true an
 
 ### SG: supply chain and gates
 
-**Problem.** `audit:advisories` fails with 58 high or critical advisories, three in runtime dependencies. Coverage excludes every `index.ts`, which removes the five invariant implementations, and excludes `scripts/**`, the enforcement layer for the absolute rules. Two gates carry divergent copies of the same denylist. `assertNoRawEgress` is a key-name denylist. There is no property-based testing and no branch protection.
+**Problem.** `audit:advisories` failed at the audit with 58 high or critical advisories; those were cleared by 2026-12-21, and the medium ones follow. Coverage excludes every `index.ts`, which removes the five invariant implementations, and excludes `scripts/**`, the enforcement layer for the absolute rules. Two gates carry divergent copies of the same denylist. `assertNoRawEgress` is a key-name denylist. There is no property-based testing. The audit also reported no branch protection; that was wrong, and SG.8 says why.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
-| SG.1 | Clear the advisory gate: bump `zod`, `dompurify` and `@capacitor/android`; refresh the overrides in `pnpm-workspace.yaml`; regenerate the pin table. Add a weekly dependency triage to the routine | `pnpm audit:advisories` exits 0; the dependabot backlog is merged or closed with a reason |
+| SG.1 | Clear the advisory gate: bump `zod`, `dompurify` and `@capacitor/android`; refresh the overrides in `pnpm-workspace.yaml`; regenerate the pin table. Add a weekly dependency triage to the routine | `pnpm audit:advisories` exits 0; the dependabot backlog is merged or closed with a reason. High and critical advisories are already cleared |
 | SG.2 | Coverage honesty: replace the `**/index.ts` blanket with an explicit list of barrel files, add `scripts/**` to `coverage.include`, and give each workspace config a coverage block | The 80% gate still passes with the invariant kernels and gate scripts measured; new tests are written where it does not |
-| SG.3 | One source for each duplicated list: the applause denylist, `stripComments`, canonical JSON (five implementations today) and `KNOMOSIS_SIGNED_ACTION_TYPES` | `check:dead-exports` and a new duplicate-literal check pass; canonical JSON has one implementation with shared vectors |
+| SG.3 | One source for each duplicated list: the applause denylist, `stripComments`, canonical JSON (five implementations today) and `KNOMOSIS_SIGNED_ACTION_TYPES` | `check:dead-exports` and a new duplicate-literal check pass; canonical JSON has one implementation with shared vectors. The four lists are done; two hard-coded URL limits in the debate code remain |
 | SG.4 | A failing fixture for every static gate: a file that each `check:*` script must reject, run in CI | Deleting a gate's core rule makes its fixture test fail. This is the test of the gate |
-| SG.5 | Egress by construction: one typed function is the only code path that may send to the events endpoints, and it accepts only `AttentionAggregate`. The gate asserts no other call site exists | `assertNoRawEgress` becomes a schema allowlist; the name denylist is retired |
+| SG.5 | Egress by construction: one typed function is the only code path that may send to the events endpoints, and it accepts only `AttentionAggregate`. The gate asserts no other call site exists | `assertNoRawEgress` becomes a schema allowlist; the name denylist is retired. The gate's known holes are closed; the typed function is still to build |
 | SG.6 | Property-based tests with `fast-check` (development dependency, passed through the addition checklist): bucketing monotonicity and totality, saturation monotonicity and bounds, matroid rank axioms, pipeline permutation invariance | Replaces the seeded hand-rolled checks; counter-examples shrink |
-| SG.7 | CI fidelity: run the three WS-S real-WebRTC specs in a scheduled job, pin the gated suites to CI's pgvector image locally, and make a skipped gated suite visible in the summary | No suite self-skips silently in CI |
-| SG.8 | Branch protection on `main` with the nine CI jobs required. Coordinate with Knomosis QG.7, which names both repositories | The API returns a protection object |
+| SG.7 | CI fidelity: run the three WS-S real-WebRTC specs in a scheduled job, pin the gated suites to CI's pgvector image locally, and make a skipped gated suite visible in the summary | No suite self-skips silently in CI. The WebRTC specs already run on every pull request |
+| SG.8 | Branch protection on `main` with the nine CI jobs required. Coordinate with Knomosis QG.7, which names both repositories | Done: a ruleset already requires all nine CI jobs and CodeQL |
 | SG.9 | Pull request template section "Claims introduced or changed": each theorem statement, hypothesis or acceptance threshold in full, with its witness or its failing fixture | Used from AM onward |
 
 **Phase 0 exit.** TB.0 to TB.8 and SG.1 to SG.9 merged; all nine CI jobs green on `main`; every row of the status table carries evidence; `v0.10.5-audit` tagged.
 
 ## Phase 1: operable core and invite-only beta
 
-Phase 1 makes the unfrozen product safe, fast and observable enough to put in front of a few hundred invited people, and gives it the means to measure itself. It takes about 12 weeks of full-time work and ends when the beta opens. Every CR, PF and AB unit closes entries in the TB.4 register. The beta starts with human moderation as it exists in WS-J; AI-governed rooms join it as a pilot when GV.7 is ready.
+Phase 1 makes the unfrozen product safe, fast and observable enough to put in front of a few hundred invited people, and gives it the means to measure itself. It takes about 10 weeks of full-time work and ends when the beta opens. Every CR, PF and AB unit closes entries in the TB.4 register. The beta starts with human moderation as it exists in WS-J; AI-governed rooms join it as a pilot when GV.7 is ready.
 
 ### CR: correctness fixes
 
-**Problem.** The register carries open correctness and security-test gaps in code that a beta would exercise, and two authorisation bugs in the offline plane that are worth fixing even while it is frozen.
+**Problem.** The register carried open correctness and security-test gaps in code that a beta would exercise. A re-check on 2026-12-23 found most of them fixed on main, by reading the code and its tests and not by breaking each fix. What is left is CR.1, CR.3, small remainders of CR.6 and CR.8, one email step that still blocks on the mail provider, and cursors that accept any string. The table keeps every unit so its acceptance line still applies.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
 | CR.1 | Attention ingest in one transaction: the event row and the aggregate row commit together (`events/ingest.ts:307-317`) | A fault-injection test between the two writes leaves neither |
-| CR.2 | Identity deny-paths that cannot currently fail: WebAuthn user verification, the production `RedisTokenStore.consume`, the per-account lockout, SIWE `notBefore` and malformed-message nonce burn | Each has a test that fails when the check is removed |
+| CR.2 | Identity deny-paths that cannot currently fail: WebAuthn user verification, the production `RedisTokenStore.consume`, the per-account lockout, SIWE `notBefore` and malformed-message nonce burn | Done on main. Each has a test that fails when the check is removed |
 | CR.3 | `/register` as an account-existence oracle: uniform response and timing for existing and new identifiers | A test compares the two responses byte for byte |
-| CR.4 | Draft encryption: assert IV uniqueness across encryptions; hostile-input tests for the UGC sanitiser's attribute and URI configuration | A fixed nonce or a `javascript:` attribute turns the suite red |
-| CR.5 | LCAP authorisation, the two open bugs: cross-room checkpoint elevation, and an edit accepted from any author | Fixed while frozen, because both are write-authority defects |
-| CR.6 | Unwired guarantees, under the implement-the-improvement rule: wire `canExpandTreasury` and `canExpandWsmTreasury` or record them as debt owned by TM; make the four unreachable moderation-console calls reachable; correct `pwatt/shadow.ts`'s claim about the served fallback | `check:dead-exports` stays green; each has a caller or a debt entry |
-| CR.7 | Governance correctness that TM builds on: the `reputation_bounded` weight model that always resolves 0, and the grant that can never reach `paid` | Fixed or the model is removed from the selectable set |
-| CR.8 | End-to-end fidelity: the frontend Playwright suite asserts on product content and not loading skeletons; the comment-flow spec posts a comment; the not-found test asserts a not-found page | Accessibility gates cover rendered content |
+| CR.4 | Draft encryption: assert IV uniqueness across encryptions; hostile-input tests for the UGC sanitiser's attribute and URI configuration | Done on main. A fixed nonce or a `javascript:` attribute turns the suite red |
+| CR.5 | LCAP authorisation, the two open bugs: cross-room checkpoint elevation, and an edit accepted from any author | Done on main. Fixed while frozen, because both are write-authority defects |
+| CR.6 | Unwired guarantees, under the implement-the-improvement rule: wire `canExpandTreasury` and `canExpandWsmTreasury` or record them as debt owned by TM; make the four unreachable moderation-console calls reachable; correct `pwatt/shadow.ts`'s claim about the served fallback | `check:dead-exports` stays green; each has a caller or a debt entry. These are done on main; what remains is four unmounted interface parts, the reason-code version and the session-path axes |
+| CR.7 | Governance correctness that TM builds on: the `reputation_bounded` weight model that always resolves 0, and the grant that can never reach `paid` | Done on main: both are fixed |
+| CR.8 | End-to-end fidelity: the frontend Playwright suite asserts on product content and not loading skeletons; the comment-flow spec posts a comment; the not-found test asserts a not-found page | Done on main, except that the smoke test still omits the WCAG 2.1 AA rules. Accessibility gates cover rendered content |
 
 ### PF: serving performance
 
@@ -156,11 +156,11 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 | --- | --- | --- |
 | PF.1 | A load harness and a stated target: a production-shaped dataset of a stated size, a request mix, and p95 targets for `/v1/feed`, `/v1/threads` and the comments page | Baseline numbers recorded before any fix |
 | PF.2 | Feed path: batch the four retrievers, read `listRecent` once per request without the tsvector column, read the user's attention history once, add the supporting composite indexes | A query-count test bounds `/v1/feed` by a constant independent of candidate count |
-| PF.3 | `invariant_outputs`: an index for `latest()`, a bounded read for `attentionVelocity`, paged admin dashboards | No query sorts or loads a story's full history |
-| PF.4 | Forum: the threads directory and the comment reply forest fetched in a bounded number of queries; author resolution batched | Query-count tests on both routes |
-| PF.5 | Unbounded work: a `LIMIT` on MinHash candidate retrieval, a cap on LCAP `/exchange` probes, batched retention and treasury sweeps that survive one room's failure | Each has a test at the bound |
+| PF.3 | `invariant_outputs`: an index for `latest()`, a bounded read for `attentionVelocity`, paged admin dashboards | Done on main. No query sorts or loads a story's full history |
+| PF.4 | Forum: the threads directory and the comment reply forest fetched in a bounded number of queries; author resolution batched | The comments page is done on main; the threads directory is open. Query-count tests on both routes |
+| PF.5 | Unbounded work: a `LIMIT` on MinHash candidate retrieval, a cap on LCAP `/exchange` probes, batched retention and treasury sweeps that survive one room's failure | The sweeps and the exchange cap are done on main; MinHash retrieval and the join-request queue remain. Each has a test at the bound |
 | PF.6 | Schedulers out of the request process: a worker entry point runs the thirteen schedulers under their existing leases | The API process starts no timer; two workers never double-run a job |
-| PF.7 | Client budget: initial JavaScript is 209.6 KB of a 216 KB budget. Find 15 KB of headroom or re-justify the budget | `check-bundle-size` passes with stated margin |
+| PF.7 | Client budget: initial JavaScript was 209.6 KB at the audit, and the budget has since been raised from 216 to 224 KB. Measure it again, then find 15 KB of headroom or re-justify the budget | `check-bundle-size` passes with stated margin |
 | PF.8 | Re-measure against PF.1 | p95 targets met and published in `docs/` |
 
 ### AB: abuse and availability
@@ -449,12 +449,12 @@ The plan has six milestones. The effort column is Licio's own focused weeks. The
 
 | Milestone | Workstreams | Licio effort week | Combined week | Exit |
 | --- | --- | --- | --- | --- |
-| L0 Truthful baseline | TB, SG, LR.0 | 2.5 | 2.5 | Nine CI jobs green; advisory gate green; every status row carries evidence; `v0.10.5-audit` tagged; counsel engaged |
-| L1 Beta open | CR, PF, OB, XP, AB, AM, LR.1 | 14.5 | 14.5 | The Phase 1 exit: invited users on a hosted, observable, measured product |
-| L2 Private, forgery-resistant signal | RT, AT, PV | 26 | 49 | The Phase 2 exit: credentials are the only path for attention |
-| L3 Governed and assured | GV, RM, DT, XP.4, XP.5 | 39 | 88 | The Phase 3 exit: pilot passed, proofs tied to code, ranking ruling signed |
-| L4 Public-launch ready | KI, TM, LR, SR, RL | 57.5 | 119 | The Phase 4 exit: treasuries work on test funds; go or no-go signed (about April 2029) |
-| L5 Real money | LM | 60.5 | 132 | The Phase 5 exit: approved rooms hold real funds under low caps (about July 2029) |
+| L0 Truthful baseline | TB, SG, LR.0 | 2 | 2 | Nine CI jobs green; advisory gate green; every status row carries evidence; `v0.10.5-audit` tagged; counsel engaged |
+| L1 Beta open | CR, PF, OB, XP, AB, AM, LR.1 | 12.25 | 12 | The Phase 1 exit: invited users on a hosted, observable, measured product |
+| L2 Private, forgery-resistant signal | RT, AT, PV | 23.75 | 47 | The Phase 2 exit: credentials are the only path for attention |
+| L3 Governed and assured | GV, RM, DT, XP.4, XP.5 | 36.75 | 86 | The Phase 3 exit: pilot passed, proofs tied to code, ranking ruling signed |
+| L4 Public-launch ready | KI, TM, LR, SR, RL | 55.25 | 116 | The Phase 4 exit: treasuries work on test funds; go or no-go signed (about March 2029) |
+| L5 Real money | LM | 58.25 | 129 | The Phase 5 exit: approved rooms hold real funds under low caps (about June 2029) |
 
 The beta is open from L1 onward, so users have the product about 104 weeks before the public launch on this split. Phases 2 to 4 are delivered into the running beta. The beta opens with the crypto flags off, and its rooms try treasuries on test funds once the Knomosis testnet exists.
 
@@ -464,20 +464,20 @@ Combined weeks for one person, from 2026-12-23. Licio has full time to the beta,
 
 | Combined week | Licio | Knomosis |
 | --- | --- | --- |
-| 2.5 | L0 Truthful baseline | |
-| 14.5 | L1 Beta open | |
-| 49 | L2 Private signal | |
-| 88 | L3 Governed and assured | |
-| 106 | | M4 Testnet |
-| 119 | L4 Public launch, test funds | |
-| 129 | | M5 Production-ready |
-| 132 | L5 Real money | |
+| 2 | L0 Truthful baseline | |
+| 12 | L1 Beta open | |
+| 47 | L2 Private signal | |
+| 86 | L3 Governed and assured | |
+| 104 | | M4 Testnet |
+| 116 | L4 Public launch, test funds | |
+| 126 | | M5 Production-ready |
+| 129 | L5 Real money | |
 
-Licio runs alone to its beta at week 14.5. The Knomosis testnet (M4) then lands near week 106, Licio finishes at full time near week 119, and Knomosis reaches production readiness (M5) near week 129. Its external audit is expected to take about 10 weeks from M4, fixes included, and fits inside that. The positions are arithmetic on two sets of estimates and will move.
+Licio runs alone to its beta at about week 12. The Knomosis testnet (M4) then lands near week 104, Licio finishes at full time near week 116, and Knomosis reaches production readiness (M5) near week 126. Its external audit is expected to take about 10 weeks from M4, fixes included, and fits inside that. The positions are arithmetic on two sets of estimates and will move.
 
-The public launch needs about 118.5 weeks of work: 57.5 in Licio and about 61 in Knomosis. The Knomosis figure is about 55 weeks left to its testnet by its own unit list, plus about 6 for the spending and investing laws.
+The public launch needs about 116 weeks of work: 55 in Licio and about 61 in Knomosis. The Knomosis figure is about 55 weeks left to its testnet by its own unit list, plus about 6 for the spending and investing laws.
 
-The launch stood at week 106 before this revision. About 8 of the 13 added weeks come from the Knomosis plan having grown since that date was set, and about 5 from treasuries.
+The launch stood at week 106 before 2026-12-23. Growth in the Knomosis plan since that date was set adds about 8 weeks and treasuries add about 5. Phase 0 and Phase 1 work found already done takes about 2 off.
 
 The estimates look pessimistic for engineering. Knomosis merged units worth about 37 of its 105 estimated weeks in roughly the ten days to 2026-12-22. Ten days is too little to forecast from, and some things do not speed up: the auditor, counsel, the 30-day soak, and the time the beta needs to measure anything. The dates are forecast again at L1 and at M4.
 
@@ -489,14 +489,14 @@ Three things change the date of the public launch:
 
 ### Ordering to the beta and after
 
-1. Weeks 0 to 2.5: TB and SG. Engage counsel (LR.0) in the first week, because it is the longest lead time in the plan.
-2. Weeks 2.5 to 4.5: CR.
-3. Weeks 4.5 to 7: PF, with the first OB units (environment from code) as background agent work.
-4. Weeks 7 to 10: OB.
-5. Weeks 10 to 12: XP.0 to XP.3. Send AM.3 to the reviewer.
-6. Weeks 12 to 13: AB, ending with invite-only sign-up.
-7. Weeks 13 to 14.5: finish AM, publish the beta terms (LR.1), run a beta readiness review, and open the beta.
-8. From week 14.5, at one third: RT, then AT, then PV. Commission SR.1 and SR.2 when AT.0 is approved, so the reviewers are booked.
+1. Weeks 0 to 2: TB and SG. Engage counsel (LR.0) in the first week, because it is the longest lead time in the plan.
+2. Week 2 to nearly week 3: what is left of CR.
+3. To about week 5: PF, with the first OB units (environment from code) as background agent work.
+4. Weeks 5 to 8: OB. The hosting provider is chosen before this starts.
+5. Weeks 8 to 10: XP.0 to XP.3. Send AM.3 to the reviewer.
+6. Weeks 10 to 11: AB, ending with invite-only sign-up.
+7. From week 11 to just past week 12: finish AM, publish the beta terms (LR.1), run a beta readiness review, and open the beta.
+8. After the beta opens, at one third: RT, then AT, then PV. Commission SR.1 and SR.2 when AT.0 is approved, so the reviewers are booked.
 9. Then GV, with RM and DT filling the time GV spends waiting on hardware, the identity provider or the pilot. Order the GPU capacity and choose the identity provider at the start of AT, not the start of GV.
 10. Then TM as soon as the Knomosis testnet is up, then LR.2 to LR.8, SR and RL. KI.0 to KI.5 fit any gap from Phase 0 onward. TM.0 is written early, together with the Knomosis design note for the governance laws, because a late change to those laws reopens its step verifier.
 11. After the launch: Knomosis M5, then LM. The external auditor is booked when Knomosis reaches M3, because the audit starts at M4.
@@ -522,7 +522,7 @@ Three things change the date of the public launch:
 | The agent is manipulated by the people it governs | Wrong moderation at launch | GV.2 suite, GV.7 shadow period with fixed thresholds, GV.4 human appeal on every action. For money, the ledger's caps bound the loss whatever the model says (TM.2, TM.5) |
 | Counsel finds a duty that changes the design, for example on identity verification or age | Rework late in the plan | LR.0 in week one; the scope memo is read against GV.0 and AT.0 before either is approved |
 | The public launch is more than two years out on the estimates | Momentum and relevance | The three levers under Sequencing; forecast again at L1 and at Knomosis M4 |
-| Knomosis is paused for 14.5 weeks | Its milestones all move by that much | Accepted by decision 5. Recruiting the second Lean reviewer continues during the pause |
+| Knomosis is paused for about 12 weeks | Its milestones all move by that much | Accepted by decision 5. Recruiting the second Lean reviewer continues during the pause |
 | No second Lean reviewer is found | RM statements are reviewed by one person | Same response as the Knomosis plan: independent-agent statement review with a human re-read. RM is off the critical path |
 | One person operates and moderates a public service | Outages and unanswered reports | RL.4 names cover and a degraded mode before launch |
 | Frozen surfaces rot or leak into the launch | Unreviewed code reachable in production | Their CI stays green under SG; RL.6 confirms they are off in the production configuration |

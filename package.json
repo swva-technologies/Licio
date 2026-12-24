@@ -1,6 +1,6 @@
 {
   "name": "licio",
-  "version": "0.10.18",
+  "version": "0.10.17",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "packageManager": "pnpm@11.15.1",
@@ -43,6 +43,7 @@
     "check:deps": "tsx scripts/check-dep-budget.ts",
     "check:workspace-deps": "tsx scripts/check-workspace-deps.ts",
     "check:policy": "tsx scripts/check-policy.ts",
+    "check:residuals": "tsx scripts/check-residuals.ts",
     "check:sql-identifiers": "tsx scripts/check-sql-identifiers.ts",
     "check:timestamp-precision": "tsx scripts/check-timestamp-precision.ts",
     "check:audited-writes": "tsx scripts/check-audited-writes.ts",
@@ -75,6 +76,8 @@
     "tailwindcss": "4.3.5",
     "tsx": "^4.23.16",
     "typescript": "~7.0.2",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   }
 }
