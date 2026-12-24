@@ -113,7 +113,14 @@ const READ_EXCEPTIONS = new Set([
   'sensitiveTopicIds',
 ]);
 
-const SERVICE_FACTORY = /^(get[A-Z][A-Za-z]*Services|resolve[A-Z][A-Za-z]*)$/;
+/**
+ * A call that yields a services object.
+ *
+ * The bare `resolve` is the parameter every WS-D route module takes its services
+ * through (`authRoutes(resolve)`).  Requiring a capital after it left the whole
+ * of `auth*.ts` and `privacy.ts` unjudged while the gate reported them clean.
+ */
+const SERVICE_FACTORY = /^(get[A-Z][A-Za-z]*Services|resolve(?:[A-Z][A-Za-z]*)?)$/;
 
 /** Opening a unit of work.
  *
@@ -132,8 +139,15 @@ const UNIT_CALLS = /(\.transactor\.run|\.transact|\.runInUnit|^runChainedUnit)$/
  * impossible. (A Redis effect that MUST NOT outlive a failed record is a
  * different matter, and those are placed inside the unit after the append so an
  * append failure prevents them; see `finishMfa`.)
+ *
+ * `sessions` is Redis too, and the routes that end one say why the record
+ * commits FIRST and the idempotent delete follows (`DELETE /sessions/:ref`).
+ *
+ * The name may end the text as well as sit inside it, because a helper is handed
+ * the store itself: `rotateSession(services.sessions, token)`.
  */
-const EPHEMERAL_RECEIVERS = /\.(otp|challenges|policyCache|cache|metrics|broadcaster)\./;
+const EPHEMERAL_RECEIVERS =
+  /\.(otp|challenges|sessions|policyCache|cache|metrics|broadcaster)(?:\.|$)/;
 
 /**
  * Members of a services object that are NOT stores.
@@ -356,6 +370,7 @@ function isDurableWrite(
       ? SERVICE_FACTORY.test(rootIdentifier(first.expression))
       : services.has(rootIdentifier(first));
   if (!handedAService) return false;
+  if (EPHEMERAL_RECEIVERS.test(first.getText())) return false;
   // An EMISSION is not the change being accounted for.
   //
   // `emitPrivacyRequestEvent(events, …)` publishes a WS-E pipeline observation

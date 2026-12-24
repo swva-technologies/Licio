@@ -906,6 +906,13 @@ as a real signal rather than noise.  The gate scripts and
 package `index.ts` files are measured too, so a new gate needs tests; what is
 left out is listed in `vitest.config.ts`.
 
+**The gates are tested as commands.**  `scripts/gate-fixtures.test.ts` plants a
+violation in a throwaway copy of the repository and runs the gate CI runs; the
+case fails unless the command exits non-zero AND names the planted file.  A new
+`check:*` / `lint:*` / `audit:*` script, or a new `scripts/check-*.ts`, fails that
+suite until it has a case.  Before trusting a new case, remove the rule it covers
+and watch it fail.
+
 **E2E.**  Playwright over Chromium/Firefox/WebKit with axe-core assertions.
 `playwright.config.ts` is the frontend-only suite against the static
 preview; `playwright.bff.config.ts` (`pnpm --filter web test:e2e:bff`,
