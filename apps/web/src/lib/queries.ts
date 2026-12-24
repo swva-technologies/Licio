@@ -978,12 +978,14 @@ const LEDGER_MOVES: ReadonlySet<ProductionProposalState> = new Set([
 ]);
 
 /** The ledger tells the browser nothing, so the list is read again while one of
- *  its proposals can still move there. */
+ *  its proposals can still move there, or L1 can still take back how it ended. */
 export function proposalsPollInterval(
   proposals: readonly treasuryApi.ProposalListItem[],
 ): number | false {
   const moving = proposals.some(
-    (item) => treasuryApi.isProductionProposal(item) && LEDGER_MOVES.has(item.state),
+    (item) =>
+      treasuryApi.isProductionProposal(item) &&
+      (LEDGER_MOVES.has(item.state) || item.vote?.confirming === true),
   );
   return moving ? 5_000 : false;
 }

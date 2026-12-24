@@ -86,6 +86,9 @@ describe('cachePolicy', () => {
     }
     for (const state of ['deliberating', 'rejected', 'lapsed', 'enacted', 'cancelled']) {
       expect(proposalsPollInterval([item({ state })])).toBe(false);
+      const ended = (confirming: boolean) => item({ state, vote: { confirming } });
+      expect(proposalsPollInterval([ended(true)])).toBe(5_000);
+      expect(proposalsPollInterval([ended(false)])).toBe(false);
     }
     expect(proposalsPollInterval([item({ simulation_mode: true })])).toBe(false);
   });

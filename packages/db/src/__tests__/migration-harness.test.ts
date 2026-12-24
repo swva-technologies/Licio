@@ -97,6 +97,7 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
   const storyNearA = randomUUID();
   const storyNearB = randomUUID();
   const deployment = randomUUID();
+  const otherDeployment = randomUUID();
   const haltedAction = randomUUID();
 
   beforeAll(async () => {
@@ -171,6 +172,9 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
         await client.unsafe(
           `UPDATE knomosis.knomosis_action_record SET submission_state = 'settled' WHERE action_record_id = '${haltedAction}'`,
         );
+        await client.unsafe(
+          `INSERT INTO knomosis.knomosis_gateway_cursor (deployment_id, seq) VALUES ('${deployment}', 7), ('${otherDeployment}', 7)`,
+        );
       }
       for (const stmt of await readStatements(tag)) await client.unsafe(stmt);
     }
@@ -234,6 +238,11 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
       `SELECT submission_state, ledger_seq FROM knomosis.knomosis_action_record WHERE action_record_id = '${haltedAction}'`,
     );
     expect(action).toMatchObject({ submission_state: 'submitted', ledger_seq: null });
+    // Its event may have been read already, so its deployment's are read again.
+    const cursors = await client.unsafe(
+      'SELECT deployment_id FROM knomosis.knomosis_gateway_cursor',
+    );
+    expect(cursors.map((row) => row['deployment_id'])).toEqual([otherDeployment]);
   });
 
   it('seeds the Commons room idempotently', async () => {

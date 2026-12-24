@@ -6,7 +6,10 @@ ALTER TABLE "knomosis"."knomosis_action_record" ADD COLUMN "ledger_seq" bigint;-
 
 -- 2. An action is sent, accepted, and then final or failed.  An accepted one that
 --    the ledger could still undo was `settled`; one in doubt is sent again, which
---    its nonce makes safe.
+--    its nonce makes safe.  The event that says it is final may lie behind the
+--    cursor already, so the ledger's events are read again from the first one,
+--    which changes nothing that they were applied to.
+DELETE FROM "knomosis"."knomosis_gateway_cursor" WHERE "deployment_id" IN (SELECT "deployment_id" FROM "knomosis"."knomosis_action_record" WHERE "submission_state"::text IN ('accepted', 'settled', 'challenged', 'frozen'));--> statement-breakpoint
 DROP INDEX "knomosis"."knomosis_action_intent_uq";--> statement-breakpoint
 DROP INDEX "knomosis"."knomosis_action_ledger_nonce_uq";--> statement-breakpoint
 DROP INDEX "knomosis"."knomosis_action_state_idx";--> statement-breakpoint
