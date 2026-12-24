@@ -30,7 +30,6 @@ import {
   asc,
   desc,
   eq,
-  gt,
   gte,
   inArray,
   isNotNull,
@@ -73,11 +72,7 @@ import type {
   WalletActorMappingRecord,
   WalletActorMappingStore,
 } from './stores.js';
-import {
-  DEAD_ACTION_STATES,
-  READINESS_QUALIFYING_AUDIT_ACTIONS,
-  TERMINAL_SUBMISSION_STATES,
-} from './stores.js';
+import { READINESS_QUALIFYING_AUDIT_ACTIONS, TERMINAL_SUBMISSION_STATES } from './stores.js';
 
 type Db = ReturnType<typeof createDbClient>;
 
@@ -526,6 +521,7 @@ function mapAction(row: typeof knomosisActionRecords.$inferSelect): KnomosisActi
     // Optional (exactOptionalPropertyTypes): include the key only when non-null.
     ...(row.preflightSummary !== null ? { preflightSummary: row.preflightSummary } : {}),
     submissionState: row.submissionState,
+    ledgerSeq: row.ledgerSeq?.toString() ?? null,
     failureReason: row.failureReason,
     indexedEventRef: row.indexedEventRef,
     reconciliationState: row.reconciliationState,
@@ -552,6 +548,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
       signedAction: record.signedAction,
       preflightSummary: record.preflightSummary ?? null,
       submissionState: record.submissionState,
+      ledgerSeq: record.ledgerSeq === null ? null : BigInt(record.ledgerSeq),
       failureReason: record.failureReason,
       indexedEventRef: record.indexedEventRef,
       reconciliationState: record.reconciliationState,
@@ -598,7 +595,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
           eq(knomosisActionRecords.paymentIntentId, paymentIntentId),
           // Live only — the same predicate `knomosis_action_intent_uq` uses, so
           // the row this returns is exactly the row that would have collided.
-          notInArray(knomosisActionRecords.submissionState, [...DEAD_ACTION_STATES]),
+          ne(knomosisActionRecords.submissionState, 'failed'),
         ),
       )
       .limit(1);
@@ -636,7 +633,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
         ),
       )
       .orderBy(
-        sql`${knomosisActionRecords.submissionState} IN ('failed', 'reverted')`,
+        eq(knomosisActionRecords.submissionState, 'failed'),
         desc(knomosisActionRecords.createdAt),
       );
     return rows.map(mapAction);
@@ -647,6 +644,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
       .update(knomosisActionRecords)
       .set({
         submissionState: record.submissionState,
+        ledgerSeq: record.ledgerSeq === null ? null : BigInt(record.ledgerSeq),
         failureReason: record.failureReason,
         indexedEventRef: record.indexedEventRef,
         reconciliationState: record.reconciliationState,
@@ -661,6 +659,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
     expectedState: KnomosisActionRecordEntity['submissionState'],
     patch: {
       submissionState: KnomosisActionRecordEntity['submissionState'];
+      ledgerSeq: string | null;
       failureReason: string | null;
       indexedEventRef: string | null;
       updatedAt: string;
@@ -672,6 +671,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
       .update(knomosisActionRecords)
       .set({
         submissionState: patch.submissionState,
+        ledgerSeq: patch.ledgerSeq === null ? null : BigInt(patch.ledgerSeq),
         failureReason: patch.failureReason,
         indexedEventRef: patch.indexedEventRef,
         updatedAt: new Date(patch.updatedAt),
@@ -736,10 +736,10 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
     return rows.map(mapAction);
   }
 
-  async listInFlightByDeployment(
+  async listAcceptedUpTo(
     deploymentId: string,
+    ledgerSeq: string,
     limit: number,
-    afterActionRecordId?: string,
   ): Promise<KnomosisActionRecordEntity[]> {
     const rows = await this.db
       .select()
@@ -747,21 +747,11 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
       .where(
         and(
           eq(knomosisActionRecords.deploymentId, deploymentId),
-          // Every forwarded, still-in-flight row (any reconciliationState) — so the
-          // gap-rebuild re-anchors already-`matched` in-flight actions whose terminal
-          // event fell in the lost window, not only pending/mismatch (WS-L.3.3a).
-          notInArray(knomosisActionRecords.submissionState, [
-            'reserving',
-            ...TERMINAL_SUBMISSION_STATES,
-          ]),
-          // Keyset cursor on the immutable primary key so the rebuild can page the
-          // WHOLE in-flight set even as it re-marks rows to `pending` between pages (P3).
-          ...(afterActionRecordId !== undefined
-            ? [gt(knomosisActionRecords.actionRecordId, afterActionRecordId)]
-            : []),
+          eq(knomosisActionRecords.submissionState, 'accepted'),
+          lte(knomosisActionRecords.ledgerSeq, BigInt(ledgerSeq)),
         ),
       )
-      .orderBy(asc(knomosisActionRecords.actionRecordId))
+      .orderBy(asc(knomosisActionRecords.createdAt))
       .limit(limit);
     return rows.map(mapAction);
   }
@@ -779,7 +769,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
           eq(knomosisActionRecords.submissionState, 'submitted'),
         ),
       )
-      .orderBy(asc(knomosisActionRecords.createdAt))
+      .orderBy(asc(knomosisActionRecords.updatedAt))
       .limit(limit);
     return rows.map(mapAction);
   }
@@ -829,9 +819,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
       .where(
         notInArray(knomosisActionRecords.submissionState, [
           'reserving',
-          'finalized',
-          'reverted',
-          'failed',
+          ...TERMINAL_SUBMISSION_STATES,
         ]),
       );
     return rows.map((r) => r.deploymentId);
@@ -844,7 +832,7 @@ export class DrizzleKnomosisActionStore implements KnomosisActionStore {
       .where(
         and(
           eq(knomosisActionRecords.actorWalletAccountId, walletAccountId),
-          sql`${knomosisActionRecords.submissionState} NOT IN ('finalized', 'reverted', 'failed')`,
+          notInArray(knomosisActionRecords.submissionState, [...TERMINAL_SUBMISSION_STATES]),
         ),
       );
     return rows.map(mapAction);
@@ -890,8 +878,6 @@ function mapEvent(row: typeof onChainEvents.$inferSelect): OnChainEventRecord {
     eventSource: row.eventSource,
     gatewaySeq: row.gatewaySeq === null ? null : row.gatewaySeq.toString(),
     gatewayIndex: row.gatewayIndex,
-    reorgState: row.reorgState,
-    reorgDetectedAt: isoOrNull(row.reorgDetectedAt),
     indexedAt: iso(row.indexedAt),
   };
 }
@@ -916,8 +902,6 @@ export class DrizzleOnChainEventStore implements OnChainEventStore {
         eventSource: record.eventSource,
         gatewaySeq: record.gatewaySeq === null ? null : BigInt(record.gatewaySeq),
         gatewayIndex: record.gatewayIndex,
-        reorgState: record.reorgState,
-        reorgDetectedAt: dateOrNull(record.reorgDetectedAt),
         indexedAt: new Date(record.indexedAt),
       })
       .onConflictDoNothing()

@@ -59,11 +59,8 @@ export interface KnomosisRuntimeConfig {
   wsmIntentPreflightedTtlMs: number;
   wsmIntentQuotedTtlMs: number;
   wsmIntentSignedTtlMs: number;
-  /** Bounded retries for failed/reverted intents (WS-M.3.1b). */
+  /** Bounded retries for failed intents (WS-M.3.1b). */
   wsmIntentMaxRetries: number;
-  /** Grace window for a `reorged` intent to re-confirm on the canonical chain
-   *  before it is abandoned for a clean terminal audit trail (WS-M.3.1d). */
-  wsmIntentReorgRecoveryMs: number;
   /** Default proposal windows where the law-pack sets none (WS-M.4.2a/2d/3a). */
   wsmDeliberationSeconds: number;
   wsmVotingSeconds: number;
@@ -103,12 +100,11 @@ export const DEFAULT_KNOMOSIS_CONFIG: KnomosisRuntimeConfig = {
   wsmIntentQuotedTtlMs: 5 * 60_000,
   wsmIntentSignedTtlMs: 5 * 60_000,
   // The WS-M lifecycle package OWNS this bound (it is the retry edge
-  // `failed`/`reverted` → `created` in the payment-intent state machine); this
+  // `failed` → `created` in the payment-intent state machine); this
   // is only where an operator may override it.  Spelling `3` again here made
   // the domain constant a dead duplicate that could silently disagree with the
   // value actually enforced.
   wsmIntentMaxRetries: PAYMENT_INTENT_DEFAULT_MAX_RETRIES,
-  wsmIntentReorgRecoveryMs: 60 * 60_000,
   wsmDeliberationSeconds: 24 * 3600,
   wsmVotingSeconds: 3 * 24 * 3600,
   wsmChallengeWindowSeconds: 2 * 24 * 3600,
@@ -126,7 +122,9 @@ const VALIDATORS: Readonly<Record<keyof KnomosisRuntimeConfig, z.ZodType>> = {
   regionFlags: z.record(z.string().min(2).max(64), z.boolean()),
   siweNonceTtlMs: z.number().int().min(10_000).max(3_600_000),
   siweClockSkewMs: z.number().int().min(0).max(300_000),
-  preflightTokenTtlMs: z.number().int().min(10_000).max(3_600_000),
+  // Shorter than an entry of the ledger needs to become final (13 minutes):
+  // `forwardToGateway` counts on it.
+  preflightTokenTtlMs: z.number().int().min(10_000).max(600_000),
   maxWalletsPerUser: z.number().int().min(1).max(100),
   relinkCooldownDays: z.number().int().min(0).max(365),
   linkAttemptsPerHour: z.number().int().min(1).max(1_000),
@@ -148,7 +146,6 @@ const VALIDATORS: Readonly<Record<keyof KnomosisRuntimeConfig, z.ZodType>> = {
   wsmIntentQuotedTtlMs: z.number().int().min(60_000).max(86_400_000),
   wsmIntentSignedTtlMs: z.number().int().min(60_000).max(86_400_000),
   wsmIntentMaxRetries: z.number().int().min(0).max(10),
-  wsmIntentReorgRecoveryMs: z.number().int().min(60_000).max(604_800_000),
   wsmDeliberationSeconds: z
     .number()
     .int()

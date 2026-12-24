@@ -157,13 +157,10 @@ describe('runWsmTick (WS-M sweeps)', () => {
   it('reconciles every treasury and reports intent-sweep failures independently', async () => {
     const services = await wsmServices();
     await services.treasuries.insert(treasuryOf());
-    // Break every intent sweep: reconcile, expiry, AND the reorg-recovery pass
-    // each report separately, and the treasury reconciliation still runs
-    // afterwards.  (The tick RECOVERS before it reaps — reconcile attaches a
-    // died-mid-flow client's durable action, W13; expiry abandons only what is
-    // genuinely dead; the reorg-recovery pass abandons a reorg past its grace
-    // window — so the failures report in sweep order.  This test is about the
-    // failures being independent; the order is the sweep order.)
+    // Break both intent sweeps: each reports separately, in sweep order, and the
+    // treasury reconciliation still runs afterwards.  (Reconcile comes first: it
+    // attaches a died-mid-flow client's durable action, W13, and expiry abandons
+    // only what is genuinely dead.)
     services.intents.listExpired = async () => {
       throw new Error('expiry down');
     };
@@ -172,11 +169,7 @@ describe('runWsmTick (WS-M sweeps)', () => {
     };
     const failures: WsmSchedulerTask[] = [];
     await runWsmTick(services, (_error, task) => failures.push(task));
-    expect(failures).toEqual([
-      'wsm_intent_reconcile',
-      'wsm_intent_expiry',
-      'wsm_intent_reorg_recovery',
-    ]);
+    expect(failures).toEqual(['wsm_intent_reconcile', 'wsm_intent_expiry']);
     // The empty ledger reconciles to synced: the sweep reached the treasury.
     const [treasury] = await services.treasuries.listAll();
     expect(treasury?.reconciliationState).toBe('synced');
@@ -310,10 +303,10 @@ describe('buildTreasuryObligationsPort (WS-L.2.5b, W12)', () => {
       (await port.obligationsForWallet(wallet.walletAccountId)).map((o) => o.type);
     expect(await port.obligationsForWallet(randomUUID())).toEqual([]);
     expect(await held()).toEqual([]);
-    // A reorged transfer was reversed (W14): it holds nothing.
-    await services.intents.insert(intentOf({ executionState: 'reorged' }));
+    // A failed payment moved nothing: it holds nothing.
+    await services.intents.insert(intentOf({ executionState: 'failed' }));
     expect(await held()).toEqual([]);
-    await services.intents.insert(intentOf({ executionState: 'confirmed' }));
+    await services.intents.insert(intentOf({ executionState: 'pending' }));
     expect(await held()).toEqual(['pending_payment']);
     // A second active wallet frees this one.
     await services.wallets.insert(walletOf('b'));

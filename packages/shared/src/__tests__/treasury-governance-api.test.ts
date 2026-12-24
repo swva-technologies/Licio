@@ -30,9 +30,8 @@ const UUID = '4c2f8a94-1a5b-4c1e-9f7d-2b6a8c0e1d23';
 const NOW = '2026-07-13T00:00:00.000Z';
 
 describe('WS-M canonical vocabularies', () => {
-  it('carries exactly the thirteen §22.2 payment-intent states', () => {
-    expect(PAYMENT_INTENT_STATES).toHaveLength(13);
-    expect(PAYMENT_INTENT_STATES).toContain('reorged');
+  it('carries exactly the ten §22.2 payment-intent states', () => {
+    expect(PAYMENT_INTENT_STATES).toHaveLength(10);
     expect(PAYMENT_INTENT_STATES).toContain('disputed');
   });
 

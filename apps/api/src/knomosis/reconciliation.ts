@@ -7,7 +7,7 @@
 // mismatches.
 //
 // Divergences classify as warning (small unexplained delta) or critical
-// (material delta / lost events); critical fires an un-silenceable alert and
+// (material delta); critical fires an un-silenceable alert and
 // opens a treasury freeze REVIEW (a human decides — never an automatic freeze),
 // and ANY unexplained divergence blocks treasury expansion (§28.3: the gap must
 // be zero or explained before expansion).
@@ -40,11 +40,9 @@ export interface ReconciliationDeps {
   alert: (event: string, meta: Record<string, unknown>) => void;
 }
 
-/** States that are legitimately in flight (never a mismatch on their own).
- *  `settled` is on-chain but PRE-FINALITY (a reorg can still revert it), so it
- *  stays in-flight until it finalizes/reverts rather than being compared against
- *  the finalized/reverted event pair (which would mis-flag it as a mismatch). */
-const IN_FLIGHT_STATES = new Set(['submitted', 'accepted', 'settled', 'challenged', 'frozen']);
+/** States that are legitimately in flight (never a mismatch on their own): no
+ *  final event has said anything about the action. */
+const IN_FLIGHT_STATES = new Set(['submitted', 'accepted']);
 
 export interface ActionReconcileOutcome {
   outcome: 'match' | 'mismatch' | 'in_flight';
@@ -106,15 +104,8 @@ export async function reconcileDeployment(
   deps: ReconciliationDeps,
   deploymentId: string,
   limit = 200,
-): Promise<{ matched: number; mismatched: number; inFlight: number; halted: boolean }> {
+): Promise<{ matched: number; mismatched: number; inFlight: number }> {
   const nowIso = new Date(deps.now()).toISOString();
-
-  // A halted deployment (lost events) stays halted until the rebuild clears it — reconciliation never silently resumes.
-  const unresolved = await deps.reconciliation.listUnresolvedMismatches(deploymentId);
-  if (unresolved.some((r) => r.outcome === 'halted_event_gap')) {
-    deps.log('knomosis.reconcile.halted', { deployment_id: deploymentId });
-    return { matched: 0, mismatched: 0, inFlight: 0, halted: true };
-  }
 
   const records = await deps.actions.listUnreconciled(deploymentId, limit);
   const lowWatermark = await deps.events.latestGatewaySeq(deploymentId);
@@ -191,7 +182,7 @@ export async function reconcileDeployment(
   // must surface, or canExpandTreasury would see no blocker on a real imbalance.
   mismatched += await reconcileTreasuries(deps, deploymentId, lowWatermark, nowIso);
 
-  return { matched, mismatched, inFlight, halted: false };
+  return { matched, mismatched, inFlight };
 }
 
 /** The actions that pay into their room's treasury. */

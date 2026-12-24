@@ -56,7 +56,7 @@ export const paymentTargetTypeEnum = knomosisSchema.enum('payment_target_type', 
   'bounty_contribution',
 ]);
 
-/** The thirteen §22.2 payment-intent execution states (WS-M.3.1a/b). */
+/** The ten §22.2 payment-intent execution states (WS-M.3.1a/b). */
 export const paymentExecutionStateEnum = knomosisSchema.enum('payment_execution_state', [
   'created',
   'preflighted',
@@ -64,10 +64,7 @@ export const paymentExecutionStateEnum = knomosisSchema.enum('payment_execution_
   'signed',
   'submitted',
   'pending',
-  'confirmed',
   'finalized',
-  'reverted',
-  'reorged',
   'disputed',
   'abandoned',
   'failed',

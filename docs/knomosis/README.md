@@ -177,7 +177,7 @@ production-deployment prerequisite.
 
 3. **Real-funds compliance engine (WS-N) — CLOSED** (2026-07-15;
    `docs/compliance/README.md`).  The WS-M half shipped 2026-07-14 (the real
-   treasury, the 13-state payment-intent machine, and the production proposal
+   treasury, the 10-state payment-intent machine, and the production proposal
    lifecycle consume this gateway); WS-N now fills the `CompliancePort` seam
    with the real engine: the identity-free jurisdiction verdict (declared
    region, verified basis required for real funds), the HTTP sanctions

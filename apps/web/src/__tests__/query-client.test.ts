@@ -82,10 +82,13 @@ describe('cachePolicy', () => {
   it('proposals are read again while one can still move on the ledger, a vote just opened included', () => {
     const item = (over: object) => ({ vote: null, ...over }) as unknown as ProposalListItem;
     for (const state of ['ready', 'unavailable', 'voting', 'waiting', 'enactable']) {
-      expect(proposalsPollInterval([item({ state: 'enacted' }), item({ state })])).toBe(60_000);
+      expect(proposalsPollInterval([item({ state: 'enacted' }), item({ state })])).toBe(5_000);
     }
     for (const state of ['deliberating', 'rejected', 'lapsed', 'enacted', 'cancelled']) {
       expect(proposalsPollInterval([item({ state })])).toBe(false);
+      const ended = (confirming: boolean) => item({ state, vote: { confirming } });
+      expect(proposalsPollInterval([ended(true)])).toBe(5_000);
+      expect(proposalsPollInterval([ended(false)])).toBe(false);
     }
     expect(proposalsPollInterval([item({ simulation_mode: true })])).toBe(false);
   });

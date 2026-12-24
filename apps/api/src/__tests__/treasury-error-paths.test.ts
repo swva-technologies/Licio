@@ -169,8 +169,7 @@ describe('accounting export (WS-M.5.2b)', () => {
       ['quoted', 'signed'],
       ['signed', 'submitted'],
       ['submitted', 'pending'],
-      ['pending', 'confirmed'],
-      ['confirmed', 'finalized'],
+      ['pending', 'finalized'],
     ] as const) {
       await services.intents.transition(created.intent.paymentIntentId, from, to, {}, nowIso);
     }
@@ -508,8 +507,7 @@ describe('fourth review wave (PR #144): races, freezes, attestations, exports', 
       ['quoted', 'signed'],
       ['signed', 'submitted'],
       ['submitted', 'pending'],
-      ['pending', 'confirmed'],
-      ['confirmed', 'finalized'],
+      ['pending', 'finalized'],
     ] as const) {
       await services.intents.transition(created.intent.paymentIntentId, from, to, {}, nowIso);
     }

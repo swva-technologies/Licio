@@ -213,24 +213,22 @@ Maps to: WS-M.2.x, WS-N (custody gates).
 *Likelihood: low (L2 + gateway mediation). Impact: critical (spent funds
 resurrected or duplicated).*
 
-- **A log of applied actions.** Licio reads the ledger's log, not L1;
-  gateway-source events are stored `reorgState: 'confirmed'` (`ingest.ts`).
-  An action is `finalized` only when the gateway reports a final admission
-  stage.
+- **A log of final entries.** Licio reads the ledger's log, not L1, and that
+  log has only what L1 has made final (`GET /v1/events`).  An action is
+  `finalized` by its entry there and by nothing else.
 - **Confirmation-depth requirement.** Every pinned deployment declares its
   `confirmation_depth` (`pinnedDeploymentSchema` in `pin.ts`), and per-action
   reversibility statements are mandatory for every registered action type
   (schema `superRefine`), so the UX can never present a revertible action as
-  final. The state machine models the full reorg lifecycle:
-  `settled → {finalized, challenged, reverted}` and `challenged → {settled,
-  reverted}` (`VALID_SUBMISSION_TRANSITIONS`); only `finalized`, `reverted`,
-  `failed` are terminal.
+  final. An accepted action whose entry L1 took back goes `accepted →
+  submitted` and is sent again (`reopenTakenBack`); only `finalized` and
+  `failed` are terminal (`VALID_SUBMISSION_TRANSITIONS`).
 - **Duplicate application under replay.** Chain-source events carry the
   `(deployment_id, tx_hash, log_index)` partial unique key and gateway-source
   events the `(deployment_id, gateway_seq, gateway_index)` key (migration
   0059, `on_chain_event_chain_key_idx` / `on_chain_event_gateway_key_idx`), so
   a replayed or re-mined event row cannot double-apply (see §2.6).
-- **Residual reliance.** Licio depends on the gateway's upstream l1-ingest for
+- **Residual reliance.** Licio depends on the ledger's own L1 follower for
   reorg detection itself; a gateway that mis-handles a deep reorg surfaces on
   Licio's side only as reconciliation divergence (which then blocks treasury
   expansion, §2.6). Cross-stack fixture validation of that upstream behaviour
@@ -252,12 +250,9 @@ is a critical failure mode").*
   0059 partial unique indexes (`drizzle-knomosis-stores.ts` `ingest`). Cursor
   overlap is therefore a no-op — no double-applied state transition, no double-counted
   deposit.
-- **Gap ⇒ halt, never skip.** A 409 `{oldestSeq}` gap (cursor behind the
-  retained window) records a *critical* divergence, fires an alert, and halts
-  with the cursor unmoved; it can only clear through `rebuildFromSnapshot`,
-  which freezes every in-flight action whose nonce was spent in the lost range
-  before the cursor may advance (`ingest.ts`). An unknown range of
-  possibly-material events is treated as loss, not as silence.
+- **No event is ever missing.** The gateway serves every final entry since the
+  first one, by its number in the ledger's log, so a cursor can never fall
+  behind what it has.
 - **Unreadable event ⇒ stop.** An event Licio reads that does not have the
   contract's shape stops ingestion with an alert, and a gateway of another
   contract version is refused before any event is read.
@@ -389,7 +384,7 @@ door. The separation is structural, not behavioural:
 |----|----------|----------------|
 | R1 | Licio's caps, freeze and sanctions checks bind only what goes through Licio; on the ledger the members' votes, the delay and the steward's cancel are what hold | Accepted with the design (`docs/planning/24-room-votes-on-the-ledger.md`, section 5) |
 | R3 | Per-room treasury *contract* separation and platform-fund segregation are upstream Knomosis/WS-M scope; MVP is structurally non-custodial | WS-M.2.x + WS-N custody gates |
-| R4 | Reorg handling itself is delegated to the gateway's l1-ingest; Licio detects failure only as divergence | SPEC §17.11 real-funds gate: cross-stack reorg/reconciliation tests (K2) |
+| R4 | Reorg handling itself is delegated to the ledger's L1 follower; Licio detects failure only as divergence | SPEC §17.11 real-funds gate: cross-stack reorg/reconciliation tests (K2) |
 | R5 | No platform-level ceiling yet caps what a room may vote into its own law-pack bounds | WS-M.2.x capped-production limits |
 | R6 | `scripts/check-knomosis-pins.ts` (CI twin of the `pin.ts` sentinel rule) not yet landed | WS-L gate work, same PR series as the WS-L test suite |
 | R7 | The simulation import-graph test named in `simulation.ts` not yet landed | WS-L.4.1d testing |

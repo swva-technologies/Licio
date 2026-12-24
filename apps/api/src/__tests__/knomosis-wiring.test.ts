@@ -294,6 +294,7 @@ describe('WS-L wiring ports over real in-memory services', () => {
       typedDataHash: `0x${'ab'.repeat(32)}`,
       signedAction: storedAction(),
       submissionState: 'reserving',
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',

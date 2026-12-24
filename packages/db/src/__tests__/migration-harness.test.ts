@@ -34,6 +34,8 @@ const COMMONS = 'c0000000-0000-4000-8000-000000000000';
 const WSQ_BOUNDARY = 14;
 /** The migration that retires `halted_unsupported_version`. */
 const HALT_RETIRED_IN = '0131_ledger_treasury_and_actions';
+/** The migration that retires `settled`: accepted, yet not final. */
+const SETTLED_RETIRED_IN = '0133_ledger_actions_in_real_time';
 
 interface JournalEntry {
   idx: number;
@@ -95,7 +97,9 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
   const storyNearA = randomUUID();
   const storyNearB = randomUUID();
   const deployment = randomUUID();
+  const otherDeployment = randomUUID();
   const haltedAction = randomUUID();
+  const takenBackEvent = randomUUID();
 
   beforeAll(async () => {
     root = postgres(DB_URL as string, { max: 1 });
@@ -165,6 +169,25 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     for (const tag of tags.slice(WSQ_BOUNDARY)) {
       applying = tag;
       if (tag === HALT_RETIRED_IN) await seedRetiredHalts(userId);
+      if (tag === SETTLED_RETIRED_IN) {
+        await client.unsafe(
+          `INSERT INTO knomosis.on_chain_event (event_id, deployment_id, chain_id, event_type, decoded_payload, event_source, gateway_seq, gateway_index)
+           VALUES ('${takenBackEvent}', '${deployment}', 11155111, 'nonceAdvanced', '{}'::jsonb, 'gateway', 7, 0)`,
+        );
+        await client.unsafe(
+          `UPDATE knomosis.knomosis_action_record
+           SET submission_state = 'settled', reconciliation_state = 'matched', indexed_event_ref = '${takenBackEvent}'
+           WHERE action_record_id = '${haltedAction}'`,
+        );
+        await client.unsafe(
+          `INSERT INTO knomosis.knomosis_receipt (action_record_id, kind, payload, summary_payload_hash, owner_user_id, final_state)
+           VALUES ('${haltedAction}', 'public', '{}'::jsonb, 'h', NULL, 'settled'),
+                  ('${haltedAction}', 'private', '{}'::jsonb, 'h', '${userId}', 'settled')`,
+        );
+        await client.unsafe(
+          `INSERT INTO knomosis.knomosis_gateway_cursor (deployment_id, seq) VALUES ('${deployment}', 7), ('${otherDeployment}', 7)`,
+        );
+      }
       for (const stmt of await readStatements(tag)) await client.unsafe(stmt);
     }
     applying = '';
@@ -220,6 +243,30 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     );
     // Both halts stay on record; the match after them leaves nothing open.
     expect(results.map((r) => r['outcome'])).toEqual(['mismatch', 'mismatch', 'match']);
+  });
+
+  it('sends again an action that had settled without becoming final', async () => {
+    const [action] = await client.unsafe(
+      `SELECT submission_state, ledger_seq, indexed_event_ref, reconciliation_state
+       FROM knomosis.knomosis_action_record WHERE action_record_id = '${haltedAction}'`,
+    );
+    expect(action).toMatchObject({
+      submission_state: 'submitted',
+      ledger_seq: null,
+      indexed_event_ref: null,
+      reconciliation_state: 'pending',
+    });
+    // What was stored of an entry that L1 may have taken back is gone.
+    const [left] = await client.unsafe(
+      `SELECT (SELECT count(*) FROM knomosis.on_chain_event WHERE event_id = '${takenBackEvent}')
+            + (SELECT count(*) FROM knomosis.knomosis_receipt WHERE action_record_id = '${haltedAction}') AS n`,
+    );
+    expect(Number(left?.['n'])).toBe(0);
+    // Its event may have been read already, so its deployment's are read again.
+    const cursors = await client.unsafe(
+      'SELECT deployment_id FROM knomosis.knomosis_gateway_cursor',
+    );
+    expect(cursors.map((row) => row['deployment_id'])).toEqual([otherDeployment]);
   });
 
   it('seeds the Commons room idempotently', async () => {

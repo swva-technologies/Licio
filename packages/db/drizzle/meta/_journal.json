@@ -925,6 +925,13 @@
       "when": 1783730007047,
       "tag": "0132_room_votes_on_the_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1783730007048,
+      "tag": "0133_ledger_actions_in_real_time",
+      "breakpoints": true
     }
   ]
 }

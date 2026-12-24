@@ -70,8 +70,7 @@ reproduced and triaged against a concrete artifact.
 ### 1.4 Indexer and reconciliation
 
 - Gateway event ingestion, idempotency over `(deployment, gateway_seq,
-  gateway_index)`, gap (`409 {oldestSeq}`) and unreadable-event
-  fail-closed handling — `apps/api/src/knomosis/ingest.ts`.
+  gateway_index)`, and fail-closed handling of an unreadable event — `apps/api/src/knomosis/ingest.ts`.
 - Three-source reconciliation, treasury balance comparison, divergence
   classification, freeze-review trigger —
   `apps/api/src/knomosis/reconciliation.ts`.
@@ -158,7 +157,7 @@ defeat of a defense-in-depth control. Examples:
   (`apps/api/src/knomosis/killswitch.ts`).
 - A pay-to-rank isolation breach: any join/feature path linking financial
   data to ranking (`isolation.ts`, WS-I.2.1b denylist).
-- Reconciliation evasion: hiding a material divergence or lost-event gap so
+- Reconciliation evasion: hiding a material divergence so
   the freeze-review never fires (`reconciliation.ts`, `ingest.ts`).
 - Idempotency break: double-processing a submission or a duplicate gateway
   event corrupting the ledger.

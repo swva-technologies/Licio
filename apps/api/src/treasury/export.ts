@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-M.5.2b — the accounting/tax export.  Rows are generated ONLY from
-// settled history (finalized deposits, payouts the ledger made,
-// post-submission reversals); assets whose LATEST reconciliation snapshot is divergent are
+// settled history (finalized deposits, payouts the ledger made); assets whose LATEST reconciliation snapshot is divergent are
 // EXCLUDED and counted in `excluded_unreconciled` — flagged, never silently
 // included.  Values are event-time records (the quote captured on the intent),
 // never live rates; USD equivalents are null until a rate oracle ships (an
@@ -22,9 +21,6 @@ export interface ExportDeps {
   proposals: GovernanceProposalStore;
   now: () => number;
 }
-
-/** Post-submission states that represent a reversal for accounting purposes. */
-const REVERSAL_STATES = new Set(['reverted', 'reorged']);
 
 export async function buildAccountingExport(
   deps: ExportDeps,
@@ -65,10 +61,9 @@ export async function buildAccountingExport(
     else rows.push({ ...row, reconciliation_result: result });
   };
   for (const intent of intents) {
-    const isReversal = REVERSAL_STATES.has(intent.executionState);
-    if (intent.executionState !== 'finalized' && !isReversal) continue;
+    if (intent.executionState !== 'finalized') continue;
     add({
-      event_kind: isReversal ? 'reversal' : 'deposit',
+      event_kind: 'deposit',
       receipt_id: intent.receiptId,
       tx_hash: null, // populated once the indexer exposes per-intent hashes
       asset: intent.asset,

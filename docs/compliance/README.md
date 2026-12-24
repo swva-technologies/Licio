@@ -87,12 +87,12 @@ modified** in their verdict semantics:
 
   **ONE LIVE action per intent, at the database.**  Migration 0089 puts a
   partial unique on the action record's `payment_intent_id` — the mirror of
-  0087's one intent per action.  Scoped to LIVE attempts (`submission_state NOT
-  IN ('failed','reverted')`): the invariant is one live action per intent, not
-  one ever, because `retryIntent` re-arms a failed/reverted intent and the next
+  0087's one intent per action.  Scoped to LIVE attempts (`submission_state <>
+  'failed'`): the invariant is one live action per intent, not
+  one ever, because `retryIntent` re-arms a failed intent and the next
   attempt mints a replacement under its own fresh client key (W14) — an index
   spanning every state would collide with the dead attempt and replay a corpse
-  instead, stranding the retry.  `DEAD_ACTION_STATES` is the one definition the
+  instead, stranding the retry.  `failed` is the one dead state the
   index, the in-memory adapter, the replay read, and the auto-attach lookup
   (`getByPaymentIntentId`, live-only) all use, because they must give the same
   answer. While an intent sits `signed`, a caller could otherwise mint a second
@@ -788,7 +788,7 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
   the **W13 auto-attach sweep** re-binds the orphan action server-side without
   the client, finding it by the `payment_intent_id` the submit stamped onto the
   record.  It prefers the LIVE action (the current attempt), but on a FIRST
-  attempt (`retryCount === 0`) it also recovers a TERMINAL `failed`/`reverted`
+  attempt (`retryCount === 0`) it also recovers a TERMINAL `failed`
   corpse the live query skips — so a submit that reached the gateway and failed
   before the browser attached walks the intent to `failed` (retryable) instead
   of expiring to `abandoned`.  Past a retry only a live action re-binds:
@@ -874,7 +874,7 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
   would settle the intent against a transfer that never happened.  Both paths
   refuse it: `attachIntentSubmission` rejects `reserving` (409
   `action_not_forwarded`) REGARDLESS of `allowTerminal` — that exemption is for a
-  real failed/reverted corpse, not a never-started reservation — so neither the
+  real failed corpse, not a never-started reservation — so neither the
   client submit-replay NOR the reconcile orphan sweep can bind it; and
   `/actions/submit` returns a RETRYABLE error (not an ok replay) when the
   idempotency-key lookup finds a `reserving` row, so the deposit flow retries
@@ -1025,7 +1025,7 @@ apps/web/src/i18n/catalogs/de.ts               -- the complete German
   FK-constrained, so a room/transaction case whose soft ref collides with a user
   id would otherwise count as that user's hold or leak into their export.
 - **A terminal intent never appears in a live view.**  An intent can reach a
-  terminal execution state (`abandoned`/`failed`/`reverted`/…) while OTHER state
+  terminal execution state (`abandoned`/`failed`/…) while OTHER state
   still points at it as if live — the idempotency key, the `flagged` compliance
   column.  All are filtered: `createPaymentIntent`'s own allowance-race abort
   DELETES its just-inserted row (never abandons it) so no terminal row holds the

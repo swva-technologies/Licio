@@ -91,7 +91,7 @@ kill-switch/flag bypass, compliance-seam fail-open, verdict spoofing.
 | File | What the auditor verifies |
 |---|---|
 | `apps/api/src/knomosis/preflight.ts` | The ordered short-circuit pipeline (action_type → governance_mode → signature → role_permission → caps → sanctions → fraud_risk); the single-use TTL'd preflight token binding the exact typed-data hash (anti-TOCTOU); summary↔payload hash pairing (§23.5); the ledger's account, key and next nonce for the signer; fail-closed on unknown action/deployment/jurisdiction/unavailable screening/unreadable ledger |
-| `apps/api/src/knomosis/submission.ts` | Preflight-token consumption + recomputed-hash equality (no payload substitution); idempotency-key replay returning the original result; one live action per ledger signer and nonce (`knomosis_action_ledger_nonce_uq`); the §23.5 state machine (submitted/accepted/settled/finalized/challenged/reverted/frozen/failed); protocol error fails closed, outage leaves `submitted` for re-submission of the same bytes, and a refusal after a lost verdict is settled from the ledger |
+| `apps/api/src/knomosis/submission.ts` | Preflight-token consumption + recomputed-hash equality (no payload substitution); idempotency-key replay returning the original result; one live action per ledger signer and nonce (`knomosis_action_ledger_nonce_uq`); the §23.5 state machine (submitted/accepted/finalized/failed); a refusal fails the action, an outage leaves `submitted` for re-submission of the same bytes, a spent nonce on such a re-submission leaves the log to decide, and an accepted action whose entry L1 took back is sent again |
 | `apps/api/src/knomosis/gateway.ts` | Gateway contract client (refuses a gateway serving another `contractVersion` or ledger than the pin): an unknown verdict or malformed body is never an accept; file-loaded bearer service auth; the `FakeKnomosisGateway` semantics used by tests; absent gateway degrades closed |
 | `apps/api/src/knomosis/ports.ts` | Fail-closed WS-N seams (sanctions/fraud/jurisdiction default `unavailable`/`unknown` ⇒ real-funds rejection); §19.1 self-declared-region resolution (no network address); structurally attention-free request shapes |
 | `apps/api/src/knomosis/killswitch.ts` | Scope precedence (global > region > room), unreadable registry = all engaged globally, immutable audit entries, two-person deactivation |
@@ -136,21 +136,20 @@ is validated in the Knomosis repository's own CI.
 
 ## Area 4 — event indexer and ingest
 
-Properties to attack: event loss or duplication across resume, gap-signal
-suppression (silent skip past a 409), a nonce spent on another action taken for
+Properties to attack: event loss or duplication across resume, a nonce spent on another action taken for
 this one, cursor manipulation, phantom-state injection through the
 event stream, receipt divergence from actual state.
 
 | File | What the auditor verifies |
 |---|---|
-| `apps/api/src/knomosis/ingest.ts` | Idempotent ingestion over the (deployment, gateway_seq, gateway_index) key; a 409 `{oldestSeq}` gap halts reconciliation, records a critical divergence, and advances the cursor only after `rebuildFromSnapshot` has judged every in-flight action; an entry settles an action only when it spent the action's nonce AND moved its money; an unreadable event stops ingestion |
-| `apps/api/src/knomosis/gateway.ts` | Cursor replay semantics (`GET /v1/events?since=`), window truncation, the fail-closed gap contract |
+| `apps/api/src/knomosis/ingest.ts` | Idempotent ingestion over the (deployment, gateway_seq, gateway_index) key; an entry finalizes an action only when it spent the action's nonce AND moved its money; an unreadable event stops ingestion |
+| `apps/api/src/knomosis/gateway.ts` | Cursor replay semantics (`GET /v1/events?since=`), final entries only |
 | `apps/api/src/knomosis/receipts.ts` | Public receipt payload restricted to the explicit `PUBLIC_RECEIPT_FIELDS` allowlist (no civic identity, no address, no §19.5 field); private owner-scoped receipt; summary↔payload hash pairing |
 | `apps/api/src/knomosis/stores.ts` + `apps/api/src/knomosis/drizzle-knomosis-stores.ts` | `OnChainEventStore` semantics; gateway cursors and amounts as decimal strings/bigint end-to-end |
 | `apps/api/src/knomosis/scheduler.ts` | `event_ingest` task idempotency under lease churn |
 
-The reorg-depth trust assumption (the gateway serves an *already-post-reorg*
-stream at the pinned confirmation depth) is a deliberate design decision; the
+The finality trust assumption (the gateway's event log has only entries that L1
+has made final) is a deliberate design decision; the
 auditors must evaluate it explicitly against threat model WS-L.1.2c's
 reorg-induced double-spend vectors, including the failure mode where the
 gateway itself is compromised (defense: area 6 reconciliation).
@@ -261,7 +260,7 @@ on any of:
 4. **Typed-data or gateway contract version bump** —
    `KNOMOSIS_TYPED_DATA_REGISTRY_VERSION`
    (`packages/shared/src/knomosis/typed-data.ts`) or the pinned
-   `gateway_contract_version` (currently 0.14.28, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
+   `gateway_contract_version` (currently 0.14.37, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
    or how verdicts are interpreted.
 5. **Custody model change** — leaving the non-custodial connector model
    (§17.10) re-opens the full scope.

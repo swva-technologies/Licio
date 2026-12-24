@@ -1152,7 +1152,10 @@ describe('WS-S.4.3 connectPrivatePeer (live carrier)', () => {
       }),
     );
 
+    // The FIRST dial ends the connect, so the long deadline is only a backstop: a loaded CI
+    // runner can need longer than a few hundred ms to verify the caps and reach a dial.
     let dialled = 0;
+    const dialed = new AbortController();
     await expect(
       connectPrivatePeer({
         p2p,
@@ -1166,10 +1169,12 @@ describe('WS-S.4.3 connectPrivatePeer (live carrier)', () => {
         transportMode: 'direct_allowed' as const,
         nowMs: () => Date.now(),
         pollIntervalMs: 1,
-        timeoutMs: 400,
+        timeoutMs: 20_000,
+        signal: dialed.signal,
         rendezvousCap: hooks,
         rtcFactory: () => {
           dialled += 1;
+          dialed.abort();
           return new FakePeer(new FakeLink());
         },
       }),
@@ -1216,7 +1221,9 @@ describe('WS-S.4.3 connectPrivatePeer (live carrier)', () => {
         }),
       );
     }
+    // The second dial ends the connect; the deadline is only a backstop for a slow runner.
     let rtcCreated = 0;
+    const dialedBoth = new AbortController();
     await expect(
       connectPrivatePeer({
         p2p,
@@ -1231,11 +1238,13 @@ describe('WS-S.4.3 connectPrivatePeer (live carrier)', () => {
         transportMode: 'direct_allowed',
         nowMs: () => Date.now(),
         pollIntervalMs: 1,
-        timeoutMs: 800,
+        timeoutMs: 10_000,
+        signal: dialedBoth.signal,
         // Abandon each unreachable dial quickly so the NEXT candidate is tried within the budget.
         candidateDialTimeoutMs: 80,
         rtcFactory: () => {
           rtcCreated++;
+          if (rtcCreated === 2) dialedBoth.abort();
           return new FakePeer(new FakeLink());
         },
       }),
@@ -1258,10 +1267,13 @@ describe('WS-S.4.3 connectPrivatePeer (live carrier)', () => {
     const sig = p2p.toBase64Url((await p2p.generateX25519KeyPair()).publicKey);
     const inner = inMemoryRendezvous();
     let pollCount = 0;
+    // The sixth poll ends the connect; the deadline is only a backstop for a slow runner.
+    const polledEnough = new AbortController();
     const rendezvous = {
       ...inner,
       poll: (roomBlindId: string) => {
         pollCount += 1;
+        if (pollCount === 6) polledEnough.abort();
         return inner.poll(roomBlindId);
       },
     };
@@ -1295,14 +1307,15 @@ describe('WS-S.4.3 connectPrivatePeer (live carrier)', () => {
         transportMode: 'direct_allowed',
         nowMs: () => Date.now(),
         pollIntervalMs: 30,
-        timeoutMs: 600,
+        timeoutMs: 10_000,
+        signal: polledEnough.signal,
         candidateDialTimeoutMs: 60,
         rtcFactory: () => new FakePeer(new FakeLink()),
       }),
     ).rejects.toThrow();
     // The OLD carrier threw the dial error after the FIRST failed round (≈1 poll); the fix keeps
-    // polling until the deadline (a fresh peer / a cooldown expiry may yet arrive) — ≈600/30 ≈ 20
-    // polls — so a reachable peer announced AFTER the first round is not silently abandoned.
+    // polling until the deadline (a fresh peer / a cooldown expiry may yet arrive), so a
+    // reachable peer announced AFTER the first round is not silently abandoned.
     expect(pollCount).toBeGreaterThan(5);
   }, 15_000);
 });
