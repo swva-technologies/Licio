@@ -24,7 +24,7 @@ come from the WS-L.1.1b-1 validation memo
 `apps/api/src/knomosis/pin.config.json` `validation_memo`); values marked
 provisional there are launch-blocking for testnet promotion.
 
-**Licio's consumption posture (gateway contract 0.14.22).** Licio never observes
+**Licio's consumption posture (gateway contract 0.14.28).** Licio never observes
 L1 directly and never holds user or bridge keys (§17.3.1; non-custodial
 connector is the MVP custody model, §17.10). The BFF consumes the
 `knomosis-gateway` HTTP/JSON surface

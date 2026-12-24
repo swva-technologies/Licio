@@ -164,7 +164,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
 });
 
 describe('HttpKnomosisGateway', () => {
-  const INFO = { contractVersion: '0.14.22', deploymentId: 'aa', okAdmissionStage: 'Finalized' };
+  const INFO = { contractVersion: '0.14.28', deploymentId: 'aa', okAdmissionStage: 'Finalized' };
   type Call = { path: string; init: RequestInit | undefined };
 
   /** A client of a gateway that answers `/v1/info` with `info` and the rest with `answer`. */
@@ -177,7 +177,7 @@ describe('HttpKnomosisGateway', () => {
     const gw = new HttpKnomosisGateway({
       baseUrl: 'http://gw/',
       bearerToken: 'secret',
-      expected: { contractVersion: '0.14.22', deploymentId: 'aa' },
+      expected: { contractVersion: '0.14.28', deploymentId: 'aa' },
       fetchImpl: async (input, init) => {
         const url = new URL(String(input));
         calls.push({ path: url.pathname + url.search, init });
@@ -241,7 +241,14 @@ describe('HttpKnomosisGateway', () => {
     });
     const budget = client(json({ actorId: '4', remaining: '70', seq: '9' }));
     expect(await budget.gw.getBudget('4')).toMatchObject({ value: { remaining: '70' } });
-    const rule = { quorumBps: '0', thresholdBps: '5000', window: '2', delay: '1', grace: '9' };
+    const rule = {
+      quorumBps: '0',
+      thresholdBps: '5000',
+      minApprovals: '1',
+      window: '2',
+      delay: '1',
+      grace: '9',
+    };
     const charter = {
       charterHash: `0x${'00'.repeat(32)}`,
       exitAddress: testAccount.address,
@@ -332,8 +339,8 @@ describe('HttpKnomosisGateway', () => {
     it.each([
       [
         'another contract',
-        json({ ...INFO, contractVersion: '0.14.23' }),
-        'serves contract 0.14.23',
+        json({ ...INFO, contractVersion: '0.14.29' }),
+        'serves contract 0.14.29',
       ],
       ['another ledger', json({ ...INFO, deploymentId: 'bb' }), 'serves ledger bb'],
       ['no version', json({ deploymentId: 'aa' }), 'not the pinned'],

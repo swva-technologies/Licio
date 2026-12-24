@@ -96,8 +96,7 @@ export type ElectionRules = z.infer<typeof electionRulesSchema>;
 // layer (`validateLawPackBundle`) requires them for real-asset governance.
 // ---------------------------------------------------------------------------
 
-/** How votes weigh in a room with real money.  The ledger gives each voter one,
- *  and its quorum counts abstentions, so no pack can ask for N approvals. */
+/** How votes weigh in a room with real money: the ledger gives each voter one. */
 export const weightModelSchema = z.literal('one_civic_account_one_vote');
 
 const proposalTypeKeySchema = z.string().min(1).max(64);
@@ -110,9 +109,12 @@ export const quorumRuleSchema = z.object({
 export type QuorumRule = z.infer<typeof quorumRuleSchema>;
 
 /** Per-proposal-type threshold rule: the affirmative fraction of decided votes
- *  a proposal must STRICTLY exceed to pass (>0.5 majority, 0.667 supermajority). */
+ *  a proposal must STRICTLY exceed to pass (>0.5 majority, 0.667 supermajority),
+ *  and the number of approvals it takes, where N of M named signers decide.  The
+ *  quorum cannot say that: an abstention counts toward it. */
 export const thresholdRuleSchema = z.object({
   minAffirmativeFraction: z.number().min(0).max(1),
+  minApprovals: z.number().int().min(1).max(100).optional(),
 });
 export type ThresholdRule = z.infer<typeof thresholdRuleSchema>;
 

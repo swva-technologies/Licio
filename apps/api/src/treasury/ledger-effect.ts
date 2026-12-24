@@ -87,9 +87,19 @@ export async function ledgerEffectOf(
   const charter =
     change &&
     (await ledgerCharterOf(deps, proposal.roomId, room.value.charter.exitAddress, change));
-  return charter === null
-    ? tgErr(409, 'charter_incomplete', 'The room has no charter and law pack to change.')
-    : { ok: true, effect: { kind: 'charter', charter } };
+  if (charter === null) {
+    return tgErr(409, 'charter_incomplete', 'The room has no charter and law pack to change.');
+  }
+  // Under such a rule nothing could pass, a vote to change it back included.
+  const voters = BigInt(room.value.members);
+  if (voters < charter.charterRule.minApprovals || voters < charter.payoutRule.minApprovals) {
+    return tgErr(
+      409,
+      'approvals_out_of_reach',
+      'The law pack asks for more approvals than the room has voters.',
+    );
+  }
+  return { ok: true, effect: { kind: 'charter', charter } };
 }
 
 /** The new text, or the new pack, of a charter proposal. */

@@ -15,7 +15,7 @@ const pack = {
   },
   thresholdRules: {
     capped_grant: { minAffirmativeFraction: 0.667 },
-    bounty: { minAffirmativeFraction: 0.5 },
+    bounty: { minAffirmativeFraction: 0.5, minApprovals: 3 },
     charter_update: { minAffirmativeFraction: 0.99985 },
     steward_rotation: { minAffirmativeFraction: 0.5 },
   },
@@ -26,8 +26,22 @@ const pack = {
 describe('ledgerVoteRules', () => {
   it('gives each class the strictest of its types, in turns and basis points', () => {
     expect(ledgerVoteRules(pack, timing)).toEqual({
-      payoutRule: { quorumBps: 2000n, thresholdBps: 6670n, window: 10n, delay: 20n, grace: 2n },
-      charterRule: { quorumBps: 3334n, thresholdBps: 9999n, window: 10n, delay: 2n, grace: 2n },
+      payoutRule: {
+        quorumBps: 2000n,
+        thresholdBps: 6670n,
+        minApprovals: 3n,
+        window: 10n,
+        delay: 20n,
+        grace: 2n,
+      },
+      charterRule: {
+        quorumBps: 3334n,
+        thresholdBps: 9999n,
+        minApprovals: 1n,
+        window: 10n,
+        delay: 2n,
+        grace: 2n,
+      },
     });
   });
 

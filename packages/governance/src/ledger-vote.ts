@@ -12,6 +12,8 @@
 export interface LedgerVoteRule {
   readonly quorumBps: bigint;
   readonly thresholdBps: bigint;
+  /** The least number of approvals: N, where N of the voters must approve. */
+  readonly minApprovals: bigint;
   readonly window: bigint;
   readonly delay: bigint;
   readonly grace: bigint;
@@ -55,7 +57,8 @@ export function ledgerVoteStanding(p: LedgerVoteRecord): LedgerVoteStanding {
   const decided = p.approve + p.reject;
   const passing =
     rule.quorumBps * p.electorate <= BPS * (decided + p.abstain) &&
-    rule.thresholdBps * decided < BPS * p.approve;
+    rule.thresholdBps * decided < BPS * p.approve &&
+    rule.minApprovals <= p.approve;
   const votingEnds = p.opened + rule.window;
   const enactableFrom = votingEnds + rule.delay;
   const enactableUntil = enactableFrom + rule.grace;

@@ -139,7 +139,7 @@ function VoteLine({ proposal }: { proposal: ProductionProposal }): React.ReactEl
     <p className="text-xs text-ink-muted">
       {t(
         'room.proposals.tally',
-        'Approve {approve}, reject {reject}, abstain {abstain}, of {electorate} voters. It needs votes from {quorum} of them and more than {threshold} approval.',
+        'Approve {approve}, reject {reject}, abstain {abstain}, of {electorate} voters. It needs votes from {quorum} of them, more than {threshold} approval, and at least {approvals} to approve.',
         {
           approve: vote.approve,
           reject: vote.reject,
@@ -147,6 +147,7 @@ function VoteLine({ proposal }: { proposal: ProductionProposal }): React.ReactEl
           electorate: vote.electorate,
           quorum: percent(vote.quorum_bps),
           threshold: percent(vote.threshold_bps),
+          approvals: vote.min_approvals,
         },
       )}{' '}
       {next}
