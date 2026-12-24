@@ -6,7 +6,7 @@ import { noteAttentionRateLimited, resetAttentionCooldown } from './attention-co
 
 const INPUT: AggregateInput = {
   storyId: '11111111-1111-4111-8111-111111111111',
-  identifier: 'user-1',
+  identifier: '99999999-9999-4999-8999-999999999999',
   privacyLevel: 'standard',
   sessionBucketLabel: '2026-06-09T13:00:00.000Z',
   cappedDwellMs: 45_000,
@@ -83,7 +83,7 @@ describe('AggregateUploader', () => {
   it('rejects a payload carrying a raw trace', () => {
     const uploader = new AggregateUploader({ upload: vi.fn(), enqueue: vi.fn() });
     expect(() => uploader.add({ ...buildAggregate(INPUT), scrollY: 10 } as never)).toThrow(
-      /forbidden key/,
+      /unrecognized/i,
     );
   });
 

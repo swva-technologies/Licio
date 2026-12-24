@@ -7,8 +7,8 @@
 // so a single aggregate cannot re-identify the reader. `assertNoRawEgress` is the
 // runtime half of the no-raw-egress guarantee (the CI network harness is the other).
 
-import type { PrivacyLevel, UserSettings } from '@licio/shared';
-import { PRIVACY_BUCKET } from '@licio/shared';
+import type { AttentionAggregate, PrivacyLevel, UserSettings } from '@licio/shared';
+import { attentionAggregateEgressSchema, PRIVACY_BUCKET } from '@licio/shared';
 
 /** Coarse bucket used in place of the user id at minimum privacy (§19.2). */
 export { PRIVACY_BUCKET };
@@ -50,52 +50,16 @@ export function resolveCollectionPolicy(
   };
 }
 
-// Keys that would indicate a RAW trace (scroll/touch/pointer positions, event
-// streams, or a raw dwell duration) leaking into a payload. The aggregate carries
-// only buckets, so none of these may ever appear (defense in depth, WS-C.4.1d).
-// Stored as canonical collapsed tokens (lower-cased, separators stripped) so that
-// snake_case / camelCase / SCREAMING_SNAKE spellings all normalize to one entry —
-// `duration_ms`, `scroll_y`, and `raw_events` are caught alongside their camelCase
-// twins.
-const FORBIDDEN_KEYS = new Set([
-  'scrollx',
-  'scrolly',
-  'scrolltop',
-  'scrollleft',
-  'clientx',
-  'clienty',
-  'pagex',
-  'pagey',
-  'screenx',
-  'screeny',
-  'touches',
-  'touchpoints',
-  'rawevents',
-  'scrollpositions',
-  'events',
-  'trace',
-  'dwellms',
-  'durationms',
-]);
-
 /**
- * Throw if `value` (deep) contains any raw-trace-shaped key. Run on every
- * aggregate before it is queued or uploaded so a raw event can never egress.
+ * Throw unless `value` is exactly one bucketed §22.1 aggregate.
+ *
+ * An allowlist, not a list of raw-trace names: a field nobody thought to forbid
+ * is refused because it is not one of the eleven, and so is a known field whose
+ * value is not a bucket, an id or a timestamp.  It runs when an aggregate is
+ * buffered and again in the one function that sends it
+ * (`lib/attention-egress.ts`), which also covers a batch replayed from
+ * IndexedDB.  It throws the `ZodError` the sync queue already treats as terminal.
  */
-export function assertNoRawEgress(value: unknown, path = '$'): void {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => {
-      assertNoRawEgress(item, `${path}[${index}]`);
-    });
-    return;
-  }
-  if (value !== null && typeof value === 'object') {
-    for (const [key, child] of Object.entries(value)) {
-      const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (FORBIDDEN_KEYS.has(normalizedKey)) {
-        throw new Error(`Raw attention trace would egress: forbidden key "${key}" at ${path}`);
-      }
-      assertNoRawEgress(child, `${path}.${key}`);
-    }
-  }
+export function assertNoRawEgress(value: unknown): asserts value is AttentionAggregate {
+  attentionAggregateEgressSchema.parse(value);
 }

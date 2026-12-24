@@ -16,9 +16,9 @@ vi.mock('./api.js', async (importOriginal) => {
   return {
     ...actual,
     fetchSignalLedger: vi.fn().mockRejectedValue(new Error('offline')),
-    emitContentSaved,
   };
 });
+vi.mock('./attention-egress.js', () => ({ emitContentSaved, uploadAttentionAggregates: vi.fn() }));
 
 const queries = await import('./queries.js');
 const { useAuthStore } = await import('../stores/auth.js');

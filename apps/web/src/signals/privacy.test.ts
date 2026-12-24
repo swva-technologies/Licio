@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
+import { buildAggregate } from './aggregate.js';
 import {
   assertNoRawEgress,
   PRIVACY_BUCKET,
@@ -49,34 +50,55 @@ describe('resolveCollectionPolicy', () => {
 });
 
 describe('assertNoRawEgress', () => {
+  const AGGREGATE = buildAggregate({
+    storyId: '11111111-1111-4111-8111-111111111111',
+    identifier: '99999999-9999-4999-8999-999999999999',
+    privacyLevel: 'standard',
+    sessionBucketLabel: '2026-06-09T13:00:00.000Z',
+    cappedDwellMs: 45_000,
+    sourceOpened: true,
+    contextOpened: false,
+    distinctReplyDepthLevels: 2,
+    returnCount: 1,
+    now: Date.UTC(2026, 5, 9, 13, 30),
+  });
+
   it('passes a bucketed aggregate', () => {
-    expect(() =>
-      assertNoRawEgress({
-        story_id: 'x',
-        active_dwell_bucket: 'short',
-        source_opened: true,
-        privacy_level: 'minimum',
-      }),
-    ).not.toThrow();
+    expect(() => assertNoRawEgress(AGGREGATE)).not.toThrow();
   });
 
-  it('throws when a raw scroll trace would egress', () => {
-    expect(() => assertNoRawEgress({ scrollY: 1200 })).toThrow(/forbidden key/);
+  // No list of raw-trace names is consulted, so a name nobody thought of fails
+  // the same way as an obvious one.
+  it.each(['scrollY', 'raw_events', 'duration_ms', 'reading_path', 'x'])(
+    'refuses the extra field %s',
+    (field) => {
+      expect(() => assertNoRawEgress({ ...AGGREGATE, [field]: 1 })).toThrow(/unrecognized/i);
+    },
+  );
+
+  it.each(Object.keys(AGGREGATE))('refuses an aggregate without %s', (field) => {
+    const { [field]: _dropped, ...rest } = AGGREGATE as Record<string, unknown>;
+    expect(() => assertNoRawEgress(rest)).toThrow();
   });
 
-  it('throws on a nested raw event array', () => {
+  it('refuses a trace carried in a field that is allowed', () => {
+    for (const session_bucket of ['10,240,980', '2026-06-09T13:07:41.200Z']) {
+      expect(() => assertNoRawEgress({ ...AGGREGATE, session_bucket })).toThrow();
+    }
     expect(() =>
-      assertNoRawEgress({ aggregate: { rawEvents: [{ clientX: 1, clientY: 2 }] } }),
+      assertNoRawEgress({ ...AGGREGATE, user_id_or_privacy_bucket: 'y=1200' }),
     ).toThrow();
   });
 
-  it('throws when a raw dwell duration would egress', () => {
-    expect(() => assertNoRawEgress({ dwellMs: 42_000 })).toThrow();
+  it('refuses a user id at minimum privacy, and accepts the shared bucket', () => {
+    const minimum = { ...AGGREGATE, privacy_level: 'minimum' };
+    expect(() => assertNoRawEgress(minimum)).toThrow(/never names the reader/);
+    expect(() =>
+      assertNoRawEgress({ ...minimum, user_id_or_privacy_bucket: PRIVACY_BUCKET }),
+    ).not.toThrow();
   });
 
-  it('catches snake_case raw-trace keys via separator normalization', () => {
-    expect(() => assertNoRawEgress({ duration_ms: 42_000 })).toThrow(/forbidden key/);
-    expect(() => assertNoRawEgress({ scroll_y: 1200 })).toThrow(/forbidden key/);
-    expect(() => assertNoRawEgress({ raw_events: [{}] })).toThrow(/forbidden key/);
+  it.each([null, undefined, [], 'aggregate', [AGGREGATE]])('refuses the non-aggregate %j', (v) => {
+    expect(() => assertNoRawEgress(v)).toThrow();
   });
 });
