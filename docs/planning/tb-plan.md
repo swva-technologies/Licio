@@ -25,6 +25,7 @@ The working document for workstream TB of [`23-remediation-plan.md`](23-remediat
 - **Status claims are checked against the current `main`, not the audited commit.** Where a later pull request has already fixed something the audit reported, the unit records it as closed with that evidence.
 - **TB.4 found the July register mostly closed.** The plan's units CR.2, CR.4, CR.5, CR.7 and most of CR.6, CR.8, PF.3 and SG.3 were costed from entries that had already been fixed. `residuals.yaml` carries the evidence. The owner re-costed the plan for this on 2026-12-23, and `23-remediation-plan.md` carries the new figures.
 - **TB.3 records three debts, by missing thing and not by workstream.** They are the testnet (EXT-001), the ledger's limits on an AI's use of a treasury (EXT-002) and the audit before real money (EXT-003). Pull request 231 closed a fourth before it was recorded: real-money rooms now vote on the ledger. The ratification half of WS-U is not debt either, because the same design keeps votes on a room's AI model in Licio.
+- **TB.1 lets a row name more than one status.** Most workstreams are tested against the real system in one part and against a stand-in in another, so `Real; Fake: email` says which. No row is "Proved" yet; RM and DT are the first that could be. `scripts/status-table.test.ts` checks the vocabulary and the citations, and that the README agrees.
 
 ## Order
 
