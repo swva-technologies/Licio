@@ -71,7 +71,7 @@ The maintainer's four binding decisions (the design envelope):
 |---|---|---|
 | 1 | **Safety floor** | **Platform legal floor.** Rooms are AI-governed for ordinary in-room matters, but the platform keeps a non-overridable floor for illegal content (CSAM, terrorism, sanctioned actors), legal/compliance duties (mandatory reporting, sanctions, age/jurisdiction gating), and cross-room abuse — operated by **human** platform stewards. |
 | 2 | **AI bounds** | **Knomosis-bounded agent.** The AI acts *within* on-chain Knomosis rules the community votes on (voted intervals, spend caps, law definitions). Treasury moves execute through Knomosis contracts within those limits; the AI **never holds raw keys**. Transparency + on-chain bounds + elections are the safety envelope. |
-| 3 | **Approval** | **Knomosis on-chain vote.** Model/prompt approval **and** the (first-member-then-yearly) steward election are Knomosis governance votes. |
+| 3 | **Approval** | **Knomosis on-chain vote.** Model/prompt approval **and** the (first-member-then-yearly) steward election are Knomosis governance votes. **Revised 2026-12-23** (`24-room-votes-on-the-ledger.md`): these two votes are counted by Licio in every mode, because no money depends on them; votes that move money or change a charter or officers are on the ledger. Where this plan says otherwise, the revision wins. |
 | 4 | **Deliverable** | **Spec/architecture first.** Redesign the SPEC + doctrine + a revised workstream plan (the authoritative source of truth) and lay out staged, reviewable PRs. Code lands in slices *after* the design is ratified. |
 
 ---

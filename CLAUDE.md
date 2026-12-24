@@ -71,7 +71,9 @@ pnpm check:policy                   # doctrine documents      · check:prod-pari
 pnpm check:residuals                # the residual register (docs/planning/residuals.yaml): every entry
                                     #   has a status, an owner in the plan and evidence STILL in the tree,
                                     #   so fixing an open entry means updating it in the same change;
-                                    #   `--write` regenerates residuals.md
+                                    #   `--write` regenerates residuals.md.  An `EXT-`
+                                    #   entry also names the external system it waits
+                                    #   for and what closes it
 pnpm check:audited-writes           # a durable change and its audit row commit in ONE unit
                                     #   (route handlers; NO allowlist — every domain has a transactor,
                                     #   so a new violation has nowhere to be recorded as acceptable)
@@ -707,8 +709,8 @@ starts on them, and their launch gates do not gate the launch.
 WS-U is the maintainer's binding redesign of AI's role (SPEC §16.6/§24.6):
 any **governance-eligible member** proposes a member-downloadable AI
 **model + prompt** (optionally selecting revision-pinned huggingface.co
-models per governed role), the **members** adopt it by Knomosis-ratified
-vote, and the **elected steward VALIDATES** — the ratification-opening gate,
+models per governed role), the **members** adopt it by a
+vote that Licio counts, and the **elected steward VALIDATES** — the ratification-opening gate,
 the improper-vote cancel, and the post-hoc overrules; the last line of
 defence, never the author. The approved **in-room agent** may moderate,
 manage the room treasury, and facilitate lawmaking **within
@@ -733,8 +735,8 @@ Status:
 | WS-I | Ranking and distribution | Complete |
 | WS-J | Trust, safety, and abuse operations | Complete (residuals tracked, `docs/trust-safety/README.md`) |
 | WS-K | AI and model governance | Complete (residuals: `docs/ai-governance/README.md`); **re-scoped by WS-U** into the platform eval/transparency substrate |
-| WS-L | Knomosis and wallets | Complete (residuals: `docs/knomosis/README.md`); behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
-| WS-M | Treasury and governance | Complete (residuals: `docs/treasury/README.md`); behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
+| WS-L | Knomosis and wallets | Complete (residuals: `docs/knomosis/README.md`; external debt: EXT-001); behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
+| WS-M | Treasury and governance | Complete (residuals: `docs/treasury/README.md`; external debt: EXT-001, EXT-002, EXT-003); behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
 | WS-N | Compliance | Complete (residuals: `docs/compliance/README.md`); fail-closed with ZERO policies populated until counsel authors them |
 | WS-O | Security and reliability | Planned (WS-O.4.5 adversarial hardening shipped) |
 | WS-P | Experimentation and launch | Planned |
@@ -742,7 +744,7 @@ Status:
 | WS-R | Offline content availability (LCAP v0.2) | Core + transports shipped; physical-device field confirmation remains |
 | WS-S | Private P2P rooms (E2EE) | Shipped through the live WebRTC carrier + update channel; residuals tracked (`docs/private-p2p/README.md`) |
 | WS-T | Conversation as comments | Complete (incl. challenge resolution — the governed debate adjudicator) |
-| WS-U | AI-governed rooms (redesign) | Runtime shipped (see `docs/governance/README.md`) |
+| WS-U | AI-governed rooms (redesign) | Runtime shipped (see `docs/governance/README.md`; external debt: EXT-002) |
 
 Read the per-workstream planning document under `docs/planning/`
 before starting new work.  The master index at
@@ -851,6 +853,23 @@ cut, the correct outcome is to **defer the release**, not to ship a
 documentation-only patch.  Forced deferrals must be recorded as tracked
 debt with an explicit closure target in the relevant `docs/planning/`
 document, not absorbed silently into a weaker public claim.
+
+**A claim that depends on an external system.**  Some claims cannot be made
+true by code in this repository, because a system outside it cannot honour
+them yet (today that is Knomosis: a testnet, a ledger law, an audit).  Such a
+claim keeps its wording and is recorded as debt:
+
+1. It has an `EXT-` entry in `docs/planning/residuals.yaml` that names the
+   system and the observable event that closes it (`closes_when`), and is
+   owned by the plan unit that does the closing work.
+2. The claim cites that entry wherever it is made as a status, so nobody
+   reads the claim without the debt.
+3. The release that the claim describes waits for the entry to close.
+
+The clause covers the external half only.  Whatever Licio can do on its own
+side is ordinary work under the rule above, and so is a claim whose
+dependency has since arrived: once the system can honour it, the entry no
+longer excuses anything.
 
 *Adopted from the seLe4n project's `CLAUDE.md` (`hatter6822/seLe4n`).*
 

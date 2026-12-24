@@ -9,6 +9,8 @@
 #   location  where the audit reported it; line numbers are as of that audit
 #   evidence  for open work, the code that shows the defect; for closed work, the
 #             test or code that shows the fix. Prefer a test title: it moves least.
+#   external  EXT- entries only: the outside system a claim waits for, and the
+#             observable event that closes it (CLAUDE.md, implement-the-improvement)
 entries:
   - id: JUL-001
     source: 2026-07-28 deep audit
@@ -1544,3 +1546,63 @@ entries:
       - path: CLAUDE.md
         contains: "**Test counts.**"
     note: TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. The counts remain.
+
+  - id: EXT-001
+    source: TB.3, 2026-12-23
+    severity: high
+    status: open
+    owner: KI.6
+    title: Wallet, treasury and room-vote actions have only ever settled on a local Knomosis ledger
+    evidence:
+      - path: apps/api/src/knomosis/pin.config.json
+        contains: '"chain_name": "Knomosis ledger (in-memory gateway)"'
+      - path: CLAUDE.md
+        contains: "external debt: EXT-001);"
+      - path: README.md
+        contains: "waiting on Knomosis: EXT-001 in"
+      - path: docs/knomosis/README.md
+        contains: "external debt: EXT-001 in"
+    external:
+      system: Knomosis M4
+      closes_when: Knomosis unit OP.4 publishes the Sepolia manifest, `pin.config.json` holds its real hashes, and the Knomosis contract suite passes against that deployment.
+    note: CI already runs the client against the real gateway in demo mode. No testnet deployment exists to run against.
+
+  - id: EXT-002
+    source: TB.3, 2026-12-23
+    severity: high
+    status: open
+    owner: TM.2
+    title: The limits on what a room's AI may do with a treasury are checked by Licio alone, and no ledger law enforces them
+    evidence:
+      - path: apps/api/src/treasury/payout-limits.ts
+        contains: const verdict = evaluateTreasuryAction(
+      - path: CLAUDE.md
+        contains: "external debt: EXT-001, EXT-002, EXT-003)"
+      - path: README.md
+        contains: "waiting on Knomosis: EXT-002 in"
+      - path: docs/governance/README.md
+        contains: "external debt: EXT-002 in"
+    external:
+      system: Knomosis M4
+      closes_when: The ledger refuses an agent payment over the voted cap and a trade outside the voted bands, with Licio's own checks switched off.
+    note: Today the AI can only draft a payout, which the members vote on. Spending within a voted budget needs the ledger to hold the limits. The spending and trading laws are in no Knomosis plan yet. TM.0 writes the scope note that puts them there.
+
+  - id: EXT-003
+    source: TB.3, 2026-12-23
+    severity: high
+    status: open
+    owner: LM.1
+    title: Real-money treasuries rest on a ledger that has had no external audit and has no production deployment
+    evidence:
+      - path: docs/knomosis/audit-scope.md
+        contains: before mainnet funds (SPEC §17.11
+      - path: docs/knomosis/README.md
+        contains: external audit (WS-L.1.3a)
+      - path: README.md
+        contains: "waiting on Knomosis: EXT-001, EXT-002 and EXT-003 in"
+      - path: docs/treasury/README.md
+        contains: "external debt: EXT-001, EXT-002 and EXT-003 in"
+    external:
+      system: Knomosis M5
+      closes_when: The Knomosis readiness review (OP.8) is signed, its external audit has no critical or high finding open, and Licio pins the mainnet manifest.
+    note: The crypto flags are off by default and no production deployment is pinned.
