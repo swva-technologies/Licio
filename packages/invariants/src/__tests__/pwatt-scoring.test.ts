@@ -119,18 +119,18 @@ describe('active attention (WS-E.2.1b)', () => {
     expect(actor({ ...maxed }).trustWeight).toBeUndefined();
   });
 
-  it('property: scores are always in [0, 1] for random valid inputs', () => {
-    forAll(
+  it('property: scores are always in [0, 1] for random valid inputs', async () => {
+    await forAll(
       101,
       300,
-      (rng) =>
-        Array.from({ length: int(rng, 0, 12) }, (_, i) =>
+      (draw) =>
+        Array.from({ length: int(draw, 0, 12) }, (_, i) =>
           actor({
             actor: `u${i}`,
-            dwellBucket: pick(rng, DWELL_BUCKETS),
-            sourceOpened: bool(rng),
-            sourceBounceOnly: bool(rng),
-            contextOpened: bool(rng),
+            dwellBucket: pick(draw, DWELL_BUCKETS),
+            sourceOpened: bool(draw),
+            sourceBounceOnly: bool(draw),
+            contextOpened: bool(draw),
           }),
         ),
       (actors) => {
@@ -140,17 +140,17 @@ describe('active attention (WS-E.2.1b)', () => {
     );
   });
 
-  it('property: increasing genuine attention never decreases the score', () => {
-    forAll(
+  it('property: increasing genuine attention never decreases the score', async () => {
+    await forAll(
       202,
       300,
-      (rng) => {
-        const base = Array.from({ length: int(rng, 0, 8) }, (_, i) =>
+      (draw) => {
+        const base = Array.from({ length: int(draw, 0, 8) }, (_, i) =>
           actor({
             actor: `u${i}`,
-            dwellBucket: pick(rng, DWELL_BUCKETS),
-            sourceOpened: bool(rng),
-            contextOpened: bool(rng),
+            dwellBucket: pick(draw, DWELL_BUCKETS),
+            sourceOpened: bool(draw),
+            contextOpened: bool(draw),
           }),
         );
         return base;
@@ -167,16 +167,16 @@ describe('active attention (WS-E.2.1b)', () => {
     );
   });
 
-  it('property: adding bounce-only events never increases the score', () => {
-    forAll(
+  it('property: adding bounce-only events never increases the score', async () => {
+    await forAll(
       303,
       300,
-      (rng) =>
-        Array.from({ length: int(rng, 0, 8) }, (_, i) =>
+      (draw) =>
+        Array.from({ length: int(draw, 0, 8) }, (_, i) =>
           actor({
             actor: `u${i}`,
-            dwellBucket: pick(rng, DWELL_BUCKETS),
-            sourceOpened: bool(rng),
+            dwellBucket: pick(draw, DWELL_BUCKETS),
+            sourceOpened: bool(draw),
           }),
         ),
       (actors) => {
@@ -280,17 +280,17 @@ describe('participation (WS-E.2.1c)', () => {
     expect(freshItem.perActor.get('a0')?.value).toBe(agedItem.perActor.get('a0')?.value);
   });
 
-  it('property: constructive contributions always increase the score up to the cap', () => {
+  it('property: constructive contributions always increase the score up to the cap', async () => {
     // Domain: the NON-anti-signal regime (count + 1 stays at/below the rapid
     // threshold). Beyond it the §5.3 rapid-repetition anti-signal MUST dampen
     // the score — that mandated interaction is asserted separately below.
     const rapidThreshold = DEFAULT_PARTICIPATION_CONFIG.rapidThreshold;
-    forAll(
+    await forAll(
       404,
       300,
-      (rng) => ({
-        count: int(rng, 0, rapidThreshold - 1),
-        type: pick(rng, ['explanation', 'correction', 'bridge_comment'] as const),
+      (draw) => ({
+        count: int(draw, 0, rapidThreshold - 1),
+        type: pick(draw, ['explanation', 'correction', 'bridge_comment'] as const),
       }),
       ({ count, type }) => {
         const before = actorParticipation(actor({ contributions: { [type]: count } })).value;
@@ -315,14 +315,14 @@ describe('participation (WS-E.2.1c)', () => {
     expect(beyond.annotations).toContain('rapid_repetition_dampened');
   });
 
-  it('property: anti-signals never increase the score', () => {
-    forAll(
+  it('property: anti-signals never increase the score', async () => {
+    await forAll(
       505,
       300,
-      (rng) => ({
-        explanations: int(rng, 0, 8),
-        lowInfo: int(rng, 1, 6),
-        returns: pick(rng, RETURN_VISIT_BUCKETS),
+      (draw) => ({
+        explanations: int(draw, 0, 8),
+        lowInfo: int(draw, 1, 6),
+        returns: pick(draw, RETURN_VISIT_BUCKETS),
       }),
       ({ explanations, lowInfo, returns }) => {
         const base = actor({

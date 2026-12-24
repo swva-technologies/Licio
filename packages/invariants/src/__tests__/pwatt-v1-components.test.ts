@@ -140,15 +140,15 @@ describe('actorV1Contribution (hierarchy + per-user saturation)', () => {
     expect(rapid.annotations).toContain('rapid_repetition_dampened');
   });
 
-  it('property: adding any contribution never lowers the pre-dampening score', () => {
+  it('property: adding any contribution never lowers the pre-dampening score', async () => {
     const types = ['correction', 'explanation', 'bridge_comment'] as const;
-    forAll(
+    await forAll(
       1101,
       300,
-      (rng) => ({
-        base: int(rng, 0, 3),
-        type: pick(rng, types),
-        extra: pick(rng, types),
+      (draw) => ({
+        base: int(draw, 0, 3),
+        type: pick(draw, types),
+        extra: pick(draw, types),
       }),
       ({ base, type, extra }) => {
         const before = actorV1Contribution(actor({ contributions: { [type]: base } }), {
@@ -274,15 +274,15 @@ describe('computePwattV1Components (item-level dominance cap)', () => {
     expect(withBounce.attentionDimensions['source']).toBe(0);
   });
 
-  it('property: no dimension ever exceeds 50% of the component budget', () => {
-    forAll(
+  it('property: no dimension ever exceeds 50% of the component budget', async () => {
+    await forAll(
       1202,
       200,
-      (rng) =>
-        Array.from({ length: int(rng, 1, 40) }, (_, i) =>
+      (draw) =>
+        Array.from({ length: int(draw, 1, 40) }, (_, i) =>
           actor({
             actor: `u${i}`,
-            dwellBucket: pick(rng, [
+            dwellBucket: pick(draw, [
               'none',
               'glance',
               'short',
@@ -290,10 +290,10 @@ describe('computePwattV1Components (item-level dominance cap)', () => {
               'long',
               'extended',
             ] as const),
-            sourceOpened: bool(rng),
-            contextOpened: bool(rng),
-            returnVisitBucket: pick(rng, ['none', 'few', 'several', 'many'] as const),
-            contributions: { correction: int(rng, 0, 50), low_info_reply: int(rng, 0, 50) },
+            sourceOpened: bool(draw),
+            contextOpened: bool(draw),
+            returnVisitBucket: pick(draw, ['none', 'few', 'several', 'many'] as const),
+            contributions: { correction: int(draw, 0, 50), low_info_reply: int(draw, 0, 50) },
           }),
         ),
       (actors) => {

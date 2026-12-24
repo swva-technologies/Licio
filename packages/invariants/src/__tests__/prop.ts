@@ -1,62 +1,51 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Minimal deterministic property-test harness. A seeded PRNG (mulberry32)
-// keeps every property run reproducible in CI — a failure always reprints the
-// case index and seed, and re-running reproduces it exactly. No external
-// dependency, no flaky randomness.
+// Property tests over `fast-check`.  A property is written as "generate a case,
+// then judge it"; the generator draws through the helpers below, so when a case
+// fails, fast-check shrinks every draw and reports the smallest failing one.
+//
+// The seed is fixed per property, which keeps a CI run reproducible.
 
-export type Rng = () => number;
+import * as fc from 'fast-check';
 
-/** mulberry32: a small, well-distributed 32-bit PRNG. */
-export function mulberry32(seed: number): Rng {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/** The source a generator draws from. */
+export type Draw = fc.GeneratorValue;
 
-export function int(rng: Rng, min: number, max: number): number {
-  return Math.floor(rng() * (max - min + 1)) + min;
-}
+export const int = (draw: Draw, min: number, max: number): number => draw(fc.integer, { min, max });
 
-export function float(rng: Rng, min: number, max: number): number {
-  return rng() * (max - min) + min;
-}
+/** Any double in [min, max], the endpoints and the subnormals included. */
+export const float = (draw: Draw, min: number, max: number): number =>
+  draw(fc.double, { min, max, noNaN: true });
 
-export function pick<T>(rng: Rng, values: readonly T[]): T {
-  const index = int(rng, 0, values.length - 1);
-  const value = values[index];
+export function pick<T>(draw: Draw, values: readonly T[]): T {
+  const value = values[int(draw, 0, values.length - 1)];
   if (value === undefined) throw new Error('pick from empty array');
   return value;
 }
 
-export function bool(rng: Rng): boolean {
-  return rng() < 0.5;
-}
+export const bool = (draw: Draw): boolean => draw(fc.boolean);
+
+/** The members of `values` a coin kept, in order. */
+export const someOf = <T>(draw: Draw, values: readonly T[]): T[] => values.filter(() => bool(draw));
 
 /**
- * Run `predicate` over `n` generated cases; throws with the seed and case
- * index on the first violation.
+ * Check `predicate` on `runs` generated cases.  It returns `true`, or `false`
+ * or a sentence saying what broke.  Must be awaited.
  */
-export function forAll<T>(
+export async function forAll<T>(
   seed: number,
-  n: number,
-  generate: (rng: Rng) => T,
+  runs: number,
+  generate: (draw: Draw) => T,
   predicate: (value: T) => boolean | string,
-): void {
-  const rng = mulberry32(seed);
-  for (let i = 0; i < n; i += 1) {
-    const value = generate(rng);
-    const result = predicate(value);
-    if (result !== true) {
+): Promise<void> {
+  await fc.assert(
+    fc.property(fc.gen(), (draw) => {
+      const value = generate(draw);
+      const result = predicate(value);
+      if (result === true) return;
       const message = typeof result === 'string' ? result : 'property violated';
-      throw new Error(
-        `${message} (seed=${seed}, case=${i}, value=${JSON.stringify(value, null, 1)})`,
-      );
-    }
-  }
+      throw new Error(`${message} (value=${JSON.stringify(value)})`);
+    }),
+    { seed, numRuns: runs },
+  );
 }

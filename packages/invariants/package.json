@@ -19,5 +19,8 @@
   "dependencies": {
     "@licio/shared": "workspace:*",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "fast-check": "^5.0.1"
   }
 }
