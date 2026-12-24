@@ -17,7 +17,7 @@
 > **RE-SCOPED by the AI-governed-rooms redesign (2026-06-19) — see
 > `docs/planning/22-ai-governed-rooms.md` (WS-U) and SPEC §16.6/§24.1/§24.5/§24.6.** The
 > maintainer's binding redesign inverts the AI posture for *in-room* governance: every room has
-> an **elected steward** (creator first, then a yearly Knomosis election) whose only two powers
+> an **elected steward** (creator first, then a yearly election) whose only two powers
 > are to **propose a community-approved, member-downloadable AI model** and **its prompt**, both
 > ratified by a Knomosis member vote; the approved **in-room AI agent** may then moderate, manage
 > the room treasury, and facilitate lawmaking **within community-voted, kernel-enforced bounds,
