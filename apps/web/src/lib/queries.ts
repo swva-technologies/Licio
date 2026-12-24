@@ -21,6 +21,7 @@ import type {
   StoryDetail,
   UserSettings,
 } from '@licio/shared';
+import { PAYMENT_INTENT_RESTING_STATES } from '@licio/shared';
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -984,7 +985,7 @@ export function proposalsPollInterval(
   const moving = proposals.some(
     (item) => treasuryApi.isProductionProposal(item) && LEDGER_MOVES.has(item.state),
   );
-  return moving ? 60_000 : false;
+  return moving ? 5_000 : false;
 }
 
 /** WS-M.4.1a — the mode-aware proposal list (production OR simulated). */
@@ -1071,16 +1072,12 @@ export function useFileChallengeMutation(roomId: string) {
 }
 
 // Once an intent reaches one of these, the reconcile sweep will never advance it
-// (finalized = done; failed/reverted await a USER retry; abandoned/disputed are
+// (finalized = done; failed awaits a USER retry; abandoned/disputed are
 // dead-ends), so polling it forever just burns requests + battery. A user retry
 // invalidates this query and resumes polling from the fresh in-flight state.
-const PAYMENT_POLL_SETTLED: ReadonlySet<PaymentIntentState> = new Set([
-  'finalized',
-  'failed',
-  'reverted',
-  'abandoned',
-  'disputed',
-]);
+const PAYMENT_POLL_SETTLED: ReadonlySet<PaymentIntentState> = new Set(
+  PAYMENT_INTENT_RESTING_STATES,
+);
 
 /** WS-M.3.1 — one payment intent, polled while it is in flight (stops at rest). */
 export function usePaymentIntentQuery(roomId: string, intentId: string | null) {

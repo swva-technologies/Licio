@@ -70,6 +70,7 @@ function ledgerStanding(record: GatewayProposal, now: number): ProposalStanding 
       threshold_bps: `${record.rule.thresholdBps}`,
       min_approvals: `${record.rule.minApprovals}`,
       passing: standing.passing,
+      confirming: record.confirming,
       voting_ends_at: at(standing.votingEnds),
       enactable_from: at(standing.enactableFrom),
       enactable_until: at(standing.enactableUntil),

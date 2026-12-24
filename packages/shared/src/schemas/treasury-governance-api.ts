@@ -39,7 +39,7 @@ import {
 /** Where a payment stands with compliance review. */
 export const paymentComplianceStateSchema = z.enum(['pending', 'cleared', 'flagged', 'blocked']);
 
-/** The thirteen §22.2 payment-intent execution states (WS-M.3.1a/b). */
+/** The ten §22.2 payment-intent execution states (WS-M.3.1a/b). */
 export const PAYMENT_INTENT_STATES = [
   'created',
   'preflighted',
@@ -47,16 +47,21 @@ export const PAYMENT_INTENT_STATES = [
   'signed',
   'submitted',
   'pending',
-  'confirmed',
   'finalized',
-  'reverted',
-  'reorged',
   'disputed',
   'abandoned',
   'failed',
 ] as const;
 export type PaymentIntentState = (typeof PAYMENT_INTENT_STATES)[number];
 export const paymentIntentStateSchema = z.enum(PAYMENT_INTENT_STATES);
+/** States a payment rests in: nothing but its user's retry of a failed one moves it
+ *  on.  A dispute is a review of a final payment, not a payment in flight. */
+export const PAYMENT_INTENT_RESTING_STATES = [
+  'finalized',
+  'abandoned',
+  'failed',
+  'disputed',
+] as const satisfies readonly PaymentIntentState[];
 
 /** §22.2 payment targets: money paid IN.  A payout is a proposal's. */
 export const PAYMENT_TARGET_TYPES = ['treasury_deposit', 'bounty_contribution'] as const;
@@ -448,6 +453,9 @@ export const ledgerVoteWireSchema = z
     min_approvals: ledgerCountSchema,
     /** Whether it would pass with these counts. */
     passing: z.boolean(),
+    /** Whether some of this is only minutes old, so that L1 can still take it
+     *  out of the ledger. */
+    confirming: z.boolean(),
     voting_ends_at: isoTimestampSchema,
     enactable_from: isoTimestampSchema,
     enactable_until: isoTimestampSchema,
@@ -668,7 +676,7 @@ export type TreasuryReconciliationSnapshot = z.infer<typeof treasuryReconciliati
 
 export const accountingExportRowSchema = z
   .object({
-    event_kind: z.enum(['deposit', 'disbursement', 'fee', 'reversal']),
+    event_kind: z.enum(['deposit', 'disbursement', 'fee']),
     receipt_id: uuidSchema.nullable(),
     tx_hash: z.string().max(66).nullable(),
     asset: z.string().min(1).max(32),

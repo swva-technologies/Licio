@@ -84,14 +84,18 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
 
   it('reads balances, the action budget, a room and its proposal', async () => {
     expect(await client().getBalances('1')).toMatchObject({
-      value: { balances: { '0': '900', '1': '25000' } },
+      value: { balances: { '0': '920', '1': '25000' } },
     });
     expect(await client().getBudget('1')).toMatchObject({ value: { actorId: '1' } });
     expect(await client().getRoom('1')).toMatchObject({
       value: { room: '1', steward: '3', treasury: ledgerTreasuryAccount('1'), members: 1n },
     });
     expect(await client().getProposal('1', '0')).toMatchObject({
-      value: { effect: { kind: 'payout', recipient: '1', amount: 5n }, outcome: 'pending' },
+      value: {
+        effect: { kind: 'payout', recipient: '1', amount: 5n },
+        outcome: 'pending',
+        confirming: false,
+      },
     });
     expect(await client().getProposal('1', '9')).toEqual({ kind: 'missing' });
     expect(await client().getRoom('9')).toEqual({ kind: 'missing' });
@@ -103,7 +107,6 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
     for (let more = true; more; ) {
       const page = await client().getEvents(cursor, 2);
       if (page.kind !== 'events') throw new Error(JSON.stringify(page));
-      expect(page.final).toBe(true);
       events.push(...page.events);
       cursor = page.nextCursor;
       more = page.hasMore;
@@ -129,6 +132,6 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
     } as const;
     expect(
       await client().submitAction({ signedAction, idempotencyKey: crypto.randomUUID() }),
-    ).toEqual({ kind: 'accepted' });
+    ).toEqual({ kind: 'accepted', seq: expect.stringMatching(/^[1-9]\d*$/) });
   });
 });

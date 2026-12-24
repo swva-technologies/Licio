@@ -66,17 +66,6 @@ export interface KnomosisDeploymentRecord {
   createdAt: string;
 }
 
-/**
- * Action states in which the attempt is DEAD and its intent is free to be
- * retried (`retryIntent`: `failed|reverted -> created`, WS-M.3.1b).
- *
- * ONE definition, matching migration 0089's partial index exactly: the index
- * decides which reservations collide, and this decides which the in-memory
- * adapter collides and which the replay read returns — three answers that must
- * be the same answer.
- */
-export const DEAD_ACTION_STATES: ReadonlySet<SubmissionState> = new Set(['failed', 'reverted']);
-
 export interface KnomosisActionRecordEntity {
   actionRecordId: string;
   deploymentId: string;
@@ -101,6 +90,9 @@ export interface KnomosisActionRecordEntity {
    *  where `writeReceipts` falls back to a state-derived summary. */
   preflightSummary?: string;
   submissionState: SubmissionState;
+  /** The entry the ledger gave it when it accepted it, in decimal.  L1 can
+   *  still take the entry back. */
+  ledgerSeq: string | null;
   failureReason: string | null;
   indexedEventRef: string | null;
   reconciliationState: ReconciliationState;
@@ -127,8 +119,6 @@ export interface OnChainEventRecord {
   eventSource: 'chain' | 'gateway';
   gatewaySeq: string | null; // decimal string
   gatewayIndex: number | null;
-  reorgState: 'pending' | 'confirmed' | 'reorged';
-  reorgDetectedAt: string | null;
   indexedAt: string;
 }
 
@@ -256,7 +246,7 @@ export interface ReconciliationResultRecord {
   deploymentId: string;
   entityType: 'treasury' | 'proposal' | 'grant' | 'action';
   entityRef: string;
-  outcome: 'match' | 'mismatch' | 'halted_event_gap';
+  outcome: 'match' | 'mismatch';
   severity: 'informational' | 'warning' | 'critical' | null;
   details: Record<string, unknown>;
   lowWatermarkSeq: string | null;
@@ -408,7 +398,7 @@ export interface KnomosisActionStore {
    *  caller a corpse instead of their replacement. */
   getByPaymentIntentId(paymentIntentId: string): Promise<KnomosisActionRecordEntity | null>;
   /** The MOST RECENT action for this intent in ANY state (incl. terminal) — the
-   *  crash-recovery read (`orphanActionFor`): a submit that failed/reverted before
+   *  crash-recovery read (`orphanActionFor`): a submit that failed before
    *  the browser attached is still recoverable so the intent can reach a
    *  terminal/retryable state instead of expiring off the ledger.  The LIVE-only
    *  `getByPaymentIntentId` above stays the uniqueness/replay predicate. */
@@ -431,6 +421,7 @@ export interface KnomosisActionStore {
     expectedState: SubmissionState,
     patch: {
       submissionState: SubmissionState;
+      ledgerSeq: string | null;
       failureReason: string | null;
       indexedEventRef: string | null;
       updatedAt: string;
@@ -450,19 +441,11 @@ export interface KnomosisActionStore {
    *  gateway, so there is no gateway state to reconcile it against and it must not
    *  manufacture a spurious mismatch (WS-L.3.2a). */
   listUnreconciled(deploymentId: string, limit: number): Promise<KnomosisActionRecordEntity[]>;
-  /** EVERY forwarded, still-in-flight action for the deployment (non-terminal,
-   *  excluding pre-submit `reserving`), REGARDLESS of reconciliationState — the
-   *  gap-rebuild uses this to re-mark even already-`matched` in-flight rows whose
-   *  finalizing/reverting event may have fallen in the lost retention window, which
-   *  `listUnreconciled` (pending/mismatch only) would silently skip (WS-L.3.3a).
-   *  Ordered by `actionRecordId` ASC and keyset-paged via `afterActionRecordId` (the
-   *  cursor is immutable, so re-marking rows to `pending` never disturbs paging) — the
-   *  rebuild pages until a short page so a deployment with >`limit` in-flight actions
-   *  re-anchors ALL of them, not just the first page (WS-L.3.3a / P3). */
-  listInFlightByDeployment(
+  /** The `accepted` actions whose entry is at or before `ledgerSeq`. */
+  listAcceptedUpTo(
     deploymentId: string,
+    ledgerSeq: string,
     limit: number,
-    afterActionRecordId?: string,
   ): Promise<KnomosisActionRecordEntity[]>;
   /** Actions STUCK in `submitted` (the scheduler's idempotent retry set), oldest
    *  first — queried directly so retries cannot starve behind older in-flight rows. */
@@ -492,9 +475,9 @@ export interface KnomosisActionStore {
     limit: number,
   ): Promise<KnomosisActionRecordEntity[]>;
   /** DISTINCT deployment ids that have a FORWARDED, non-terminal action
-   *  (`submitted`/`accepted`/`settled`/`challenged`/`frozen`).  The scheduler must
+   *  (`submitted`/`accepted`).  The scheduler must
    *  keep ingesting + reconciling these even after their deployment is frozen/retired
-   *  and dropped from the active loop, or their finalized/reverted gateway events are
+   *  and dropped from the active loop, or their final gateway events are
    *  never consumed and the rows stay open forever, blocking wallet unlink
    *  (WS-L.3.3a).  Excludes `reserving` (never forwarded) + terminal states. */
   deploymentIdsWithInFlightActions(): Promise<string[]>;
@@ -520,12 +503,12 @@ export interface OnChainEventStore {
   listByDeployment(deploymentId: string, limit: number): Promise<OnChainEventRecord[]>;
   /** The resume cursor for `getEvents`: the group-atomic PROCESSED watermark,
    *  advanced ONLY after a whole `gateway_seq` group is persisted AND processed
-   *  (or re-anchored FORWARD by a gap rebuild), NOT the raw max-stored seq — a
+   *  NOT the raw max-stored seq — a
    *  partially-stored multi-index group must never move the resume point past its
    *  unprocessed indexes and permanently skip them (WS-L.3.3a). */
   latestGatewaySeq(deploymentId: string): Promise<string | null>;
   /** Advance the resume watermark to `seq` — called per COMPLETE seq group after
-   *  ingestion, and to re-anchor FORWARD after a retention-gap rebuild.  Monotonic
+   *  ingestion.  Monotonic
    *  (only ever moves forward), so a re-fetched-and-reprocessed group is a no-op
    *  (WS-L.3.3a/3.3b). */
   recordGatewayCursor(deploymentId: string, seq: string): Promise<void>;
@@ -1022,29 +1005,11 @@ export class InMemoryKnomosisDeploymentStore implements KnomosisDeploymentStore 
   }
 }
 
-/** The settled submission states — no further gateway event can move them.  An
- *  action NOT in this set is still in-flight (the gateway may yet emit an
- *  accepted/finalized/reverted event for its typed-data hash). */
+/** The settled submission states: no further gateway event can move them. */
 export const TERMINAL_SUBMISSION_STATES: ReadonlySet<SubmissionState> = new Set([
   'finalized',
-  'reverted',
   'failed',
 ]);
-
-/** Every forwarded, unsettled action of a deployment, a page at a time. */
-export async function* inFlightActions(
-  actions: Pick<KnomosisActionStore, 'listInFlightByDeployment'>,
-  deploymentId: string,
-): AsyncGenerator<KnomosisActionRecordEntity> {
-  const PAGE = 1_000;
-  let after: string | undefined;
-  for (;;) {
-    const page = await actions.listInFlightByDeployment(deploymentId, PAGE, after);
-    yield* page;
-    after = page.at(-1)?.actionRecordId;
-    if (page.length < PAGE || after === undefined) return;
-  }
-}
 
 /** Whether a record signs this account's nonce. */
 function spendsNonce(
@@ -1075,7 +1040,7 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
       if (
         record.paymentIntentId !== null &&
         existing.paymentIntentId === record.paymentIntentId &&
-        !DEAD_ACTION_STATES.has(existing.submissionState)
+        existing.submissionState !== 'failed'
       ) {
         throw new UniqueViolationError('knomosis_action_intent_uq');
       }
@@ -1085,7 +1050,7 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
         signer !== undefined &&
         nonce !== undefined &&
         existing.deploymentId === record.deploymentId &&
-        !DEAD_ACTION_STATES.has(existing.submissionState) &&
+        existing.submissionState !== 'failed' &&
         spendsNonce(existing, signer, nonce)
       ) {
         throw new UniqueViolationError('knomosis_action_ledger_nonce_uq');
@@ -1114,7 +1079,7 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
 
   async getByPaymentIntentId(paymentIntentId: string): Promise<KnomosisActionRecordEntity | null> {
     for (const row of this.#rows.values()) {
-      if (row.paymentIntentId === paymentIntentId && !DEAD_ACTION_STATES.has(row.submissionState)) {
+      if (row.paymentIntentId === paymentIntentId && row.submissionState !== 'failed') {
         return structuredClone(row);
       }
     }
@@ -1138,7 +1103,7 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
     nonce: string,
   ): Promise<KnomosisActionRecordEntity[]> {
     const dead = (r: KnomosisActionRecordEntity): number =>
-      DEAD_ACTION_STATES.has(r.submissionState) ? 1 : 0;
+      r.submissionState === 'failed' ? 1 : 0;
     return [...this.#rows.values()]
       .filter((r) => r.deploymentId === deploymentId && spendsNonce(r, signer, nonce))
       .sort((a, b) => dead(a) - dead(b) || b.createdAt.localeCompare(a.createdAt))
@@ -1156,6 +1121,7 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
     expectedState: SubmissionState,
     patch: {
       submissionState: SubmissionState;
+      ledgerSeq: string | null;
       failureReason: string | null;
       indexedEventRef: string | null;
       updatedAt: string;
@@ -1208,26 +1174,22 @@ export class InMemoryKnomosisActionStore implements KnomosisActionStore {
       .map((r) => structuredClone(r));
   }
 
-  async listInFlightByDeployment(
+  async listAcceptedUpTo(
     deploymentId: string,
+    ledgerSeq: string,
     limit: number,
-    afterActionRecordId?: string,
   ): Promise<KnomosisActionRecordEntity[]> {
-    return (
-      [...this.#rows.values()]
-        .filter(
-          (r) =>
-            r.deploymentId === deploymentId &&
-            r.submissionState !== 'reserving' &&
-            !TERMINAL_SUBMISSION_STATES.has(r.submissionState) &&
-            (afterActionRecordId === undefined || r.actionRecordId > afterActionRecordId),
-        )
-        // Keyset order by the immutable actionRecordId so paging is stable even as the
-        // caller re-marks rows to `pending` between pages (P3).
-        .sort((a, b) => a.actionRecordId.localeCompare(b.actionRecordId))
-        .slice(0, limit)
-        .map((r) => structuredClone(r))
-    );
+    return [...this.#rows.values()]
+      .filter(
+        (r) =>
+          r.deploymentId === deploymentId &&
+          r.submissionState === 'accepted' &&
+          r.ledgerSeq !== null &&
+          BigInt(r.ledgerSeq) <= BigInt(ledgerSeq),
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .slice(0, limit)
+      .map((r) => structuredClone(r));
   }
 
   async listSubmittedRetryable(

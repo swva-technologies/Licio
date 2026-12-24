@@ -64,7 +64,7 @@ apps/api/src/treasury/
 ├── voters.ts                    -- the list of voters: requests, the law pack's rules,
 │                                   and the sweep that has the registrar write roles
 ├── registrar.ts                 -- Licio's one ledger key; it signs `setRole` alone
-├── intents.ts                   -- WS-M.3.1 the 13-state machine of money paid IN:
+├── intents.ts                   -- WS-M.3.1 the 10-state machine of money paid IN:
 │                                   idempotent create vs in-flight-inclusive deposit
 │                                   limits, fail-closed WS-N preflight, quote, signed/
 │                                   attach, reconcile sweep (receipts at finality),
@@ -79,7 +79,7 @@ apps/api/src/treasury/
 ├── budgets.ts                   -- WS-M.3.2a whole-period integer refill + CAS charge, and the cost shown before a proposal
 ├── prohibited-targets.ts        -- fail-closed action-kind classifier (denylist +
 │                                   per-type allowlist; unclassifiable ⇒ reject)
-├── export.ts                    -- WS-M.5.2b versioned accounting export (settled
+├── export.ts                    -- WS-M.5.2b versioned accounting export (final
 │                                   rows only; divergent assets excluded + counted)
 └── scheduler.ts                 -- the WS-M sweeps on the lease-guarded knomosis tick
 
@@ -96,7 +96,7 @@ packages/governance/src/         -- pure WS-M domain math (no I/O):
 ├── ledger-rules.ts              -- a law pack's quorum, threshold, window, delay and
 │                                   grace as the ledger's voting rules
 ├── ledger-vote.ts               -- a proposal's state from the ledger's record and turn
-├── lifecycle.ts                 -- the 13-state payment-intent + 15-edge governance-
+├── lifecycle.ts                 -- the 10-state payment-intent + 15-edge governance-
 │                                   mode transition tables (pure data)
 ├── law-pack-validate.ts         -- structural + real-asset completeness validation +
 │                                   canonical text/hash + fixture execution
@@ -136,7 +136,7 @@ WS-J `restrict` capability:
 | `POST governance/actions/draft` | the whole message for one ledger action: open the room, or open, vote on, cancel or enact a proposal.  It is then signed and goes through `/v1/knomosis/actions/{preflight,submit}` |
 | `GET/POST/DELETE governance/voter` | the caller's place on the list of voters: read, ask to join, leave |
 | `POST governance/proposals/:id/challenge` + `governance/challenges/:id/resolve` | member challenges; legal/capture resolutions = platform; the proposer never self-judges |
-| `GET treasury/export` | steward/platform accounting export (settled only) |
+| `GET treasury/export` | steward/platform accounting export (final only) |
 | `GET governance/audit-chain` | on-demand full-chain integrity verification |
 
 Mode-aware extensions on the shipped paths (`room-governance.ts`):

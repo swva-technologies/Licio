@@ -154,7 +154,10 @@ function ProductionTreasuryView({
       {activeIntentId !== null && intent.data ? (
         <p className="text-sm text-ink-muted" role="status">
           {t('room.treasury.intent.state', 'Deposit status: {state}', {
-            state: intent.data.execution_state.replaceAll('_', ' '),
+            state:
+              intent.data.execution_state === 'pending'
+                ? t('room.ledger.confirming', 'Confirming on Ethereum')
+                : intent.data.execution_state,
           })}
         </p>
       ) : null}

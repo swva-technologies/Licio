@@ -4,7 +4,7 @@
 |---|---|
 | Task | WS-L.1.2d |
 | Status | reviewed draft |
-| Date | 2026-07-06, revised 2026-12-23 for gateway contract 0.14.28 |
+| Date | 2026-07-06, revised 2026-12-24 for gateway contract 0.14.37 |
 | Spec refs | SPEC §17 (hard boundaries), §19.5, §22.2, §23.4/§23.5, §25.6, §30.7 (K0/K2) |
 | Feeds | WS-L.3.1a–c (preflight/submit), WS-L.3.4a–b (reconciliation) |
 
@@ -46,9 +46,8 @@ in scope as potentially compromised or faulty.
   action is forwarded in the ledger's binary encoding. Neither the gateway nor the BFF ever
   holds user keys (`gateway.ts` header contract; SPEC §25.6).
 - **Boundary B3 — gateway event stream → product DB.** Licio does not tail
-  L1; it reads the ledger's log of applied actions by cursor (`ingest.ts`).
-  Events are the only path by which `settled`/`finalized` reach the product
-  DB.
+  L1; it reads the ledger's log of final entries by cursor (`ingest.ts`).
+  Events are the only path by which `finalized` reaches the product DB.
 - **Assets at risk:** treasury funds (deposits, grant payouts, bounty
   contributions), governance integrity (votes, charter
   updates, steward rotations), the accuracy of the product-side financial
@@ -234,7 +233,7 @@ acceptance (optimistic failure mode).
   *before* the preflight token or nonce is consumed (`submitAction`), so
   nothing is burned when the surface is off.
 
-**Residual.** A `protocol_error` verdict marks the record `failed` even
+**Residual.** A refusal marks the record `failed` even
 though a hostile gateway may have applied the action. This is the safe
 direction: when the log then shows it applied, `ingest.ts` ties the event to
 the record and reconciliation (V8) reports "failed record but the ledger
@@ -243,32 +242,30 @@ applied it".
 ### V6 — gateway state desync
 
 **Attack.** The gateway's event stream and Licio's product DB drift apart:
-a cursor gap drops balance/freeze-affecting events; SSE resume or cursor
+an event is lost; an entry that L1 takes back stays in Licio; cursor
 overlap replays events; standing snapshots are read at inconsistent seqs.
 
 **Mitigations.**
 
-- **The 409-gap rebuild-before-resume rule** (`ingest.ts`): a `gap` result
-  (cursor behind the retained window — `GET /v1/events` 409 `{oldestSeq}`
-  in `gateway.ts`) records a **critical** `halted_event_gap`, fires the
-  `knomosis.ingest.gap` alert, and halts; reconciliation halts with it.
-  `rebuildFromSnapshot` then judges every in-flight action by its account's
-  next nonce on the ledger. One whose nonce is unspent goes on; one whose
-  nonce is spent may have been applied in the lost range and is `frozen`, so
-  that no retry can mistake "spent" for "spent on something else". An account
-  that cannot be read leaves the deployment halted.
+- **Final entries, all of them.** `GET /v1/events` serves every entry since the
+  first, and only those L1 has made final. Nothing can be lost from it, and
+  nothing in it can be taken back.
+- **What was accepted and taken back is sent again.** Once the log is final up
+  to an accepted action's `seq` without having finalized it,
+  `reopenTakenBack` (`submission.ts`) returns it to `submitted`. Its nonce
+  makes the second attempt safe.
 - **Duplicate delivery is a no-op** by construction: event ingestion is
   idempotent over the partial unique key
   `(deployment_id, gateway_seq, gateway_index)`
   (`on_chain_event_gateway_key_idx`, `knomosis-gateway.ts`;
   `OnChainEventStore.ingest` returns `inserted: false` and `ingest.ts`
   applies the same transition again, which is a no-op), so resume overlap can
-  never double-apply a `settled` or double-write receipts. The cursor moves
+  never double-apply an action or double-write receipts. The cursor moves
   only past a whole log entry.
 - **State transitions are machine-checked**: events drive
   `applyTransition` through the §23.5 `VALID_SUBMISSION_TRANSITIONS` table
   (`submission.ts`); an out-of-order or contradictory event (e.g.
-  `finalized` → `accepted`) is rejected and logged, never applied.
+  `finalized` → `submitted`) is rejected and logged, never applied.
 - **A spent nonce is not taken as proof of what was applied.** The entry that
   spent it must also show the action's exact money moving (`appliedIn`,
   `ingest.ts`); when it does not, the signer used the nonce elsewhere and the
@@ -276,9 +273,9 @@ overlap replays events; standing snapshots are read at inconsistent seqs.
 - Reads name the log position they reflect (`seq`), so consumers know *at
   which entry* a snapshot was taken — consumed by the watermark rule in V8.
 
-**Residual.** An action frozen by a rebuild moves again only if its event is
-still in the retained window; otherwise an operator settles it by hand from
-the ledger's log.
+**Residual.** For the 13 to 25 minutes before L1 is final, what a room shows
+can still be taken back. Every read says so (`confirming`), and so does the
+room.
 
 ### V7 — an event Licio cannot read
 
@@ -291,12 +288,12 @@ and the product DB silently diverges.
 - **A new contract is refused as a whole**: the client checks the gateway's
   `contractVersion` against the pin before every read (V5), so ingestion of a
   release this build was not tested with does not start.
-- The two event types that settle an action, `nonceAdvanced` and
+- The two event types that finalize an action, `nonceAdvanced` and
   `balanceChanged`, are parsed with their exact schemas
   (`gateway-schemas.ts`). One that does not fit stops ingestion where it is,
   with the `knomosis.ingest.unreadable_event` alert and the cursor unchanged.
 - Events of other types are passed over deliberately: the log is everybody's,
-  and nothing in them can settle one of Licio's actions, which is found by its
+  and nothing in them can finalize one of Licio's actions, which is found by its
   signer's nonce alone.
 - What an unknown event could still have done to a room's money shows up in
   the treasury comparison (V8), which reads the ledger's balance and not the
@@ -322,7 +319,7 @@ as in-flight timing, or by omitting an asset/entity from the comparison.
   carries `lowWatermarkSeq`, so any result is auditable against the cursor it
   was decided at.
 - **In-flight is a named outcome, not a match**: `decideActionReconciliation`
-  returns `in_flight` for `submitted/accepted/settled/challenged/frozen` — these
+  returns `in_flight` for `submitted/accepted` — these
   are excluded from both match and mismatch counts, so timing lag neither
   masks a loss (it is re-checked next sweep; the record stays
   unreconciled) nor spams false criticals.
@@ -382,13 +379,11 @@ Each scenario must exist as an automated test before the K2 exit
    refusal at preflight.
 8. **Lost verdict:** the ledger applies the action and the answer is lost;
    re-run `resubmitPendingActions`. Expect exactly one application, and the
-   record settled by its log entry rather than `failed`.
-9. **Gap-then-resume:** truncate the event window, ingest, expect
-   `halted`/`gap`, a critical `halted_event_gap` and the cursor unchanged;
-   then `rebuildFromSnapshot`, and expect in-flight actions with a spent nonce
-   to be `frozen`.
+   record finalized by its log entry rather than `failed`.
+9. **Taken back:** the ledger accepts an action and L1 takes its entry back
+   (`takeBackLast`). Expect it to be sent again and finalized at its new entry.
 10. **Unreadable event:** a `nonceAdvanced` of another shape. Expect
-    `halted`/`unreadable_event` and the cursor unchanged.
+    `halted` and the cursor unchanged.
 11. **Another contract:** a gateway whose `/v1/info` names another version or
     ledger. Expect every call to be refused.
 

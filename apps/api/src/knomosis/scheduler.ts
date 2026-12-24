@@ -18,7 +18,7 @@ import { ACTION_KILL_SWITCH, killSwitchDecision } from './killswitch.js';
 import { reconcileDeployment } from './reconciliation.js';
 import { type KnomosisServices, simulationDeps } from './services.js';
 import { executeElapsedSimProposals } from './simulation.js';
-import { failStaleReservations, resubmitPendingActions } from './submission.js';
+import { failStaleReservations, reopenTakenBack, resubmitPendingActions } from './submission.js';
 import { finalizeElapsedUnlinks } from './wallet.js';
 
 export const KNOMOSIS_JOB_LEASE = 'knomosis:maintenance';
@@ -56,7 +56,7 @@ export async function runKnomosisTick(
     const all = await services.deployments.list();
     // Active deployments get full maintenance.  An INACTIVE (frozen/retired)
     // deployment that still has FORWARDED, non-terminal actions ALSO needs
-    // ingest/reconcile until they settle — otherwise its finalized/reverted gateway
+    // ingest/reconcile until they settle — otherwise its final gateway
     // events are never consumed, the rows stay open with no receipts, and they keep
     // blocking wallet unlink.  New submits for inactive deployments are already
     // rejected at the HTTP route (WS-L.3.3a).
@@ -69,6 +69,8 @@ export async function runKnomosisTick(
   for (const deployment of deployments) {
     try {
       await ingestGatewayEvents(services, deployment.deploymentId, deployment.chainId);
+      const finalSeq = await services.events.latestGatewaySeq(deployment.deploymentId);
+      if (finalSeq !== null) await reopenTakenBack(services, deployment.deploymentId, finalSeq);
     } catch (error) {
       onError(error, 'event_ingest');
     }
@@ -119,10 +121,6 @@ export async function runKnomosisTick(
             now: services.now,
             log: services.log,
             gateway: services.gateway,
-            catchUp: async () => {
-              await ingestGatewayEvents(services, deployment.deploymentId, deployment.chainId);
-              return services.events.latestGatewaySeq(deployment.deploymentId);
-            },
             submissionPaused,
           },
           deployment.deploymentId,

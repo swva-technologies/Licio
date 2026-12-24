@@ -11,7 +11,7 @@ import type { KnomosisSignedActionType } from '@licio/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import { purgeFinancialWalletData } from '../knomosis/data-rights.js';
-import { type IngestDeps, ingestGatewayEvents, rebuildFromSnapshot } from '../knomosis/ingest.js';
+import { type IngestDeps, ingestGatewayEvents } from '../knomosis/ingest.js';
 import type { CompliancePort, RoomActionDraft } from '../knomosis/ports.js';
 import {
   type PreflightDeps,
@@ -23,6 +23,7 @@ import { canExpandTreasury, reconcileDeployment } from '../knomosis/reconciliati
 import { runKnomosisTick } from '../knomosis/scheduler.js';
 import type { KnomosisActionRecordEntity } from '../knomosis/stores.js';
 import {
+  reopenTakenBack,
   resubmitPendingActions,
   type SubmissionDeps,
   type SubmitActionInput,
@@ -633,17 +634,7 @@ describe('WS-L.3.2 submission + state machine', () => {
 });
 
 describe('WS-L.3.2a a verdict that never came back', () => {
-  const resubmit = (h: Harness) =>
-    resubmitPendingActions(
-      {
-        ...h.fixture.knomosis,
-        catchUp: async () => {
-          await ingest(h);
-          return h.fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT);
-        },
-      },
-      DEPLOYMENT,
-    );
+  const resubmit = (h: Harness) => resubmitPendingActions(h.fixture.knomosis, DEPLOYMENT);
 
   /** Submit a deposit whose answer is lost; `applied` says whether it landed. */
   async function lost(h: Harness, applied: boolean): Promise<KnomosisActionRecordEntity> {
@@ -666,10 +657,15 @@ describe('WS-L.3.2a a verdict that never came back', () => {
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('accepted');
   });
 
-  it('finds an action that was applied in the log, though the retry is refused', async () => {
+  it('waits for the final event of an action that was applied', async () => {
     const h = await setup();
+    h.fixture.gateway.finalSeq = 0n;
     const record = await lost(h, true);
     await resubmit(h);
+    await ingest(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('submitted');
+    h.fixture.gateway.finalSeq = null;
+    await ingest(h);
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
   });
 
@@ -678,15 +674,80 @@ describe('WS-L.3.2a a verdict that never came back', () => {
     const record = await lost(h, false);
     await spendElsewhere(h);
     await resubmit(h);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('submitted');
+    await ingest(h);
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('failed');
   });
 
-  it('decides nothing while the ledger cannot be read', async () => {
+  it('gives up an action the ledger now refuses, and waits out another gateway', async () => {
     const h = await setup();
-    const record = await lost(h, true);
-    h.fixture.gateway.getAccount = async () => ({ kind: 'unavailable', detail: 'down' });
+    const { gateway } = h.fixture;
+    const record = await lost(h, false);
+    const submit = gateway.submitAction.bind(gateway);
+    gateway.submitAction = async () => ({ kind: 'mismatch', detail: 'another contract' });
     await resubmit(h);
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('submitted');
+    gateway.submitAction = submit;
+    gateway.declineNext('InsufficientBudget');
+    await resubmit(h);
+    expect(await stored(h, record.actionRecordId)).toMatchObject({
+      submissionState: 'failed',
+      failureReason: 'gateway declined: InsufficientBudget',
+    });
+  });
+
+  it('fails a new action when the gateway is another one, or its nonce is gone', async () => {
+    const h = await setup();
+    const { gateway } = h.fixture;
+    const submit = gateway.submitAction.bind(gateway);
+    for (const result of [
+      { kind: 'mismatch', detail: 'another contract' },
+      { kind: 'nonce_spent' },
+    ] as const) {
+      gateway.submitAction = async () => result;
+      expect((await submitted(h, await deposit(h))).submissionState).toBe('failed');
+    }
+    gateway.submitAction = submit;
+  });
+});
+
+describe('an entry that L1 takes back', () => {
+  /** What the scheduler does once the final events have been read. */
+  async function reopen(h: Harness): Promise<number> {
+    const { events } = h.fixture.knomosis;
+    const finalSeq = (await events.latestGatewaySeq(DEPLOYMENT)) ?? '0';
+    return reopenTakenBack(h.fixture.knomosis, DEPLOYMENT, finalSeq);
+  }
+
+  it('is sent again, and becomes final where it then is', async () => {
+    const h = await setup();
+    const { gateway, knomosis } = h.fixture;
+    gateway.finalSeq = 0n;
+    const record = await submitted(h, await deposit(h));
+    expect(record).toMatchObject({ submissionState: 'accepted', ledgerSeq: '3' });
+    // Nobody can tell yet: its entry is not final.
+    await ingest(h);
+    expect(await reopen(h)).toBe(0);
+
+    gateway.takeBackLast();
+    gateway.append({ type: 'somethingElse', payload: {} });
+    gateway.finalSeq = 4n;
+    await ingest(h);
+    expect(await reopen(h)).toBe(1);
+    expect(await stored(h, record.actionRecordId)).toMatchObject({
+      submissionState: 'submitted',
+      ledgerSeq: null,
+    });
+    await resubmitPendingActions(knomosis, DEPLOYMENT);
+    expect(await stored(h, record.actionRecordId)).toMatchObject({
+      submissionState: 'accepted',
+      ledgerSeq: '5',
+    });
+    gateway.finalSeq = null;
+    await ingest(h);
+    expect(await reopen(h)).toBe(0);
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
+    expect(h.notified).toEqual(['finalized']);
   });
 });
 
@@ -709,7 +770,7 @@ describe('WS-L.3.3 ingestion', () => {
   it('finalizes an applied action, writes both receipts and tells the member once', async () => {
     const h = await setup();
     const record = await submitted(h, await deposit(h));
-    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', finalized: 1 });
     const after = await stored(h, record.actionRecordId);
     expect(after).toMatchObject({ submissionState: 'finalized', failureReason: null });
     const { events, receipts } = h.fixture.knomosis;
@@ -722,48 +783,35 @@ describe('WS-L.3.3 ingestion', () => {
     const own = await receipts.getByAction(record.actionRecordId, 'private');
     expect(own?.payload).toMatchObject({ signer: '100', nonce: '0' });
     // A second pass takes in nothing.
-    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 0 });
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', finalized: 0 });
     expect(h.notified).toEqual(['finalized']);
   });
 
-  it('settles, without finalizing, what a ledger can still undo', async () => {
+  it('takes in nothing that the ledger can still undo', async () => {
     const h = await setup();
-    h.fixture.gateway.final = false;
+    h.fixture.gateway.finalSeq = 2n;
     const record = await submitted(h, await deposit(h));
-    await ingest(h);
-    expect((await stored(h, record.actionRecordId)).submissionState).toBe('settled');
-    // Its entry is behind the cursor by the time the ledger's word is final.
-    h.fixture.gateway.final = true;
-    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
-    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
-    const { receipts } = h.fixture.knomosis;
-    expect(await receipts.getByAction(record.actionRecordId, 'public')).toMatchObject({
-      finalState: 'finalized',
-    });
-    expect(h.notified).toEqual(['settled', 'finalized']);
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', finalized: 0, cursor: '2' });
+    expect((await stored(h, record.actionRecordId)).submissionState).toBe('accepted');
+    expect(h.notified).toEqual([]);
   });
 
-  it('finalizes on the next pass an action whose receipts could not be written', async () => {
+  it('writes on the next pass the receipts that could not be written', async () => {
     const h = await setup();
-    h.fixture.gateway.final = false;
     const record = await submitted(h, await deposit(h));
-    await ingest(h);
-    h.fixture.gateway.final = true;
     const { receipts } = h.fixture.knomosis;
     const upsert = vi.spyOn(receipts, 'upsert').mockRejectedValueOnce(new Error('store down'));
     await expect(ingest(h)).rejects.toThrow('store down');
     upsert.mockRestore();
     await ingest(h);
-    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
     for (const kind of ['public', 'private'] as const) {
       expect(await receipts.getByAction(record.actionRecordId, kind)).toMatchObject({
         finalState: 'finalized',
       });
     }
-    expect(h.notified).toEqual(['settled', 'finalized']);
   });
 
-  it('settles an action whose verdict lands while its event is taken in', async () => {
+  it('finalizes an action whose verdict lands while its event is taken in', async () => {
     const h = await setup();
     const record = await submitted(h, await deposit(h));
     const { actions, events } = h.fixture.knomosis;
@@ -772,13 +820,14 @@ describe('WS-L.3.3 ingestion', () => {
     events.ingest = async (event) => {
       await actions.updateIfState(record.actionRecordId, 'submitted', {
         submissionState: 'accepted',
+        ledgerSeq: '3',
         failureReason: null,
         indexedEventRef: null,
         updatedAt: record.updatedAt,
       });
       return store(event);
     };
-    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 1 });
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', finalized: 1 });
     expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
     expect(h.notified).toEqual(['finalized']);
   });
@@ -856,7 +905,7 @@ describe('WS-L.3.3 ingestion', () => {
   ])('halts, and stores nothing, on a %s that does not read (R9-1)', async (type, payload) => {
     const h = await setup();
     h.fixture.gateway.append({ type, payload });
-    expect(await ingest(h)).toMatchObject({ kind: 'halted', reason: 'unreadable_event' });
+    expect(await ingest(h)).toMatchObject({ kind: 'halted' });
     expect(h.alerts).toEqual(['knomosis.ingest.unreadable_event']);
     expect(await h.fixture.knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBeNull();
   });
@@ -865,7 +914,7 @@ describe('WS-L.3.3 ingestion', () => {
     const h = await setup();
     h.fixture.gateway.append({ type: 'somethingNew', payload: { any: 'thing' } });
     await spendElsewhere(h);
-    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 0 });
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', finalized: 0 });
     expect(await h.fixture.knomosis.events.listByDeployment(DEPLOYMENT, 10)).toEqual([]);
   });
 
@@ -881,63 +930,9 @@ describe('WS-L.3.3 ingestion', () => {
     const h = await setup();
     await submitted(h, await deposit(h));
     await purgeFinancialWalletData(h.fixture.knomosis, h.userId);
-    expect(await ingest(h)).toMatchObject({ kind: 'ok', settled: 0 });
+    expect(await ingest(h)).toMatchObject({ kind: 'ok', finalized: 0 });
     await reconcileDeployment(h.fixture.knomosis, DEPLOYMENT);
     expect((await canExpandTreasury(h.fixture.knomosis, DEPLOYMENT)).allowed).toBe(true);
-  });
-});
-
-describe('WS-L.3.3a a gap in the log', () => {
-  it('halts until a rebuild, which freezes only what the lost range can have touched', async () => {
-    const h = await setup();
-    const { gateway, knomosis } = h.fixture;
-    const spent = await submitted(h, await deposit(h));
-    const waiting = actionRecord(await depositMessage(gateway));
-    await knomosis.actions.insert(waiting);
-    gateway.truncateWindow('1000');
-
-    expect(await ingest(h)).toMatchObject({ kind: 'halted', reason: 'gap' });
-    expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(false);
-    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ halted: true });
-
-    // A rebuild that cannot see the ledger changes nothing.
-    gateway.offline = true;
-    await expect(rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT)).rejects.toThrow('unreadable');
-    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ halted: true });
-    gateway.offline = false;
-
-    expect(await rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT)).toEqual({ frozen: 1 });
-    expect((await stored(h, spent.actionRecordId)).submissionState).toBe('frozen');
-    expect((await stored(h, waiting.actionRecordId)).submissionState).toBe('submitted');
-    expect(await reconcileDeployment(knomosis, DEPLOYMENT)).toMatchObject({ halted: false });
-    // The cursor sits just before the oldest entry retained.
-    expect(await knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBe('999');
-  });
-
-  it('settles a frozen action whose event was retained after all', async () => {
-    const h = await setup();
-    const { gateway, knomosis } = h.fixture;
-    const record = await submitted(h, await deposit(h));
-    gateway.truncateWindow('3'); // the deposit's own entry is the third
-    await ingest(h);
-    await rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT);
-    await ingest(h);
-    expect((await stored(h, record.actionRecordId)).submissionState).toBe('finalized');
-    expect(await knomosis.events.latestGatewaySeq(DEPLOYMENT)).toBe('3');
-  });
-
-  it('judges the WHOLE in-flight set, not a first page of it (P3)', async () => {
-    const h = await setup();
-    const { gateway, knomosis } = h.fixture;
-    const message = await depositMessage(gateway);
-    for (let n = 0; n < 1_200; n += 1) {
-      await knomosis.actions.insert(actionRecord({ ...message, nonce: `${n}` }));
-    }
-    gateway.getAccount = async () => ({
-      kind: 'ok',
-      value: { actorId: '100', signerAddress: null, nextNonce: '1200', seq: '2' },
-    });
-    expect(await rebuildFromSnapshot(h.ingestDeps, DEPLOYMENT)).toEqual({ frozen: 1_200 });
   });
 });
 
@@ -952,7 +947,6 @@ describe('WS-L.3.4 reconciliation', () => {
       matched: 1,
       mismatched: 0,
       inFlight: 0,
-      halted: false,
     });
     expect((await stored(h, record.actionRecordId)).reconciliationState).toBe('matched');
     expect((await canExpandTreasury(knomosis, DEPLOYMENT)).allowed).toBe(true);

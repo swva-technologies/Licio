@@ -85,13 +85,10 @@ describe('reconciliation decision math (WS-L.3.4a/b)', () => {
     // Nothing is decided before finality.
     ['submitted', false, null, 'in_flight'],
     ['accepted', false, null, 'in_flight'],
-    ['settled', true, 'settled', 'in_flight'],
-    // Settled for good: the ledger event AND the receipt must both say so.
+    // Final: the ledger event AND the receipt must both say so.
     ['finalized', true, 'finalized', 'match'],
     ['finalized', false, 'finalized', 'mismatch'],
     ['finalized', true, null, 'mismatch'],
-    ['finalized', true, 'reverted', 'mismatch'],
-    ['reverted', true, 'reverted', 'match'],
     // Never applied: neither may exist.
     ['failed', false, null, 'match'],
     ['failed', true, null, 'mismatch'],
@@ -151,8 +148,6 @@ describe('reconciliation decision math (WS-L.3.4a/b)', () => {
       eventSource: 'gateway',
       gatewaySeq: '1',
       gatewayIndex: 0,
-      reorgState: 'confirmed',
-      reorgDetectedAt: null,
       indexedAt: new Date().toISOString(),
     });
     const record = baseAction({ indexedEventRef: event.record.eventId }, { amount: '0' });
@@ -338,9 +333,10 @@ describe('ports (WS-L.3.1b / §19.1 region)', () => {
 describe('submission state machine + resubmit (WS-L.3.2)', () => {
   it('the transition table is terminal-correct', () => {
     expect(VALID_SUBMISSION_TRANSITIONS.finalized).toHaveLength(0);
-    expect(VALID_SUBMISSION_TRANSITIONS.reverted).toHaveLength(0);
     expect(VALID_SUBMISSION_TRANSITIONS.failed).toHaveLength(0);
     expect(canTransitionSubmissionState('submitted', 'accepted')).toBe(true);
+    // L1 can take back what is not final: the action is sent again.
+    expect(canTransitionSubmissionState('accepted', 'submitted')).toBe(true);
     expect(canTransitionSubmissionState('finalized', 'submitted')).toBe(false);
   });
 
@@ -422,7 +418,7 @@ describe('submission fail-closed paths (WS-L.3.2)', () => {
     expect((await store.getByPaymentIntentId(INTENT))?.actionRecordId).toBe('a1');
 
     // A DEAD attempt releases the intent.  `retryIntent` re-arms a
-    // failed/reverted intent (`failed|reverted → created`) and the next attempt
+    // failed intent (`failed → created`) and the next attempt
     // mints a REPLACEMENT under its OWN fresh key (W14) — an index spanning every
     // state would collide with the corpse and replay it, stranding the retry.
     const attempt0 = await store.getById('a1');
@@ -1018,7 +1014,7 @@ describe('scheduler error + lease handling', () => {
     };
     await runKnomosisTick(fixture.knomosis);
     // The frozen-but-in-flight deployment is STILL ingested/reconciled so its
-    // finalized/reverted events settle and stop pinning the wallet's unlink…
+    // final events settle it and stop pinning the wallet's unlink…
     expect(reconciled.has(depId)).toBe(true);
     // …but resubmission (a NEW forward to the gateway) is NOT run for it — freezing
     // the deployment stops new forwarding even for its in-flight actions (J2).
@@ -1153,8 +1149,6 @@ describe('in-memory store adapters + services getter', () => {
       eventSource: 'gateway',
       gatewaySeq: '5',
       gatewayIndex: 0,
-      reorgState: 'pending',
-      reorgDetectedAt: null,
       indexedAt: new Date().toISOString(),
     });
     // F3: latestGatewaySeq is the RECORDED, group-atomic watermark — NOT the raw

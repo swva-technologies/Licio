@@ -34,6 +34,8 @@ const COMMONS = 'c0000000-0000-4000-8000-000000000000';
 const WSQ_BOUNDARY = 14;
 /** The migration that retires `halted_unsupported_version`. */
 const HALT_RETIRED_IN = '0131_ledger_treasury_and_actions';
+/** The migration that retires `settled`: accepted, yet not final. */
+const SETTLED_RETIRED_IN = '0133_ledger_actions_in_real_time';
 
 interface JournalEntry {
   idx: number;
@@ -165,6 +167,11 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     for (const tag of tags.slice(WSQ_BOUNDARY)) {
       applying = tag;
       if (tag === HALT_RETIRED_IN) await seedRetiredHalts(userId);
+      if (tag === SETTLED_RETIRED_IN) {
+        await client.unsafe(
+          `UPDATE knomosis.knomosis_action_record SET submission_state = 'settled' WHERE action_record_id = '${haltedAction}'`,
+        );
+      }
       for (const stmt of await readStatements(tag)) await client.unsafe(stmt);
     }
     applying = '';
@@ -220,6 +227,13 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     );
     // Both halts stay on record; the match after them leaves nothing open.
     expect(results.map((r) => r['outcome'])).toEqual(['mismatch', 'mismatch', 'match']);
+  });
+
+  it('sends again an action that had settled without becoming final', async () => {
+    const [action] = await client.unsafe(
+      `SELECT submission_state, ledger_seq FROM knomosis.knomosis_action_record WHERE action_record_id = '${haltedAction}'`,
+    );
+    expect(action).toMatchObject({ submission_state: 'submitted', ledger_seq: null });
   });
 
   it('seeds the Commons room idempotently', async () => {

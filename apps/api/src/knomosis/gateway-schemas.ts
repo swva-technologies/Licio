@@ -18,12 +18,14 @@ export const gatewayVerdictSchema = z
   .object({
     accepted: z.boolean(),
     verdict: z.enum(['Ok', 'NotAdmissible', 'ParseError', 'Busy']),
-    reason: z.string().nullish(),
+    reason: z.string().nullable(),
+    /** The entry the action has in the log, if it was accepted. */
+    seq: integer.nullable(),
   })
   // FAIL CLOSED on a contradiction: an `accepted` that disagrees with the
   // verdict never advances an action.
-  .refine((v) => v.accepted === (v.verdict === 'Ok'), {
-    message: '`accepted` must match `verdict === "Ok"`',
+  .refine((v) => v.accepted === (v.verdict === 'Ok') && v.accepted === (v.seq !== null), {
+    message: '`accepted` and `seq` must match `verdict === "Ok"`',
   });
 
 export const gatewayAccountSchema = z.object({
@@ -35,7 +37,7 @@ export const gatewayAccountSchema = z.object({
 
 export const gatewayBalanceListSchema = z.object({
   actorId: integer,
-  balances: z.array(z.object({ resource: integer, amount: integer, seq: integer })),
+  balances: z.array(z.object({ resource: integer, amount: integer })),
   seq: integer,
 });
 
@@ -87,6 +89,8 @@ export const gatewayProposalSchema = z.object({
   reject: count,
   abstain: count,
   outcome: z.enum(['pending', 'enacted', 'cancelled']),
+  /** Whether an entry that L1 can still take back wrote some of this. */
+  confirming: z.boolean(),
 });
 export type GatewayProposal = z.infer<typeof gatewayProposalSchema>;
 
@@ -112,11 +116,7 @@ export const balanceChangedSchema = z.object({
   newValue: integer,
 });
 
-/** The one member of a 409 problem that Licio needs. */
-export const gatewayGapSchema = z.object({ oldestSeq: integer });
-
 export const gatewayInfoSchema = z.object({
   contractVersion: z.string().min(1).max(32),
   deploymentId: z.string(),
-  okAdmissionStage: z.enum(['Received', 'LocallyAdmitted', 'Sequenced', 'Finalized']),
 });

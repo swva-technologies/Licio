@@ -110,7 +110,7 @@ Mitigations (containment — Licio treats the runtime as untrusted input):
 
 **Scenario.** A replayed, duplicated, or reordered gateway event re-applies a
 state transition (e.g. a second `finalized` for a payout) or resurrects a
-reverted action.
+failed action.
 
 **L: med** (any at-least-once stream produces duplicates on resume).
 **I: med** (state confusion, double receipts; funds move on-chain, not here).
@@ -121,16 +121,14 @@ Mitigations:
   partial-unique key — no drop, no duplicate on cursor resume (`ingest.ts`
   header contract; `packages/db/src/schema/knomosis-gateway.ts`).
 - Replayed events that would move a record backwards are rejected by the
-  §23.5 state machine: `finalized`/`reverted`/`failed` are terminal and
+  §23.5 state machine: `finalized` and `failed` are terminal and
   invalid transitions are logged and refused (`submission.ts`
   `VALID_SUBMISSION_TRANSITIONS`, `applyTransition`).
-- A cursor **gap** (409 `{oldestSeq}`) is treated as loss of an unknown range
-  of possibly balance-affecting events: reconciliation halts, a critical
-  divergence is recorded, and the cursor advances only after
-  `rebuildFromSnapshot` has judged every in-flight action (`ingest.ts`).
-- An event settles an action only when it spent the action's signer and nonce
+- The log has every entry since the first and only final ones, so none is ever
+  missing and none is taken back.
+- An event finalizes an action only when it spent the action's signer and nonce
   and its entry moved the action's exact money (`ingest.ts` `appliedIn`), so an
-  entry for something else can never settle it.
+  entry for something else can never finalize it.
 
 ### 2.3 Signature forgery
 

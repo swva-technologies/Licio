@@ -9,10 +9,12 @@
 // live action here per nonce.
 //
 // The gateway answers with the ledger's verdict: acceptance advances the record
-// to `accepted`; `settled`/`finalized` come from the event stream (ingest.ts),
-// which also decides an action whose verdict never arrived.  An OUTAGE leaves
-// the record `submitted` for the scheduler, which forwards the same bytes again:
-// the nonce makes that safe however far the first attempt got.
+// to `accepted`, with the entry the action has in the ledger's log.  Everybody
+// sees it from then on, and L1 can still take it back for some minutes, so
+// `finalized` comes from the final events (ingest.ts), which also decide an
+// action whose verdict never arrived.  An OUTAGE leaves the record `submitted`
+// for the scheduler, which forwards the same bytes again, and so does an entry
+// that L1 took back: the nonce makes that safe however far an attempt got.
 
 import { decCompare } from '@licio/governance';
 import type { KnomosisReasonCode, KnomosisSignedActionType, SubmissionState } from '@licio/shared';
@@ -60,12 +62,11 @@ import type {
   KnomosisActionStore,
   WalletActorMappingStore,
 } from './stores.js';
-import { DEAD_ACTION_STATES } from './stores.js';
 import { resolveWalletRiskState } from './wallet-risk-resolve.js';
 
 // ---------------------------------------------------------------------------
 // The §23.5 state machine (WS-L.3.2b).  Invalid transitions are rejected and
-// logged; `finalized`, `reverted`, and `failed` are terminal.
+// logged; `finalized` and `failed` are terminal.
 // ---------------------------------------------------------------------------
 
 export const VALID_SUBMISSION_TRANSITIONS: Readonly<
@@ -77,13 +78,10 @@ export const VALID_SUBMISSION_TRANSITIONS: Readonly<
   reserving: ['submitted', 'failed'],
   // An event can be the first news of an action: the log is read by its own
   // loop, and a lost verdict leaves the record `submitted`.
-  submitted: ['accepted', 'settled', 'finalized', 'failed', 'frozen'],
-  accepted: ['settled', 'finalized', 'challenged', 'reverted', 'frozen', 'failed'],
-  settled: ['finalized', 'challenged', 'reverted', 'frozen'],
-  challenged: ['settled', 'reverted', 'frozen'],
-  frozen: ['accepted', 'settled', 'finalized', 'challenged', 'reverted', 'failed'],
+  submitted: ['accepted', 'finalized', 'failed'],
+  // Back to `submitted` when L1 took its entry out of the log.
+  accepted: ['submitted', 'finalized', 'failed'],
   finalized: [],
-  reverted: [],
   failed: [],
 };
 
@@ -200,7 +198,7 @@ function replayOf(record: KnomosisActionRecordEntity): SubmitActionOutcome {
  * submitted-only, so it will never reach the gateway (a crashed prior attempt),
  * or it is a concurrent in-flight attempt that has not advanced yet.  Presenting
  * it as an ok replay lets the deposit flow bind a never-forwarded reservation to
- * the intent (`attachIntentSubmission` rejects only failed/reverted), settling it
+ * the intent (`attachIntentSubmission` rejects only failed ones), settling it
  * against a transfer that never happened and stranding it on the stale-reservation
  * sweep.  Return a RETRYABLE error instead: a fresh attempt (or the sweep
  * reclaiming this row to `failed`) makes progress, and attach also refuses a
@@ -571,6 +569,7 @@ export async function submitAction(
     // what the user saw and signed (WS-L.3.4c / O2).
     preflightSummary: buildHumanSummary(actionType, room.name, message),
     submissionState: 'reserving',
+    ledgerSeq: null,
     failureReason: null,
     indexedEventRef: null,
     reconciliationState: 'pending',
@@ -604,7 +603,7 @@ export async function submitAction(
       signer.toString(),
       nonce.toString(),
     );
-    if (holder !== undefined && !DEAD_ACTION_STATES.has(holder.submissionState)) {
+    if (holder !== undefined && holder.submissionState !== 'failed') {
       return {
         ok: false,
         status: 409,
@@ -714,7 +713,7 @@ export async function submitAction(
     };
   }
 
-  const outcome = await forwardToGateway(deps, gateway, submitted, null);
+  const outcome = await forwardToGateway(deps, gateway, submitted, 'first');
   return {
     ok: true,
     actionRecordId: record.actionRecordId,
@@ -728,26 +727,22 @@ export async function submitAction(
 /**
  * Forward one record to the gateway and apply the verdict.
  *
- * `earlier` says how to settle a refusal of an action that was sent BEFORE and
- * whose verdict was lost: the ledger refuses a spent nonce, so a refusal can
- * mean the first attempt was applied.  Null for a first attempt, where a
- * refusal is simply final.
+ * An `again` attempt follows one whose verdict was lost, or whose entry L1 took
+ * back.  Its nonce can then be spent by the action itself, so `nonce_spent` says
+ * nothing yet: the final event with that nonce does (ingest.ts), and it is still
+ * to come, because a nonce was unspent when the preflight token was issued and
+ * the token lives for a shorter time than an entry needs to become final.
  */
 export async function forwardToGateway(
   deps: Pick<SubmissionDeps, 'actions' | 'now' | 'log'>,
   gateway: KnomosisGateway,
   record: KnomosisActionRecordEntity,
-  earlier: LostVerdictPort | null,
+  attempt: 'first' | 'again',
 ): Promise<{
   state: SubmissionState;
   reasonCode: KnomosisReasonCode | null;
   humanMessage: string | null;
 }> {
-  const retried = {
-    state: 'submitted',
-    reasonCode: 'GATEWAY_UNAVAILABLE',
-    humanMessage: 'The gateway is temporarily unavailable; the action will be retried.',
-  } as const;
   const action = parseLedgerAction(record.signedAction.ledger);
   const result = await gateway.submitAction({
     signedAction: { ...action, signature: ledgerSignatureBytes(record.signedAction.signature) },
@@ -756,55 +751,35 @@ export async function forwardToGateway(
     idempotencyKey: record.actionRecordId,
   });
   if (result.kind === 'accepted') {
-    await applyTransition(deps, record, 'accepted', null);
+    await applyTransition(deps, { ...record, ledgerSeq: result.seq }, 'accepted', null);
     return { state: 'accepted', reasonCode: null, humanMessage: null };
   }
-  if (result.kind === 'unavailable') {
-    deps.log('knomosis.gateway.unavailable', { detail: result.detail });
-    return retried;
-  }
-  if (earlier !== null && !(await earlier.neverApplied(action))) return retried;
-  if (result.kind === 'declined') {
-    await applyTransition(deps, record, 'failed', `gateway declined: ${result.reason}`);
+  if (
+    result.kind === 'unavailable' ||
+    (attempt === 'again' && (result.kind === 'nonce_spent' || result.kind === 'mismatch'))
+  ) {
+    deps.log('knomosis.gateway.no_verdict', { ...result });
     return {
-      state: 'failed',
-      reasonCode: 'POLICY_CONFLICT',
-      humanMessage: 'The Knomosis ledger declined this action.',
+      state: 'submitted',
+      reasonCode: 'GATEWAY_UNAVAILABLE',
+      humanMessage: 'The gateway is temporarily unavailable; the action will be retried.',
     };
   }
-  // The request was not understood: FAIL CLOSED (never optimistic).
-  await applyTransition(deps, record, 'failed', `gateway protocol error: ${result.detail}`);
+  // FAIL CLOSED (never optimistic).
+  if (result.kind === 'mismatch') {
+    await applyTransition(deps, record, 'failed', `gateway mismatch: ${result.detail}`);
+    return {
+      state: 'failed',
+      reasonCode: 'GATEWAY_UNAVAILABLE',
+      humanMessage: 'The gateway did not accept the request; the action was not executed.',
+    };
+  }
+  const reason = result.kind === 'nonce_spent' ? 'its nonce is spent' : result.reason;
+  await applyTransition(deps, record, 'failed', `gateway declined: ${reason}`);
   return {
     state: 'failed',
-    reasonCode: 'GATEWAY_UNAVAILABLE',
-    humanMessage: 'The gateway did not accept the request; the action was not executed.',
-  };
-}
-
-export interface LostVerdictPort {
-  /** Whether it is certain that no attempt at this action was applied. */
-  neverApplied(action: { signer: bigint; nonce: bigint }): Promise<boolean>;
-}
-
-/**
- * Settle a lost verdict from the ledger itself.  While the account's next nonce
- * is still the action's, nothing was applied over it.  Once the nonce is spent,
- * its log entry says by what: when the events up to that reading have been taken
- * in and none of them advanced the record, another action spent it.
- */
-export function lostVerdictFromLedger(
-  gateway: KnomosisGateway,
-  /** Take in events; the position reached. */
-  catchUp: () => Promise<string | null>,
-): LostVerdictPort {
-  return {
-    neverApplied: async ({ signer, nonce }) => {
-      const account = await gateway.getAccount(signer.toString());
-      if (account.kind !== 'ok') return false;
-      if (BigInt(account.value.nextNonce) <= nonce) return true;
-      const reached = await catchUp();
-      return reached !== null && BigInt(reached) >= BigInt(account.value.seq);
-    },
+    reasonCode: 'POLICY_CONFLICT',
+    humanMessage: 'The Knomosis ledger declined this action.',
   };
 }
 
@@ -829,6 +804,7 @@ export async function applyTransition(
   // newer state (WS-L.3.2b).
   const updated = await deps.actions.updateIfState(record.actionRecordId, record.submissionState, {
     submissionState: to,
+    ledgerSeq: record.ledgerSeq,
     failureReason: failureReason ?? record.failureReason,
     indexedEventRef: record.indexedEventRef,
     updatedAt: new Date(deps.now()).toISOString(),
@@ -843,12 +819,30 @@ export async function applyTransition(
   return updated;
 }
 
-/** Scheduler sweep: re-forward `submitted` records after a gateway outage. */
+/** Scheduler sweep: every final entry up to `finalSeq` has been read, so an
+ *  action that was accepted at or before it and is not finalized has lost its
+ *  place in the log.  It goes back to `submitted`, and is sent again. */
+export async function reopenTakenBack(
+  deps: Pick<SubmissionDeps, 'actions' | 'now' | 'log'>,
+  deploymentId: string,
+  finalSeq: string,
+  limit = 50,
+): Promise<number> {
+  let reopened = 0;
+  for (const record of await deps.actions.listAcceptedUpTo(deploymentId, finalSeq, limit)) {
+    if (await applyTransition(deps, { ...record, ledgerSeq: null }, 'submitted', null)) {
+      deps.log('knomosis.action.taken_back', { action_record_id: record.actionRecordId });
+      reopened += 1;
+    }
+  }
+  return reopened;
+}
+
+/** Scheduler sweep: forward `submitted` records again, after a gateway outage or
+ *  when L1 took their entry back. */
 export async function resubmitPendingActions(
   deps: Pick<SubmissionDeps, 'actions' | 'now' | 'log'> & {
     gateway: () => KnomosisGateway | null;
-    /** Take in the deployment's events; the log position reached. */
-    catchUp: () => Promise<string | null>;
     /** WS-L.3.5c: skip forwarding a record whose submission is paused — the
      *  crypto flag is off, or the `action_submission` OR the action-type-specific
      *  (treasury_execution / governance_voting) kill switch is engaged for its
@@ -864,7 +858,6 @@ export async function resubmitPendingActions(
 ): Promise<number> {
   const gateway = deps.gateway();
   if (gateway === null) return 0;
-  const earlier = lostVerdictFromLedger(gateway, deps.catchUp);
   const pending = await deps.actions.listSubmittedRetryable(deploymentId, limit);
   let forwarded = 0;
   for (const record of pending) {
@@ -876,7 +869,7 @@ export async function resubmitPendingActions(
       (await deps.submissionPaused(record.roomId, record.actionType, record.actorUserId))
     )
       continue;
-    await forwardToGateway(deps, gateway, record, earlier);
+    await forwardToGateway(deps, gateway, record, 'again');
     forwarded += 1;
   }
   return forwarded;

@@ -345,7 +345,6 @@ export const EVENT_FIXTURES: Readonly<Record<EventTopic, Record<string, unknown>
     chain_id: 1,
     block_number: 19_000_000,
     onchain_event_type: 'GrantExecuted',
-    reorg_state: 'confirmed',
     privacy_classification: 'sensitive',
     retention_tier: 'account_active',
   },

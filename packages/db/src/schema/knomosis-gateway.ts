@@ -86,12 +86,6 @@ export type KnomosisDeploymentRow = typeof knomosisDeployments.$inferSelect;
 
 export const eventSourceEnum = knomosisSchema.enum('knomosis_event_source', ['chain', 'gateway']);
 
-export const reorgStateEnum = knomosisSchema.enum('knomosis_reorg_state', [
-  'pending',
-  'confirmed',
-  'reorged',
-]);
-
 export const onChainEvents = knomosisSchema.table(
   'on_chain_event',
   {
@@ -110,8 +104,6 @@ export const onChainEvents = knomosisSchema.table(
     eventSource: eventSourceEnum('event_source').notNull(),
     gatewaySeq: bigint('gateway_seq', { mode: 'bigint' }),
     gatewayIndex: integer('gateway_index'),
-    reorgState: reorgStateEnum('reorg_state').notNull().default('pending'),
-    reorgDetectedAt: instant('reorg_detected_at'),
     indexedAt: instant('indexed_at').notNull().defaultNow(),
   },
   (t) => [
@@ -157,11 +149,7 @@ export const submissionStateEnum = knomosisSchema.enum('knomosis_submission_stat
   'reserving',
   'submitted',
   'accepted',
-  'settled',
   'finalized',
-  'challenged',
-  'reverted',
-  'frozen',
   'failed',
 ]);
 
@@ -199,6 +187,9 @@ export const knomosisActionRecords = knomosisSchema.table(
      *  actually shown before signing (WS-L.3.4c / O2).  Nullable for pre-O2 rows. */
     preflightSummary: text('preflight_summary'),
     submissionState: submissionStateEnum('submission_state').notNull().default('submitted'),
+    /** The entry the ledger gave it when it accepted it; L1 can still take the
+     *  entry back.  Null before that, and again once it was taken back. */
+    ledgerSeq: bigint('ledger_seq', { mode: 'bigint' }),
     failureReason: text('failure_reason'),
     indexedEventRef: uuid('indexed_event_ref').references(() => onChainEvents.eventId, {
       onDelete: 'set null',
@@ -220,14 +211,12 @@ export const knomosisActionRecords = knomosisSchema.table(
     uniqueIndex('knomosis_action_idem_idx').on(t.actorUserId, t.idempotencyKey),
     // ONE LIVE action per intent (migration 0089, the mirror of 0087's one
     // intent per action).  Partial twice over: a direct action carries no
-    // intent, and a dead attempt (`failed`/`reverted`) has released the intent
+    // intent, and a dead attempt (`failed`) has released the intent
     // for `retryIntent`, so it releases the index too — otherwise the retry's
     // replacement collides with the corpse and replays it.
     uniqueIndex('knomosis_action_intent_uq')
       .on(t.paymentIntentId)
-      .where(
-        sql`${t.paymentIntentId} IS NOT NULL AND ${t.submissionState} NOT IN ('failed', 'reverted')`,
-      ),
+      .where(sql`${t.paymentIntentId} IS NOT NULL AND ${t.submissionState} <> 'failed'`),
     // ONE LIVE action per ledger nonce: a signer's nonce admits one action, so a
     // second one signed over it could never be applied.  It is also how a ledger
     // event finds its action.  A dead attempt never spent the nonce.
@@ -237,9 +226,13 @@ export const knomosisActionRecords = knomosisSchema.table(
         sql`(${t.signedAction} #>> '{ledger,message,signer}')`,
         sql`(${t.signedAction} #>> '{ledger,message,nonce}')`,
       )
-      .where(sql`${t.submissionState} NOT IN ('failed', 'reverted')`),
+      .where(sql`${t.submissionState} <> 'failed'`),
     index('knomosis_action_room_idx').on(t.roomId),
     index('knomosis_action_state_idx').on(t.submissionState, t.deploymentId),
+    check(
+      'knomosis_action_ledger_seq_check',
+      sql`${t.submissionState} <> 'accepted' OR ${t.ledgerSeq} IS NOT NULL`,
+    ),
   ],
 );
 export type KnomosisActionRecordRow = typeof knomosisActionRecords.$inferSelect;
@@ -487,9 +480,6 @@ export type GovernanceAuditLogRow = typeof governanceAuditLogs.$inferSelect;
 export const reconciliationOutcomeEnum = knomosisSchema.enum('knomosis_reconciliation_outcome', [
   'match',
   'mismatch',
-  // A gateway event-retention gap: an unknown range was lost, so reconciliation
-  // HALTS until `rebuildFromSnapshot` re-anchors.
-  'halted_event_gap',
 ]);
 
 export const divergenceSeverityEnum = knomosisSchema.enum('knomosis_divergence_severity', [

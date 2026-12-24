@@ -827,14 +827,14 @@ Generate a deposit receipt after the transaction reaches finality (confirmed by 
 **Testing:**
 - Unit: Receipt generated with correct fields after reconciliation confirmation.
 - Unit: Dashboard balance does not update on submission alone.
-- Integration: Full deposit lifecycle: preview -> sign -> submit -> pending -> confirmed -> receipt generated -> dashboard updated.
+- Integration: Full deposit lifecycle: preview -> sign -> submit -> pending -> finalized -> receipt generated -> dashboard updated.
 - Integration: Receipt appears in user wallet activity and room audit log.
 
 **Security considerations:**
 - Updating balances before reconciliation confirmation risks displaying phantom balances, especially during chain reorganizations. Balance updates must follow the reconciliation engine.
-- On a `confirmed -> reorged` transition (WS-L.3.3b) the dashboard balance must roll back and any prematurely shown receipt is withdrawn with a user notice.
+- A deposit stays `pending` until the ledger's entry is final (WS-L.3.3b), so no balance or receipt is ever withdrawn.
 
-**Dependencies:** WS-M.2.2b, WS-L.3.4a (reconciliation), WS-L.3.3b (reorg detection).
+**Dependencies:** WS-M.2.2b, WS-L.3.4a (reconciliation), WS-L.3.3b (finality).
 
 ---
 
@@ -905,9 +905,9 @@ Implement the reservation sub-ledger that backs cap enforcement. When a spend pr
 
 **Security considerations:**
 - Without reservations, two proposals each under the cap can both execute and jointly drain past it (TOCTOU). The reservation ledger closes this window.
-- Release on revert must be idempotent so a reorg replay cannot release more than was reserved.
+- Release must be idempotent so a repeated failure cannot release more than was reserved.
 
-**Dependencies:** WS-M.2.3a, WS-M.4.2d (approval signal), WS-M.4.3b (execution), WS-L.3.4a (reconciliation), WS-L.3.3b (reorg/revert).
+**Dependencies:** WS-M.2.3a, WS-M.4.2d (approval signal), WS-M.4.3b (execution), WS-L.3.4a (reconciliation), WS-L.3.3b (finality).
 
 ---
 
@@ -1204,14 +1204,14 @@ Ensure that user withdrawals and remediation actions remain available where safe
 **Ref:** Section 22.2
 
 **Description:**
-Define the `PaymentIntent` entity with all fields from the data model: `payment_intent_id` (UUID PK), `user_id` (FK to User), `room_id` (FK to Room), `target_type` (enum: `treasury_deposit`, `bounty_contribution`, `grant_payout`, `steward_compensation`), `target_id` (FK to the target entity), `asset` (asset identifier), `amount` (numeric, with precision appropriate for crypto assets), `jurisdiction_state` (enum: `allowed`, `restricted`, `blocked`), `compliance_state` (enum: `pending`, `cleared`, `flagged`, `blocked`), `quote_ref` (JSONB reference to fee/rate quote), `expiration` (timestamptz), `execution_state` (enum: `created`, `preflighted`, `quoted`, `signed`, `submitted`, `pending`, `confirmed`, `finalized`, `reverted`, `reorged`, `disputed`, `abandoned`, `failed`), `receipt_ref` (JSONB reference to the receipt, populated after finalization). The schema lives in the Knomosis bounded context.
+Define the `PaymentIntent` entity with all fields from the data model: `payment_intent_id` (UUID PK), `user_id` (FK to User), `room_id` (FK to Room), `target_type` (enum: `treasury_deposit`, `bounty_contribution`, `grant_payout`, `steward_compensation`), `target_id` (FK to the target entity), `asset` (asset identifier), `amount` (numeric, with precision appropriate for crypto assets), `jurisdiction_state` (enum: `allowed`, `restricted`, `blocked`), `compliance_state` (enum: `pending`, `cleared`, `flagged`, `blocked`), `quote_ref` (JSONB reference to fee/rate quote), `expiration` (timestamptz), `execution_state` (enum: `created`, `preflighted`, `quoted`, `signed`, `submitted`, `pending`, `finalized`, `disputed`, `abandoned`, `failed`), `receipt_ref` (JSONB reference to the receipt, populated after finalization). The schema lives in the Knomosis bounded context.
 
 **Drizzle schema (authoritative shape; full version in appendix):**
 ```ts
 export const executionStateEnum = pgEnum('payment_execution_state', [
   'created', 'preflighted', 'quoted', 'signed', 'submitted', 'pending',
-  'confirmed', 'finalized', 'reverted', 'reorged', 'disputed', 'abandoned', 'failed',
-]); // 13 states (Section 22.2)
+  'finalized', 'disputed', 'abandoned', 'failed',
+]); // 10 states (Section 22.2)
 
 export const paymentIntent = knomosisSchema.table('payment_intent', {
   paymentIntentId: uuid('payment_intent_id').primaryKey().defaultRandom(),
@@ -1237,7 +1237,7 @@ export const paymentIntent = knomosisSchema.table('payment_intent', {
 
 **Acceptance criteria:**
 - Migration creates the table with all fields matching Section 22.2.
-- `execution_state` enum includes all thirteen values.
+- `execution_state` enum includes all ten values.
 - `amount` uses a numeric type with sufficient precision for crypto assets (no floating point).
 - `jurisdiction_state` and `compliance_state` are populated during preflight; both default fail-closed (`blocked`/`pending`).
 - `receipt_ref` is null until finalization.
@@ -1262,9 +1262,9 @@ export const paymentIntent = knomosisSchema.table('payment_intent', {
 **Ref:** Section 22.2
 
 **Description:**
-Implement the payment intent lifecycle state machine with valid transitions, timeouts, and retry logic. Happy path: `created -> preflighted -> quoted -> signed -> submitted -> pending -> confirmed -> finalized`. Error paths: any pre-submission state `-> abandoned` (user cancels or timeout), `submitted -> failed` (submission rejected), `pending -> reverted` (on-chain revert), `confirmed -> reorged` (chain reorganization), `finalized -> disputed` (post-finalization dispute). Timeouts: `created` expires after 30 minutes, `preflighted` expires after 10 minutes, `quoted` expires after 5 minutes, `signed` expires after 5 minutes (all configurable). Retry: `failed` can transition to `created` for retry (up to 3 attempts). Expired intents transition to `abandoned` automatically.
+Implement the payment intent lifecycle state machine with valid transitions, timeouts, and retry logic. Happy path: `created -> preflighted -> quoted -> signed -> submitted -> pending -> finalized`. Error paths: any pre-submission state `-> abandoned` (user cancels or timeout), `submitted -> failed` (submission rejected), `pending -> failed` (its nonce went to another action), `finalized -> disputed` (post-finalization dispute). Timeouts: `created` expires after 30 minutes, `preflighted` expires after 10 minutes, `quoted` expires after 5 minutes, `signed` expires after 5 minutes (all configurable). Retry: `failed` can transition to `created` for retry (up to 3 attempts). Expired intents transition to `abandoned` automatically.
 
-**Payment-intent transition table (authoritative; 13 states, Section 22.2):**
+**Payment-intent transition table (authoritative; 10 states, Section 22.2):**
 
 | From | Allowed → To | Trigger |
 |---|---|---|
@@ -1272,12 +1272,9 @@ Implement the payment intent lifecycle state machine with valid transitions, tim
 | preflighted | quoted, abandoned | quote issued / cancel or 10m timeout |
 | quoted | signed, abandoned | user signs / cancel or 5m timeout (quote stale) |
 | signed | submitted, abandoned | broadcast / cancel or 5m timeout |
-| submitted | pending, failed | accepted to mempool / submission rejected |
-| pending | confirmed, reverted | first confirmation / on-chain revert |
-| confirmed | finalized, reorged | finality depth reached / chain reorg |
+| submitted | pending, failed | accepted by the ledger / submission rejected |
+| pending | finalized, failed | its ledger entry is final / its nonce went to another action |
 | finalized | disputed | post-finality dispute (WS-M.4.3d) |
-| reverted | created | retry (≤ max attempts) |
-| reorged | pending, abandoned | re-observed / cannot re-observe |
 | failed | created | retry (≤ max attempts) |
 | disputed | (terminal until dispute resolved) | resolution updates linked records |
 | abandoned | (terminal) | — |
@@ -1289,8 +1286,8 @@ Terminal: `abandoned`, `finalized` (unless `disputed`), `failed` after max retri
 - Happy path completes end-to-end.
 - Timeouts trigger automatic transition to `abandoned`.
 - Timeout durations are configurable per environment.
-- Retry from `failed` (or `reverted`) to `created` is limited to a configurable maximum (default 3).
-- Reorg detection (WS-L.3.3b) triggers `confirmed -> reorged` transition.
+- Retry from `failed` to `created` is limited to a configurable maximum (default 3).
+- An action that L1 took back and that is sent again (WS-L.3.3b) leaves its intent `pending`.
 - Every state transition is logged with timestamp and trigger.
 - Terminal states (`finalized`, `abandoned`, `failed` after max retries) cannot transition further.
 
@@ -1301,13 +1298,13 @@ Terminal: `abandoned`, `finalized` (unless `disputed`), `failed` after max retri
 - Unit: Retry count is enforced.
 - Unit: Terminal states reject all transitions.
 - Integration: Happy path lifecycle from `created` to `finalized`.
-- Integration: Reorg triggers `reorged` state, then re-observation returns to `pending`.
+- Integration: an action that is taken back and sent again leaves its intent `pending`.
 
 **Security considerations:**
 - Infinite retries could enable resource exhaustion. Retry limits prevent abuse. Timeouts prevent indefinitely pending intents from accumulating.
 - The state machine is the single writer of `execution_state`; no other code path may set the state directly, preventing skipped compliance/preflight states.
 
-**Dependencies:** WS-M.3.1a, WS-L.3.2b (status tracking), WS-L.3.3b (reorg detection), WS-L.3.4a (finality).
+**Dependencies:** WS-M.3.1a, WS-L.3.2b (status tracking), WS-L.3.3b (finality), WS-L.3.4a (reconciliation).
 
 ---
 
@@ -1851,7 +1848,7 @@ Execute a proposal after all prerequisites are met: quorum and threshold passed,
 
 **Security considerations:**
 - Automatic execution (without human trigger) removes the final opportunity for intervention. The explicit trigger requirement is a safety control for high-value actions.
-- The execution guard re-evaluates every prerequisite at execution time (not relying on a stale "ready" flag) and consumes the WS-M.2.3a-1 reservation atomically so a reorg cannot double-spend.
+- The execution guard re-evaluates every prerequisite at execution time (not relying on a stale "ready" flag) and consumes the WS-M.2.3a-1 reservation atomically so a repeated execution cannot double-spend.
 
 **Dependencies:** WS-M.4.2d, WS-M.4.3a, WS-M.2.3c, WS-M.2.3b, WS-M.2.3a-1 (reservation), WS-L.3.1a (preflight), WS-L.3.2a (submission), WS-L.3.4a (reconciliation), WS-L.3.5d (kill switch).
 
@@ -2007,7 +2004,7 @@ export const treasuryGrant = knomosisSchema.table('treasury_grant', {
 **Ref:** Sections 17.6, 28.3, 29.7
 
 **Description:**
-Implement the treasury-side of three-way reconciliation consuming the gateway reconciliation engine (WS-L.3.4a). For each treasury, a reconciliation worker snapshots and compares three sources (Section 28.3, 29.7): (1) the product DB ledger (sum of confirmed deposits, executed disbursements, reserved amounts), (2) Knomosis receipts (finalized PaymentIntent receipts, WS-M.3.1d), and (3) L1/L2 observations (on-chain balance/events, WS-L.3.3a). The reconciliation must be **zero-or-explained**: any divergence either nets to zero or is annotated with a documented cause (pending finality, known reorg, in-flight intent). A divergence that is neither zero nor explained sets `reconciliation_state = divergent`, raises a critical alert, and is a hard blocker on cap/mode expansion (Section 28.3 treasury-reconciliation-gap).
+Implement the treasury-side of three-way reconciliation consuming the gateway reconciliation engine (WS-L.3.4a). For each treasury, a reconciliation worker snapshots and compares three sources (Section 28.3, 29.7): (1) the product DB ledger (sum of confirmed deposits, executed disbursements, reserved amounts), (2) Knomosis receipts (finalized PaymentIntent receipts, WS-M.3.1d), and (3) L1/L2 observations (on-chain balance/events, WS-L.3.3a). The reconciliation must be **zero-or-explained**: any divergence either nets to zero or is annotated with a documented cause (pending finality, in-flight intent). A divergence that is neither zero nor explained sets `reconciliation_state = divergent`, raises a critical alert, and is a hard blocker on cap/mode expansion (Section 28.3 treasury-reconciliation-gap).
 
 > **Shipped substrate.** The gateway side is live: `apps/api/src/knomosis/reconciliation.ts`
 > implements WS-L.3.4a/b three-source reconciliation with divergence severity, the
@@ -2033,7 +2030,7 @@ export const treasuryReconciliationSnapshot = knomosisSchema.table('treasury_rec
 
 **Acceptance criteria:**
 - Worker compares product DB ledger, Knomosis receipts, and L1/L2 observed balance per treasury per asset.
-- Zero gap → `synced`. Non-zero but fully explained (pending finality / known reorg / in-flight intent) → `explained`. Otherwise → `divergent`.
+- Zero gap → `synced`. Non-zero but fully explained (pending finality / in-flight intent) → `explained`. Otherwise → `divergent`.
 - `divergent` sets `RoomTreasury.reconciliation_state = divergent`, raises a critical alert (WS-L.3.4b), and blocks cap/mode expansion (consumed by WS-M.1.2e/WS-M.1.1b gates).
 - An `explained` gap requires a non-null `explanation` referencing the specific in-flight items.
 - Snapshots are immutable and retained for audit/accounting export.
@@ -2044,7 +2041,7 @@ export const treasuryReconciliationSnapshot = knomosisSchema.table('treasury_rec
 - Unit: Gap fully attributable to a pending intent → `explained` with explanation referencing it.
 - Unit: Unexplained gap → `divergent` + alert + expansion block.
 - Unit: `explained` without an explanation payload is rejected (forced annotation).
-- Integration: A reorg-induced temporary gap is `explained`, then `synced` after re-observation.
+- Integration: the gap of a deposit that is not final yet is `explained`, then `synced` once it is.
 - Integration: `divergent` state blocks a `capped_production -> mature_production` transition.
 
 **Security considerations:**
@@ -2097,7 +2094,7 @@ This appendix consolidates the authoritative shapes so reviewers can verify comp
 | `freeze_state` | active, frozen |
 | `reconciliation_state` (treasury) | synced, pending, divergent |
 | `reconciliation_result` (snapshot) | synced, explained, divergent |
-| `payment_execution_state` | created, preflighted, quoted, signed, submitted, pending, confirmed, finalized, reverted, reorged, disputed, abandoned, failed |
+| `payment_execution_state` | created, preflighted, quoted, signed, submitted, pending, finalized, disputed, abandoned, failed |
 | `payment_target` | treasury_deposit, bounty_contribution, grant_payout, steward_compensation |
 | `jurisdiction_state` | allowed, restricted, blocked |
 | `compliance_state` | pending, cleared, flagged, blocked |
@@ -2243,7 +2240,7 @@ These structures are stored inside the law-pack bundle (WS-M.1.3a) and reference
 | WS-L.2.6 (transaction preview) | Deposit preview, spend preview, budget consumption display | Hard -- all financial actions require full-disclosure preview |
 | WS-L.3.1 (preflight pipeline) | Deposit limits, spend caps, proposal preflight | Hard -- all actions go through preflight, fail-closed |
 | WS-L.3.2c (anti-replay nonce) | Payment-intent and signature anti-replay | Hard -- shared nonce ledger |
-| WS-L.3.3 (event ingestion, reorg) | Reconciliation, reorg handling for intents/reservations | Hard -- on-chain truth source |
+| WS-L.3.3 (event ingestion, finality) | Reconciliation, finality of intents/reservations | Hard -- on-chain truth source |
 | WS-L.3.4 (three-source reconciliation) | Receipts, dashboard balances, WS-M.5.2a | Hard -- balances update only after reconciliation |
 | WS-L.3.5 (kill switches) | Freeze backstop, execution/voting halt | Hard -- platform-level emergency control |
 | WS-G (Forum/conversation) | Proposal discussion threads, deliberation ranking | Hard -- proposals require linked discussion threads |
@@ -2263,7 +2260,7 @@ WS-M is complete when:
 
 1. **Room governance:** Rooms transition through all seven governance modes via the validated, serialized state machine (per the transition table), with every transition checklist-gated and audit-logged. The readiness checklist (`requiredFor`-aware) blocks enablement until all applicable requirements (charter, stewards, treasury policy, safety override, jurisdiction, law-pack, and -- for production -- external audit) are satisfied, evaluated live with no TOCTOU window. Law-packs are versioned, immutable, schema-validated, fixture-proven, deterministically hash-committed, and pinned per proposal so mid-vote rule changes are impossible.
 2. **Treasury:** Each treasury is isolated with a unique on-chain address disjoint from platform funds (CI + runtime verified). Deposit limits and the `min(law-pack, policy)` spend caps are enforced with a reservation sub-ledger that prevents TOCTOU drain. Multi-role approval (multisig / policy-controlled / threshold) is backed by domain-separated, anti-replay `GovernanceSignature`s. Timelocks are server-authoritative. Emergency freeze halts operations immediately and propagates to UI, dashboard, in-flight intents, and the gateway within the incident SLA; granular pause enables proportionate response; remediation paths preserve user access to unallocated funds where safe, never requesting keys.
-3. **Payment intents:** The full 13-state lifecycle is tracked from creation through finalization with valid-transition enforcement, configurable timeouts, bounded retries, and reorg handling, as the single writer of execution state. Jurisdiction and compliance states default fail-closed. Idempotency prevents duplicate operations; anti-replay nonces prevent resubmission. Receipts are generated only on finalization with three-source reconciliation confirmation, in both public and private exportable forms with no data leakage.
+3. **Payment intents:** The full 10-state lifecycle is tracked from creation through finalization with valid-transition enforcement, configurable timeouts, bounded retries, and finality handling, as the single writer of execution state. Jurisdiction and compliance states default fail-closed. Idempotency prevents duplicate operations; anti-replay nonces prevent resubmission. Receipts are generated only on finalization with three-source reconciliation confirmation, in both public and private exportable forms with no data leakage.
 4. **Proposals and governance:** Draft validation (server-authoritative) enforces completeness; preflight simulates actions read-only and fails closed; deliberation is ranked by constructive participation with zero wealth weight (denylist-enforced, GWEI-audited). Voting uses the weight resolver (seven Section 17.5 models, token models gated and fail-closed), the eligibility/COI/cooling-off/cluster gate, and revocable public delegation, all capped per account and MFCI-monitored. Quorum and threshold sum recorded weight snapshots. Challenge windows (with platform escalation) precede explicit, allowlisted, fully re-checked execution. The hash-chained, per-room audit log records every transition synchronously and excludes on-chain-prohibited data. Disputes and postmortems handle high-impact failures and reconcile all three sources.
 5. **Grants and reconciliation:** Capped grants pay per accepted milestone through the intent lifecycle, gated by independent review and recipient screening, with cap reservations spanning tranches and clawback where reversible. Three-way reconciliation (product DB vs receipts vs L1/L2) is zero-or-explained; any unexplained divergence raises a critical alert and hard-blocks cap/mode expansion. Accounting/tax export is produced from reconciled data with event-time valuations and access control.
 6. **Cross-cutting invariants:** Crypto behind flags, disabled by default, fail-closed. Platform moderation always overrides local governance. No treasury commingling. No crypto influence on ranking, search, notifications, or trends. No on-chain sensitive data. All financial actions use full-disclosure previews. All operations are audit-logged and reconciled. WS-M's governance and treasury apply to **server-hosted rooms only** (`public_server` / `restricted_server`); `private_p2p` rooms (WS-S, `authority_model='room_keys'`) self-govern locally via room keys and have no server treasury, proposals, or governance mode.

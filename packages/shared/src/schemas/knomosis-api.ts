@@ -261,19 +261,15 @@ export type KnomosisPreflightResponse = z.infer<typeof knomosisPreflightResponse
  * `submitted` ONLY after every submit gate passes.  A `reserving` row is never
  * forwarded to the gateway (the retry sweep lists `submitted` only) and is never
  * reconciled, so a submission abandoned mid-validation (e.g. a process crash)
- * cannot reach the kernel without completing verification.  The other eight are
- * the ratified post-submit lifecycle states; `finalized`/`reverted`/`failed`
- * are terminal.
+ * cannot reach the kernel without completing verification.  An `accepted` one is
+ * in the ledger's log for everybody to see, and L1 can still take it back; it is
+ * `finalized` once L1 cannot.  `finalized` and `failed` are terminal.
  */
 export const SUBMISSION_STATES = [
   'reserving',
   'submitted',
   'accepted',
-  'settled',
   'finalized',
-  'challenged',
-  'reverted',
-  'frozen',
   'failed',
 ] as const;
 export type SubmissionState = (typeof SUBMISSION_STATES)[number];
