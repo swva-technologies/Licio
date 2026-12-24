@@ -82,6 +82,7 @@ const PRODUCTION_PROPOSAL = {
     electorate: '9',
     quorum_bps: '2000',
     threshold_bps: '5000',
+    min_approvals: '2',
     passing: true,
     voting_ends_at: '2026-07-08T00:00:00.000Z',
     enactable_from: '2026-07-10T00:00:00.000Z',

@@ -298,6 +298,3 @@ a non-`ordinary` mode) plus the room header:
 4. **Real value.** A capped/mature deployment requires the WS-L residuals
    (external audit, cross-stack fixtures) to be closed first — those gates are
    owned by `docs/knomosis/README.md`.
-5. **N of M signers.** No law pack can ask for N approvals: the ledger's quorum
-   counts abstentions.  It needs a minimum of approvals in Knomosis's voting
-   rule (note 24, section 2).
