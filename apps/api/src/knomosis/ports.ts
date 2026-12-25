@@ -233,6 +233,10 @@ export const defaultRoomLedgerPort: RoomLedgerPort = {
   onEvent: async () => {},
 };
 
+/** Who signs sets these: the server only proposes them, and proposes others as the
+ *  ledger moves on.  The ledger refuses an action that is past them. */
+const SIGNER_LIMITS: ReadonlySet<string> = new Set(['maxCharge', 'lastTurn']);
+
 /** Why a signed message is not the one the server would write now, or null. */
 export async function roomActionObjection(
   port: RoomLedgerPort,
@@ -253,7 +257,9 @@ export async function roomActionObjection(
   const fields = Object.entries(draft.message);
   const same =
     fields.length === Object.keys(signed).length &&
-    fields.every(([name, value]) => signed[name] === value);
+    fields.every(([name, value]) =>
+      SIGNER_LIMITS.has(name) ? name in signed : signed[name] === value,
+    );
   return same
     ? null
     : {

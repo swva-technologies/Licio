@@ -5,9 +5,10 @@
 //
 // `draftRoomAction` writes the whole message for one action or says why it may
 // not be taken now.  Preflight and submission call it again and accept only the
-// message it would still write, so every check below holds when the action is
-// sent.  What the ledger itself refuses is not repeated here, except where the
-// member would otherwise sign for nothing.
+// message it would still write, but for the limits, which are the signer's.  So
+// every check below holds when the action is sent.  What the ledger itself
+// refuses is not repeated here, except where the member would otherwise sign for
+// nothing.
 
 import { createHash } from 'node:crypto';
 import { PAYOUT_CATEGORY } from '@licio/governance';
@@ -133,6 +134,8 @@ export async function draftRoomAction(
   const signer = await ledgerAccountOf(deps.gateway(), input.actor);
   if (!signer.ok) return refusalOf(signer);
   const { actorId, nextNonce } = signer.account;
+  const limits = await deps.gateway()?.getLimits();
+  if (limits?.kind !== 'ok') return LEDGER_AWAY;
   const built =
     actionType === 'room_open'
       ? await openRoom(deps, input, deployment, actorId)
@@ -146,6 +149,7 @@ export async function draftRoomAction(
       actor: input.actor,
       signer: actorId,
       nonce: nextNonce,
+      ...limits.value,
       deploymentId: input.deploymentId,
     },
   };

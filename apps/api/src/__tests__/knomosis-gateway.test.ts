@@ -16,6 +16,7 @@ import {
   HttpKnomosisGateway,
 } from '../knomosis/gateway.js';
 import {
+  NO_LIMITS,
   passPayout,
   TEST_TREASURY_ACCOUNT,
   testAccount,
@@ -27,6 +28,7 @@ const signed = (action: LedgerAction, nonce = 0n, signer = 100n): LedgerSignedAc
   action,
   signer,
   nonce,
+  limits: NO_LIMITS,
   signature: new Uint8Array(65).fill(7),
 });
 const transfer = (amount: bigint, over: { sender?: bigint; recipient?: bigint } = {}) =>
@@ -181,7 +183,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
 });
 
 describe('HttpKnomosisGateway', () => {
-  const INFO = { contractVersion: '0.14.37', deploymentId: 'aa' };
+  const INFO = { contractVersion: '0.14.42', deploymentId: 'aa' };
   type Call = { path: string; init: RequestInit | undefined };
 
   /** A client of a gateway that answers `/v1/info` with `info` and the rest with `answer`. */
@@ -194,7 +196,7 @@ describe('HttpKnomosisGateway', () => {
     const gw = new HttpKnomosisGateway({
       baseUrl: 'http://gw/',
       bearerToken: 'secret',
-      expected: { contractVersion: '0.14.37', deploymentId: 'aa' },
+      expected: { contractVersion: '0.14.42', deploymentId: 'aa' },
       fetchImpl: async (input, init) => {
         const url = new URL(String(input));
         calls.push({ path: url.pathname + url.search, init });
@@ -268,6 +270,13 @@ describe('HttpKnomosisGateway', () => {
     });
     const budget = client(json({ actorId: '4', remaining: '70', seq: '9' }));
     expect(await budget.gw.getBudget('4')).toMatchObject({ value: { remaining: '70' } });
+    const limits = client(json({ turn: '80', maxCharge: '115220', lastTurn: '90' }));
+    expect(await limits.gw.getLimits()).toEqual({
+      kind: 'ok',
+      value: { maxCharge: '115220', lastTurn: '90' },
+    });
+    const unknown = client(json({ title: 'Limits Unavailable' }, 503));
+    expect(await unknown.gw.getLimits()).toMatchObject({ kind: 'unavailable' });
     const rule = {
       quorumBps: '0',
       thresholdBps: '5000',

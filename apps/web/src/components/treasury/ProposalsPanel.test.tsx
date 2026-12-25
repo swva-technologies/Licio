@@ -175,6 +175,8 @@ beforeEach(() => {
     actor: ADDRESS,
     signer: '4',
     nonce: '3',
+    maxCharge: '115220',
+    lastTurn: '90',
     deploymentId: DEPLOYMENT,
   });
   mockSign.mockResolvedValue(SIGNATURE);

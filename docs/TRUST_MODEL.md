@@ -93,8 +93,8 @@ The rest is trust:
 ## What Knomosis guarantees, and what it does not
 
 Knomosis is the ledger under room treasuries. Licio is pinned to its version
-0.14.37, and this section describes that version. Its
-[own trust model](https://github.com/swva-technologies/knomosis/blob/561b4df09aa66157d1f33da54296e6840f48e800/docs/TRUST_MODEL.md)
+0.14.42, and this section describes that version. Its
+[own trust model](https://github.com/swva-technologies/knomosis/blob/9df9172cc0f2945a580f3130d7adbffcbaba7d10/docs/TRUST_MODEL.md)
 has the full list. Licio has used it only as a local ledger (EXT-001), and the
 features that touch it are off by default.
 
@@ -116,7 +116,7 @@ Not guaranteed:
 | The code that runs to match the proofs | The contracts and the server program are written by hand after the Lean model. They are tested against it and not proved equal to it | LM.1, through Knomosis MV.1 to MV.3 |
 | One key on withdrawals to Ethereum | The bridge pays out what a single signing key approves | KI.6, through Knomosis BF.1 and BF.2 |
 | Small groups with emergency powers | They can pause deposits of one asset or lower its limit. They cannot take funds | KI.6, through Knomosis BF.6a |
-| One node to include your action | It can leave an action out, or stop | KI.6, through Knomosis SQ.4 and SQ.5 |
+| One node to carry your action | Sequencers take turns, and Ethereum has a queue that none of them can refuse. Licio still sends every action through the one node behind its gateway, which can leave it out or stop (`apps/api/src/knomosis/gateway.ts`) | KI.6 |
 | Licio's registrar | The API server holds the key that writes each room's list of voters. Whoever has it could add false voters and win a later vote. It cannot vote for a member, change an open vote or move money, and the list is public (`apps/api/src/treasury/registrar.ts`) | Stays. The members can vote in another registrar |
 | Licio to show the ledger as it is | The app shows what one gateway answers. The ledger is public, so anyone can check it another way once it is on a public network (`apps/api/src/knomosis/gateway.ts`) | KI.6 |
 | Nobody to have missed a flaw | It has had no outside audit. If a bug paid out wrongly, no one could recover the money (EXT-003) | LM.1 |
