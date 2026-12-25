@@ -124,7 +124,7 @@ the app as a signal), CL-37 (context patches).
 | Id | Claim | Made in | Layer | What holds it |
 |---|---|---|---|---|
 | CL-72 | Signed content syncs by file, QR, WebRTC and relay without trusting the carrier | README: It works offline, off-grid, and off-server | Gate | `apps/api/src/__tests__/lcap-validate.test.ts`, `apps/web/e2e/webrtc-loopback.spec.ts` |
-| CL-73 | It works between phones with no network at all | README: It works offline, off-grid, and off-server | Designed | The Android courier has been tested on simulators only, and is frozen; TB.6 records what unfreezes it |
+| CL-73 | It works between phones with no network at all | README: It works offline, off-grid, and off-server | Designed | The Android courier has been tested on simulators only, and is frozen; TB.6 says what unfreezes it, in `docs/planning/00-index.md` |
 | CL-74 | The Android app serves the same bytes as the web build | README: It works offline, off-grid, and off-server | Gate | `apps/courier/scripts/check-no-fork.mjs`, run by `.github/workflows/ci.yml` |
 | CL-75 | The server stores no private-room content | README: It works offline, off-grid, and off-server; README: Doctrine enforcement | Gate | `check:no-p2p-server-content`, `packages/db/src/__tests__/private-room-guard.test.ts` |
 | CL-76 | The server cannot tell who meets whom in a private room | README: It works offline, off-grid, and off-server | Debt | WS-S; JUL-063. It can count a room's devices online and see them arrive together. Frozen |
