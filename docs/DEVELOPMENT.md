@@ -343,9 +343,8 @@ pnpm exec lefthook install
 > credentials CI uses, then exports `DATABASE_URL`/`REDIS_URL` for the
 > session. It is idempotent and remote-only (`CLAUDE_CODE_REMOTE=true`), so it
 > never starts clusters underneath a developer's own machine. Without it the
-> `DATABASE_URL`/`REDIS_URL`-gated suites self-skip — roughly 325 tests, which
-> takes the run's skip count from ~340 down to ~12 (the residual being the
-> `RUN_PERF` benchmarks) — and a green local run proves strictly less than CI
+> `DATABASE_URL`/`REDIS_URL`-gated suites self-skip (with them, only the
+> `RUN_PERF` benchmarks and a few others still do), and a green local run proves strictly less than CI
 > does.
 
 The repository ships a [`docker-compose.yml`](../docker-compose.yml) that

@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 16 | 15 | 42 |
-| partial | 0 | 0 | 4 | 3 | 7 |
+| open | 2 | 9 | 16 | 14 | 41 |
+| partial | 0 | 0 | 3 | 2 | 5 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 39 | 42 | 96 |
+| closed | 0 | 15 | 40 | 44 | 99 |
 
 ## Open
 
@@ -28,7 +28,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | EXT-003 | high | LM.1 | Real-money treasuries rest on a ledger that has had no external audit and has no production deployment. *The crypto flags are off by default and no production deployment is pinned.* **Waits for Knomosis M5.** Closes when: The Knomosis readiness review (OP.8) is signed, its external audit has no critical or high finding open, and Licio pins the mainnet manifest. | `docs/knomosis/audit-scope.md`, `docs/knomosis/README.md`, `README.md`, `docs/treasury/README.md` |
 | JUL-049 | medium | PF.2 | The user's 30-day attention history is re-queried three times per feed serve, with no supporting composite index. *Three separate reads per serve, and the only owner index has no time column.* | `apps/api/src/ranking/services.ts`, `packages/db/drizzle/0003_ws_e_events.sql` |
 | JUL-050 | medium | PF.5 | MinHash candidate retrieval has no LIMIT — a hot LSH band degenerates the "sub-linear" dedup screen | `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
-| JUL-063 | medium | WS-S | The §15.3.2 announce-jitter, cover-record and risk-tier discovery mitigations have no runtime consumer, so the rendezvous server sees an exact, un-decoyed, synchronized per-room online-device count. *Only the package and its own test use the mitigations. Frozen with WS-S; it must close before WS-S unfreezes.* | `packages/private-p2p/src/sync/rendezvous.ts` |
+| JUL-063 | medium | WS-S | The §15.3.2 announce-jitter, cover-record and risk-tier discovery mitigations have no runtime consumer, so the rendezvous server sees an exact, un-decoyed, synchronized per-room online-device count. *Only the package and its own test use the mitigations. Frozen with WS-S; it closes before any other work when WS-S restarts.* | `packages/private-p2p/src/sync/rendezvous.ts` |
 | JUL-068 | medium | CR.3 | POST /v1/auth/register is an account-existence oracle: the duplicate-email branch returns the same body but omits the session cookie the new-account branch sets. *The body and the timing match. Only a new account receives a session cookie, so the two answers still differ.* | `apps/api/src/routes/auth-register.ts` |
 | JUL-112 | medium | AM | The MFCI cheap-intake statistic is window-global but attributed to the flagged item. *Needs the MFCI definition to rule on attribution.* | `apps/api/src/invariants/services.ts` |
 | JUL-119 | medium | CR | Some cursor parameters accept any string, so a malformed cursor silently restarts pagination. *Each decoder needs its grammar written as a schema first.* | `apps/api/src/routes/forum.ts`, `apps/api/src/routes/rooms.ts` |
@@ -42,7 +42,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | CLM-007 | medium | XP.4 | The README and SPEC §1 say the invariants bound the feed, and only MERI does. *The rest are computed and logged. Each is promoted on evidence or demoted to a diagnostic by L3.* | `apps/api/src/lib/demo-seed.ts`, `CLAUDE.md` |
 | CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group and jurisdiction, and the shipped profiles vary them by neither. *The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone.* | `apps/api/src/ranking/service.ts`, `packages/ranking/src/schemas/profile.ts` |
 | TRU-001 | medium | PV.2 | The operator can tie an attention event sent at the Minimum privacy level back to its account for about a week. *The stored event drops the account but keeps its nonce, and the replay key pairs that nonce with a keyed hash of the account that the operator can recompute. The accepted log line also names the account at the moment the row is stored. Closes when neither a stored key nor a log line pairs the account with a Minimum event.* | `apps/api/src/events/ingest.ts` |
-| JUL-058 | low | TB.7 | CLAUDE.md's stated test counts are stale to the point of inversion: the "with live Postgres/Redis" figure is now lower than the measured bare-run figure. *Counts are still typed by hand.* | `CLAUDE.md` |
 | JUL-105 | low | SG | Exports used only inside their own file, reported by the internal-exports survey. *Run the survey for the count. Not a gate.* | `package.json` |
 | JUL-106 | low | SG | Unchanged barrel re-exports, reported by the barrel survey, need a decision per barrel | `package.json` |
 | JUL-107 | low | CR.6 | The reason-code registry is called versioned but carries no version. *Decide whether an `InvariantOutput` carries the registry version it was validated against.* | `docs/invariants/README.md` |
@@ -65,10 +64,8 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-048 | medium | PF.2 | Five identical `stories.listRecent()` scans per feed serve, each transferring the generated tsvector column. *One read per serve now. The read still selects the generated tsvector column.* | `apps/api/src/ranking/retrievers.ts`, `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
 | JUL-095 | medium | CR | `await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created. *The registration, resend and add-address routes are guarded. The step-up email route still awaits the send.* | `apps/api/src/__tests__/auth-extended.test.ts`, `apps/api/src/routes/auth-credentials.ts` |
 | DEC-009 | medium | WS-S | WS-S was launch-blocking with open metadata leaks, and WS-R had two open authorisation bugs. *WS-S left the launch bar and both WS-R bugs are fixed. The metadata mitigations stay unwired.* | `CLAUDE.md`, `packages/lcap/src/__tests__/records.test.ts` |
-| DEC-013 | medium | TB.6 | Scope is far ahead of validation. *The freeze is decided. TB.6 records it with unfreeze conditions.* | `docs/planning/23-remediation-plan.md` |
 | JUL-021 | low | CR.8 | smoke.test.ts and routing.spec.ts drop the wcag21aa tag every other spec includes. *`routing.spec.ts` is fixed. `smoke.test.ts` still omits `wcag21aa`.* | `apps/web/e2e/routing.spec.ts`, `apps/web/e2e/smoke.test.ts` |
 | JUL-053 | low | PF.5 | /rooms/:roomId/join-requests: unbounded SELECT plus one user lookup per pending request. *Handle lookups are batched. The queue read itself has no limit.* | `apps/api/src/__tests__/rooms.test.ts`, `apps/api/src/forum/drizzle-forum-stores.ts` |
-| DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. The counts remain.* | `.claude/hooks/session-start.sh`, `CLAUDE.md` |
 
 ## Accepted
 
@@ -134,6 +131,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-093 | medium | CR | ~300 `zValidator` call sites with no hook: every request-validation failure returns a body that violates `apiErrorSchema`, whose own docstring claims otherwise | `apps/api/src/__tests__/validation-error-contract.test.ts` |
 | JUL-094 | medium | CR | The shared `rateLimit` middleware returns a string-valued error body, so the sign-in and security pages' `case 'rate_limited'` branch can never match it | `apps/api/src/__tests__/rate-limit.test.ts` |
 | JUL-109 | medium | LR.2 | The data-subject export and erasure omitted debate data | `apps/api/src/forum/data-rights.ts` |
+| DEC-013 | medium | TB.6 | Scope is far ahead of validation. *The freeze and what ends it are written down, and every open unit of the plan is outside it.* | `docs/planning/00-index.md` |
 | JUL-012 | low | CR | Nothing asserts the dev-only `http://localhost:5173` origin is absent in production — it feeds both CORS and the CSRF Origin allowlist | `apps/api/src/__tests__/cors.test.ts` |
 | JUL-013 | low | CR.4 | The UGC sanitizer's attribute/URI configuration is never given hostile input — only its tag allow-list is tested | `packages/shared/src/__tests__/ugc-render.test.ts` |
 | JUL-014 | low | CR.2 | SIWE nonce burn on a MALFORMED message — the deliberate pre-validation `take` — is untested | `apps/api/src/identity/__tests__/siwe.test.ts` |
@@ -154,6 +152,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-054 | low | PF.5 | Retention sweep runs one to two statements per identifiable owner, serially, over an unbounded owner list. *Owners are grouped, so statements no longer grow per owner. The owner list itself is still read whole.* | `apps/api/src/events/retention.ts` |
 | JUL-055 | low | PF | PWAtt scoring resolves one user per actor per item and does a linear `find` inside the actor loop | `apps/api/src/__tests__/pwatt-scoring.test.ts` |
 | JUL-056 | low | PF.2 | /v1/feed pays a stories query on every production request purely to gate a DEV-only fixture path | `apps/api/src/__tests__/v1.test.ts` |
+| JUL-058 | low | TB.7 | CLAUDE.md's stated test counts are stale to the point of inversion: the "with live Postgres/Redis" figure is now lower than the measured bare-run figure. *The totals are gone, and check:claims refuses a new one.* | `scripts/gate-fixtures.test.ts` |
 | JUL-059 | low | TB.7 | The export-hygiene debt counts in CLAUDE.md and docs/planning/audit-residuals-2026-07.md are stale by 13% and 35% | `CLAUDE.md` |
 | JUL-060 | low | TB.8 | Six rows of CLAUDE.md's Key dependencies table name version ranges the workspaces no longer declare | `CLAUDE.md` |
 | JUL-064 | low | SR.0 | An over-long Tier-2 credential passes install-time verification but makes every announce THROW, hard-failing the whole dial instead of degrading to Tier-1. *Fixed in the frozen plane.* | `packages/private-p2p/src/crypto/bbs/blind.ts` |
@@ -176,3 +175,4 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-102 | low | CR | `existingStoryId` is written and read on `ApiClientError` through matching casts, so a rename on either side is silent | `apps/web/src/lib/api.test.ts` |
 | JUL-103 | low | SR.0 | Workbox's generated ungated SKIP_WAITING listener nullifies the private-bundle service-worker activation gate | `apps/web/src/__tests__/sw-push.test.ts` |
 | JUL-104 | low | SR.0 | Middle-click (auxclick) on a UGC/citation link navigates to a blocklisted drainer domain without the §18.5 interstitial | `apps/web/src/components/ugc/UgcBody.test.tsx` |
+| DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. TB.7 checks the counts.* | `.claude/hooks/session-start.sh`, `scripts/gate-fixtures.test.ts` |
