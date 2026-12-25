@@ -509,6 +509,16 @@ describe('WS-L.3.2 submission + state machine', () => {
     expect(await actions.getByIdempotencyKey(h.userId, input.idempotencyKey)).toBeNull();
   });
 
+  it('keeps the limits a member signed when the ledger would propose others by now', async () => {
+    const h = await setup();
+    const request = await payout(h);
+    const message = request.typedDataMessage as Record<string, string>;
+    roomSays(h, { ok: true, message: { ...message, maxCharge: '1', lastTurn: '99' } });
+    const input = await preflighted(h, request);
+    roomSays(h, { ok: true, message: { ...message, maxCharge: '2', lastTurn: '100' } });
+    expect(await submitAction(h.deps, input)).toMatchObject({ ok: true });
+  });
+
   it('re-checks the law-pack cap at SUBMIT — a cap lowered during the token TTL blocks (H7)', async () => {
     const h = await setup();
     let cap = '1000000';
