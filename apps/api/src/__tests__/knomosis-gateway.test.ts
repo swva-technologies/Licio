@@ -67,12 +67,13 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     const gw = await ledger();
     const before = await gw.getEvents(null, 100);
     if (before.kind !== 'events') throw new Error('no log');
-    expect(await send(gw, signed(transfer(10n)))).toEqual({ kind: 'accepted' });
+    const sent = await send(gw, signed(transfer(10n)));
     expect(await held(gw, TEST_TREASURY_ACCOUNT)).toBe('10');
     expect(await gw.getAccount('100')).toMatchObject({ value: { nextNonce: '1' } });
     const page = await gw.getEvents(before.nextCursor, 100);
     if (page.kind !== 'events') throw new Error('no log');
-    expect(new Set(page.events.map((e) => e.seq)).size).toBe(1);
+    expect(new Set(page.events.map((e) => e.seq))).toEqual(new Set([page.nextCursor]));
+    expect(sent).toEqual({ kind: 'accepted', seq: page.nextCursor });
     expect(page.events.map((e) => e.type)).toEqual([
       'balanceChanged',
       'balanceChanged',
@@ -82,7 +83,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
 
   it.each([
     ['an unknown signer', signed(transfer(1n, { sender: 5n }), 0n, 5n), 'unknown signer'],
-    ['a nonce out of turn', signed(transfer(1n), 1n), 'nonce mismatch'],
+    ['a nonce out of turn', signed(transfer(1n), 1n), 'NotAdmissible'],
     ['someone else’s money', signed(transfer(1n, { sender: 101n })), 'not the sender'],
     ['more than is held', signed(transfer(10n ** 18n)), 'insufficient balance'],
     ['a payout in no room', signed(payout(1n)), 'no such room'],
@@ -95,6 +96,15 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     expect(await send(await ledger(), action)).toEqual({ kind: 'declined', reason });
   });
 
+  it('says when the nonce is spent, and gives it back with the entry', async () => {
+    const gw = await ledger();
+    expect(await send(gw, signed(transfer(10n)))).toMatchObject({ kind: 'accepted' });
+    expect(await send(gw, signed(transfer(11n)))).toEqual({ kind: 'nonce_spent' });
+    gw.takeBackLast();
+    expect(await held(gw, TEST_TREASURY_ACCOUNT)).toBe('0');
+    expect(await send(gw, signed(transfer(11n)))).toMatchObject({ kind: 'accepted' });
+  });
+
   it('pays a passed proposal out once, and only what was voted', async () => {
     const gw = await ledger();
     const voted = { resource: USDC, recipient: '101', amount: '4' };
@@ -105,7 +115,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     expect(await send(gw, signed(payout(5n), 1n))).toEqual(
       declined('another effect than was voted'),
     );
-    expect(await send(gw, signed(payout(4n), 1n))).toEqual({ kind: 'accepted' });
+    expect(await send(gw, signed(payout(4n), 1n))).toMatchObject({ kind: 'accepted' });
     expect(await held(gw, TEST_TREASURY_ACCOUNT)).toBe('6');
     expect(await send(gw, signed(payout(4n), 2n))).toEqual(declined('not enactable'));
   });
@@ -113,8 +123,9 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
   it('answers a replayed key with the first verdict, applying nothing', async () => {
     const gw = await ledger();
     const once = { signedAction: signed(transfer(10n)), idempotencyKey: 'k' };
-    expect(await gw.submitAction(once)).toEqual({ kind: 'accepted' });
-    expect(await gw.submitAction(once)).toEqual({ kind: 'accepted' });
+    const first = await gw.submitAction(once);
+    expect(first).toMatchObject({ kind: 'accepted' });
+    expect(await gw.submitAction(once)).toEqual(first);
     expect(await held(gw, TEST_TREASURY_ACCOUNT)).toBe('10');
   });
 
@@ -122,7 +133,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     const gw = await ledger();
     gw.declineNext('because');
     expect(await send(gw, signed(transfer(1n)))).toEqual({ kind: 'declined', reason: 'because' });
-    expect(await send(gw, signed(transfer(1n)))).toEqual({ kind: 'accepted' });
+    expect(await send(gw, signed(transfer(1n)))).toMatchObject({ kind: 'accepted' });
   });
 
   it('knows a room by its steward, and says what is not there', async () => {
@@ -138,11 +149,17 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     expect(await gw.getProposal('7', '0')).toEqual({ kind: 'missing' });
   });
 
-  it('reports a GAP when the cursor falls behind the retained window', async () => {
+  it('shows the final events only, and marks what is not final yet', async () => {
     const gw = await ledger();
-    gw.truncateWindow('4');
-    expect(await gw.getEvents('1', 100)).toEqual({ kind: 'gap', oldestSeq: '4' });
-    expect(await gw.getEvents('3', 100)).toMatchObject({ kind: 'events' });
+    passPayout(gw, '7', { resource: USDC, recipient: '101', amount: '4' });
+    expect(await gw.getProposal('7', '0')).toMatchObject({ value: { confirming: false } });
+    gw.finalSeq = 0n;
+    expect(await gw.getEvents(null, 100)).toMatchObject({ events: [], hasMore: false });
+    await send(gw, signed(transfer(10n)));
+    await send(gw, signed(payout(4n), 1n));
+    expect(await gw.getProposal('7', '0')).toMatchObject({
+      value: { outcome: 'enacted', confirming: true },
+    });
   });
 
   it('degrades to unavailable when offline', async () => {
@@ -164,7 +181,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
 });
 
 describe('HttpKnomosisGateway', () => {
-  const INFO = { contractVersion: '0.14.28', deploymentId: 'aa', okAdmissionStage: 'Finalized' };
+  const INFO = { contractVersion: '0.14.37', deploymentId: 'aa' };
   type Call = { path: string; init: RequestInit | undefined };
 
   /** A client of a gateway that answers `/v1/info` with `info` and the rest with `answer`. */
@@ -177,7 +194,7 @@ describe('HttpKnomosisGateway', () => {
     const gw = new HttpKnomosisGateway({
       baseUrl: 'http://gw/',
       bearerToken: 'secret',
-      expected: { contractVersion: '0.14.28', deploymentId: 'aa' },
+      expected: { contractVersion: '0.14.37', deploymentId: 'aa' },
       fetchImpl: async (input, init) => {
         const url = new URL(String(input));
         calls.push({ path: url.pathname + url.search, init });
@@ -194,9 +211,17 @@ describe('HttpKnomosisGateway', () => {
   const submit = (gw: HttpKnomosisGateway) =>
     gw.submitAction({ signedAction: signed(transfer(10n)), idempotencyKey: 'key-1' });
 
+  const ACCEPTED = { accepted: true, verdict: 'Ok', reason: null, seq: '8' };
+  const refusal = (verdict: string, reason: string | null = null) => ({
+    accepted: false,
+    verdict,
+    reason,
+    seq: null,
+  });
+
   it('posts the canonical bytes, under the caller’s key', async () => {
-    const { gw, calls } = client(json({ accepted: true, verdict: 'Ok' }));
-    expect(await submit(gw)).toEqual({ kind: 'accepted' });
+    const { gw, calls } = client(json(ACCEPTED));
+    expect(await submit(gw)).toEqual({ kind: 'accepted', seq: '8' });
     const post = calls.at(-1);
     expect(post?.path).toBe('/v1/actions');
     expect(post?.init?.headers).toMatchObject({
@@ -211,20 +236,22 @@ describe('HttpKnomosisGateway', () => {
   });
 
   it.each([
-    [{ accepted: false, verdict: 'NotAdmissible', reason: 'nonce' }, 200, 'declined'],
-    [{ accepted: false, verdict: 'NotAdmissible' }, 200, 'declined'],
-    [{ accepted: false, verdict: 'ParseError' }, 200, 'protocol_error'],
+    [refusal('NotAdmissible', 'law'), 200, { kind: 'declined', reason: 'law' }],
+    [refusal('NotAdmissible'), 200, { kind: 'declined' }],
+    [refusal('ParseError'), 200, { kind: 'declined' }],
+    [refusal('NotAdmissible', 'NonceSpent'), 200, { kind: 'nonce_spent' }],
     // The action may still apply: asked again, under the same key.
-    [{ accepted: false, verdict: 'Busy' }, 200, 'unavailable'],
-    [{ accepted: true, verdict: 'SomethingNew' }, 200, 'unavailable'],
-    [{ accepted: true, verdict: 'NotAdmissible' }, 200, 'unavailable'],
-    [{ accepted: false, verdict: 'Ok' }, 200, 'unavailable'],
-    [{}, 503, 'unavailable'],
+    [refusal('Busy'), 200, { kind: 'unavailable' }],
+    [{ ...ACCEPTED, verdict: 'SomethingNew' }, 200, { kind: 'unavailable' }],
+    [{ ...ACCEPTED, verdict: 'NotAdmissible' }, 200, { kind: 'unavailable' }],
+    [refusal('Ok'), 200, { kind: 'unavailable' }],
+    [{ ...ACCEPTED, seq: null }, 200, { kind: 'unavailable' }],
+    [{}, 503, { kind: 'unavailable' }],
     // The request itself was refused.
-    [{}, 400, 'protocol_error'],
-    [{}, 422, 'protocol_error'],
-  ])('reads %o with status %i as %s, never as accepted', async (body, status, kind) => {
-    expect((await submit(client(json(body, status)).gw)).kind).toBe(kind);
+    [{}, 400, { kind: 'declined' }],
+    [{}, 422, { kind: 'declined' }],
+  ])('reads %o with status %i as %o, never as accepted', async (body, status, result) => {
+    expect(await submit(client(json(body, status)).gw)).toMatchObject(result);
   });
 
   it('reads accounts, balances, budgets, rooms and proposals', async () => {
@@ -233,7 +260,7 @@ describe('HttpKnomosisGateway', () => {
     expect(await byAddress.gw.getAccountByAddress('0xab')).toEqual({ kind: 'ok', value: account });
     expect(byAddress.calls.at(-1)?.path).toBe('/v1/addresses/0xab');
     const balances = client(
-      json({ actorId: '4', balances: [{ resource: '2', amount: '5', seq: '8' }], seq: '9' }),
+      json({ actorId: '4', balances: [{ resource: '2', amount: '5' }], seq: '9' }),
     );
     expect(await balances.gw.getBalances('4')).toEqual({
       kind: 'ok',
@@ -279,10 +306,11 @@ describe('HttpKnomosisGateway', () => {
         reject: '0',
         abstain: '0',
         outcome: 'pending',
+        confirming: true,
       }),
     );
     expect(await proposal.gw.getProposal('7', '0')).toMatchObject({
-      value: { approve: 1n, turn: 6n, effect: { kind: 'charter' } },
+      value: { approve: 1n, turn: 6n, effect: { kind: 'charter' }, confirming: true },
     });
     expect(proposal.calls.at(-1)?.path).toBe('/v1/rooms/7/proposals/0');
   });
@@ -295,7 +323,7 @@ describe('HttpKnomosisGateway', () => {
     expect((await client(json(body, status)).gw.getAccount('4')).kind).toBe(kind);
   });
 
-  it('pages the log, and tells a gap from an outage', async () => {
+  it('pages the log', async () => {
     const event = { seq: '3', index: 0, type: 'nonceAdvanced', payload: {} };
     const page = client(json({ events: [event], nextCursor: '3', hasMore: false }));
     expect(await page.gw.getEvents(null, 5)).toEqual({
@@ -303,27 +331,15 @@ describe('HttpKnomosisGateway', () => {
       events: [event],
       nextCursor: '3',
       hasMore: false,
-      final: true,
     });
     expect(page.calls.at(-1)?.path).toBe('/v1/events?since=0&limit=5');
-    expect(await client(json({ oldestSeq: '42' }, 409)).gw.getEvents('1', 5)).toEqual({
-      kind: 'gap',
-      oldestSeq: '42',
-    });
-    for (const answer of [json({}, 409), json({}, 500), json({ events: 'x' })]) {
+    for (const answer of [json({}, 500), json({ events: 'x' })]) {
       expect((await client(answer).gw.getEvents('1', 5)).kind).toBe('unavailable');
     }
   });
 
-  it('says an entry is not final when the ledger says so', async () => {
-    const { gw } = client(json({ events: [], nextCursor: '0', hasMore: false }), {
-      info: json({ ...INFO, okAdmissionStage: 'Sequenced' }),
-    });
-    expect(await gw.getEvents(null, 5)).toMatchObject({ final: false });
-  });
-
   describe('confirms what it is talking to first (LI.5)', () => {
-    const ok = json({ accepted: true, verdict: 'Ok' });
+    const ok = json(ACCEPTED);
 
     it('once per window', async () => {
       const cached = client(ok);
@@ -348,7 +364,7 @@ describe('HttpKnomosisGateway', () => {
     ])('and never sends an action to %s', async (_name, info, detail) => {
       const { gw, calls } = client(ok, { info });
       expect(await submit(gw)).toEqual({
-        kind: 'protocol_error',
+        kind: 'mismatch',
         detail: expect.stringContaining(detail),
       });
       expect((await gw.getEvents(null, 1)).kind).toBe('unavailable');

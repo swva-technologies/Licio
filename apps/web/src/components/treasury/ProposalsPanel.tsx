@@ -104,6 +104,9 @@ function StateBadges({ proposal }: { proposal: ProductionProposal }): React.Reac
       <Badge tone={STATE_TONE[proposal.state]}>
         {t(`room.proposals.state.${proposal.state}`, STATE_LABEL[proposal.state])}
       </Badge>
+      {proposal.vote?.confirming ? (
+        <Badge tone="neutral">{t('room.ledger.confirming', 'Confirming on Ethereum')}</Badge>
+      ) : null}
       {proposal.challenge_state !== 'none' ? (
         <Badge tone="warning">
           {t('room.proposals.challenge.state', 'challenge {state}', {

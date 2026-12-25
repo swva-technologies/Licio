@@ -28,6 +28,7 @@ import type {
   ProposalChallengeType,
   ReconciliationSnapshotResult,
 } from '@licio/shared';
+import { PAYMENT_INTENT_RESTING_STATES } from '@licio/shared';
 import type { GovernanceAuditStore, GovernanceProposalStore } from '../knomosis/stores.js';
 import { type InMemoryRollback, mapRollback } from '../lib/in-memory-rollback.js';
 
@@ -650,17 +651,9 @@ export class InMemoryTreasuryStore implements TreasuryStore {
 /** Execution states an intent can never leave — it can neither quote/submit nor
  *  be recovered.  A row in one of these is done: it must not appear in a LIVE
  *  view (the fraud queue) or be replayed as a usable intent. */
-export const TERMINAL_INTENT_STATES: ReadonlySet<PaymentIntentState> = new Set([
-  'finalized',
-  'abandoned',
-  'failed',
-  'reverted',
-  'reorged',
-  // A dispute is post-finality REVIEW, not an in-flight payment — it has no
-  // outgoing transition, so like the other terminals it must not pin a
-  // wallet-unlink obligation or ride the compliance/fraud queues (WS-M.4.3d).
-  'disputed',
-]);
+export const TERMINAL_INTENT_STATES: ReadonlySet<PaymentIntentState> = new Set(
+  PAYMENT_INTENT_RESTING_STATES,
+);
 
 export class InMemoryPaymentIntentStore implements PaymentIntentStore {
   readonly #rows = new Map<string, PaymentIntentRecord>();
@@ -774,9 +767,8 @@ export class InMemoryPaymentIntentStore implements PaymentIntentStore {
   }
 
   async listActiveByUser(userId: string, limit: number): Promise<PaymentIntentRecord[]> {
-    // Terminal intents hold NO wallet-unlink obligation (incl. `reorged`
-    // reversals — the transfer un-happened — and post-finality `disputed`);
-    // a retry re-checks the wallet set (W14).  Single source of truth so the
+    // Terminal intents hold NO wallet-unlink obligation (incl.
+    // post-finality `disputed`); a retry re-checks the wallet set (W14).  Single source of truth so the
     // set never drifts from a new terminal state.
     return [...this.#rows.values()]
       .filter((r) => r.userId === userId && !TERMINAL_INTENT_STATES.has(r.executionState))

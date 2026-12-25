@@ -27,7 +27,7 @@ export interface LedgerPayout {
   readonly amount: bigint;
 }
 
-interface Proposal extends Omit<GatewayProposal, 'turn'> {
+interface Proposal extends Omit<GatewayProposal, 'turn' | 'confirming'> {
   readonly voters: Set<string>;
 }
 
@@ -193,7 +193,7 @@ export class DevLedgerRooms {
     return room === undefined ? null : { ...room.record, members: BigInt(room.roles.size) };
   }
 
-  proposal(number: string, id: string): GatewayProposal | null {
+  proposal(number: string, id: string): Omit<GatewayProposal, 'confirming'> | null {
     const found = this.#rooms.get(number)?.proposals.get(id);
     if (found === undefined) return null;
     const { voters: _, ...record } = found;

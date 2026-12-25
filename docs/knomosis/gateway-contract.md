@@ -94,26 +94,32 @@ is refused before submission, because the ledger verifies keys only.
 
 ## 4. The verdict
 
-- **`Ok`** advances the record to `accepted`.  It is provisional: only the
-  log settles an action (§5).
-- **`NotAdmissible`** is a normal answer, not a transport error.  The record
+- **`Ok`** advances the record to `accepted` and names its log entry
+  (`seq`).  It is provisional until L1 has made that entry final (§5).
+- **`NotAdmissible`** with reason `NonceSpent` says that the ledger has already
+  applied an action with this nonce.  A first attempt has `failed`.  An action
+  that was sent before may be that one, so it stays `submitted` and the log
+  decides.
+- **`NotAdmissible`** with any other reason is a normal answer, not a transport error.  The record
   becomes `failed` with reason code `POLICY_CONFLICT`.
 - **`ParseError`**, and the statuses `400`, `413`, `415` and `422`, mean the
-  ledger or the gateway could not read the request: `protocol_error`, and the
-  record becomes `failed`.
+  ledger or the gateway could not read the request: the record becomes
+  `failed`.
 - **`Busy`**, an answer that cannot be read, and every other status leave the
   record `submitted`: the action may have applied.  The scheduler forwards the
   same bytes again under the same `Idempotency-Key` (the record's id).
 - An `accepted` that disagrees with its `verdict` is unreadable, never an
   accept.
 
-**A refusal after a lost verdict is not final by itself.**  The ledger
-refuses a spent nonce, so a refused retry can mean that the first attempt was
-applied.  `lostVerdictFromLedger` (`submission.ts`) asks the ledger: while the
-account's next nonce is still the action's, nothing was applied; once it is
-spent, the log up to that reading decides.
+Sending the same bytes again is always safe: the ledger applies one action per
+nonce.  So an answer that was lost needs no case of its own.
 
-## 5. The log settles actions
+## 5. The log makes actions final
+
+Everybody sees an action about a second after the ledger accepts it, in every
+read of §6.  L1 makes its entry final 13 to 25 minutes later, and can take it
+back until then.  `GET /v1/events` has final entries only, so nothing that
+Licio stores from it is ever undone.
 
 `ingest.ts` reads `/v1/events` on the 60 s scheduler tick, one page of whole
 log entries at a time.  A `nonceAdvanced` event names the account and the
@@ -121,27 +127,26 @@ nonce an entry spent, and that pair finds the action: the ledger applies one
 action per nonce, and `knomosis_action_ledger_nonce_uq` holds one live action
 per nonce in Licio.  The entry must also show the action's money moving, since
 the signer may have spent the nonce on something Licio never saw; then the
-action has `failed`.  An applied action becomes `finalized` when `/v1/info`
-reports `okAdmissionStage: Finalized`, and `settled` otherwise.
+action has `failed`.  An action that its entry applied is `finalized`.
+
+**An entry that L1 took back.**  Once the log is final up to an accepted
+action's `seq` and did not finalize it, its entry was taken back:
+`reopenTakenBack` (`submission.ts`) makes it `submitted` again, and the
+scheduler sends the same bytes once more.
 
 Events that name none of Licio's actions are passed over, whatever their
 type.  An event of a type Licio reads that does not have the shape the
 contract gives it stops ingestion where it is, with an alert.
-
-**The 409 gap rule is a fail-closed rebuild, never a skip.**  A `409
-{oldestSeq}` means an unknown range of events is lost.  `ingest.ts` records a
-critical `halted_event_gap`, raises `knomosis.ingest.gap`, and stops.
-Reconciliation of that deployment stops with it.  `rebuildFromSnapshot` then
-judges every in-flight action by its account's next nonce: one whose nonce is
-unspent goes on; one whose nonce is spent is `frozen`, because it may have been
-applied in the lost range.
 
 Taking an entry in is idempotent over `(deployment_id, gateway_seq,
 gateway_index)`, and the cursor moves only past a whole entry.
 
 ## 6. Reads
 
-- Every read names the log position it reflects (`seq`).  Amounts and ids are
+- Every read names the log position it reflects (`seq`), and says with
+  `confirming` whether what it shows was written by an entry that is not final
+  yet.  A room's proposals carry that mark to the reader ("Confirming on
+  Ethereum").  Amounts and ids are
   decimal strings; there are no floats in the money path.
 - Balances are keyed by the ledger's resource number.  `resources` in the pin
   maps an asset code to its number, and an asset without one does not exist on
@@ -154,7 +159,7 @@ gateway_index)`, and the cursor moves only past a whole entry.
 
 **Reconciliation** (`reconciliation.ts`; SPEC §17.6, §28.3) compares three
 sources: Licio's action records, the receipts written for them, and the
-ledger (the event that settled each action, and what each room's treasury
+ledger (the event that finalized each action, and what each room's treasury
 account holds).  A treasury may hold more than Licio knows of, because anyone
 can pay into it; only a shortfall is a divergence.  What left it are the payouts
 of the room's proposals, whoever enacted them; while money is missing, the ledger
@@ -175,9 +180,9 @@ alert and asks a human for a treasury freeze review.
   it, the web-facing submit carries an `idempotency_key` unique per account
   (`knomosis_action_idem_idx`), and a preflight token is single use and bound
   to the exact typed-data hash.
-- **L1 stays upstream.** Chain pinning, confirmation depth and reorg handling
-  live in Knomosis (`l1-ingest` → `knomosis-host` → indexer).  Licio reads a
-  log of applied actions and tails no chain.  `confirmation_depth` and the
+- **L1 stays upstream.** Chain pinning, L1 finality and reorg handling live in
+  Knomosis (`knomosis-l1` → `knomosis-host` → indexer).  Licio reads a log of
+  final entries and tails no chain.  `confirmation_depth` and the
   reversibility wording stay in the pin because the product owes its users an
   accurate statement (WS-L.2.6a).
 

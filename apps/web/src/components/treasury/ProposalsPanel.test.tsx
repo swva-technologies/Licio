@@ -86,6 +86,7 @@ const PRODUCTION_PROPOSAL = {
     quorum_bps: '2000',
     threshold_bps: '5000',
     min_approvals: '2',
+    confirming: false,
     passing: true,
     voting_ends_at: '2026-07-08T00:00:00.000Z',
     enactable_from: '2026-07-10T00:00:00.000Z',
@@ -215,6 +216,11 @@ describe('ProposalsPanel (WS-M.4)', () => {
   ])('offers the steward what can be done while it is %s', (state, offered) => {
     show({ state }, true);
     expect(buttons()).toEqual(['Open a proposal', ...offered]);
+  });
+
+  it('marks a vote that Ethereum can still take back', () => {
+    show({ vote: { ...PRODUCTION_PROPOSAL.vote, confirming: true } });
+    expect(screen.getByText('Confirming on Ethereum')).toBeInTheDocument();
   });
 
   it('gives nobody but the steward the cancel, and nobody that of the steward’s own seat', () => {
@@ -429,7 +435,7 @@ describe('ProposalsPanel (WS-M.4)', () => {
     show({});
     fireEvent.click(screen.getByRole('button', { name: 'Vote approve' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Vote to approve' }));
-    expect(await screen.findByText(/shows here once the ledger/i)).toBeInTheDocument();
+    expect(await screen.findByText(/shows here in a moment/i)).toBeInTheDocument();
 
     expect(mockDraft).toHaveBeenCalledExactlyOnceWith(PRODUCTION_PROPOSAL.room_id, {
       action_type: 'proposal_vote',
@@ -514,10 +520,10 @@ describe('ProposalsPanel (WS-M.4)', () => {
     vote();
     fireEvent.click(await screen.findByRole('button', { name: 'Vote to approve' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('This account has voted already.');
-    expect(screen.queryByText(/shows here once the ledger/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/shows here in a moment/i)).not.toBeInTheDocument();
     vote();
     fireEvent.click(await screen.findByRole('button', { name: 'Vote to approve' }));
-    expect(await screen.findByText(/shows here once the ledger/i)).toBeInTheDocument();
+    expect(await screen.findByText(/shows here in a moment/i)).toBeInTheDocument();
     const keys = mockSubmit.mock.calls.map(([sent]) => sent.idempotency_key);
     expect(new Set(keys).size).toBe(2);
   });

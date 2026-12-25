@@ -215,6 +215,7 @@ export function actionRecord(
     typedDataHash,
     signedAction: { message, signature: `0x${'11'.repeat(64)}1b`, ledger },
     submissionState: 'submitted',
+    ledgerSeq: null,
     failureReason: null,
     indexedEventRef: null,
     reconciliationState: 'pending',

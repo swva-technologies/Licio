@@ -5,10 +5,10 @@
 // Knomosis release (`gateway_contract_version` in pin.config.json).
 //
 // `POST /v1/actions` takes a signed ledger action in the ledger's own binary
-// encoding and answers with a verdict; reads are snapshots that each name the
-// log position (`seq`) they reflect; events page by cursor, and a cursor older
-// than the retained window answers 409, which a consumer must treat as FAIL
-// CLOSED (a rebuild, never a silent skip).
+// encoding and answers with a verdict and, if it is accepted, with the entry
+// (`seq`) the action has in the ledger's log.  Reads are snapshots that each name
+// the last entry they reflect, and show what the ledger has run a moment ago;
+// L1 can still take that back.  Events page by cursor and are final.
 //
 // Three implementations of one interface:
 //  - `FakeKnomosisGateway` — a small in-memory ledger for dev and tests:
@@ -38,7 +38,6 @@ import {
   gatewayBudgetSchema,
   gatewayEventPageSchema,
   type gatewayEventSchema,
-  gatewayGapSchema,
   gatewayInfoSchema,
   gatewayProposalSchema,
   gatewayRoomSchema,
@@ -47,12 +46,15 @@ import {
 import { roomEventOf } from './room-events.js';
 
 export type GatewaySubmitResult =
-  | { kind: 'accepted' }
+  /** The entry it has in the ledger's log, until L1 says otherwise. */
+  | { kind: 'accepted'; seq: string }
+  /** The ledger does not have it. */
   | { kind: 'declined'; reason: string }
+  /** The ledger has an action with its nonce, which may be this one. */
+  | { kind: 'nonce_spent' }
   | { kind: 'unavailable'; detail: string }
-  /** The gateway is not the pinned one, or refused the request's form: the
-   *  action was not applied by this call. */
-  | { kind: 'protocol_error'; detail: string };
+  /** The gateway is not the pinned one, so it was sent nothing. */
+  | { kind: 'mismatch'; detail: string };
 
 export type GatewayEvent = z.infer<typeof gatewayEventSchema>;
 export type GatewayAccount = z.infer<typeof gatewayAccountSchema>;
@@ -66,12 +68,7 @@ export type GatewayEventsResult =
       /** Where the next page starts. */
       nextCursor: string;
       hasMore: boolean;
-      /** Whether what the ledger logs is final, or can still be undone. */
-      final: boolean;
     }
-  /** The cursor fell behind the retained window: an unknown range of events
-   *  was lost, so a rebuild is required. */
-  | { kind: 'gap'; oldestSeq: string }
   | { kind: 'unavailable'; detail: string };
 
 export type GatewayRead<T> =
@@ -95,6 +92,7 @@ export interface KnomosisGateway {
   getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>>;
   getRoom(room: string): Promise<GatewayRead<GatewayRoom>>;
   getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>>;
+  /** The final entries after `sinceSeq`. */
   getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult>;
 }
 
@@ -130,8 +128,9 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   readonly #balances = new Map<string, bigint>();
   readonly #verdicts = new Map<string, GatewaySubmitResult>();
   readonly #events: GatewayEvent[] = [];
+  /** `room/proposal` → the last entry that changed it. */
+  readonly #changed = new Map<string, bigint>();
   #seq = 0n;
-  #oldestRetainedSeq = 1n;
   #declineNext: string | null = null;
 
   /** Its rooms, and its turn. */
@@ -142,8 +141,8 @@ export class FakeKnomosisGateway implements KnomosisGateway {
    *  lookup registers and funds an account, because nobody bridges money to an
    *  in-memory ledger. */
   createOnLookup = true;
-  /** Whether an entry of this ledger's log is final. */
-  final = true;
+  /** The last entry that is final; null while every entry is, at once. */
+  finalSeq: bigint | null = null;
 
   /** `clock`: the turns that pass by themselves; without one, time stands still
    *  until `rooms.skip`. */
@@ -158,11 +157,20 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     this.#declineNext = reason;
   }
 
-  /** Drop the retained events before `oldestRetainedSeq`. */
-  truncateWindow(oldestRetainedSeq: string): void {
-    this.#oldestRetainedSeq = BigInt(oldestRetainedSeq);
-    const kept = this.#events.filter((e) => BigInt(e.seq) >= this.#oldestRetainedSeq);
-    this.#events.splice(0, this.#events.length, ...kept);
+  /** L1 takes the last action out of the log, and has something else there. */
+  takeBackLast(): void {
+    const at = this.#events.findIndex((event) => event.seq === `${this.#seq}`);
+    for (const { type, payload } of this.#events.splice(at)) {
+      const { actor, resource, oldValue, oldNonce } = payload;
+      const account = this.#account(`${actor}`);
+      if (type === 'balanceChanged') {
+        this.#balances.set(`${actor}/${resource}`, BigInt(`${oldValue}`));
+      } else if (type === 'nonceAdvanced' && account !== undefined) {
+        account.nextNonce = BigInt(`${oldNonce}`);
+      }
+    }
+    // The gateway keeps an answer for a shorter time than L1 needs.
+    this.#verdicts.clear();
   }
 
   /** Append one log entry carrying these events; returns its `seq`. */
@@ -234,7 +242,7 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   #apply({ action, signer, nonce }: LedgerSignedAction): string | null {
     const account = this.#account(signer.toString());
     if (account === undefined) return 'unknown signer';
-    if (nonce !== account.nextNonce) return 'nonce mismatch';
+    if (nonce !== account.nextNonce) return 'NotAdmissible';
     let payment: (LedgerPayout & { from: string }) | null = null;
     let event: Pick<GatewayEvent, 'type' | 'payload'>[] = [];
     if (action.kind === 'transfer') {
@@ -259,6 +267,9 @@ export class FakeKnomosisGateway implements KnomosisGateway {
       event = [roomEventOf(action, account.actorId)];
     } else {
       return 'unsupported action';
+    }
+    if ('proposal' in action) {
+      this.#changed.set(`${action.room}/${action.proposal}`, this.#seq + 1n);
     }
     account.nextNonce += 1n;
     this.append(
@@ -288,10 +299,14 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     if (this.offline) return OFFLINE;
     const replay = this.#verdicts.get(args.idempotencyKey);
     if (replay !== undefined) return replay;
+    const { signer, nonce } = args.signedAction;
+    if (nonce < (this.#account(`${signer}`)?.nextNonce ?? 0n)) return { kind: 'nonce_spent' };
     const refused = this.#declineNext ?? this.#apply(args.signedAction);
     this.#declineNext = null;
     const result: GatewaySubmitResult =
-      refused === null ? { kind: 'accepted' } : { kind: 'declined', reason: refused };
+      refused === null
+        ? { kind: 'accepted', seq: `${this.#seq}` }
+        : { kind: 'declined', reason: refused };
     this.#verdicts.set(args.idempotencyKey, result);
     return result;
   }
@@ -355,17 +370,17 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   async getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>> {
     if (this.offline) return OFFLINE;
     const value = this.rooms.proposal(room, proposal);
-    return value === null ? { kind: 'missing' } : { kind: 'ok', value };
+    if (value === null) return { kind: 'missing' };
+    const changed = this.#changed.get(`${room}/${proposal}`) ?? 0n;
+    const confirming = this.finalSeq !== null && this.finalSeq < changed;
+    return { kind: 'ok', value: { ...value, confirming } };
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {
     if (this.offline) return OFFLINE;
     const since = BigInt(sinceSeq ?? '0');
-    // Events between the cursor and the window's start were dropped.
-    if (since + 1n < this.#oldestRetainedSeq) {
-      return { kind: 'gap', oldestSeq: this.#oldestRetainedSeq.toString() };
-    }
-    const waiting = this.#events.filter((e) => BigInt(e.seq) > since);
+    const final = this.finalSeq ?? this.#seq;
+    const waiting = this.#events.filter((e) => BigInt(e.seq) > since && BigInt(e.seq) <= final);
     // The page runs to the end of the log entry that reaches the limit.
     const last = waiting[limit - 1]?.seq ?? waiting.at(-1)?.seq ?? since.toString();
     const events = waiting.filter((e) => BigInt(e.seq) <= BigInt(last));
@@ -374,7 +389,6 @@ export class FakeKnomosisGateway implements KnomosisGateway {
       events: structuredClone(events),
       nextCursor: last,
       hasMore: events.length < waiting.length,
-      final: this.final,
     };
   }
 }
@@ -398,14 +412,13 @@ export interface HttpGatewayOptions {
   infoRecheckMs?: number;
 }
 
-type GatewayInfo = z.infer<typeof gatewayInfoSchema>;
 type Failure = { kind: 'unavailable' | 'mismatch'; detail: string };
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : 'unknown');
 
 export class HttpKnomosisGateway implements KnomosisGateway {
   readonly #options: Required<HttpGatewayOptions>;
-  #info: { value: GatewayInfo; confirmedAt: number } | null = null;
+  #confirmedAt: number | null = null;
 
   constructor(options: HttpGatewayOptions) {
     this.#options = {
@@ -451,19 +464,19 @@ export class HttpKnomosisGateway implements KnomosisGateway {
 
   /**
    * Confirm the gateway serves the pinned contract in front of the pinned
-   * ledger (LI.5).  A match is remembered for `infoRecheckMs`; an outage or a
-   * mismatch never is, so the next call asks again.
+   * ledger (LI.5); null when it does.  A match is remembered for
+   * `infoRecheckMs`; an outage or a mismatch never is, so the next call asks
+   * again.
    */
-  async #confirm(): Promise<{ info: GatewayInfo } | { failure: Failure }> {
-    const known = this.#info;
-    if (known !== null && Date.now() - known.confirmedAt < this.#options.infoRecheckMs) {
-      return { info: known.value };
-    }
-    this.#info = null;
-    const unavailable = (detail: string) => ({
-      failure: { kind: 'unavailable' as const, detail: `gateway info: ${detail}` },
+  async #confirm(): Promise<Failure | null> {
+    const known = this.#confirmedAt;
+    if (known !== null && Date.now() - known < this.#options.infoRecheckMs) return null;
+    this.#confirmedAt = null;
+    const unavailable = (detail: string): Failure => ({
+      kind: 'unavailable',
+      detail: `gateway info: ${detail}`,
     });
-    const mismatch = (detail: string) => ({ failure: { kind: 'mismatch' as const, detail } });
+    const mismatch = (detail: string): Failure => ({ kind: 'mismatch', detail });
     const response = await this.#request('GET', '/v1/info');
     if ('error' in response) return unavailable(response.error);
     if (response.status !== 200) return unavailable(`status ${response.status}`);
@@ -476,20 +489,16 @@ export class HttpKnomosisGateway implements KnomosisGateway {
     if (info.deploymentId !== deploymentId) {
       return mismatch(`gateway serves ledger ${info.deploymentId}, pinned ${deploymentId}`);
     }
-    this.#info = { value: info, confirmedAt: Date.now() };
-    return { info };
+    this.#confirmedAt = Date.now();
+    return null;
   }
 
   async submitAction(args: {
     signedAction: LedgerSignedAction;
     idempotencyKey: string;
   }): Promise<GatewaySubmitResult> {
-    const confirmed = await this.#confirm();
-    if ('failure' in confirmed) {
-      // A mismatch is a protocol error, never retried as an outage.
-      const { kind, detail } = confirmed.failure;
-      return { kind: kind === 'mismatch' ? 'protocol_error' : 'unavailable', detail };
-    }
+    const failure = await this.#confirm();
+    if (failure !== null) return failure;
     const response = await this.#request('POST', '/v1/actions', {
       body: {
         signedAction: Buffer.from(encodeLedgerSignedAction(args.signedAction)).toString('base64'),
@@ -500,12 +509,13 @@ export class HttpKnomosisGateway implements KnomosisGateway {
     if ('error' in response) return { kind: 'unavailable', detail: response.error };
     if (response.status === 200) {
       const verdict = this.#parse(gatewayVerdictSchema, response.text);
-      if (verdict?.verdict === 'Ok') return { kind: 'accepted' };
+      if (verdict != null && verdict.seq !== null) return { kind: 'accepted', seq: verdict.seq };
       if (verdict?.verdict === 'NotAdmissible') {
+        if (verdict.reason === 'NonceSpent') return { kind: 'nonce_spent' };
         return { kind: 'declined', reason: verdict.reason ?? 'not admissible' };
       }
       if (verdict?.verdict === 'ParseError') {
-        return { kind: 'protocol_error', detail: 'the ledger could not read the action' };
+        return { kind: 'declined', reason: 'the ledger could not read it' };
       }
       // Busy, or an answer that cannot be read.  Either way the action may
       // still apply, so it is asked for again under the same key.
@@ -514,14 +524,14 @@ export class HttpKnomosisGateway implements KnomosisGateway {
     // The gateway read the request and refused its form: asking again with the
     // same bytes cannot help.
     if ([400, 413, 415, 422].includes(response.status)) {
-      return { kind: 'protocol_error', detail: `gateway refused the request (${response.status})` };
+      return { kind: 'declined', reason: `the gateway could not read it (${response.status})` };
     }
     return { kind: 'unavailable', detail: `gateway status ${response.status}` };
   }
 
   async #read<T>(path: string, schema: z.ZodType<T>): Promise<GatewayRead<T>> {
-    const confirmed = await this.#confirm();
-    if ('failure' in confirmed) return { kind: 'unavailable', detail: confirmed.failure.detail };
+    const failure = await this.#confirm();
+    if (failure !== null) return { kind: 'unavailable', detail: failure.detail };
     const response = await this.#request('GET', path);
     if ('error' in response) return { kind: 'unavailable', detail: response.error };
     if (response.status === 404) return { kind: 'missing' };
@@ -571,24 +581,18 @@ export class HttpKnomosisGateway implements KnomosisGateway {
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {
-    const confirmed = await this.#confirm();
-    if ('failure' in confirmed) return { kind: 'unavailable', detail: confirmed.failure.detail };
+    const failure = await this.#confirm();
+    if (failure !== null) return { kind: 'unavailable', detail: failure.detail };
     const response = await this.#request(
       'GET',
       `/v1/events?since=${encodeURIComponent(sinceSeq ?? '0')}&limit=${limit}`,
     );
     if ('error' in response) return { kind: 'unavailable', detail: response.error };
-    if (response.status === 409) {
-      const gap = this.#parse(gatewayGapSchema, response.text);
-      return gap === null
-        ? { kind: 'unavailable', detail: 'unreadable gap answer' }
-        : { kind: 'gap', oldestSeq: gap.oldestSeq };
-    }
     if (response.status !== 200) {
       return { kind: 'unavailable', detail: `gateway status ${response.status}` };
     }
     const page = this.#parse(gatewayEventPageSchema, response.text);
     if (page === null) return { kind: 'unavailable', detail: 'unreadable event page' };
-    return { kind: 'events', ...page, final: confirmed.info.okAdmissionStage === 'Finalized' };
+    return { kind: 'events', ...page };
   }
 }

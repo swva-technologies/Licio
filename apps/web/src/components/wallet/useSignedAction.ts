@@ -123,7 +123,7 @@ export function useSignedAction() {
       const submission = { ...request, ...signed, idempotency_key: submitKey };
       await beforeSubmit?.();
       const submitted = await gate.guard(() => submitKnomosisAction(submission));
-      if (submitted.submission_state === 'failed' || submitted.submission_state === 'reverted') {
+      if (submitted.submission_state === 'failed') {
         // This attempt's key would only replay the refusal.
         setAttempt(null);
         throw new ActionDeclined(

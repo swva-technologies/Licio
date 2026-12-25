@@ -436,6 +436,7 @@ describe('WS-L.2.5b unlink lifecycle + WS-L.2.5c list/label', () => {
       typedDataHash: `0x${'11'.repeat(32)}`,
       signedAction: storedAction(),
       submissionState: 'accepted', // non-terminal ⇒ an obligation
+      ledgerSeq: '1',
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
