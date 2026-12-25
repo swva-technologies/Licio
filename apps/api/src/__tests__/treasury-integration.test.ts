@@ -464,9 +464,9 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect(relisted.some((i) => i.paymentIntentId === expired.paymentIntentId)).toBe(false);
   });
 
-  it('listActiveByUser excludes REORGED intents (W14: the transfer reversed)', async () => {
-    const owner = await makeUser(db, 'wsm_reorg');
-    const intentOf = (executionState: 'confirmed' | 'reorged'): NewPaymentIntent => ({
+  it('listActiveByUser excludes FAILED intents (W14: nothing moved)', async () => {
+    const owner = await makeUser(db, 'wsm_failed');
+    const intentOf = (executionState: 'pending' | 'failed'): NewPaymentIntent => ({
       paymentIntentId: randomUUID(),
       userId: owner,
       roomId,
@@ -487,10 +487,10 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       createdAt: NOW(),
       updatedAt: NOW(),
     });
-    await stores.intents.insert(intentOf('reorged'));
-    const confirmed = await stores.intents.insert(intentOf('confirmed'));
+    await stores.intents.insert(intentOf('failed'));
+    const pending = await stores.intents.insert(intentOf('pending'));
     const active = await stores.intents.listActiveByUser(owner, 10);
-    expect(active.map((i) => i.paymentIntentId)).toEqual([confirmed.paymentIntentId]);
+    expect(active.map((i) => i.paymentIntentId)).toEqual([pending.paymentIntentId]);
     await db.delete(paymentIntents).where(eq(paymentIntents.userId, owner));
     await db.delete(users).where(eq(users.userId, owner));
   });
@@ -523,6 +523,7 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       typedDataHash: `0x${randomUUID().replaceAll('-', '')}${'0'.repeat(32)}`,
       signedAction: storedAction({ amount: '10', asset: 'USDC' }),
       submissionState: state,
+      ledgerSeq: '1',
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending' as const,
@@ -565,6 +566,36 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
       actions.insert({ ...rival, signedAction: live.signedAction }),
     ).rejects.toMatchObject({ cause: { constraint_name: 'knomosis_action_ledger_nonce_uq' } });
 
+    // Accepted at an entry, then sent again once that entry is final without it.
+    const accept = (ledgerSeq: string | null) =>
+      actions.updateIfState(live.actionRecordId, 'submitted', {
+        submissionState: 'accepted',
+        ledgerSeq,
+        failureReason: null,
+        indexedEventRef: null,
+        updatedAt: NOW(),
+      });
+    const upTo = async (seq: string) =>
+      (await actions.listAcceptedUpTo(deploymentId, seq, 10)).map((r) => r.actionRecordId);
+    await expect(accept(null)).rejects.toMatchObject({
+      cause: { constraint_name: 'knomosis_action_ledger_seq_check' },
+    });
+    expect(await accept('392641')).toMatchObject({ ledgerSeq: '392641' });
+    expect(await accept('392641')).toBeNull();
+    expect(await upTo('392640')).toEqual([]);
+    expect(await upTo('392641')).toEqual([live.actionRecordId]);
+
+    // The retry queue starts with the one that was updated longest ago.
+    const queued = async (updatedAt: string) => {
+      const record = { ...actionOf('submitted'), paymentIntentId: null, updatedAt };
+      await actions.insert(record);
+      return record.actionRecordId;
+    };
+    const later = await queued('2026-01-02T00:00:00.000Z');
+    const sooner = await queued('2026-01-01T00:00:00.000Z');
+    const queue = await actions.listSubmittedRetryable(deploymentId, 2);
+    expect(queue.map((record) => record.actionRecordId)).toEqual([sooner, later]);
+
     // Only what is public, final and has an amount counts towards a balance.
     const receipts = new DrizzleKnomosisReceiptStore(db);
     const receiptOf = (
@@ -586,7 +617,7 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     // Past 2^64, so a sum that went through a double would show.
     await receipts.upsert(receiptOf(live.actionRecordId, '18446744073709551617'));
     await receipts.upsert(receiptOf(dead.actionRecordId, '2'));
-    await receipts.upsert(receiptOf(failed.actionRecordId, '4', { finalState: 'reverted' }));
+    await receipts.upsert(receiptOf(failed.actionRecordId, '4', { finalState: 'failed' }));
     await receipts.upsert(
       receiptOf(live.actionRecordId, '8', { kind: 'private', ownerUserId: steward }),
     );

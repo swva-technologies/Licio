@@ -784,6 +784,8 @@ same PR:
    conventions, build commands, or current-status summary change.
 5. `docs/DEVELOPMENT.md` — if the change affects the local dev environment,
    the seeded demo data, or the dev test accounts / sign-in flow.
+6. `docs/CLAIMS.md` — if the change adds, alters or makes true a claim in
+   `README.md` or SPEC §1 to §5 (`scripts/claims.test.ts` checks it).
 
 Canonical ownership: `docs/SPEC.md` owns the design; this file owns
 engineering conventions; `README.md` owns the top-level introduction.

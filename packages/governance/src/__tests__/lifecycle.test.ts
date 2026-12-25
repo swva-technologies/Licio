@@ -22,7 +22,6 @@ describe('payment-intent state machine (WS-M.3.1b)', () => {
       'signed',
       'submitted',
       'pending',
-      'confirmed',
       'finalized',
     ];
     for (let i = 0; i < happy.length - 1; i += 1) {
@@ -39,20 +38,16 @@ describe('payment-intent state machine (WS-M.3.1b)', () => {
     for (const from of ['created', 'preflighted', 'quoted', 'signed'] as const) {
       expect(paymentIntentTransitionAllowed(from, 'abandoned')).toBe(true);
     }
-    for (const from of ['submitted', 'pending', 'confirmed', 'finalized'] as const) {
+    for (const from of ['submitted', 'pending', 'finalized'] as const) {
       expect(paymentIntentTransitionAllowed(from, 'abandoned')).toBe(false);
     }
   });
 
-  it('models the error paths exactly (failed, reverted, reorged, disputed)', () => {
+  it('models the error paths exactly (failed, disputed)', () => {
     expect(paymentIntentTransitionAllowed('submitted', 'failed')).toBe(true);
-    expect(paymentIntentTransitionAllowed('pending', 'reverted')).toBe(true);
-    expect(paymentIntentTransitionAllowed('confirmed', 'reorged')).toBe(true);
+    expect(paymentIntentTransitionAllowed('pending', 'failed')).toBe(true);
     expect(paymentIntentTransitionAllowed('finalized', 'disputed')).toBe(true);
-    expect(paymentIntentTransitionAllowed('reorged', 'pending')).toBe(true);
-    expect(paymentIntentTransitionAllowed('reorged', 'abandoned')).toBe(true);
     expect(paymentIntentTransitionAllowed('failed', 'created')).toBe(true);
-    expect(paymentIntentTransitionAllowed('reverted', 'created')).toBe(true);
   });
 
   it('rejects state skips and terminal exits', () => {
@@ -67,8 +62,8 @@ describe('payment-intent state machine (WS-M.3.1b)', () => {
     }
   });
 
-  it('exposes exactly the thirteen §22.2 states', () => {
-    expect(PAYMENT_INTENT_STATES).toHaveLength(13);
+  it('exposes exactly the ten §22.2 states', () => {
+    expect(PAYMENT_INTENT_STATES).toHaveLength(10);
   });
 });
 

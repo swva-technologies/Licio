@@ -186,7 +186,7 @@ export function useRoomAction(
       <>
         {sent ? (
           <p role="status" className="text-sm text-ink-muted">
-            {t('room.ledger.sent', 'Sent. It shows here once the ledger has it.')}
+            {t('room.ledger.sent', 'Sent. It shows here in a moment.')}
           </p>
         ) : null}
         {error !== null ? (

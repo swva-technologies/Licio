@@ -16,7 +16,7 @@
 //    full signed-field disclosure the owner already saw and signed.
 //
 // Both pair the human-readable summary to the machine payload (§23.5), and
-// both UPDATE when a reorg flips the outcome (WS-L.3.3b).  The pairing is TWO
+// writing them again replaces them, which repairs a crash.  The pairing is TWO
 // checks, not one hash: `summaryPayloadHash` binds the summary to the signed
 // `typedDataHash` (and must stay equal to the PREFLIGHT hash the user saw, so
 // the payload cannot be folded into it), while `verifyReceiptPairing`

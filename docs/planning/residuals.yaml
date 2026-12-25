@@ -1606,3 +1606,108 @@ entries:
       system: Knomosis M5
       closes_when: The Knomosis readiness review (OP.8) is signed, its external audit has no critical or high finding open, and Licio pins the mainnet manifest.
     note: The crypto flags are off by default and no production deployment is pinned.
+
+  - id: CLM-001
+    source: TB.2, 2026-12-24
+    severity: medium
+    status: open
+    owner: CR.6
+    title: SPEC §5.3 gives eight kinds of contribution their own ranking effect, and scoring is told of three
+    evidence:
+      - path: apps/api/src/forum/contributions.ts
+        contains: "comment: 'explanation',"
+    note: A comment scores as an explanation or as low in information, and a correction as a correction. Weights for bridge comments and steward actions exist, and nothing emits either.
+
+  - id: CLM-002
+    source: TB.2, 2026-12-24
+    severity: medium
+    status: open
+    owner: CR.6
+    title: The context-coherence weight holds 10 to 15% of the PWAtt score and has no input
+    evidence:
+      - path: packages/invariants/src/pwatt/profiles.ts
+        contains: no production provider
+    note: Every story loses the same share, so the order is unaffected. It closes when a context-coherence measure feeds the weight in served scoring, before the XP.3 arms run, so that the arms test the formula SPEC §5.4 states.
+
+  - id: CLM-003
+    source: TB.2, 2026-12-24
+    severity: low
+    status: open
+    owner: CR.6
+    title: SPEC §5.3 lists sharing outside the app as a low-weight signal, and nothing records it
+    evidence:
+      - path: docs/SPEC.md
+        contains: "| Share outside app | Sending a link externally."
+    note: The absence was established by search. The client has no share control.
+
+  - id: CLM-004
+    source: TB.2, 2026-12-24
+    severity: medium
+    status: open
+    owner: CR.6
+    title: SPEC §5.3 conditions a report's weight on its reporter's reputation, and no reporter record exists
+    evidence:
+      - path: docs/SPEC.md
+        contains: Report impact conditioned by MFCI and reporter reputation.
+      - path: apps/api/src/moderation/config.ts
+        contains: coordinationNewAccountDays
+    note: The coordination half is built. A wave of reports from new accounts delays enforcement.
+
+  - id: CLM-005
+    source: TB.2, 2026-12-24
+    severity: medium
+    status: open
+    owner: LR.3
+    title: SPEC §5.4 promises readers an explanation of why a story ranks where it does, and none is shown
+    evidence:
+      - path: packages/shared/src/schemas/feed.ts
+        contains: "LEGACY_DISTRIBUTION_REASON = 'Shown in your feed.'"
+    note: The line on the card was removed as a product decision. The Digital Services Act's rules on recommender transparency bear on what replaces it.
+
+  - id: CLM-006
+    source: TB.2, 2026-12-24
+    severity: low
+    status: open
+    owner: CR.6
+    title: SPEC §3.3 lists the context patch as a core object, and no such object exists
+    evidence:
+      - path: docs/SPEC.md
+        contains: "| Context Patch | A reusable piece of explanation"
+    note: The absence was established by search.
+
+  - id: CLM-007
+    source: TB.2, 2026-12-24
+    severity: medium
+    status: open
+    owner: XP.4
+    title: The README and SPEC §1 say the invariants bound the feed, and only MERI does
+    evidence:
+      - path: apps/api/src/lib/demo-seed.ts
+        contains: "maintainer decision: MERI runs live (soft_constraint) in all environments"
+      - path: CLAUDE.md
+        contains: "Real: MERI; Shadow: every other invariant"
+    note: The rest are computed and logged. Each is promoted on evidence or demoted to a diagnostic by L3.
+
+  - id: CLM-008
+    source: TB.2, 2026-12-24
+    severity: medium
+    status: open
+    owner: LR.5
+    title: SPEC §5.5 varies the ranking weights by age group and jurisdiction, and the shipped profiles vary them by neither
+    evidence:
+      - path: apps/api/src/ranking/service.ts
+        contains: "jurisdiction: null,"
+      - path: packages/ranking/src/schemas/profile.ts
+        contains: room feeds, and minors.
+    note: The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone.
+
+  - id: CLM-009
+    source: TB.2, 2026-12-24
+    severity: low
+    status: open
+    owner: CR.8
+    title: The README says every end-to-end page load is checked with axe, and eight of the 18 suites never run it
+    evidence:
+      - path: README.md
+        contains: assertions in every E2E page load
+    note: The offline, performance, CSP, key-interoperability and WebRTC suites do not.

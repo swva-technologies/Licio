@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-M pure lifecycle tables (SPEC §22.2, §17.4).  The payment-intent state
-// machine (13 states) and the governance-mode transition table are DATA here —
+// machine (10 states) and the governance-mode transition table are DATA here —
 // deterministic, I/O-free — so the api services, the client display logic, and
 // the tests all consult one source of truth.  The STATE VOCABULARIES themselves
 // live in @licio/shared (the wire contracts) and are imported here, so the wire
@@ -19,7 +19,7 @@ import {
 } from '@licio/shared';
 
 // ---------------------------------------------------------------------------
-// Payment-intent lifecycle (WS-M.3.1b; SPEC §22.2 — 13 states).
+// Payment-intent lifecycle (WS-M.3.1b; SPEC §22.2 — 10 states).
 // ---------------------------------------------------------------------------
 
 export type { PaymentIntentState };
@@ -34,11 +34,8 @@ const PAYMENT_INTENT_EDGES: Readonly<Record<PaymentIntentState, readonly Payment
   submitted: ['pending', 'failed'],
   // A ledger action can still turn out never to have been applied: its nonce
   // was spent on another one.
-  pending: ['confirmed', 'reverted', 'failed'],
-  confirmed: ['finalized', 'reorged'],
+  pending: ['finalized', 'failed'],
   finalized: ['disputed'],
-  reverted: ['created'],
-  reorged: ['pending', 'abandoned'],
   failed: ['created'],
   disputed: [],
   abandoned: [],
@@ -52,7 +49,7 @@ export function paymentIntentTransitionAllowed(
 }
 
 /** States that cannot transition further (WS-M.3.1b).  `finalized` is terminal
- *  except for the post-finality dispute edge; `failed`/`reverted` are terminal
+ *  except for the post-finality dispute edge; `failed` is terminal
  *  once the retry budget is exhausted (the service enforces the budget). */
 export const PAYMENT_INTENT_TERMINAL_STATES: ReadonlySet<PaymentIntentState> = new Set([
   'disputed',
@@ -63,7 +60,7 @@ export const PAYMENT_INTENT_TERMINAL_STATES: ReadonlySet<PaymentIntentState> = n
 export const PAYMENT_INTENT_TIMED_STATES = ['created', 'preflighted', 'quoted', 'signed'] as const;
 export type PaymentIntentTimedState = (typeof PAYMENT_INTENT_TIMED_STATES)[number];
 
-/** Retry edges (`failed`/`reverted` → `created`) are bounded by this default. */
+/** Retry edges (`failed` → `created`) are bounded by this default. */
 export const PAYMENT_INTENT_DEFAULT_MAX_RETRIES = 3;
 
 // ---------------------------------------------------------------------------

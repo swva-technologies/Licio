@@ -256,7 +256,6 @@ export const knomosisEventIndexedEventSchema = z
     chain_id: z.number().int().positive(),
     block_number: z.number().int().nonnegative(),
     onchain_event_type: z.string().min(1).max(64),
-    reorg_state: z.enum(['pending', 'confirmed', 'reorged']),
     privacy_classification: z.literal('sensitive'),
     retention_tier: z.literal('account_active'),
   })

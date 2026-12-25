@@ -96,7 +96,7 @@ manifest (`GET /v1/knomosis/deployments/:id/manifest`,
 `apps/api/src/routes/knomosis.ts`; wire schema
 `packages/shared/src/schemas/knomosis-api.ts`). Block time converts a
 required *time-to-irreversibility* into a *depth in blocks*; it also bounds
-the expected `accepted → settled` latency the status UI communicates.
+the expected `accepted → finalized` latency the status UI communicates.
 
 ### 3.2 Soft-confirmation latency (submission → `accepted`)
 
@@ -118,28 +118,25 @@ the user-facing status copy for the `accepted` state (WS-L.3.2b): `accepted`
 is a **soft** confirmation and must never be rendered as final. Also sets
 the alert threshold for stuck-in-`submitted` sweeps.
 
-### 3.3 Settled finality latency (`accepted` → `settled` → `finalized`)
+### 3.3 Finality latency (`accepted` → `finalized`)
 
 | Field | Value |
 |---|---|
-| Measured value, `settled` (runs 1/2) | UNMEASURED / UNMEASURED |
 | Measured value, `finalized` (runs 1/2) | UNMEASURED / UNMEASURED |
 | Agreed values | UNMEASURED — **launch-blocking for testnet promotion** |
 | Tolerance | runs agree within ±30% at p95 over ≥50 actions; `finalized` must strictly dominate the measured challenge window (§3.4) |
 
 **Procedure.** For the same ≥50 actions, measure time to the action's entry in
-the gateway's event log (`settled`, `apps/api/src/knomosis/ingest.ts`) and to
-the L1 finality of the state root that covers it (challenge window elapsed
-without successful dispute). An entry counts as `finalized` only when the
-gateway's `/v1/info` reports `okAdmissionStage: Finalized`; check that the
-deployment reports a stage that its measured window supports.
+the gateway's event log, which has final entries only (`finalized`,
+`apps/api/src/knomosis/ingest.ts`), and separately to the end of the challenge
+window of the state root that covers it (§3.4).
 
-**Feeds.** The `settled → finalized` transitions and the terminality of
-`finalized` (`submission.ts`; `finalized`/`reverted`/`failed` are terminal),
+**Feeds.** The `accepted → finalized` transition and the terminality of
+`finalized` (`submission.ts`; `finalized` and `failed` are terminal),
 plus the reversibility wording for value-moving actions (§4). Overstating
 finality here is the double-spend-UX failure mode called out in the task's
 security considerations; the state machine makes "final" a distinct state
-that only the gateway's `finalized` event can reach.
+that only an entry of the gateway's final log can reach.
 
 ### 3.4 L1 challenge / fault-proof window
 
@@ -156,10 +153,10 @@ Solidity settlement contracts (`l1_bridge_address` /
 then observe one full window elapse on a real action (submission →
 `finalized` timestamp delta minus settlement latency). File and exercise one
 test challenge if the testnet deployment supports it, confirming the
-`settled → challenged → settled|reverted` path
-(`VALID_SUBMISSION_TRANSITIONS`) matches on-chain behavior.
+contracts delete the disputed root. The ledger's actions stand: a dispute is
+about a claimed root, never about an action.
 
-**Feeds.** The `challenged` state semantics (WS-L.3.2b), the preview's
+**Feeds.** The preview's
 `timelock` field (`PreviewContext.timelock`,
 `packages/shared/src/knomosis/preview.ts`), and every reversibility
 statement of the form "irreversible after the challenge period ends" — the
@@ -239,7 +236,7 @@ route (`apps/api/src/routes/knomosis.ts`):
 1. **`confirmation_depth`** (per deployment). Derived as
    `ceil(required_irreversibility_seconds / measured_block_time)` where the
    required seconds come from §3.3/§3.4, cross-checked against the gateway's
-   own `settled` emission depth (§3.3 procedure). The WS-L.3.3b cross-check
+   own finality latency (§3.3 procedure). The WS-L.3.3b cross-check
    in the acceptance criteria is: **the pinned `confirmation_depth` equals
    the depth this memo implies** — that comparison is part of the testnet
    promotion review, and the local deployment's `0` is valid only under the

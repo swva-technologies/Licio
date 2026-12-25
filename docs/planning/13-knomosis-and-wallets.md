@@ -36,7 +36,7 @@ ALL Knomosis and wallet features are behind feature flags, disabled by default. 
 > agent safe** — most critically **No-private-key-custody** (the agent never holds, requests,
 > stores, or recovers keys; it only submits signed actions), **No-blind-signing**,
 > **Crypto-behind-flags / fail-closed**, **schema-isolation / no-pay-to-rank**, and
-> **reorg-aware reconciliation**. The WS-L.3.6a standing-read seam stays governance-only.
+> **reconciliation over final entries**. The WS-L.3.6a standing-read seam stays governance-only.
 
 ### Architectural invariants enforced by this workstream
 
@@ -49,7 +49,7 @@ These invariants are repeated here so every task author can verify their work ag
 - **No private-key custody.** Licio never requests, stores, transmits, logs, or recovers seed phrases or private keys (Sections 17.3.1, 25.6). This includes log redaction and crash-report scrubbing.
 - **Separate cryptographic planes.** Wallet identity keys (ECDSA / EIP-712 / SIWE) are the only signing material this workstream touches. The WS-R LCAP device keys (ES256/COSE, room-scoped, WebCrypto; `docs/OFFLINE_SPEC.md`, shipped in `@licio/lcap`) and the WS-S private-P2P room keys (MLS / HPKE / Ed25519; `docs/PRIVATE_SPEC.md`, shipped in `@licio/private-p2p`) are distinct planes: they share no keys with wallet identity, create no wallet↔ranking or wallet↔content linkage, never feed the pay-to-rank firewall or the financial denylist, and must never be treated as a financial signal. `private_p2p` rooms have no treasury, wallet, or financial surface at all. WS-R derives its certificates from WS-D account authority (read-only) plus new device keys; WS-S derives room authority from its own MLS `room_keys` — neither obtains keys from WS-L.
 - **Idempotent and replay-resistant.** Every write endpoint requires an idempotency key; every signed write binds a per-(user, deployment) anti-replay nonce, a chain ID, and an expiration into the typed data (Sections 23.5, 25.6).
-- **Reorg-aware and reconciliation-safe.** On-chain state is treated as provisional until the configured confirmation depth; product-side state derived from reorged events is reverted; three-source reconciliation (product DB / Knomosis receipts / chain) must converge to a zero or explained gap (Sections 17.6, 28.3, 23.5). Under the `knomosis-gateway` contract (WS-L.3 intro), confirmation depth and reorg handling are **upstream** (Knomosis `l1-ingest` + kernel); Licio consumes a post-reorg event stream and enforces this invariant over the gateway's eventual-consistency primitives (`X-Knomosis-Seq` monotonicity, exact SSE resume), with the third reconciliation source mediated by the gateway indexer rather than by direct chain observation.
+- **Finality-aware and reconciliation-safe.** An action shows to everybody as soon as the ledger accepts it, marked as confirming; only what L1 has made final is stored (Sections 17.6, 28.3, 23.5). L1 finality and reorg handling are **upstream** in Knomosis (`knomosis-l1` + kernel), whose event log has final entries only. Three-source reconciliation (product DB / Knomosis receipts / ledger) must converge to a zero or explained gap, with the third source mediated by the gateway rather than by direct chain observation.
 
 ### Bounded-context and dependency map
 
@@ -148,18 +148,18 @@ Write an architecture decision record (ADR) documenting: why Knomosis was chosen
 **ID:** WS-L.1.1b-1
 **Ref:** Sections 17.2, 17.8, 30.7
 
-Empirically validate, against the exact pinned deployment, the L2 properties the ADR (WS-L.1.1b) lists as assumptions: block time, soft-confirmation vs settled-finality timing, the L1 challenge/fault-proof window duration, the withdrawal delay, supported tokens, and per-action cost. Produce a validation memo with measured values and the confirmation depths and reversibility statements they imply. These measured values feed directly into the transaction-preview reversibility statement (WS-L.2.6a), the reorg confirmation-depth configuration (WS-L.3.3b), and the action status state machine (WS-L.3.2b). Open Question 14 (bridge/fault-proof/finality assumptions) is resolved here.
+Empirically validate, against the exact pinned deployment, the L2 properties the ADR (WS-L.1.1b) lists as assumptions: block time, soft-confirmation vs finality timing, the L1 challenge/fault-proof window duration, the withdrawal delay, supported tokens, and per-action cost. Produce a validation memo with measured values and the confirmation depths and reversibility statements they imply. These measured values feed directly into the transaction-preview reversibility statement (WS-L.2.6a), the pinned confirmation depth (WS-L.2.6a), and the action status state machine (WS-L.3.2b). Open Question 14 (bridge/fault-proof/finality assumptions) is resolved here.
 
 **Acceptance criteria:**
-- A validation memo records measured block time, soft-confirmation latency, settled-finality latency, fault-proof/challenge window, withdrawal delay, supported tokens, and representative per-action cost on the pinned deployment.
-- Each measured value maps to a configuration constant consumed by WS-L.3.3b (confirmation depth) and WS-L.2.6a (reversibility wording).
+- A validation memo records measured block time, soft-confirmation latency, finality latency, fault-proof/challenge window, withdrawal delay, supported tokens, and representative per-action cost on the pinned deployment.
+- Each measured value maps to a configuration constant consumed by WS-L.2.6a (confirmation depth and reversibility wording).
 - Any assumption that cannot be validated is flagged as a launch blocker, not silently accepted.
 - Reversibility statements for each action type are derived from the fault-proof/withdrawal data, not guessed.
 - Memo is reviewed by engineering and security leads.
 
 **Testing:**
 - Reproduce each measurement at least twice on the pinned deployment; values are within a documented tolerance.
-- Cross-check: confirmation-depth config in WS-L.3.3b equals the depth implied by the memo.
+- Cross-check: the pinned `confirmation_depth` equals the depth implied by the memo.
 
 **Dependencies:** WS-L.1.1a, WS-L.1.1a-1 (deployment facts), WS-L.1.1b (assumption list).
 
@@ -282,7 +282,7 @@ Threat-model treasury operations (deposit, spend authorization, multisig executi
 - Security review by at least two engineers.
 - Each mitigation maps to acceptance criteria in WS-L.3 or WS-M.
 
-**Dependencies:** WS-L.1.1b. Feeds WS-L.3.3a-b (indexer/reorg) and WS-M.2.x (treasury).
+**Dependencies:** WS-L.1.1b. Feeds WS-L.3.3a-b (indexer) and WS-M.2.x (treasury).
 
 **Security considerations:**
 - Treasury and indexer are the financial backbone; desync between on-chain state and product DB is a critical failure mode.
@@ -1031,11 +1031,11 @@ The Licio↔Knomosis boundary is the `knomosis-gateway` service (Knomosis projec
 
 **Semantics that shape this sub-area:**
 - **The wallet signs the ledger's own action** as readable EIP-712 typed data in a domain that names the ledger, and the BFF forwards that action and signature in the ledger's binary encoding. Neither the gateway nor the BFF holds user keys or constructs signatures.
-- **A synchronous verdict, not a receipt.** A decline is an ordinary answer. Only the ledger's event log settles an action, which is found there by its signer and nonce.
+- **A synchronous verdict, not a receipt.** A decline is an ordinary answer. Only the ledger's event log makes an action final, which is found there by its signer and nonce.
 - **The signer's nonce is the anti-replay mechanism.** The ledger applies one action per nonce; the `Idempotency-Key` (the record's id) only saves work.
 - **Reads name the log position they reflect** (`seq`), and amounts and ids are decimal strings.
-- **A gap (`409 {oldestSeq}`) fails closed**: ingestion and reconciliation stop until the rebuild.
-- **The gateway is L1-agnostic.** Chain pinning, confirmation depth, reorg handling and L1 ingestion live upstream in Knomosis; its log holds applied actions only.
+- **Reads show what is accepted, the log what is final.** A read says with `confirming` that L1 can still take back what it shows.
+- **The gateway is L1-agnostic.** Chain pinning, L1 finality, reorg handling and L1 ingestion live upstream in Knomosis; its log holds final entries only.
 - **The contract is pinned by release and commit**, compared with `/v1/info` before use, and tested in CI against the gateway of that commit. The whole surface stays behind Licio's fail-closed crypto flag (WS-C.1.3).
 
 **Doctrine boundary — no pay-to-rank (ABSOLUTE).** The Knomosis gateway plan frames its first slice as "pay-to-rank … an additive, crypto-gated ranking signal." **Licio does not adopt that framing.** Knomosis standing read through the gateway is consumed **only inside the `knomosis` bounded context** (governance weight resolution, treasury views, action eligibility/topic-gating) and is **firewalled from ranking** by the WS-I.2.1b financial denylist and the wallet↔ranking BFS isolation (WS-D.3.2): no balance, budget, pool, deposit, or stake value may reach any ranking/search/notification/trend/recommendation feature (WS-M invariant 4; SPEC §17.1 boundary 1). This divergence from the gateway plan's product framing is to be reconciled with the Knomosis project; Licio's no-pay-to-rank invariant prevails. WS-L.3.6 implements the firewalled standing-read seam.
@@ -1160,7 +1160,7 @@ Define the preflight response format. On success: return a preflight token (shor
 **ID:** WS-L.3.2a
 **Ref:** Sections 23.4, 23.5
 
-Implement `POST /v1/knomosis/actions/submit`. Requires a valid, unexpired preflight token (from WS-L.3.1c). Requires an idempotency key (client-generated UUID) to prevent duplicate submissions. Validates the signed action payload against the preflighted action (the typed-data hash must equal the one preflighted). Creates a `KnomosisActionRecord` with `submission_state = submitted`. Submits to the Knomosis runtime. Returns the `action_record_id` and initial status. The Drizzle `KnomosisActionRecord` schema matches Section 22.2: `action_record_id` (UUID, PK), `deployment_id` (FK), `action_type` (enum), `room_id` (FK), `actor_ref` (wallet/user reference), `payload_hash` (bytes32), `typed_data_hash` (bytes32), `signed_action_ref` (reference to stored signed payload), `submission_state` (enum: submitted, accepted, settled, finalized, challenged, reverted, frozen, failed -- per Section 23.5), `indexed_event_ref` (nullable FK to OnChainEvent), `reconciliation_state` (enum).
+Implement `POST /v1/knomosis/actions/submit`. Requires a valid, unexpired preflight token (from WS-L.3.1c). Requires an idempotency key (client-generated UUID) to prevent duplicate submissions. Validates the signed action payload against the preflighted action (the typed-data hash must equal the one preflighted). Creates a `KnomosisActionRecord` with `submission_state = submitted`. Submits to the Knomosis runtime. Returns the `action_record_id` and initial status. The Drizzle `KnomosisActionRecord` schema matches Section 22.2: `action_record_id` (UUID, PK), `deployment_id` (FK), `action_type` (enum), `room_id` (FK), `actor_ref` (wallet/user reference), `payload_hash` (bytes32), `typed_data_hash` (bytes32), `signed_action_ref` (reference to stored signed payload), `submission_state` (enum: reserving, submitted, accepted, finalized, failed -- per Section 23.5), `ledger_seq` (the accepted action's log entry), `indexed_event_ref` (nullable FK to OnChainEvent), `reconciliation_state` (enum).
 
 **Gateway-contract alignment:** "Submits to the Knomosis runtime" is `POST /v1/actions` on the `knomosis-gateway`: the BFF forwards the user-signed ledger action with an `Idempotency-Key` header over bearer-token service auth and receives a synchronous verdict. `submission_state` advances from the verdict and then from the ledger's event log (WS-L.3.2b/3.3a), not from a direct chain observation. The preflight token and its typed-data-hash binding stay a Licio BFF concern.
 
@@ -1194,15 +1194,15 @@ Implement `POST /v1/knomosis/actions/submit`. Requires a valid, unexpired prefli
 **ID:** WS-L.3.2b
 **Ref:** Sections 23.4, 23.5
 
-Implement `GET /v1/knomosis/actions/:id`. Return the current state of a submitted action. State machine (Section 23.5): `submitted -> accepted -> settled -> finalized` (happy path), with `challenged`, `reverted`, `frozen`, and `failed` as additional states. The endpoint returns: `action_record_id`, `action_type`, `room_id`, `submission_state`, `indexed_event_ref` (if available), `reconciliation_state`, `created_at`, `updated_at`. State transitions are event-driven from the indexer (WS-L.3.3a) and reorg handler (WS-L.3.3b). Users can poll this endpoint or receive push notifications on state changes.
+Implement `GET /v1/knomosis/actions/:id`. Return the current state of a submitted action. State machine (Section 23.5): `submitted -> accepted -> finalized` (happy path), with `failed` as the other end and `accepted -> submitted` for an entry that L1 took back. The endpoint returns: `action_record_id`, `action_type`, `room_id`, `submission_state`, `indexed_event_ref` (if available), `reconciliation_state`, `created_at`, `updated_at`. State transitions are event-driven from the indexer (WS-L.3.3a) and the taken-back sweep (WS-L.3.3b). Users can poll this endpoint or receive push notifications on state changes.
 
-**Gateway-contract alignment:** the driving events are the entries of `GET /v1/events` (by cursor), matched to the action by its signer and nonce. An applied action is `finalized` when the gateway reports a final admission stage and `settled` otherwise.
+**Gateway-contract alignment:** the driving events are the entries of `GET /v1/events` (by cursor), matched to the action by its signer and nonce. An action that its entry applied is `finalized`.
 
 **Acceptance criteria:**
 - Endpoint returns all fields from `KnomosisActionRecord`.
-- State machine enforces valid transitions only and uses the Section 23.5 state names (submitted, accepted, settled, finalized, challenged, reverted, frozen, failed).
+- State machine enforces valid transitions only and uses the Section 23.5 state names (reserving, submitted, accepted, finalized, failed).
 - Invalid state transitions are rejected and logged.
-- Reorged actions are marked (`reverted`/`reorged`-equivalent) and the user is notified.
+- An accepted action whose entry L1 took back is sent again.
 - Failed actions include a failure reason.
 - Endpoint is accessible only to the action's actor and room stewards.
 - Response includes the last-updated timestamp for polling.
@@ -1213,7 +1213,7 @@ Implement `GET /v1/knomosis/actions/:id`. Return the current state of a submitte
 - Unit test: only the actor and stewards can access the action.
 - Integration test: state updates from indexer events propagate correctly.
 
-**Dependencies:** WS-L.3.2a (record), WS-L.3.3a/b (indexer/reorg drive transitions), WS-L.1.1b-1 (finality timing informs settled vs finalized).
+**Dependencies:** WS-L.3.2a (record), WS-L.3.3a/b (final events and taken-back entries drive transitions), WS-L.1.1b-1 (finality timing).
 
 **Security considerations:**
 - Access control prevents unauthorized users from viewing action details (which may include amounts and recipients).
@@ -1255,9 +1255,9 @@ Implement anti-replay nonce management for gateway submissions. Each action subm
 **ID:** WS-L.3.3a
 **Ref:** Sections 22.2, 25.6
 
-**Gateway-contract alignment:** under the gateway contract Licio does **not** tail L1 over its own RPC; it reads the ledger's log of applied actions via `GET /v1/events` (cursor, `since=<seq>`), one page of whole entries at a time. The `OnChainEvent` record is keyed by `(deployment_id, gateway_seq, gateway_index)`, so taking an entry in twice is a no-op (WS-L.3.3c). A `409` with `oldestSeq` means an unknown range of events is lost: Licio **fails closed**, and the rebuild judges every in-flight action by its account's next nonce on the ledger before the cursor may move. The "subscribe via read-only RPC + decode ABI" design below is retained only as the contingency for a no-gateway deployment.
+**Gateway-contract alignment:** under the gateway contract Licio does **not** tail L1 over its own RPC; it reads the ledger's log of final entries via `GET /v1/events` (cursor, `since=<seq>`), one page of whole entries at a time. The `OnChainEvent` record is keyed by `(deployment_id, gateway_seq, gateway_index)`, so taking an entry in twice is a no-op (WS-L.3.3c). The log keeps every entry since the first, so no event is ever missed. The "subscribe via read-only RPC + decode ABI" design below is retained only as the contingency for a no-gateway deployment.
 
-Implement the on-chain event indexer. Subscribe to events from the Knomosis deployment using a least-privilege, read-only RPC. For each event: decode the event type from the pinned ABI, parse the payload, and create an `OnChainEvent` record (WS-L.3.3c) with `reorg_state = pending` until it reaches confirmation depth, then `confirmed`. Event types include: deposits, withdrawals, proposal executions, grant payouts, governance state changes. The decoded payload is stored as structured JSON, not raw ABI-encoded bytes, and validated against the expected schema before persistence.
+Implement the on-chain event indexer. Subscribe to events from the Knomosis deployment using a least-privilege, read-only RPC. For each event: decode the event type from the pinned ABI, parse the payload, and create an `OnChainEvent` record (WS-L.3.3c) once it is final. Event types include: deposits, withdrawals, proposal executions, grant payouts, governance state changes. The decoded payload is stored as structured JSON, not raw ABI-encoded bytes, and validated against the expected schema before persistence.
 
 **Acceptance criteria:**
 - Indexer subscribes to the correct contract events per the pinned deployment/manifest.
@@ -1283,35 +1283,29 @@ Implement the on-chain event indexer. Subscribe to events from the Knomosis depl
 
 ---
 
-### WS-L.3.3b Reorg detection
+### WS-L.3.3b Entries that L1 takes back
 **ID:** WS-L.3.3b
-**Ref:** Sections 22.2, 25.6
+**Ref:** Sections 22.2, 23.5, 25.6
 
-**Gateway-contract alignment:** raw L1 reorg detection and confirmation depth are **upstream** in Knomosis (`l1-ingest` + kernel); the gateway's log holds applied actions only, so Licio compares no block hashes. The block-hash / confirmation-depth machinery below applies only to a no-gateway deployment.
+L1 finality and reorg handling are **upstream** in Knomosis (`knomosis-l1` + kernel). The gateway shows an accepted action at once, says with `confirming` that L1 can still take it back, and puts an entry in its event log only when it is final. So no stored event is ever reversed, and Licio compares no block hashes. What is left to Licio is the accepted action whose entry was taken back.
 
-Implement reorg detection in the event indexer as an explicit state machine over event `reorg_state` (`pending -> confirmed`, or `pending/confirmed -> reorged`). Track block hashes for each indexed event. When a reorg is detected (a previously indexed block is replaced by a different block at the same height), mark all events from the reorged block and its descendants as `reorg_state = reorged` and stamp `reorg_detected_at`. Trigger state reconciliation: revert any product-side state changes that were based on reorged events (e.g., treasury balance updates, proposal execution status) and move affected `KnomosisActionRecord`s to `reverted`. Alert operators on reorg detection. Confirmation depth is configurable per chain, set from the validated finality data (WS-L.1.1b-1).
+An accepted action keeps the number of its log entry (`ledger_seq`). Once the log is final up to that number without having finalized the action, its entry was taken back, and the action returns to `submitted` to be sent again. Its nonce makes that safe: the ledger applies one action per nonce.
 
 **Acceptance criteria:**
-- Reorgs are detected by comparing indexed block hashes against canonical chain block hashes.
-- Reorged events are marked `reorg_state = reorged` with a `reorg_detected_at` timestamp.
-- Product-side state changes based on reorged events are reverted; affected action records move to `reverted`.
-- Users see updated statuses (e.g., "Transaction reverted due to chain reorganization").
-- Operator alerts fire on reorg detection with: block range, affected events, affected actions.
-- Confirmation depth is configurable per chain and matches the WS-L.1.1b-1 memo (e.g., deeper for L1, per-deployment for L2).
-- An event is only treated as `confirmed` (and downstream product state committed) once it reaches the configured depth.
+- Only final entries are ingested; product state is committed from them alone.
+- An accepted action holds its entry's number, enforced by a database constraint.
+- An accepted action whose entry was taken back is sent again, once the log is final past it.
+- A room's proposals and deposits are marked "Confirming on Ethereum" until they are final.
 
 **Testing:**
-- Unit test: simulated reorg at depth 1, 3, and the configured depth.
-- Unit test: an event below confirmation depth is `pending` and does not commit irreversible product state.
-- Integration test: reorged events are marked and product state is reverted; action records move to `reverted`.
-- Test: operator alert fires with correct block range and affected entities.
-- Test: user-facing status updates after reorg.
+- Unit test: an accepted action below the final entry is reopened, one above it is not.
+- Integration test: an entry taken back is submitted again and finalized at its new entry.
+- Integration test: the database refuses an accepted action without an entry number.
 
-**Dependencies:** WS-L.3.3a (ingestion), WS-L.3.3c (schema), WS-L.1.1b-1 (confirmation depth), WS-L.3.4a (reconciliation). Threat model WS-L.1.2c.
+**Dependencies:** WS-L.3.3a (ingestion), WS-L.3.3c (schema), WS-L.3.4a (reconciliation). Threat model WS-L.1.2c.
 
 **Security considerations:**
-- Undetected reorgs can cause phantom balances (treasury shows funds that were actually reverted); this is a critical financial integrity risk.
-- Holding product state until confirmation depth is the primary defence against acting on a transaction that later disappears.
+- Holding product state until finality is the primary defence against acting on a transaction that later disappears.
 
 ---
 
@@ -1319,7 +1313,7 @@ Implement reorg detection in the event indexer as an explicit state machine over
 **ID:** WS-L.3.3c
 **Ref:** Section 22.2
 
-Define the `OnChainEvent` Drizzle schema exactly matching Section 22.2 with a matching zod validator. Fields: `event_id` (UUID, PK), `deployment_id` (FK to KnomosisDeployment), `chain_id` (integer), `block_number` (bigint), `tx_hash` (bytes32), `log_index` (integer), `event_type` (enum), `decoded_payload_ref` (JSONB), `reorg_state` (enum: pending, confirmed, reorged), `indexed_at` (timestamptz). Indexes: `(deployment_id, block_number, log_index)` for ordering; `(tx_hash)` for lookup; `(event_type, deployment_id)` for filtered queries; a unique constraint on `(deployment_id, tx_hash, log_index)` to make ingestion idempotent. The schema lives in the `knomosis` bounded context, isolated from social/ranking tables. **Gateway-contract alignment:** the table adds an `event_source` enum discriminator (`chain | gateway`) plus nullable `gateway_seq` (bigint) / `gateway_index` (integer) columns, with **per-source partial unique indexes** — `(deployment_id, tx_hash, log_index) WHERE event_source = 'chain'` and `(deployment_id, gateway_seq, gateway_index) WHERE event_source = 'gateway'` — and CHECK constraints requiring the L1 coordinates (`block_number`/`tx_hash`/`log_index`) non-null for `chain` rows and **both** gateway cursor parts non-null for `gateway` rows. Each source therefore keeps a non-null idempotency key and a malformed cross-source row cannot bypass the unique key (a separate `gateway_event` table is an equivalent design). The cursor read (WS-L.3.3a) is idempotent over the gateway partial index — no drop, no duplicate; the gateway does not expose raw L1 coordinates.
+Define the `OnChainEvent` Drizzle schema exactly matching Section 22.2 with a matching zod validator. Fields: `event_id` (UUID, PK), `deployment_id` (FK to KnomosisDeployment), `chain_id` (integer), `block_number` (bigint), `tx_hash` (bytes32), `log_index` (integer), `event_type` (enum), `decoded_payload_ref` (JSONB), `indexed_at` (timestamptz). Indexes: `(deployment_id, block_number, log_index)` for ordering; `(tx_hash)` for lookup; `(event_type, deployment_id)` for filtered queries; a unique constraint on `(deployment_id, tx_hash, log_index)` to make ingestion idempotent. The schema lives in the `knomosis` bounded context, isolated from social/ranking tables. **Gateway-contract alignment:** the table adds an `event_source` enum discriminator (`chain | gateway`) plus nullable `gateway_seq` (bigint) / `gateway_index` (integer) columns, with **per-source partial unique indexes** — `(deployment_id, tx_hash, log_index) WHERE event_source = 'chain'` and `(deployment_id, gateway_seq, gateway_index) WHERE event_source = 'gateway'` — and CHECK constraints requiring the L1 coordinates (`block_number`/`tx_hash`/`log_index`) non-null for `chain` rows and **both** gateway cursor parts non-null for `gateway` rows. Each source therefore keeps a non-null idempotency key and a malformed cross-source row cannot bypass the unique key (a separate `gateway_event` table is an equivalent design). The cursor read (WS-L.3.3a) is idempotent over the gateway partial index — no drop, no duplicate; the gateway does not expose raw L1 coordinates.
 
 **Acceptance criteria:**
 - Schema matches Section 22.2 exactly; types and constraints correct.
@@ -1327,7 +1321,6 @@ Define the `OnChainEvent` Drizzle schema exactly matching Section 22.2 with a ma
 - Unique constraint on `(deployment_id, tx_hash, log_index)` enforces idempotent ingestion (re-seeing an event does not duplicate it).
 - Schema is in the `knomosis` bounded context (separate schema/namespace); WS-D.3.2 isolation test extended and passing.
 - Migration creates the table with all constraints and indexes; rolls back cleanly.
-- `reorg_state` defaults to `pending` for new events.
 
 **Testing:**
 - Migration runs cleanly on a fresh database and rolls back cleanly.
@@ -1360,17 +1353,17 @@ Implement the reconciliation engine that compares three sources: (1) the product
 - Mismatch result identifies which sources disagree and the specific discrepancy.
 - Reconciliation results are stored with timestamps for audit; `reconciliation_state` reflects the latest outcome.
 - Treasury reconciliation gap must be zero or explained (Section 28.3).
-- Only `confirmed` (past confirmation-depth) on-chain events are treated as authoritative; `pending` events are noted but do not constitute a mismatch on their own.
+- Only final events are stored, so every event is authoritative; an action that is not final yet is in flight, not a mismatch.
 
 **Testing:**
 - Unit test: three sources in agreement produces a match.
 - Unit test: product DB disagrees with on-chain state produces a mismatch.
 - Unit test: Knomosis receipt disagrees with on-chain state produces a mismatch.
-- Unit test: a `pending` on-chain event does not, by itself, mark a mismatch.
+- Unit test: an accepted action without an event does not, by itself, mark a mismatch.
 - Integration test: reconciliation runs after a deposit action and produces a match.
 - Test: periodic reconciliation triggers on schedule.
 
-**Dependencies:** WS-L.3.2a (receipts), WS-L.3.3a/b/c (on-chain events, reorg, schema), WS-M.2.x (treasury balances). Threat model WS-L.1.2d.
+**Dependencies:** WS-L.3.2a (receipts), WS-L.3.3a/b/c (on-chain events, finality, schema), WS-M.2.x (treasury balances). Threat model WS-L.1.2d.
 
 **Security considerations:**
 - Reconciliation is the primary defense against phantom balances and silent fund loss; it must run reliably and alerting must not be silently disabled.
@@ -1417,15 +1410,15 @@ Implement the public and private receipts described in the wallet/payment workfl
 - The public receipt excludes all Section 19.5 "never on-chain"/sensitive fields and any civic-identity linkage.
 - The private receipt is exportable by the owning user and access-controlled to that user.
 - Where auditability is needed, the off-chain record carries an on-chain hash commitment, not the raw data.
-- Receipts reflect the final state (finalized/reverted/reorged) and update if a reorg changes the outcome (WS-L.3.3b).
+- Receipts are written only once the action is final (WS-L.3.3b).
 
 **Testing:**
 - Unit test: public receipt contains only allowed fields; sensitive fields are absent.
 - Unit test: summary/payload hash pairing verifies.
 - Unit test: private receipt is accessible only to the owner.
-- Integration test: a reorg flips an action to reverted and the receipts update accordingly.
+- Integration test: an action that is not final yet has no receipt.
 
-**Dependencies:** WS-L.3.2b (action state), WS-L.3.3b (reorg), WS-L.3.4a (reconciliation), WS-L.1.2e (privacy controls), WS-N.2.3 (support workflows consume receipts).
+**Dependencies:** WS-L.3.2b (action state), WS-L.3.3b (finality), WS-L.3.4a (reconciliation), WS-L.1.2e (privacy controls), WS-N.2.3 (support workflows consume receipts).
 
 **Security considerations:**
 - Receipts are a likely place for sensitive-field leakage onto a public surface; the allowed-field allowlist for public receipts must be explicit and tested.
@@ -1925,7 +1918,7 @@ WS-L is complete when ALL of the following conditions hold:
 
 7. **Gateway preflight and submission.** The preflight pipeline (WS-L.3.1a) validates action type, signatures, roles, caps, and policy conflicts; the distribution-constraint check (WS-L.3.1b) enforces sanctions, fraud, and the config-managed contract allowlist (WS-L.3.1b-1). Unknown jurisdiction, unknown contract, unknown chain, or unregistered action type results in rejection (fail-closed). Submission (WS-L.3.2a) requires a single-use preflight token and an idempotency key, validates the payload against the preflighted hash, and binds an anti-replay nonce (WS-L.3.2c). Action status follows the Section 23.5 state machine (WS-L.3.2b).
 
-8. **Reorg-aware indexing and reconciliation.** The indexer (WS-L.3.3a) ingests events into the isolated `OnChainEvent` schema (WS-L.3.3c) with idempotent ingestion; the reorg state machine (WS-L.3.3b) holds product state until confirmation depth and reverts on reorg. Three-source reconciliation (WS-L.3.4a) runs after every sequenced action and on schedule with a target gap of zero or explained; divergence detection (WS-L.3.4b) classifies severity, alerts un-silenceably, opens incidents, and blocks treasury expansion on unexplained gaps. Public and private receipts are paired by hash and exclude sensitive fields (WS-L.3.4c).
+8. **Finality-aware indexing and reconciliation.** The indexer (WS-L.3.3a) ingests events into the isolated `OnChainEvent` schema (WS-L.3.3c) with idempotent ingestion; only final entries are ingested, and an accepted action whose entry L1 took back is sent again (WS-L.3.3b). Three-source reconciliation (WS-L.3.4a) runs after every sequenced action and on schedule with a target gap of zero or explained; divergence detection (WS-L.3.4b) classifies severity, alerts un-silenceably, opens incidents, and blocks treasury expansion on unexplained gaps. Public and private receipts are paired by hash and exclude sensitive fields (WS-L.3.4c).
 
 9. **Kill switches.** All five kill switches — wallet connection (WS-L.3.5a), payment-intent creation (WS-L.3.5b), action submission (WS-L.3.5c), treasury execution (WS-L.3.5d), and governance voting (WS-L.3.5e) — operate independently, each with per-room, per-region, and global scope, immediate effect, and audited activation. They share a single fail-closed substrate with deterministic scope precedence and reviewed-action deactivation (WS-L.3.5f). Activating one does not affect the others, and none requires a deployment to take effect.
 

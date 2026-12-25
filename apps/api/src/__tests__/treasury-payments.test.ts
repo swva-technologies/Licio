@@ -10,7 +10,6 @@ import { defaultCompliancePort } from '../knomosis/ports.js';
 import type { KnomosisActionRecordEntity } from '../knomosis/stores.js';
 import { buildAccountingExport } from '../treasury/export.js';
 import {
-  abandonExpiredReorgs,
   attachIntentSubmission,
   createPaymentIntent,
   depositAllowance,
@@ -410,6 +409,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -422,10 +422,10 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
     const submitted = await attachIntentSubmission(deps, id, actionRecordId, USER);
     expect(submitted).toMatchObject({ ok: true });
 
-    // The action settles, then finalizes with a public receipt.
-    await deps.actions.update({ ...action, submissionState: 'settled' });
+    // The ledger accepts the action, then it finalizes with a public receipt.
+    await deps.actions.update({ ...action, submissionState: 'accepted', ledgerSeq: '1' });
     await reconcileIntents(deps);
-    expect((await deps.intents.getById(id))?.executionState).toBe('confirmed');
+    expect((await deps.intents.getById(id))?.executionState).toBe('pending');
 
     await deps.actions.update({ ...action, submissionState: 'finalized' });
     await deps.receipts.upsert({
@@ -472,6 +472,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
         typedDataHash: `0x${'2'.repeat(64)}`,
         signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
         submissionState: 'submitted' as SubmissionState,
+        ledgerSeq: null,
         failureReason: null,
         indexedEventRef: null,
         reconciliationState: 'pending',
@@ -486,6 +487,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       await deps.actions.update({
         ...action,
         submissionState: 'failed' as SubmissionState,
+        ledgerSeq: null,
         failureReason: 'gateway rejected',
       });
       await reconcileIntents(deps);
@@ -510,8 +512,8 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
     });
   });
 
-  // Drive a fresh deposit intent to `confirmed` (settled action attached).
-  async function driveToConfirmed(
+  // Drive a fresh deposit intent to `pending` (accepted action attached).
+  async function driveToPending(
     deps: TestDeps,
   ): Promise<{ id: string; action: KnomosisActionRecordEntity }> {
     await provisionTreasury(deps);
@@ -533,6 +535,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -543,26 +546,15 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
     };
     await deps.actions.insert(action);
     await attachIntentSubmission(deps, id, action.actionRecordId, USER);
-    await deps.actions.update({ ...action, submissionState: 'settled' });
+    await deps.actions.update({ ...action, submissionState: 'accepted', ledgerSeq: '1' });
     await reconcileIntents(deps);
-    expect((await deps.intents.getById(id))?.executionState).toBe('confirmed');
+    expect((await deps.intents.getById(id))?.executionState).toBe('pending');
     return { id, action };
   }
 
-  // …then revert its action so reconcile moves it to `reorged`.
-  async function driveToReorged(
-    deps: TestDeps,
-  ): Promise<{ id: string; action: KnomosisActionRecordEntity }> {
-    const { id, action } = await driveToConfirmed(deps);
-    await deps.actions.update({ ...action, submissionState: 'reverted' });
-    await reconcileIntents(deps);
-    expect((await deps.intents.getById(id))?.executionState).toBe('reorged');
-    return { id, action };
-  }
-
-  // …or finalize it (with a public receipt) so reconcile reaches `finalized`.
+  // …then finalize it (with a public receipt) so reconcile reaches `finalized`.
   async function driveToFinalized(deps: TestDeps): Promise<string> {
-    const { id, action } = await driveToConfirmed(deps);
+    const { id, action } = await driveToPending(deps);
     await deps.actions.update({ ...action, submissionState: 'finalized' });
     await deps.receipts.upsert({
       receiptId: crypto.randomUUID(),
@@ -580,36 +572,18 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
     return id;
   }
 
-  it('recovers a reorged intent when its action re-confirms (WS-M.3.1d)', async () => {
+  it('stays pending while a taken-back action is sent again, then fails with it', async () => {
     const deps = await buildDeps();
-    const { id, action } = await driveToReorged(deps);
-    // The transaction re-confirms on the canonical chain → reconcile recovers it.
-    await deps.actions.update({ ...action, submissionState: 'settled' });
+    const { id, action } = await driveToPending(deps);
+    await deps.actions.update({ ...action, submissionState: 'submitted', ledgerSeq: null });
     await reconcileIntents(deps);
-    expect((await deps.intents.getById(id))?.executionState).toBe('confirmed');
-  });
-
-  it('abandons a reorged intent after the recovery window while still reverted (WS-M.3.1d)', async () => {
-    const deps = await buildDeps();
-    const { id } = await driveToReorged(deps);
-    // Inside the grace window: NOT abandoned.
-    expect(await abandonExpiredReorgs(deps)).toBe(0);
-    expect((await deps.intents.getById(id))?.executionState).toBe('reorged');
-    // Past the window with the action still reverted: abandoned for a clean trail.
-    deps.clockAdvance(DEFAULT_KNOMOSIS_CONFIG.wsmIntentReorgRecoveryMs + 1_000);
-    expect(await abandonExpiredReorgs(deps)).toBe(1);
-    expect((await deps.intents.getById(id))?.executionState).toBe('abandoned');
-  });
-
-  it('a reorged deposit keeps consuming the deposit allowance until abandoned (WS-M.3.1d)', async () => {
-    const deps = await buildDeps();
-    const { id } = await driveToReorged(deps); // a USDC-100 deposit, now reorged
-    expect((await deps.intents.getById(id))?.executionState).toBe('reorged');
-    // Because a reorg can recover (reorged→pending→finalized), its amount MUST
-    // still consume the allowance — else the released headroom funds a
-    // replacement deposit and both go live if the original re-confirms.
-    const allowance = await depositAllowance(deps, ROOM, USER, 'USDC');
-    expect(allowance?.userRemaining).toBe('900'); // 1000 − 100 (still consumed)
+    expect((await deps.intents.getById(id))?.executionState).toBe('pending');
+    // It may still move the money, so it still counts towards the allowance.
+    expect((await depositAllowance(deps, ROOM, USER, 'USDC'))?.userRemaining).toBe('900');
+    await deps.actions.update({ ...action, submissionState: 'failed' });
+    await reconcileIntents(deps);
+    expect((await deps.intents.getById(id))?.executionState).toBe('failed');
+    expect((await depositAllowance(deps, ROOM, USER, 'USDC'))?.userRemaining).toBe('1000');
   });
 
   it('disputes a finalized intent → disputed, recording the transition on-chain (WS-M.4.3d)', async () => {
@@ -707,6 +681,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -764,6 +739,7 @@ describe('payment-intent lifecycle (WS-M.3.1a-d)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -803,6 +779,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
     typedDataHash: `0x${'2'.repeat(64)}`,
     signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId }),
     submissionState: 'submitted' as SubmissionState,
+    ledgerSeq: null,
     failureReason: null,
     indexedEventRef: null,
     reconciliationState: 'pending',
@@ -879,7 +856,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
     if (!('code' in outcome)) throw new Error('reserving action unexpectedly attached');
     expect(outcome.code).toBe('action_not_forwarded');
     // Even the reconcile sweep's `allowTerminal` path refuses it — that exemption
-    // is for a real failed/reverted corpse, not a never-started reservation.
+    // is for a real failed corpse, not a never-started reservation.
     const viaReconcile = await attachIntentSubmission(deps, id, action.actionRecordId, USER, {
       allowTerminal: true,
     });
@@ -983,6 +960,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -1039,6 +1017,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -1069,7 +1048,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
     expect(after?.actionRecordId).not.toBeNull();
   });
 
-  it('a revert landing before the first sweep still reaches terminal state (W13)', async () => {
+  it('a failure landing before the first sweep still reaches terminal state (W13)', async () => {
     const deps = await buildDeps();
     await provisionTreasury(deps);
     const treasury = await deps.treasuries.getByRoom(ROOM);
@@ -1085,7 +1064,8 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       payloadHash: `0x${'1'.repeat(64)}`,
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction(),
-      submissionState: 'reverted' as SubmissionState,
+      submissionState: 'failed' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -1118,9 +1098,9 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
     const before = (await deps.intents.listByStates(['submitted'], 10))[0];
     if (before === undefined) throw new Error('fixture intent missing');
     await reconcileIntents(deps);
-    // submitted → pending → reverted in ONE pass: a permanently `submitted`
+    // submitted → pending → failed in ONE pass: a permanently `submitted`
     // row would count as in-flight forever (deposit limits, unlink).
-    expect((await deps.intents.getById(before.paymentIntentId))?.executionState).toBe('reverted');
+    expect((await deps.intents.getById(before.paymentIntentId))?.executionState).toBe('failed');
   });
 
   it('the reconcile sweep reaches live work behind a full page of stuck intents (W5 review)', async () => {
@@ -1166,6 +1146,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction(),
       submissionState: 'finalized' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: 'evt-1',
       reconciliationState: 'pending',
@@ -1291,6 +1272,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       typedDataHash: `0x${'2'.repeat(64)}`,
       signedAction: storedAction({ amount: '100', asset: 'USDC', treasuryId: treasury.treasuryId }),
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       indexedEventRef: null,
       reconciliationState: 'pending',
@@ -1304,6 +1286,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
     await deps.actions.update({
       ...attempt0,
       submissionState: 'failed' as SubmissionState,
+      ledgerSeq: null,
       failureReason: 'gateway_rejected',
     });
     await reconcileIntents(deps); // submitted → failed
@@ -1332,6 +1315,7 @@ describe('intent–action binding (PR #144 review: attach validation)', () => {
       actionRecordId: crypto.randomUUID(),
       typedDataHash: `0x${'3'.repeat(64)}`,
       submissionState: 'submitted' as SubmissionState,
+      ledgerSeq: null,
       failureReason: null,
       idempotencyKey: crypto.randomUUID(),
     };

@@ -1552,8 +1552,7 @@ These live in a separate bounded context from feed ranking and ordinary social a
                            reconciliation_state }
 
     OnChainEvent { event_id, deployment_id, chain_id, block_number, tx_hash,
-                   log_index, event_type, decoded_payload_ref, reorg_state,
-                   indexed_at }
+                   log_index, event_type, decoded_payload_ref, indexed_at }
 
     JurisdictionFeaturePolicy { policy_id, country_or_region, feature_flags,
                                 asset_flags, age_gate_policy, kyc_policy,
@@ -1664,7 +1663,7 @@ Financial/governance APIs are versioned, idempotent, audit-logged, and separated
 
 ## 23.5 API requirements
 
-Financial and execution endpoints require idempotency keys; write actions require anti-replay nonces and explicit expirations; a ledger action carries the ledger's own nonce and no expiry; wallet-link verification accepts both ECDSA `ecrecover` (EOAs) and EIP-1271 `isValidSignature` (contract wallets), authenticated with EIP-4361, validating domain, chain ID, address, expiration, and nonce; responses include mobile-readable status, next action, and disabled-state reason; financial actions produce immutable audit records; sensitive compliance fields are access-controlled and excluded from analytics by default; event indexing is reorg-aware and reconciliation-safe; user-facing summaries and machine payloads are paired by hash; contract-address allowlist checks run on every production action; the idempotency key is **reserved** before the single-use preflight token or nonce is consumed and the action stays in a non-forwarded, non-reconciled **reserving** state until every submit gate (deployment-active, wallet ownership/state, room governance/role, expiration, preflight-binding, signature, nonce) has passed — so an abandoned or unverified submission can never reach the gateway, and its wallet-referencing row is only created once ownership is confirmed; and the API distinguishes **reserving, submitted, accepted, settled, finalized, challenged, reverted, frozen,** and **failed** states.
+Financial and execution endpoints require idempotency keys; write actions require anti-replay nonces and explicit expirations; a ledger action carries the ledger's own nonce and no expiry; wallet-link verification accepts both ECDSA `ecrecover` (EOAs) and EIP-1271 `isValidSignature` (contract wallets), authenticated with EIP-4361, validating domain, chain ID, address, expiration, and nonce; responses include mobile-readable status, next action, and disabled-state reason; financial actions produce immutable audit records; sensitive compliance fields are access-controlled and excluded from analytics by default; event indexing is reorg-aware and reconciliation-safe; user-facing summaries and machine payloads are paired by hash; contract-address allowlist checks run on every production action; the idempotency key is **reserved** before the single-use preflight token or nonce is consumed and the action stays in a non-forwarded, non-reconciled **reserving** state until every submit gate (deployment-active, wallet ownership/state, room governance/role, expiration, preflight-binding, signature, nonce) has passed — so an abandoned or unverified submission can never reach the gateway, and its wallet-referencing row is only created once ownership is confirmed; and the API distinguishes **reserving, submitted, accepted, finalized,** and **failed** states: everybody sees an accepted action within about a second, marked as confirming, and only entries that L1 has made final are stored; an accepted action whose entry L1 took back is sent again.
 
 # 24. AI and machine learning specification
 
@@ -1921,7 +1920,7 @@ SCOI detects split/obstructed interpretations → the story surface shows "Where
 
 ## 29.5 Wallet and payment
 
-User opens a treasury contribution screen → app explains wallet use is optional and does not affect ranking → user links a wallet via a signed-message flow (or continues without where possible) → backend verifies domain, nonce, chain ID, signature path (ECDSA or EIP-1271), session, risk state, and jurisdiction availability → user requests a quote → app shows asset, amount, recipient, network, fees, finality, refund limits, public-ledger disclosure, and the non-ranking disclosure → user signs in the external wallet → ingestion records pending status → UI shows pending/confirmed/finalized/reverted/reorged/disputed/abandoned → treasury reconciliation updates the dashboard → user receives a public receipt and a private exportable receipt → support can handle stuck/failed/mistaken/suspicious transactions without ever asking for private keys.
+User opens a treasury contribution screen → app explains wallet use is optional and does not affect ranking → user links a wallet via a signed-message flow (or continues without where possible) → backend verifies domain, nonce, chain ID, signature path (ECDSA or EIP-1271), session, risk state, and jurisdiction availability → user requests a quote → app shows asset, amount, recipient, network, fees, finality, refund limits, public-ledger disclosure, and the non-ranking disclosure → user signs in the external wallet → ingestion records pending status → UI shows pending/finalized/failed/disputed/abandoned → treasury reconciliation updates the dashboard → user receives a public receipt and a private exportable receipt → support can handle stuck/failed/mistaken/suspicious transactions without ever asking for private keys.
 
 ## 29.6 Governance proposal
 

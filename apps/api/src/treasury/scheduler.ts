@@ -12,7 +12,7 @@
 //    snapshot per treasury (divergence alerts + the §28.3 expansion block).
 
 import { mapBounded } from '../lib/concurrency.js';
-import { abandonExpiredReorgs, expireIntents, reconcileIntents } from './intents.js';
+import { expireIntents, reconcileIntents } from './intents.js';
 import type { TreasuryServices } from './services.js';
 import { reconcileTreasury } from './treasury-reconciliation.js';
 import { syncVoters } from './voters.js';
@@ -25,11 +25,7 @@ import { syncVoters } from './voters.js';
 const WSM_SWEEP_CONCURRENCY = 4;
 
 export type WsmSchedulerTask =
-  | 'wsm_intent_expiry'
-  | 'wsm_intent_reconcile'
-  | 'wsm_intent_reorg_recovery'
-  | 'wsm_voter_sync'
-  | 'wsm_treasury_reconcile';
+  'wsm_intent_expiry' | 'wsm_intent_reconcile' | 'wsm_voter_sync' | 'wsm_treasury_reconcile';
 
 export async function runWsmTick(
   services: TreasuryServices,
@@ -50,14 +46,6 @@ export async function runWsmTick(
     await expireIntents(services);
   } catch (error) {
     onError(error, 'wsm_intent_expiry');
-  }
-  try {
-    // A reorg that never re-confirms within its grace window is abandoned for a
-    // clean terminal audit trail (runs AFTER reconcile, so a re-confirmed reorg
-    // recovers first).
-    await abandonExpiredReorgs(services);
-  } catch (error) {
-    onError(error, 'wsm_intent_reorg_recovery');
   }
   try {
     await syncVoters(services, (error) => onError(error, 'wsm_voter_sync'));

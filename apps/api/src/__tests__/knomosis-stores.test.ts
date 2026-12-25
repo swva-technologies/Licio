@@ -57,6 +57,7 @@ function action(over: Partial<KnomosisActionRecordEntity> = {}): KnomosisActionR
     typedDataHash: `0x${'22'.repeat(32)}`,
     signedAction: storedAction(),
     submissionState: 'submitted',
+    ledgerSeq: null,
     failureReason: null,
     indexedEventRef: null,
     reconciliationState: 'pending',
@@ -379,7 +380,7 @@ describe('InMemoryKnomosisActionStore', () => {
     await store.insert(action({ deploymentId: 'dA', submissionState: 'submitted' }));
     // dB: only terminal actions → nothing to settle.
     await store.insert(action({ deploymentId: 'dB', submissionState: 'finalized' }));
-    await store.insert(action({ deploymentId: 'dB', submissionState: 'reverted' }));
+    await store.insert(action({ deploymentId: 'dB', submissionState: 'failed' }));
     // dC: only a `reserving` row (pre-submit, nothing on-chain) → excluded; the
     // stale-reservation sweep handles it, not ingest/reconcile.
     await store.insert(action({ deploymentId: 'dC', submissionState: 'reserving' }));
@@ -628,10 +629,10 @@ describe('InMemorySimTreasuryStore + receipts + comprehension + deployments + ma
       receiptId: crypto.randomUUID(),
       actionRecordId: 'a1',
       kind: 'public' as const,
-      payload: { state: 'settled' },
+      payload: { state: 'accepted' },
       summaryPayloadHash: '0xh',
       ownerUserId: null,
-      finalState: 'settled',
+      finalState: 'accepted',
       createdAt: now(),
       updatedAt: now(),
     };

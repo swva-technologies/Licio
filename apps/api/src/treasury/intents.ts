@@ -6,9 +6,9 @@
 // compliance state or a double transition is structurally impossible.  The
 // intent COMPOSES with the shipped WS-L action lifecycle: `signed → submitted`
 // attaches the KnomosisActionRecord minted by the WS-L submit path, and the
-// reconcile sweep maps the record's post-submit states (accepted/settled/
-// finalized/reverted/failed) onto the intent (pending/confirmed/finalized/
-// reverted/failed) — receipts attach only at finality (WS-M.3.1d).
+// reconcile sweep maps the record's post-submit states (accepted/finalized/
+// failed) onto the intent (pending/finalized/failed) — receipts attach only at
+// finality (WS-M.3.1d).
 //
 // Fail-closed compliance: jurisdiction/compliance states start blocked/pending
 // (schema defaults) and only the preflight step can improve them; on a
@@ -23,7 +23,7 @@ import {
   PAYMENT_INTENT_TIMED_STATES,
   paymentIntentTransitionAllowed,
 } from '@licio/governance';
-import type { PaymentIntentState, PaymentTargetType } from '@licio/shared';
+import type { PaymentIntentState, PaymentTargetType, SubmissionState } from '@licio/shared';
 import {
   featureCellForAction,
   REAL_FUNDS_ENVIRONMENTS,
@@ -68,13 +68,12 @@ export interface IntentDeps extends ProfileDeps {
     wsmIntentQuotedTtlMs: number;
     wsmIntentSignedTtlMs: number;
     wsmIntentMaxRetries: number;
-    wsmIntentReorgRecoveryMs: number;
     wsmEstimatedFeeMinorUnits: string;
   };
 }
 
 /** States that count toward the deposit-period aggregates: anything not
- *  conclusively dead (abandoned/failed) or reverted still claims allowance —
+ *  conclusively dead (abandoned/failed) still claims allowance —
  *  counting in-flight intents is what makes the limit race-proof. */
 const ALLOWANCE_STATES: ReadonlySet<PaymentIntentState> = new Set([
   'created',
@@ -83,13 +82,7 @@ const ALLOWANCE_STATES: ReadonlySet<PaymentIntentState> = new Set([
   'signed',
   'submitted',
   'pending',
-  'confirmed',
   'finalized',
-  // A `reorged` deposit can still recover (reorged→pending→finalized) within its
-  // grace window, so it MUST keep consuming the per-user/per-room allowance until
-  // it is abandoned — else its released headroom funds a replacement deposit and,
-  // if the original re-confirms, both are live with no cap recheck (WS-M.3.1d).
-  'reorged',
 ]);
 
 export interface CreateIntentInput {
@@ -595,12 +588,12 @@ export async function attachIntentSubmission(
   // it would settle the intent against a transfer that did not happen (and leave
   // it waiting for the stale-reservation sweep).  Rejected on BOTH callers — the
   // client submit-replay AND the reconcile orphan sweep (which is `allowTerminal`,
-  // for a real failed/reverted attempt, NOT this never-started one) — so a dead
+  // for a real failed attempt, NOT this never-started one) — so a dead
   // reservation can never become an intent's submission.
   if (action.submissionState === 'reserving') {
     return tgErr(409, 'action_not_forwarded', 'This action was never submitted to the gateway.');
   }
-  // A DEAD action can settle nothing: manually binding a failed/reverted
+  // A DEAD action can settle nothing: manually binding a failed
   // record (a pre-retry attempt's corpse still matches every belongs-to
   // check) would drive a freshly retried intent straight back to its
   // terminal state, burning the retry budget without a transfer (W14).
@@ -608,11 +601,8 @@ export async function attachIntentSubmission(
   // — whatever its state — is accurate bookkeeping (the payment-intent link
   // is LIVE-only, so `knomosis_action_intent_uq` keeps at most this one
   // attachable action; older attempts are dead and out of reach).
-  if (
-    opts?.allowTerminal !== true &&
-    (action.submissionState === 'failed' || action.submissionState === 'reverted')
-  ) {
-    return tgErr(409, 'action_terminal', 'This action record already failed or reverted.');
+  if (opts?.allowTerminal !== true && action.submissionState === 'failed') {
+    return tgErr(409, 'action_terminal', 'This action record already failed.');
   }
   // The payer signed it, in this room, as this kind of payment.
   if (
@@ -667,43 +657,18 @@ export async function attachIntentSubmission(
   return { ok: true, intent: updated };
 }
 
-/** WS-L action states → the intent transition they imply (WS-M.3.1b). */
+/** WS-L action states → the intent transition they imply (WS-M.3.1b).  An
+ *  intent stays `pending` when L1 takes its action back: it is sent again. */
 function mapActionState(
   intentState: PaymentIntentState,
-  actionState: string,
+  actionState: SubmissionState,
 ): PaymentIntentState | null {
   switch (intentState) {
     case 'submitted':
       if (actionState === 'failed') return 'failed';
-      // A revert can land BEFORE the first sweep touches the row: step it
-      // through `pending` so the walker reaches `reverted` in the same pass —
-      // a permanently `submitted` intent would count as in-flight forever
-      // (deposit limits, unlink obligations) (W13).
-      if (
-        ['accepted', 'settled', 'finalized', 'challenged', 'frozen', 'reverted'].includes(
-          actionState,
-        )
-      ) {
-        return 'pending';
-      }
-      return null;
+      return actionState === 'accepted' || actionState === 'finalized' ? 'pending' : null;
     case 'pending':
-      if (actionState === 'failed') return 'failed';
-      if (actionState === 'reverted') return 'reverted';
-      if (actionState === 'settled' || actionState === 'finalized') return 'confirmed';
-      return null;
-    case 'confirmed':
-      if (actionState === 'finalized') return 'finalized';
-      if (actionState === 'reverted') return 'reorged';
-      return null;
-    case 'reorged':
-      // A reorg can re-confirm on the canonical chain: recover reorged→pending so
-      // the walk re-attaches the receipt (pending→confirmed→finalized) in the same
-      // pass.  A STILL-reverted action is NOT abandoned here — that would collapse
-      // reorged→abandoned immediately and foreclose the recovery; reorged→abandoned
-      // is driven by the grace timeout in `abandonExpiredReorgs`.
-      if (actionState === 'settled' || actionState === 'finalized') return 'pending';
-      return null;
+      return actionState === 'failed' || actionState === 'finalized' ? actionState : null;
     default:
       return null;
   }
@@ -725,9 +690,7 @@ export async function reconcileIntents(deps: IntentDeps, pageSize = 200): Promis
   // `signed` rides along for the AUTO-ATTACH recovery below (W13).
   for (;;) {
     const candidates = await deps.intents.listByStates(
-      // `reorged` rides along so a reorg that re-confirms on the canonical chain
-      // recovers (reorged→pending→…→finalized) instead of being stranded (W-M.3.1d).
-      ['signed', 'submitted', 'pending', 'confirmed', 'reorged'],
+      ['signed', 'submitted', 'pending'],
       pageSize,
       afterId,
     );
@@ -762,25 +725,18 @@ export async function reconcileIntents(deps: IntentDeps, pageSize = 200): Promis
       if (action === null) continue;
       // Walk as many implied transitions as the action state supports (e.g. a
       // submitted intent whose action already finalized: submitted→pending→
-      // confirmed→finalized in one sweep pass).
+      // finalized in one sweep pass).
       let current = intent;
       for (;;) {
         const next = mapActionState(current.executionState, action.submissionState);
         if (next === null) break;
         const patch: Parameters<PaymentIntentStore['transition']>[3] = {};
-        if (next === 'reorged') {
-          // Stamp the reorg-recovery deadline: `abandonExpiredReorgs` abandons the
-          // intent once this elapses with the action still reverted (WS-M.3.1d).
-          patch.expiresAt = new Date(
-            deps.now() + deps.wsmConfig().wsmIntentReorgRecoveryMs,
-          ).toISOString();
-        }
         if (next === 'finalized') {
           const receipt = await deps.receipts.getByAction(action.actionRecordId, 'public');
           // Finality REQUIRES the receipt: a finalized intent leaves the sweep's
           // working set, so finalizing before the receipt row is visible would
           // orphan the linkage forever (a permanent missing receipt in every
-          // reconciliation).  Hold at `confirmed`; the next sweep attaches it.
+          // reconciliation).  Hold at `pending`; the next sweep attaches it.
           if (receipt === null) break;
           patch.receiptId = receipt.receiptId;
         }
@@ -858,39 +814,6 @@ export async function expireIntents(deps: IntentDeps, limit = 200): Promise<numb
 }
 
 /**
- * Reorg-recovery grace sweep (WS-M.3.1d): a `reorged` intent whose action
- * re-confirms on the canonical chain recovers via `reconcileIntents`
- * (reorged→pending→…→finalized).  If its recovery window (`wsmIntentReorgRecoveryMs`,
- * stamped as `expiresAt` when confirmed→reorged fired) elapses with the action
- * STILL reverted, the intent is abandoned for a clean terminal audit trail — the
- * ONLY driver of the SSOT's reorged→abandoned edge.  `reorged` is not a
- * `listExpired` timed state, so this runs as a sibling of `expireIntents`.
- */
-export async function abandonExpiredReorgs(deps: IntentDeps, limit = 200): Promise<number> {
-  const nowIso = new Date(deps.now()).toISOString();
-  let abandoned = 0;
-  let afterId: string | null = null;
-  for (;;) {
-    const candidates = await deps.intents.listByStates(['reorged'], limit, afterId);
-    if (candidates.length === 0) break;
-    afterId = candidates[candidates.length - 1]?.paymentIntentId ?? null;
-    for (const intent of candidates) {
-      if (intent.expiresAt > nowIso) continue; // still inside the recovery window
-      // Only abandon while the action is STILL reverted — if it re-confirmed, the
-      // reconcile sweep is recovering it (or already has), so leave it alone.
-      if (intent.actionRecordId !== null) {
-        const action = await deps.actions.getById(intent.actionRecordId);
-        if (action !== null && action.submissionState !== 'reverted') continue;
-      }
-      const updated = await transitionIntent(deps, intent, 'abandoned', {}, null);
-      if (updated !== null) abandoned += 1;
-    }
-    if (candidates.length < limit) break;
-  }
-  return abandoned;
-}
-
-/**
  * The durable action a signed intent's client minted but never attached — the
  * W13 recovery's evidence.  Found by the intent↔action link the submit stamps
  * onto the action record (`payment_intent_id`).
@@ -901,9 +824,9 @@ export async function abandonExpiredReorgs(deps: IntentDeps, limit = 200): Promi
  * DESTROY see exactly one.
  *
  * With NO live action, a TERMINAL action is recovered ONLY on the first attempt
- * (`retryCount === 0`): a submit that failed/reverted before the browser
+ * (`retryCount === 0`): a submit that failed before the browser
  * attached is then unambiguously THIS attempt's, and recovering it lets the
- * intent reach `failed`/`reverted` (retryable) instead of expiring off the
+ * intent reach `failed` (retryable) instead of expiring off the
  * ledger to `abandoned`.  Past a retry there is no attempt tag to tell the
  * current attempt's corpse from a prior one, so a terminal action is NOT
  * recovered there — doing so would re-bind the previous attempt in a loop; a
@@ -949,7 +872,7 @@ export async function disputeIntent(
   return { ok: true, intent: updated };
 }
 
-/** Bounded retry: `failed`/`reverted` → `created` (WS-M.3.1b, default 3). */
+/** Bounded retry: `failed` → `created` (WS-M.3.1b, default 3). */
 export async function retryIntent(
   deps: IntentDeps,
   paymentIntentId: string,
@@ -962,7 +885,7 @@ export async function retryIntent(
   if (intent.retryCount >= deps.wsmConfig().wsmIntentMaxRetries) {
     return tgErr(409, 'retries_exhausted', 'This intent has no retries left.');
   }
-  // A failed/reverted deposit left the allowance aggregate — the room/user may
+  // A failed deposit left the allowance aggregate — the room/user may
   // have consumed the freed headroom since.  Re-apply the SAME deposit-limit
   // checks the create path runs before re-entering the in-flight set.
   if (intent.userId !== null) {
