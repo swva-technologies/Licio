@@ -1711,3 +1711,16 @@ entries:
       - path: README.md
         contains: assertions in every E2E page load
     note: The offline, performance, CSP, key-interoperability and WebRTC suites do not.
+
+  - id: TRU-001
+    source: TB.5, 2026-12-25
+    severity: medium
+    status: open
+    owner: PV.2
+    title: The operator can tie an attention event sent at the Minimum privacy level back to its account for about a week
+    evidence:
+      - path: apps/api/src/events/ingest.ts
+        contains: "`evnonce:${userRef}:${event.nonce}`"
+      - path: apps/api/src/events/ingest.ts
+        contains: "events.log('events.attention.accepted', {"
+    note: The stored event drops the account but keeps its nonce, and the replay key pairs that nonce with a keyed hash of the account that the operator can recompute. The accepted log line also names the account at the moment the row is stored. Closes when neither a stored key nor a log line pairs the account with a Minimum event.
