@@ -700,14 +700,14 @@ entries:
   - id: JUL-058
     source: 2026-07-28 deep audit
     severity: low
-    status: open
+    status: closed
     owner: TB.7
     title: "CLAUDE.md's stated test counts are stale to the point of inversion: the \"with live Postgres/Redis\" figure is now lower than the measured bare-run figure"
     location: CLAUDE.md:805
     evidence:
-      - path: CLAUDE.md
-        contains: "**Test counts.**"
-    note: Counts are still typed by hand.
+      - path: scripts/gate-fixtures.test.ts
+        contains: no count that nothing derives
+    note: The totals are gone, and check:claims refuses a new one.
 
   - id: JUL-059
     source: 2026-07-28 deep audit
@@ -1537,15 +1537,15 @@ entries:
   - id: DEC-014
     source: 2026-12-11 audit
     severity: low
-    status: partial
+    status: closed
     owner: TB.7
     title: "Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook"
     evidence:
       - path: .claude/hooks/session-start.sh
         contains: apt_install
-      - path: CLAUDE.md
-        contains: "**Test counts.**"
-    note: TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. The counts remain.
+      - path: scripts/gate-fixtures.test.ts
+        contains: a stated count is the derived one
+    note: TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. TB.7 checks the counts.
 
   - id: EXT-001
     source: TB.3, 2026-12-23

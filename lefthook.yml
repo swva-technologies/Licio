@@ -65,5 +65,7 @@ pre-push:
       run: pnpm lint:lockfile
     residual-register:
       run: pnpm check:residuals
+    stated-counts:
+      run: pnpm check:claims
     policy-doctrine:
       run: pnpm check:policy

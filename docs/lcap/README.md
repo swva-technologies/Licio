@@ -271,8 +271,7 @@ packages/lcap/
 
 ## Testing
 
-`pnpm --filter @licio/lcap test` runs the suite standalone (≈31 files, ~253 tests
-at the time of writing). Highlights: per-major-type CBOR byte assertions + the
+`pnpm --filter @licio/lcap test` runs the suite standalone. Highlights: per-major-type CBOR byte assertions + the
 §9.1.5 integer table + the full decode rejection matrix; CID known-answer
 grounding (SHA-256 of "" and "abc"); the ES256 low-S boundary matrix and the
 malleability twin; the COSE_Sign1 six-step verifier matrix; the identity-chain

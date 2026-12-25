@@ -1,6 +1,6 @@
 {
   "name": "licio",
-  "version": "0.10.36",
+  "version": "0.10.39",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "packageManager": "pnpm@11.15.1",
@@ -43,6 +43,7 @@
     "check:deps": "tsx scripts/check-dep-budget.ts",
     "check:workspace-deps": "tsx scripts/check-workspace-deps.ts",
     "check:policy": "tsx scripts/check-policy.ts",
+    "check:claims": "tsx scripts/check-claims.ts",
     "check:residuals": "tsx scripts/check-residuals.ts",
     "check:sql-identifiers": "tsx scripts/check-sql-identifiers.ts",
     "check:timestamp-precision": "tsx scripts/check-timestamp-precision.ts",

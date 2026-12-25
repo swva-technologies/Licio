@@ -32,6 +32,9 @@ jobs:
       # Every entry of the residual register cites evidence that is still in the
       # tree.  Prose could not notice when a finding had been fixed.
       - run: pnpm check:residuals
+      # A count written in README.md or CLAUDE.md is the one the tree gives, and
+      # AGENTS.md is CLAUDE.md byte for byte.
+      - run: pnpm check:claims
       # Postgres TRUNCATES an identifier over 63 bytes with only a NOTICE, so two
       # names sharing a 63-byte prefix collapse into one.  Migrations are
       # hand-authored here, so the SQL is where a name first reaches the server.

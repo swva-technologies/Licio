@@ -79,7 +79,7 @@ restores a score-blind chronological feed at any moment.
 
 ### Ranking is constrained by mathematical invariants
 
-Five invariant services — plus six supporting families — bound what the feed
+Five invariant services — plus seven supporting families — bound what the feed
 is allowed to do, each implemented as real mathematics behind validated
 score-vector boundaries, health metrics, and promotion/demotion gates:
 
@@ -305,7 +305,7 @@ adapter.
 | Specification | [`docs/SPEC.md`](docs/SPEC.md) `v0.7` core, plus [`docs/OFFLINE_SPEC.md`](docs/OFFLINE_SPEC.md) (LCAP) and [`docs/PRIVATE_SPEC.md`](docs/PRIVATE_SPEC.md) (E2EE rooms) |
 | Implementation plan | [`docs/planning/00-index.md`](docs/planning/00-index.md) `v4.11`, ~994 atomic tasks across 22 workstreams; the active plan is [`docs/planning/23-remediation-plan.md`](docs/planning/23-remediation-plan.md) |
 | Runtime | Node.js `>=22`, pinned for local development in [`.nvmrc`](.nvmrc) |
-| Package manager | pnpm `11.15.1`, pinned by `packageManager`; the pnpm 11 supply-chain gate (24h `minimumReleaseAge`) vets every resolution |
+| Package manager | pnpm `11.15.1`, pinned by `packageManager`; pnpm 11's supply-chain gate (24h `minimumReleaseAge`) vets every resolution |
 | Language/tooling | TypeScript `7.0.2`, Vite `8`, Vitest `4`, Biome `2.6` |
 | Database/cache | PostgreSQL 16 with pgvector; Redis 7 for sessions, replay/rate-limit, leases, and realtime stores |
 | AI backend | Loopback-local LLM lanes by default (vLLM serving `Qwen/Qwen3Guard-Gen-4B` for moderation + `Qwen/Qwen3.6-27B` for adjudication; Ollama/llama.cpp/LM Studio alternatives); hosted Anthropic as explicit opt-in; deterministic fallbacks everywhere |
@@ -330,7 +330,7 @@ in the roadmap table of [`CLAUDE.md`](CLAUDE.md).
 | WS-F — Ingestion, source model, and search | Real; Fake: publisher sites, embedding server | Submission, safe fetching, deduplication and search |
 | WS-G — Forum and conversation | Real; Fake: object storage | Rooms, threads, evidence and the composer |
 | WS-H — Invariant services (MERI, MFCI, SCOI, GWEI, PHI) | Real: MERI; Shadow: every other invariant | MERI is enforced live in every environment; the others are computed and logged until the promotion gate admits them |
-| WS-I — Ranking and distribution | Real | The eight-stage, replayable feed pipeline |
+| WS-I — Ranking and distribution | Real | The staged, replayable feed pipeline |
 | WS-J — Trust, safety, and abuse operations | Real; Fake: malware reputation, on-call paging | Reports, moderation, appeals and incidents; selected residuals tracked in docs |
 | WS-K — AI and model governance | Real; Fake: the models | Re-scoped by WS-U into the platform evaluation and transparency substrate for community models; residuals tracked in docs |
 | WS-L — Knomosis and wallets | Real: the gateway; Fake: the ledger behind it | Behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags: wallet link (SIWE + ECDSA/EIP-1271), no-blind-signing EIP-712 preview, the `knomosis-gateway` preflight→submit→reconcile pipeline, ranking-firewalled standing reads, five emergency kill switches, and K1 governance simulation; residuals tracked in `docs/knomosis/README.md`; external debt, waiting on Knomosis: EXT-001 in [the register](docs/planning/residuals.md) |

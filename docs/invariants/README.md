@@ -3,8 +3,8 @@
 This document describes the implemented WS-H surface: the invariant
 computation platform (outputs, cards, fallback wrapper, promotion gate,
 tiers, observability), the five core invariants (MERI, MFCI, GWEI, SCOI,
-PHI) and six supporting invariants (Hodge, Tropical, Braid, Reeb, CID,
-Path-signature), their analyst/steward surfaces, and the client surfaces.
+PHI) and seven supporting invariants (Hodge, Tropical, Braid, Reeb, CID,
+Path-signature, behavioral authenticity), their analyst/steward surfaces, and the client surfaces.
 The design specification is SPEC §7–§12, §21.4, §22.1, and §30.4; the task
 plan is `docs/planning/09-invariant-services.md`.
 
