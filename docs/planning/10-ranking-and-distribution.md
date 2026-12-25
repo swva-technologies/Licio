@@ -361,7 +361,7 @@ Implement the PWAtt score computation as defined in the spec. The scoring functi
             + wS*SourceAndEvidenceCompleteness + wC*ContextCoherenceGain
             - pM*CoordinationPenalty - pH*HolonomyRisk - pT*HarmfulTensionRisk - pR*RedundancyPenalty
 
-The five positive weights (wA, wP, wE, wS, wC) are normalized to sum to 100% per ranking profile. Weight ranges are enforced: wA 20-30%, wP 25-40%, wE 10-20%, wS 5-15%, wC 5-15%. A deployed profile must choose shares within those ranges that jointly sum to 100% (e.g., 30/40/15/10/5). Weights vary by surface, topic sensitivity, freshness, age group, jurisdiction, and risk state. Each ranking profile is a named configuration specifying weights within the allowed ranges. The penalty coefficients (pM, pH, pT, pR) are NOT part of the convex combination; they are handled in WS-I.2.3b.
+The five positive weights (wA, wP, wE, wS, wC) are normalized to sum to 100% per ranking profile. Weight ranges are enforced: wA 20-30%, wP 25-40%, wE 10-20%, wS 5-15%, wC 5-15%. A deployed profile must choose shares within those ranges that jointly sum to 100% (e.g., 30/40/15/10/5). Weights vary by surface, topic sensitivity, freshness, age group, and risk state. Each ranking profile is a named configuration specifying weights within the allowed ranges. The penalty coefficients (pM, pH, pT, pR) are NOT part of the convex combination; they are handled in WS-I.2.3b.
 
 > **Post-launch update (v0.7.3):** the served composite drops the per-item `- pH*HolonomyRisk` term (and the `pH` profile coefficient). Holonomy is a per-**user**/session signal, so PHI is realized as the per-user `holonomy_limits` diversification constraint (below), never a per-item penalty; the served composite is `− pM*Coordination − pT*HarmfulTension − pR*Redundancy`. See SPEC §5.4 and `docs/ranking/README.md`.
 
@@ -542,7 +542,7 @@ Implement the scoring orchestrator that realizes the `constrained_optimize` step
 **Ref:** Sections 5.5, 13.1
 
 **Description:**
-Define the ranking-profile schema and a validating loader. A ranking profile is a named, versioned configuration carrying: the five positive weights (within their guardrail ranges, summing to 100%), the four penalty coefficients (nonnegative), all constraint thresholds (MFCI/PHI/GWEI/MERI/SCOI), per-content-type freshness decay curves, and the surface/topic/age-group/jurisdiction/risk-state selector that determines when the profile applies. The loader validates every profile at load time and refuses to start the ranker if any profile violates the weight-sum, range, or nonnegativity rules. Profiles are version-controlled; changing a profile is an auditable, reviewed change. This task centralizes all tunable ranking parameters referenced by WS-I.2.3a-e and WS-I.2.4.
+Define the ranking-profile schema and a validating loader. A ranking profile is a named, versioned configuration carrying: the five positive weights (within their guardrail ranges, summing to 100%), the four penalty coefficients (nonnegative), all constraint thresholds (MFCI/PHI/GWEI/MERI/SCOI), per-content-type freshness decay curves, and the surface/topic/age-group/risk-state selector that determines when the profile applies. The loader validates every profile at load time and refuses to start the ranker if any profile violates the weight-sum, range, or nonnegativity rules. Profiles are version-controlled; changing a profile is an auditable, reviewed change. This task centralizes all tunable ranking parameters referenced by WS-I.2.3a-e and WS-I.2.4.
 
 **Acceptance criteria:**
 - The profile schema captures weights, penalties, constraint thresholds, decay curves, and the applicability selector.
@@ -554,11 +554,11 @@ Define the ranking-profile schema and a validating loader. A ranking profile is 
 
 **Testing:**
 - Unit test: a valid profile loads; an invalid profile (bad weight sum, out-of-range weight, negative penalty) is rejected at load.
-- Unit test: profile selection chooses the correct profile for a given surface/topic/age/jurisdiction/risk-state.
+- Unit test: profile selection chooses the correct profile for a given surface/topic/age/risk-state.
 - Snapshot test: shipped profiles are snapshotted to detect unreviewed changes.
 - Integration test: the ranker refuses to start with an invalid profile present.
 
-**Dependencies:** WS-A.1 (doctrine: surface/topic sensitivity taxonomy), WS-N.1 (jurisdiction selector inputs), WS-D.1.7 (age-group selector inputs).
+**Dependencies:** WS-A.1 (doctrine: surface/topic sensitivity taxonomy), WS-D.1.7 (age-group selector inputs).
 
 **Observability:** Emit `ranking.profile.loaded` with `{ profile_id, version, selector }` at startup and `ranking.profile.selected` per request. A registry shows which profile version is live per surface.
 

@@ -40,10 +40,14 @@ function sectionsIn(text: string): string[] {
 }
 
 describe('the claims list', () => {
-  it('numbers its lines in order', () => {
-    expect(claims.map(({ id }) => id)).toEqual(
-      claims.map((_, index) => `CL-${String(index + 1).padStart(2, '0')}`),
+  it('numbers its lines in order, and never reuses a retired number', () => {
+    const paragraph = document.match(/Retired: ([^|]+?)\n\n/)?.[1] ?? '';
+    const retired = new Set(paragraph.match(/\bCL-\d{2}\b/g));
+    const issued = Array.from(
+      { length: claims.length + retired.size },
+      (_, index) => `CL-${String(index + 1).padStart(2, '0')}`,
     );
+    expect(claims.map(({ id }) => id)).toEqual(issued.filter((id) => !retired.has(id)));
   });
 
   it.each(claims)('$id cites evidence that exists: $claim', ({ layer, evidence }) => {

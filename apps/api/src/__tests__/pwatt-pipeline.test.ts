@@ -1040,7 +1040,6 @@ describe('integrated v1 stage (WS-E.2.3a/b in the live pipeline)', () => {
         correction: 0.9,
         bridge_comment: 0.85,
         explanation: 0.5,
-        steward_action: 0.5,
         low_info_reply: 0,
       },
       contributionCurve: { kind: 'logarithmic', scale: 1, saturationPoint: 6 },

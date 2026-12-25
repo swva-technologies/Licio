@@ -72,7 +72,6 @@ export const V0_CONTRIBUTION_WEIGHTS: Readonly<Record<EventContributionType, num
   correction: 1,
   explanation: 1,
   bridge_comment: 1,
-  steward_action: 1,
   low_info_reply: 0,
 };
 

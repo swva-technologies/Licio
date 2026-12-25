@@ -8,7 +8,7 @@ This plan decomposes the Licio specification into 21 planning documents housed i
 
 > **The active plan is [`23-remediation-plan.md`](23-remediation-plan.md).** It orders the work from
 > the December 2026 audit to the public launch and on to real funds, in 21 workstreams with their own two-letter
-> codes (TB to FS). The documents mapped below remain the record of what was designed and built.
+> codes (TB to LM). The documents mapped below remain the record of what was designed and built.
 
 **Revision history:**
 - **v4.11** — Added the freeze notice below: WS-S, the Android courier, and WS-O and WS-P as written, each with what unfreezes it, and a count of the open work that leaves them out. The planning documents that still called WS-S launch-blocking now say it is frozen. Neither a card nor the spec changed.

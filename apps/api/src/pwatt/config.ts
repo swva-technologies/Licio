@@ -267,7 +267,8 @@ function upgradeStoredV1Config(raw: Record<string, unknown>): Record<string, unk
   }
   // Strip RETIRED contribution-weight keys (`evidence` left with the
   // EvidenceCard removal; `synthesis`/`question`/`counterexample`/
-  // `experience`/`flag` left with the write-taxonomy retirement): the strict
+  // `experience`/`flag` left with the write-taxonomy retirement;
+  // `steward_action` left when SPEC §5.3 dropped its ranking effect): the strict
   // schema would otherwise reject the whole stored row and silently discard
   // the steward's surviving tuning — exactly what this upgrader exists to
   // prevent.
@@ -278,6 +279,7 @@ function upgradeStoredV1Config(raw: Record<string, unknown>): Record<string, unk
     'counterexample',
     'experience',
     'flag',
+    'steward_action',
   ] as const;
   const weights = next['contributionWeights'];
   if (

@@ -318,8 +318,7 @@ bounded ranking input since the WS-I §30.5 lift). `computePwattV1Components` is
 pipeline stage: each actor's per-type contribution counts pass through a
 per-user diminishing-returns curve at the contribution hierarchy's weights
 (correction > explanation > low_info_reply=0, where `explanation` is the
-comment-grade weight the live `comment` type maps to; bridge comments strong,
-steward actions thread-health; the
+comment-grade weight the live `comment` type maps to; bridge comments strong; the
 source-free downweight applies at the accusing type's own weight), then item
 dimensions compose through `applySaturation` — configurable curves
 (logarithmic with an exact cap, and tanh — both total, monotone, concave;
