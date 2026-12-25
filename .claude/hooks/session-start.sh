@@ -35,11 +35,11 @@ cd "$PROJECT_DIR"
 # `redis:8` and this file would keep asserting parity it no longer had. Each
 # falls back to the value CI uses today if the workflow cannot be read.
 CI_WORKFLOW=".github/workflows/ci.yml"
-ci_image_major() { # $1 = image name, e.g. `redis`
+ci_image_major() { # $1 = image reference up to the major, e.g. `redis:`
   [ -r "$CI_WORKFLOW" ] || return 0
   # `|` as the delimiter, because an image name contains `/`
   # (`pgvector/pgvector`) and would otherwise close the `s///` expression.
-  sed -n "s|.*image:[[:space:]]*$1:\([0-9][0-9]*\).*|\1|p" "$CI_WORKFLOW" | head -1
+  sed -n "s|.*image:[[:space:]]*$1\([0-9][0-9]*\).*|\1|p" "$CI_WORKFLOW" | head -1
 }
 
 PG_VERSION="$(ci_image_major 'pgvector/pgvector:pg' || true)"
@@ -61,7 +61,7 @@ REDIS_URL="redis://localhost:6379"
 # file claimed CI parity. The functional floor for our usage is 6.2 (GETDEL),
 # but "the suites can run" is a weaker property than "the suites ran against
 # what CI runs", and the latter is what is claimed above.
-REDIS_MAJOR_REQUIRED="$(ci_image_major 'redis' || true)"
+REDIS_MAJOR_REQUIRED="$(ci_image_major 'redis:' || true)"
 REDIS_MAJOR_REQUIRED="${REDIS_MAJOR_REQUIRED:-7}"
 
 log() { echo "[session-start] $*"; }
