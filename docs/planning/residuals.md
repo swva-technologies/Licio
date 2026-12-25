@@ -6,7 +6,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 16 | 15 | 42 |
+| open | 2 | 9 | 16 | 13 | 40 |
 | partial | 0 | 0 | 4 | 3 | 7 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
 | closed | 0 | 15 | 39 | 44 | 98 |
@@ -40,7 +40,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | CLM-004 | medium | CR.6 | SPEC §5.3 conditions a report's weight on its reporter's reputation, and no reporter record exists. *The coordination half is built. A wave of reports from new accounts delays enforcement.* | `docs/SPEC.md`, `apps/api/src/moderation/config.ts` |
 | CLM-005 | medium | LR.3 | SPEC §5.4 promises readers an explanation of why a story ranks where it does, and none is shown. *The line on the card was removed as a product decision. The Digital Services Act's rules on recommender transparency bear on what replaces it.* | `packages/shared/src/schemas/feed.ts` |
 | CLM-007 | medium | XP.4 | The README and SPEC §1 say the invariants bound the feed, and only MERI does. *The rest are computed and logged. Each is promoted on evidence or demoted to a diagnostic by L3.* | `apps/api/src/lib/demo-seed.ts`, `CLAUDE.md` |
-| CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group and jurisdiction, and the shipped profiles vary them by neither. *The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone.* | `apps/api/src/ranking/service.ts`, `packages/ranking/src/schemas/profile.ts` |
+| CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group, and the shipped profiles do not. *The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone. Weights by jurisdiction were withdrawn on 2026-12-25.* | `packages/ranking/src/schemas/profile.ts` |
 | TRU-001 | medium | PV.2 | The operator can tie an attention event sent at the Minimum privacy level back to its account for about a week. *The stored event drops the account but keeps its nonce, and the replay key pairs that nonce with a keyed hash of the account that the operator can recompute. The accepted log line also names the account at the moment the row is stored. Closes when neither a stored key nor a log line pairs the account with a Minimum event.* | `apps/api/src/events/ingest.ts` |
 | JUL-058 | low | TB.7 | CLAUDE.md's stated test counts are stale to the point of inversion: the "with live Postgres/Redis" figure is now lower than the measured bare-run figure. *Counts are still typed by hand.* | `CLAUDE.md` |
 | JUL-105 | low | SG | Exports used only inside their own file, reported by the internal-exports survey. *Run the survey for the count. Not a gate.* | `package.json` |
