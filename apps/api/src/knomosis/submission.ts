@@ -776,6 +776,14 @@ export async function forwardToGateway(
   }
   const reason = result.kind === 'nonce_spent' ? 'its nonce is spent' : result.reason;
   await applyTransition(deps, record, 'failed', `gateway declined: ${reason}`);
+  if (reason === 'PastLimits') {
+    return {
+      state: 'failed',
+      reasonCode: 'EXPIRED',
+      humanMessage:
+        'The action ran past the limits you signed: its price rose, or its time ran out. Nothing was changed. Review it and sign again.',
+    };
+  }
   return {
     state: 'failed',
     reasonCode: 'POLICY_CONFLICT',

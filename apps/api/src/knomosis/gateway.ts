@@ -39,6 +39,7 @@ import {
   gatewayEventPageSchema,
   type gatewayEventSchema,
   gatewayInfoSchema,
+  gatewayLimitsSchema,
   gatewayProposalSchema,
   gatewayRoomSchema,
   gatewayVerdictSchema,
@@ -59,6 +60,7 @@ export type GatewaySubmitResult =
 export type GatewayEvent = z.infer<typeof gatewayEventSchema>;
 export type GatewayAccount = z.infer<typeof gatewayAccountSchema>;
 export type GatewayBudget = z.infer<typeof gatewayBudgetSchema>;
+export type GatewayLimits = z.infer<typeof gatewayLimitsSchema>;
 
 export type GatewayEventsResult =
   | {
@@ -90,6 +92,8 @@ export interface KnomosisGateway {
   getAccount(actorId: string): Promise<GatewayRead<GatewayAccount>>;
   getBalances(actorId: string): Promise<GatewayRead<GatewayBalances>>;
   getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>>;
+  /** The limits to propose to whoever signs an action now. */
+  getLimits(): Promise<GatewayRead<GatewayLimits>>;
   getRoom(room: string): Promise<GatewayRead<GatewayRoom>>;
   getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>>;
   /** The final entries after `sinceSeq`. */
@@ -120,6 +124,10 @@ const DEV_RULE: LedgerVoteRule = {
   delay: 240n,
   grace: 1_680n,
 };
+
+/** What an action costs here, and for how many turns one is proposed to run. */
+const DEV_CHARGE = 1n;
+const DEV_TURNS_AHEAD = 10n;
 
 const OFFLINE = { kind: 'unavailable', detail: 'gateway offline (simulated)' } as const;
 
@@ -239,10 +247,11 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   }
 
   /** The kernel's check and step: null when the action was applied. */
-  #apply({ action, signer, nonce }: LedgerSignedAction): string | null {
+  #apply({ action, signer, nonce, limits }: LedgerSignedAction): string | null {
     const account = this.#account(signer.toString());
     if (account === undefined) return 'unknown signer';
     if (nonce !== account.nextNonce) return 'NotAdmissible';
+    if (limits.maxCharge < DEV_CHARGE || limits.lastTurn < this.rooms.turn) return 'PastLimits';
     let payment: (LedgerPayout & { from: string }) | null = null;
     let event: Pick<GatewayEvent, 'type' | 'payload'>[] = [];
     if (action.kind === 'transfer') {
@@ -359,6 +368,12 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   async getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>> {
     if (this.offline) return OFFLINE;
     return { kind: 'ok', value: { actorId, remaining: '1000000', seq: this.#seq.toString() } };
+  }
+
+  async getLimits(): Promise<GatewayRead<GatewayLimits>> {
+    if (this.offline) return OFFLINE;
+    const lastTurn = `${this.rooms.turn + DEV_TURNS_AHEAD}`;
+    return { kind: 'ok', value: { maxCharge: `${2n * DEV_CHARGE}`, lastTurn } };
   }
 
   async getRoom(room: string): Promise<GatewayRead<GatewayRoom>> {
@@ -563,6 +578,10 @@ export class HttpKnomosisGateway implements KnomosisGateway {
       kind: 'ok',
       value: { balances: Object.fromEntries(balances.map((b) => [b.resource, b.amount])), seq },
     };
+  }
+
+  getLimits(): Promise<GatewayRead<GatewayLimits>> {
+    return this.#read('/v1/limits', gatewayLimitsSchema);
   }
 
   getBudget(actorId: string): Promise<GatewayRead<GatewayBudget>> {

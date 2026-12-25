@@ -19,6 +19,8 @@ const MESSAGE = {
   actor: '0x1111111111111111111111111111111111111111',
   signer: '4',
   nonce: '7',
+  maxCharge: '115220',
+  lastTurn: '90',
   deploymentId: '22222222-2222-4222-8222-222222222222',
 };
 const BINDING = {
@@ -67,6 +69,8 @@ describe('TransactionPreviewCard', () => {
       actor: MESSAGE.actor,
       signer: '4',
       nonce: '3',
+      maxCharge: '115220',
+      lastTurn: '90',
       deploymentId: MESSAGE.deploymentId,
     };
     const signed = ledgerTypedDataFor('proposal_vote', vote, BINDING);

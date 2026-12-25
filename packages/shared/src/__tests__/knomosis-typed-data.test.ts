@@ -35,7 +35,8 @@ const LEDGER = {
   salt: `0x${'5a'.repeat(32)}`,
 };
 
-const envelope = { roomId: UUID, actor: ADDR, signer: '4', nonce: '7', deploymentId: UUID2 };
+const signedBy = { signer: '4', nonce: '7', maxCharge: '115220', lastTurn: '90' };
+const envelope = { roomId: UUID, actor: ADDR, ...signedBy, deploymentId: UUID2 };
 const proposal = { proposalId: UUID2, ledgerProposal: '9' };
 const payout = { recipient: ADDR, recipientAccount: '5', asset: 'USDC', amount: '5' };
 const officers = { registrar: '3', steward: '4' };
@@ -124,7 +125,7 @@ describe('signed actions (WS-L.2.4d)', () => {
   it.each(KNOMOSIS_SIGNED_ACTION_TYPES)('signs %s as the ledger’s own action', (actionType) => {
     const { domain, message } = signable(actionType);
     expect(domain).toEqual({ name: 'Knomosis', version: '1', salt: LEDGER.salt });
-    expect(message).toEqual({ ...ACTIONS[actionType].signed, signer: '4', nonce: '7' });
+    expect(message).toEqual({ ...ACTIONS[actionType].signed, ...signedBy, relayOnly: false });
   });
 
   it.each(KNOMOSIS_SIGNED_ACTION_TYPES)('takes no %s with a field too many or too few', (type) => {
@@ -195,13 +196,15 @@ describe('transaction preview derivation (WS-L.2.6a/b/c)', () => {
     const preview = previewOf(actionType);
     expect(preview).toMatchObject({
       nonce: '7',
+      max_cost: '0.00011522 ETH',
       room_id: UUID,
       wallet_address_truncated: truncateForDisplay(ADDR),
       public_visibility_disclosure: PUBLIC_VISIBILITY_DISCLOSURE,
     });
-    expect(Object.fromEntries(preview.signed_fields.map((f) => [f.name, f.value]))).toEqual(
-      signable(actionType).message,
-    );
+    expect(Object.fromEntries(preview.signed_fields.map((f) => [f.name, f.value]))).toEqual({
+      ...signable(actionType).message,
+      relayOnly: 'false',
+    });
     for (const { label, name } of preview.signed_fields) expect(label, name).not.toBe(name);
   });
 

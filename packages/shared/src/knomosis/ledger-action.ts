@@ -104,6 +104,7 @@ export const LEDGER_ACTION_LAYOUTS = {
     ],
   },
   topUpActionBudget: { tag: 20, fields: [recipient, ['units', 'u64']] },
+  sellBudget: { tag: 32, fields: [['units', 'u64']] },
   reclaimAmmReserves: {
     tag: 24,
     fields: [resource, amount, reserveActor, ['poolActor', 'u64']],
@@ -149,11 +150,26 @@ export type LedgerAction = {
   };
 }[LedgerActionKind];
 
-/** An action with who signs it, that signer's next nonce, and the signature. */
-export interface LedgerSignedAction {
+/** What the signer agrees to.  Past any of these the action does nothing, costs
+ *  nothing and leaves its nonce free. */
+export interface LedgerLimits {
+  /** The most it may cost, in units of the action budget: a gwei each. */
+  readonly maxCharge: bigint;
+  readonly lastTurn: bigint;
+  /** Whether it may not run in a sequencer's own posting. */
+  readonly relayOnly: boolean;
+}
+
+/** What a wallet signs: an action, who signs it, that signer's next nonce, and
+ *  their limits. */
+export interface LedgerUnsignedAction {
   readonly action: LedgerAction;
   readonly signer: bigint;
   readonly nonce: bigint;
+  readonly limits: LedgerLimits;
+}
+
+export interface LedgerSignedAction extends LedgerUnsignedAction {
   readonly signature: Uint8Array;
 }
 
@@ -211,6 +227,9 @@ export function encodeLedgerSignedAction(signed: LedgerSignedAction): Uint8Array
   pushAction(out, signed.action);
   pushInteger(out, CBE_TAG_UINT, signed.signer, 8);
   pushInteger(out, CBE_TAG_UINT, signed.nonce, 8);
+  pushInteger(out, CBE_TAG_UINT, signed.limits.maxCharge, 8);
+  pushInteger(out, CBE_TAG_UINT, signed.limits.lastTurn, 8);
+  pushInteger(out, CBE_TAG_UINT, signed.limits.relayOnly ? 1n : 0n, 8);
   pushBytes(out, signed.signature);
   return Uint8Array.from(out);
 }
@@ -226,6 +245,15 @@ const EIP712_TYPES = {
   choice: 'string',
 } as const satisfies Record<LedgerFieldType, string>;
 
+/** The members every type ends with. */
+const SIGNED_MEMBERS = [
+  ['signer', 'u64'],
+  ['nonce', 'u64'],
+  ['maxCharge', 'u64'],
+  ['lastTurn', 'u64'],
+  ['relayOnly', 'bool'],
+] as const;
+
 /** What `eth_signTypedData_v4` takes, as plain JSON: integers are decimal
  *  strings and bytes are hex. */
 export interface LedgerTypedData {
@@ -237,23 +265,21 @@ export interface LedgerTypedData {
 
 /**
  * The typed data a wallet shows and signs for an action.  Each kind is its own
- * EIP-712 type: the action's fields, then the signer and nonce.
+ * EIP-712 type: the action's fields, then the signer, the nonce and the limits.
  *
  * `salt` is the keccak-256 of the ledger's deployment id.  The caller supplies
  * it, because this package has no keccak.
  */
 export function ledgerTypedData(
-  action: LedgerAction,
-  signer: bigint,
-  nonce: bigint,
+  { action, signer, nonce, limits }: LedgerUnsignedAction,
   salt: string,
 ): LedgerTypedData {
   const { fields }: LedgerActionLayout = LEDGER_ACTION_LAYOUTS[action.kind];
   const primaryType = action.kind.charAt(0).toUpperCase() + action.kind.slice(1);
-  const values = { ...action, signer, nonce } as unknown as Readonly<
+  const values = { ...action, signer, nonce, ...limits } as unknown as Readonly<
     Record<string, FieldValue<LedgerFieldType>>
   >;
-  const members = [...fields, ['signer', 'u64'], ['nonce', 'u64']] as const;
+  const members = [...fields, ...SIGNED_MEMBERS];
   const message: Record<string, string | boolean> = {};
   for (const [name] of members) {
     const value = values[name];
@@ -308,10 +334,7 @@ function parseField(type: LedgerFieldType, value: string | boolean): FieldValue<
 
 /** Read an action back from its typed-data message.  Inverse of
  *  {@link ledgerTypedData}; throws on a message that is not one. */
-export function parseLedgerAction({
-  kind,
-  message,
-}: LedgerActionMessage): Omit<LedgerSignedAction, 'signature'> {
+export function parseLedgerAction({ kind, message }: LedgerActionMessage): LedgerUnsignedAction {
   const { fields }: LedgerActionLayout = LEDGER_ACTION_LAYOUTS[kind];
   const read = (name: string, type: LedgerFieldType) => {
     const value = message[name];
@@ -324,5 +347,10 @@ export function parseLedgerAction({
     action: { kind, ...action } as unknown as LedgerAction,
     signer: read('signer', 'u64') as bigint,
     nonce: read('nonce', 'u64') as bigint,
+    limits: {
+      maxCharge: read('maxCharge', 'u64') as bigint,
+      lastTurn: read('lastTurn', 'u64') as bigint,
+      relayOnly: read('relayOnly', 'bool') as boolean,
+    },
   };
 }

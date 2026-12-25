@@ -107,7 +107,7 @@ export function DepositFlow({
       // and no intent worth holding an allowance for.
       if (manifest === undefined) throw new Error('the ledger is not known yet');
       const { address, walletId } = await signing.account(linked);
-      const { signer, nonce } = await lookupLedgerAccount({
+      const account = await lookupLedgerAccount({
         deployment_id: treasury.deployment_id,
         wallet_account_id: walletId,
         address,
@@ -150,8 +150,10 @@ export function DepositFlow({
         asset,
         amount: minorUnits,
         actor: address,
-        signer,
-        nonce,
+        signer: account.signer,
+        nonce: account.nonce,
+        maxCharge: account.max_charge,
+        lastTurn: account.last_turn,
         deploymentId: treasury.deployment_id,
       };
       const payload = ledgerTypedDataFor('treasury_deposit', message, {

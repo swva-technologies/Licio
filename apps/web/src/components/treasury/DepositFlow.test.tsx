@@ -99,7 +99,12 @@ const MANIFEST = {
 function setup(): void {
   mockWallets.mockReturnValue({ data: { items: [WALLET], nextCursor: null } });
   mockManifest.mockReturnValue({ data: MANIFEST });
-  mockLookup.mockResolvedValue({ signer: '4', nonce: '0' });
+  mockLookup.mockResolvedValue({
+    signer: '4',
+    nonce: '0',
+    max_charge: '115220',
+    last_turn: '90',
+  });
 }
 
 beforeEach(() => {
@@ -209,6 +214,9 @@ describe('DepositFlow (WS-M.3.1)', () => {
           amount: '2000000',
           signer: '4',
           nonce: '0',
+          maxCharge: '115220',
+          lastTurn: '90',
+          relayOnly: false,
         },
       },
     });

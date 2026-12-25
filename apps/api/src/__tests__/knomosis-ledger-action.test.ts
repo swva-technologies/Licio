@@ -11,6 +11,7 @@ import {
   LEDGER_VOTE_CHOICES,
   type LedgerAction,
   type LedgerActionKind,
+  type LedgerUnsignedAction,
   ledgerTypedData,
 } from '@licio/shared';
 import { hashTypedData, keccak256 } from 'viem';
@@ -25,7 +26,7 @@ const fixture = readFileSync(
 const hexSchema = z.string().regex(/^0x([0-9a-f]{2})*$/);
 const corpusSchema = z.object({
   header: z.object({
-    identifier: z.literal('knomosis-faultproof/signing-input/v3'),
+    identifier: z.literal('knomosis-faultproof/signing-input/v4'),
     count: z.number(),
   }),
   entries: z.array(
@@ -34,6 +35,9 @@ const corpusSchema = z.object({
       kind: z.number(),
       signer: z.string(),
       nonce: z.string(),
+      maxCharge: z.string(),
+      lastTurn: z.string(),
+      relayOnly: z.boolean(),
       fieldsHex: hexSchema,
       sigHex: hexSchema,
       deploymentIdHex: hexSchema,
@@ -45,8 +49,8 @@ const corpusSchema = z.object({
 });
 
 const corpus = corpusSchema.parse(
-  // Signers and nonces run to 2^64-1, which `JSON.parse` would round: quote them.
-  JSON.parse(fixture.replace(/"(signer|nonce)":\s*(\d+)/g, '"$1":"$2"')),
+  // These run to 2^64-1, which `JSON.parse` would round: quote them.
+  JSON.parse(fixture.replace(/"(signer|nonce|maxCharge|lastTurn)":\s*(\d+)/g, '"$1":"$2"')),
 );
 
 const bytesOf = (hex: string) =>
@@ -56,9 +60,9 @@ const hexOf = (bytes: Uint8Array) =>
 
 const kinds = Object.keys(LEDGER_ACTION_LAYOUTS) as LedgerActionKind[];
 
-/** The first of the room kinds, whose rows carry their fields as the ledger
- *  encodes them.  Every other row packs its fields big-endian, with no tags. */
-const FIRST_ENCODED_TAG = 26;
+/** The room kinds, whose rows carry their fields as the ledger encodes them.
+ *  Every other row packs its fields big-endian, with no tags. */
+const isEncoded = (tag: number) => tag >= 26 && tag <= 31;
 
 type Corpus = z.infer<typeof corpusSchema>['entries'][number];
 
@@ -71,12 +75,24 @@ function kindOf(row: Corpus): LedgerActionKind {
   return kind;
 }
 
+/** What the wallet of a row signs. */
+const unsignedOf = (row: Corpus): LedgerUnsignedAction => ({
+  action: actionOf(row),
+  signer: BigInt(row.signer),
+  nonce: BigInt(row.nonce),
+  limits: {
+    maxCharge: BigInt(row.maxCharge),
+    lastTurn: BigInt(row.lastTurn),
+    relayOnly: row.relayOnly,
+  },
+});
+
 /** Read a row's fields through the same layout table. */
 function actionOf(row: Corpus): LedgerAction {
   const kind = kindOf(row);
   const layout = LEDGER_ACTION_LAYOUTS[kind];
   expect(layout.tag).toBe(row.kind);
-  const encoded = row.kind >= FIRST_ENCODED_TAG;
+  const encoded = isEncoded(row.kind);
   const fields = bytesOf(row.fieldsHex);
   let at = 0;
   const take = (width: number) => {
@@ -110,7 +126,8 @@ const transfer = {
   recipient: 2n,
   amount: 3n,
 } as const;
-const signature = new Uint8Array(65);
+const limits = { maxCharge: 10n, lastTurn: 9n, relayOnly: false };
+const signed = { action: transfer, signer: 1n, nonce: 0n, limits, signature: new Uint8Array(65) };
 
 describe('ledger action encoding (LI.1)', () => {
   it('has the whole corpus, and a row for every tag', () => {
@@ -122,21 +139,14 @@ describe('ledger action encoding (LI.1)', () => {
 
   it.each(corpus.entries)('$category, signer $signer, matches Lean', (row) => {
     const encoded = encodeLedgerSignedAction({
-      action: actionOf(row),
-      signer: BigInt(row.signer),
-      nonce: BigInt(row.nonce),
+      ...unsignedOf(row),
       signature: bytesOf(row.sigHex),
     });
     expect(hexOf(encoded)).toBe(row.signedActionHex);
   });
 
   it.each(corpus.entries)('$category, signer $signer, is signed as Lean signs it', (row) => {
-    const typed = ledgerTypedData(
-      actionOf(row),
-      BigInt(row.signer),
-      BigInt(row.nonce),
-      keccak256(row.deploymentIdHex as `0x${string}`),
-    );
+    const typed = ledgerTypedData(unsignedOf(row), keccak256(row.deploymentIdHex as `0x${string}`));
     const members = typed.types[typed.primaryType] ?? [];
     expect(
       `${typed.primaryType}(${members.map(({ name, type }) => `${type} ${name}`).join(',')})`,
@@ -148,48 +158,28 @@ describe('ledger action encoding (LI.1)', () => {
   });
 
   it('refuses a value outside its width instead of truncating it', () => {
-    const encode = (over: object) =>
-      encodeLedgerSignedAction({ action: transfer, signer: 1n, nonce: 0n, signature, ...over });
+    const encode = (over: object) => encodeLedgerSignedAction({ ...signed, ...over });
     expect(() => encode({ signer: 1n << 64n })).toThrow(RangeError);
     expect(() => encode({ nonce: -1n })).toThrow(RangeError);
+    expect(() => encode({ limits: { ...limits, maxCharge: 1n << 64n } })).toThrow(RangeError);
     expect(() => encode({ action: { ...transfer, amount: 1n << 256n } })).toThrow(RangeError);
-    expect(encode({ action: { ...transfer, amount: (1n << 256n) - 1n } })).toHaveLength(161);
+    expect(encode({ action: { ...transfer, amount: (1n << 256n) - 1n } })).toHaveLength(188);
   });
 
   it('refuses a missing field and a signature of the wrong length', () => {
-    const { amount: _amount, ...short } = transfer;
+    const { amount: _amount, ...rest } = transfer;
+    const short = { ...signed, action: rest as unknown as LedgerAction };
+    expect(() => encodeLedgerSignedAction(short)).toThrow('transfer has no amount');
+    expect(() => ledgerTypedData(short, '0x')).toThrow('transfer has no amount');
+    const withdraw = { kind: 'withdraw', resource: 0n, sender: 1n, amount: 1n } as const;
     expect(() =>
       encodeLedgerSignedAction({
-        action: short as unknown as LedgerAction,
-        signer: 1n,
-        nonce: 0n,
-        signature,
-      }),
-    ).toThrow('transfer has no amount');
-    expect(() => ledgerTypedData(short as unknown as LedgerAction, 1n, 0n, '0x')).toThrow(
-      'transfer has no amount',
-    );
-    expect(() =>
-      encodeLedgerSignedAction({
-        action: {
-          kind: 'withdraw',
-          resource: 0n,
-          sender: 1n,
-          amount: 1n,
-          recipientL1: new Uint8Array(19),
-        },
-        signer: 1n,
-        nonce: 0n,
-        signature,
+        ...signed,
+        action: { ...withdraw, recipientL1: new Uint8Array(19) },
       }),
     ).toThrow('an L1 address is 20 bytes');
-    expect(() =>
-      encodeLedgerSignedAction({
-        action: transfer,
-        signer: 1n,
-        nonce: 0n,
-        signature: new Uint8Array(64),
-      }),
-    ).toThrow(RangeError);
+    expect(() => encodeLedgerSignedAction({ ...signed, signature: new Uint8Array(64) })).toThrow(
+      RangeError,
+    );
   });
 });

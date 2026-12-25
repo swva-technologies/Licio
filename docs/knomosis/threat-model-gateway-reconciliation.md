@@ -4,7 +4,7 @@
 |---|---|
 | Task | WS-L.1.2d |
 | Status | reviewed draft |
-| Date | 2026-07-06, revised 2026-12-24 for gateway contract 0.14.37 |
+| Date | 2026-07-06, revised 2026-12-24 for gateway contract 0.14.42 |
 | Spec refs | SPEC §17 (hard boundaries), §19.5, §22.2, §23.4/§23.5, §25.6, §30.7 (K0/K2) |
 | Feeds | WS-L.3.1a–c (preflight/submit), WS-L.3.4a–b (reconciliation) |
 
@@ -165,10 +165,10 @@ execute it twice; or race two concurrent submissions of the same nonce.
   with s > n/2, so the (r, n−s) twin of a captured signature is not a distinct
   artifact. The twin has the same nonce anyway.
 
-**Residual.** A ledger action has no expiry: a signature captured before it was
-submitted stays usable until the account spends that nonce on something else.
-The Knomosis plan adds a signed expiry with the sequencing work (unit SQ.8b);
-until then the user who wants to void a signature signs another action.
+**Residual.** A signature captured before it was submitted is usable until its
+last turn, about an hour after it was signed, unless the account spends that
+nonce on something else first. The user who wants to void it at once signs
+another action.
 
 ### V4 — cross-ledger / cross-deployment replay
 
@@ -391,7 +391,7 @@ Each scenario must exist as an automated test before the K2 exit
 
 | # | Residual | Severity | Tracking |
 |---|----------|----------|----------|
-| R1 | A ledger action has no expiry; a captured signature is usable until its nonce is spent | medium | Knomosis plan unit SQ.8b |
+| R1 | A captured signature is usable for about an hour, or until its nonce is spent | low | accepted; signing another action voids it |
 | R2 | An action frozen by a gap rebuild whose event is gone needs an operator | low | accepted; the retained window is the operator's to size |
 | R3 | Actions without an amount would classify as warning | low | Knomosis plan unit GL.7, with those actions |
 

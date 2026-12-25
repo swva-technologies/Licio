@@ -8,8 +8,8 @@
 // the signature.  So a message that reads one way and signs another is refused.
 
 import {
-  type LedgerSignedAction,
   type LedgerTypedData,
+  type LedgerUnsignedAction,
   ledgerTypedData,
   parseLedgerAction,
 } from './ledger-action.js';
@@ -31,14 +31,14 @@ export interface LedgerBinding {
   readonly treasuryAccount: string;
 }
 
-/** The ledger action a validated message stands for, with its signer and nonce.
+/** The ledger action a validated message stands for, with its signer, nonce and limits.
  *  Throws on a message that fails its schema, names an unlisted asset, or opens
  *  another room than the binding's. */
 export function ledgerActionFor(
   actionType: KnomosisSignedActionType,
   message: Readonly<Record<string, string>>,
   binding: LedgerBinding,
-): Omit<LedgerSignedAction, 'signature'> {
+): LedgerUnsignedAction {
   const { kind, messageSchema } = KNOMOSIS_SIGNED_ACTIONS[actionType];
   const parsed = messageSchema.parse(message);
   const treasury = BigInt(binding.treasuryAccount);
@@ -70,7 +70,8 @@ export function ledgerActionFor(
     if (resource === undefined) throw new RangeError('the ledger has no such asset');
     fields['resource'] = resource;
   }
-  return parseLedgerAction({ kind, message: fields });
+  // Licio's sequencers post its members' actions like any others.
+  return parseLedgerAction({ kind, message: { ...fields, relayOnly: false } });
 }
 
 /** What the wallet signs for one of Licio's actions. */
@@ -79,6 +80,5 @@ export function ledgerTypedDataFor(
   message: Readonly<Record<string, string>>,
   binding: LedgerBinding & { readonly salt: string },
 ): LedgerTypedData {
-  const { action, signer, nonce } = ledgerActionFor(actionType, message, binding);
-  return ledgerTypedData(action, signer, nonce, binding.salt);
+  return ledgerTypedData(ledgerActionFor(actionType, message, binding), binding.salt);
 }
