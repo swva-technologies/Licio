@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 16 | 15 | 42 |
-| partial | 0 | 0 | 3 | 3 | 6 |
+| open | 2 | 9 | 16 | 14 | 41 |
+| partial | 0 | 0 | 3 | 2 | 5 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 40 | 42 | 97 |
+| closed | 0 | 15 | 40 | 44 | 99 |
 
 ## Open
 
@@ -42,7 +42,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | CLM-007 | medium | XP.4 | The README and SPEC §1 say the invariants bound the feed, and only MERI does. *The rest are computed and logged. Each is promoted on evidence or demoted to a diagnostic by L3.* | `apps/api/src/lib/demo-seed.ts`, `CLAUDE.md` |
 | CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group and jurisdiction, and the shipped profiles vary them by neither. *The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone.* | `apps/api/src/ranking/service.ts`, `packages/ranking/src/schemas/profile.ts` |
 | TRU-001 | medium | PV.2 | The operator can tie an attention event sent at the Minimum privacy level back to its account for about a week. *The stored event drops the account but keeps its nonce, and the replay key pairs that nonce with a keyed hash of the account that the operator can recompute. The accepted log line also names the account at the moment the row is stored. Closes when neither a stored key nor a log line pairs the account with a Minimum event.* | `apps/api/src/events/ingest.ts` |
-| JUL-058 | low | TB.7 | CLAUDE.md's stated test counts are stale to the point of inversion: the "with live Postgres/Redis" figure is now lower than the measured bare-run figure. *Counts are still typed by hand.* | `CLAUDE.md` |
 | JUL-105 | low | SG | Exports used only inside their own file, reported by the internal-exports survey. *Run the survey for the count. Not a gate.* | `package.json` |
 | JUL-106 | low | SG | Unchanged barrel re-exports, reported by the barrel survey, need a decision per barrel | `package.json` |
 | JUL-107 | low | CR.6 | The reason-code registry is called versioned but carries no version. *Decide whether an `InvariantOutput` carries the registry version it was validated against.* | `docs/invariants/README.md` |
@@ -67,7 +66,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-009 | medium | WS-S | WS-S was launch-blocking with open metadata leaks, and WS-R had two open authorisation bugs. *WS-S left the launch bar and both WS-R bugs are fixed. The metadata mitigations stay unwired.* | `CLAUDE.md`, `packages/lcap/src/__tests__/records.test.ts` |
 | JUL-021 | low | CR.8 | smoke.test.ts and routing.spec.ts drop the wcag21aa tag every other spec includes. *`routing.spec.ts` is fixed. `smoke.test.ts` still omits `wcag21aa`.* | `apps/web/e2e/routing.spec.ts`, `apps/web/e2e/smoke.test.ts` |
 | JUL-053 | low | PF.5 | /rooms/:roomId/join-requests: unbounded SELECT plus one user lookup per pending request. *Handle lookups are batched. The queue read itself has no limit.* | `apps/api/src/__tests__/rooms.test.ts`, `apps/api/src/forum/drizzle-forum-stores.ts` |
-| DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. The counts remain.* | `.claude/hooks/session-start.sh`, `CLAUDE.md` |
 
 ## Accepted
 
@@ -154,6 +152,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-054 | low | PF.5 | Retention sweep runs one to two statements per identifiable owner, serially, over an unbounded owner list. *Owners are grouped, so statements no longer grow per owner. The owner list itself is still read whole.* | `apps/api/src/events/retention.ts` |
 | JUL-055 | low | PF | PWAtt scoring resolves one user per actor per item and does a linear `find` inside the actor loop | `apps/api/src/__tests__/pwatt-scoring.test.ts` |
 | JUL-056 | low | PF.2 | /v1/feed pays a stories query on every production request purely to gate a DEV-only fixture path | `apps/api/src/__tests__/v1.test.ts` |
+| JUL-058 | low | TB.7 | CLAUDE.md's stated test counts are stale to the point of inversion: the "with live Postgres/Redis" figure is now lower than the measured bare-run figure. *The totals are gone, and check:claims refuses a new one.* | `scripts/gate-fixtures.test.ts` |
 | JUL-059 | low | TB.7 | The export-hygiene debt counts in CLAUDE.md and docs/planning/audit-residuals-2026-07.md are stale by 13% and 35% | `CLAUDE.md` |
 | JUL-060 | low | TB.8 | Six rows of CLAUDE.md's Key dependencies table name version ranges the workspaces no longer declare | `CLAUDE.md` |
 | JUL-064 | low | SR.0 | An over-long Tier-2 credential passes install-time verification but makes every announce THROW, hard-failing the whole dial instead of degrading to Tier-1. *Fixed in the frozen plane.* | `packages/private-p2p/src/crypto/bbs/blind.ts` |
@@ -176,3 +175,4 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-102 | low | CR | `existingStoryId` is written and read on `ApiClientError` through matching casts, so a rename on either side is silent | `apps/web/src/lib/api.test.ts` |
 | JUL-103 | low | SR.0 | Workbox's generated ungated SKIP_WAITING listener nullifies the private-bundle service-worker activation gate | `apps/web/src/__tests__/sw-push.test.ts` |
 | JUL-104 | low | SR.0 | Middle-click (auxclick) on a UGC/citation link navigates to a blocklisted drainer domain without the §18.5 interstitial | `apps/web/src/components/ugc/UgcBody.test.tsx` |
+| DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. TB.7 checks the counts.* | `.claude/hooks/session-start.sh`, `scripts/gate-fixtures.test.ts` |
