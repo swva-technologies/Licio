@@ -67,7 +67,9 @@ social product is unaffected and every WS-L endpoint withholds (`503`).
   prior `normal` and losing the fail-closed fund restriction.
 - **Idempotent + replay-resistant.**  A ledger action names its signer's
   account and that account's next nonce, in a domain that names the ledger; the
-  ledger applies one action per nonce.  Submissions require a single-use preflight token + an
+  ledger applies one action per nonce.  It also names the most it may cost and
+  its last turn, which the gateway proposes and the wallet shows; past either the
+  ledger does nothing (`PastLimits`), and the member signs again.  Submissions require a single-use preflight token + an
   idempotency key.
 - **Mathematically sound money.**  The `@licio/governance` kernel and every
   WS-L amount comparison use exact decimal arithmetic

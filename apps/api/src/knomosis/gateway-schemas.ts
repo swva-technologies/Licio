@@ -47,6 +47,9 @@ export const gatewayBudgetSchema = z.object({
   seq: integer,
 });
 
+/** The limits to propose to whoever signs an action now. */
+export const gatewayLimitsSchema = z.object({ maxCharge: integer, lastTurn: integer });
+
 const voteRule = z.object({
   quorumBps: count,
   thresholdBps: count,

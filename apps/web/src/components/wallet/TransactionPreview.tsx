@@ -107,6 +107,13 @@ export function TransactionPreviewCard({
           label={t('wallet.preview.jurisdiction', 'Availability')}
           value={preview.jurisdiction_status}
         />
+        <Field
+          label={t(
+            'wallet.preview.maxCost',
+            'Most the ledger may charge (from your action budget)',
+          )}
+          value={preview.max_cost}
+        />
         <Field label={t('wallet.preview.nonce', 'Nonce')} value={preview.nonce} />
       </dl>
 

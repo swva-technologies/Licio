@@ -57,10 +57,10 @@ export function ledgerPayload(
   message: Readonly<Record<string, string>>,
   binding: LedgerBinding & { readonly salt: `0x${string}` },
 ): { ledger: LedgerActionMessage; typedDataHash: `0x${string}` } {
-  const { action, signer, nonce } = ledgerActionFor(actionType, message, binding);
-  const typedData = ledgerTypedData(action, signer, nonce, binding.salt);
+  const unsigned = ledgerActionFor(actionType, message, binding);
+  const typedData = ledgerTypedData(unsigned, binding.salt);
   return {
-    ledger: { kind: action.kind, message: typedData.message },
+    ledger: { kind: unsigned.action.kind, message: typedData.message },
     typedDataHash: hashTypedData({
       domain: { ...typedData.domain, salt: binding.salt },
       types: { [typedData.primaryType]: typedData.types[typedData.primaryType] ?? [] },

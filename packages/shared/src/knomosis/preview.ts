@@ -43,6 +43,9 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   payoutGrace: 'Payout votes: turns to act on the result',
   signer: 'Signing account',
   nonce: 'Account nonce',
+  maxCharge: 'Most it may cost (gwei of the action budget)',
+  lastTurn: 'Last turn of the ledger it may run in',
+  relayOnly: 'Only through a relay',
 };
 
 /** Risk labels shown on the preview (WS-L.2.6b; from wallet risk state + action). */
@@ -82,6 +85,8 @@ export interface TransactionPreview {
   readonly asset: string | null;
   readonly amount: string | null;
   readonly estimated_fee: string;
+  /** The most the ledger may charge for it, as signed. */
+  readonly max_cost: string;
   readonly reversibility_statement: string;
   readonly timelock: string | null;
   readonly public_visibility_disclosure: typeof PUBLIC_VISIBILITY_DISCLOSURE;
@@ -174,7 +179,7 @@ export function assembleTransactionPreview(
 ): TransactionPreview {
   const { messageSchema, actionName } = KNOMOSIS_SIGNED_ACTIONS[actionType];
   const parsed = messageSchema.parse(message);
-  for (const shared of ['amount', 'choice', 'nonce']) {
+  for (const shared of ['amount', 'choice', 'nonce', 'maxCharge', 'lastTurn']) {
     if (signed.message[shared] !== parsed[shared]) {
       throw new Error(`the signed ${shared} is not the previewed one`);
     }
@@ -195,6 +200,7 @@ export function assembleTransactionPreview(
     // `signed_fields` (the anti-confusion purpose of the preview, WS-L.2.6a/b).
     amount: amount === null ? null : (context.displayAmount ?? amount),
     estimated_fee: context.estimatedFee,
+    max_cost: `${formatMinorUnits(fieldValue(parsed, 'maxCharge'), 9)} ETH`,
     reversibility_statement: context.reversibilityStatement,
     timelock: context.timelock,
     public_visibility_disclosure: PUBLIC_VISIBILITY_DISCLOSURE,
