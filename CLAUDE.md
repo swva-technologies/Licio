@@ -74,6 +74,9 @@ pnpm check:residuals                # the residual register (docs/planning/resid
                                     #   `--write` regenerates residuals.md.  An `EXT-`
                                     #   entry also names the external system it waits
                                     #   for and what closes it
+pnpm check:claims                   # a count in README.md or this file is the count the tree gives; one
+                                    #   that nothing can derive (a test total) is refused.  Also:
+                                    #   AGENTS.md is this file byte for byte
 pnpm check:audited-writes           # a durable change and its audit row commit in ONE unit
                                     #   (route handlers; NO allowlist — every domain has a transactor,
                                     #   so a new violation has nowhere to be recorded as acceptable)
@@ -237,7 +240,7 @@ licio/
 │   │       ├── invariants/      -- WS-H platform: the 12 invariant services, runner,
 │   │       │                       promotion gate, scheduler
 │   │       ├── ranking/         -- WS-I: retrievers, quotas, orchestrator, features,
-│   │       │                       safety-filter, killswitch, the 8-stage service
+│   │       │                       safety-filter, killswitch, the feed service
 │   │       ├── ingestion/       -- WS-F: submission, SSRF-safe fetch, robots, extraction,
 │   │       │                       MinHash dedup, embeddings, search, lifecycle
 │   │       ├── forum/           -- WS-G/T: contributions, comments, rooms, lenses,
@@ -927,12 +930,10 @@ workspace has a thin local config so `pnpm --filter <ws> test` runs
 standalone.  Coverage gate: 80% minimum (lines, functions, branches,
 statements).
 
-**Test counts.**  `pnpm test` is the canonical query (≈10680 pass without
-the gated integration env; ≈11000 with live Postgres/Redis — the gated env
-also drops the skip count from ≈340 to ≈12, the residual being the
-`RUN_PERF` benchmarks).  Only monotonic growth is enforced — exact numbers
-drift, so the per-suite breakdown lives in each `docs/*/README.md`, not
-here.  WS-D/E/F/G/H/I/U and WS-R add **gated** Postgres+Redis integration
+**Test counts.**  `pnpm test` prints them; neither this file nor `README.md` states
+one, because only a full run with live services knows it.  A count that the tree does give (CI
+jobs, workstreams, invariant services) is checked by `check:claims`, which
+refuses one it cannot derive.  WS-D/E/F/G/H/I/U and WS-R add **gated** Postgres+Redis integration
 suites that run only with `DATABASE_URL`/`REDIS_URL` set (CI provisions
 `pgvector/pgvector:pg16` + `redis:7`).  Locally they are provisioned by the
 `.claude/hooks/session-start.sh` SessionStart hook (Postgres 16 + the
@@ -945,8 +946,7 @@ forwards the `--` verbatim and vitest drops every flag after it, so the run
 looks normal while computing no coverage at all).  Measure it with the gated
 services up: the WS-D/E/F/G/H/I/U + WS-R integration suites carry a large
 share of the branch coverage, and branches clear the bar by a thin margin
-(measured 80.5%) WITH them — half a point, so treat a coverage drop in review
-as a real signal rather than noise.  The gate scripts and
+WITH them, so treat a coverage drop in review as a real signal rather than noise.  The gate scripts and
 package `index.ts` files are measured too, so a new gate needs tests; what is
 left out is listed in `vitest.config.ts`.
 

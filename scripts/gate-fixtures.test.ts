@@ -355,6 +355,23 @@ const NAMED: Readonly<Record<string, readonly GateCase[]>> = {
       finding: 'docs/planning/residuals.md',
     },
   ],
+  'check:claims': [
+    {
+      rule: 'a stated count is the derived one',
+      plant: { 'README.md': (source) => `${source}\nCI runs 99 jobs.\n` },
+      finding: /README\.md:\d+: says 99, but there are \d+ jobs/,
+    },
+    {
+      rule: 'no count that nothing derives',
+      plant: { 'README.md': (source) => `${source}\nThe suite has 12,061 tests.\n` },
+      finding: /README\.md:\d+: nothing derives "12,061 tests"/,
+    },
+    {
+      rule: 'the two guides are the same file',
+      plant: { 'AGENTS.md': (source) => `${source}\nplanted\n` },
+      finding: 'AGENTS.md is not a copy of CLAUDE.md',
+    },
+  ],
   'check:sql-identifiers': [
     {
       rule: 'no name Postgres would cut',
