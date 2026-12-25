@@ -708,7 +708,9 @@ and WS-S (Private P2P rooms) — derive from `docs/OFFLINE_SPEC.md` and
 FROZEN and outside the launch bar** (maintainer decision, December 2026,
 `docs/planning/23-remediation-plan.md`, decision 9; it replaces the 2026-06
 decision that made WS-S launch-blocking): their CI stays green, no new work
-starts on them, and their launch gates do not gate the launch.
+starts on them, and their launch gates do not gate the launch.  WS-O and WS-P
+are frozen as written, because units of that plan replace them.
+`docs/planning/00-index.md` says what unfreezes each.
 WS-U is the maintainer's binding redesign of AI's role (SPEC §16.6/§24.6):
 any **governance-eligible member** proposes a member-downloadable AI
 **model + prompt** (optionally selecting revision-pinned huggingface.co
@@ -756,8 +758,8 @@ fails when a citation is gone or `README.md` states another status.
 | WS-L | Knomosis and wallets | Real: the gateway; Fake: the ledger behind it | `apps/api/src/__tests__/knomosis-gateway-contract.test.ts`; external debt: EXT-001; residuals: `docs/knomosis/README.md`; behind the fail-closed `cryptoEnabled`/`governanceEnabled` flags |
 | WS-M | Treasury and governance | Real: the database; Fake: the ledger | `apps/api/src/__tests__/treasury-integration.test.ts`; external debt: EXT-001, EXT-002, EXT-003; residuals: `docs/treasury/README.md`; behind the same flags |
 | WS-N | Compliance | Real; Fake: sanctions screening, identity checks | `apps/api/src/__tests__/compliance-integration.test.ts`; DEC-012; residuals: `docs/compliance/README.md`; fail-closed with ZERO policies populated until counsel authors them |
-| WS-O | Security and reliability | Planned | `docs/planning/16-security-and-reliability.md`; only the adversarial corpus exists (`check:adversarial`) |
-| WS-P | Experimentation and launch | Planned | `docs/planning/17-experimentation-and-launch.md` |
+| WS-O | Security and reliability | Frozen | `docs/planning/00-index.md` says what replaces it; only the adversarial corpus exists (`check:adversarial`) |
+| WS-P | Experimentation and launch | Frozen | `docs/planning/00-index.md` says what replaces it; only the Core Web Vitals sink exists (`apps/api/src/__tests__/telemetry-sink.test.ts`) |
 | WS-Q | Content–room ownership and visibility | Real | `apps/web/e2e/content-room.bff.spec.ts`, `apps/api/src/ingestion/__tests__/private-room-story-visibility.integration.test.ts` |
 | WS-R | Offline content availability (LCAP v0.2) | Real: core, server and WebRTC; Fake: phone radios; Frozen: the Android courier | `apps/api/src/__tests__/lcap-store-contract.test.ts`, `apps/web/e2e/webrtc-loopback.spec.ts`, `check:lcap-scheduler`; physical-device field confirmation remains |
 | WS-S | Private P2P rooms (E2EE) | Frozen | JUL-063; `apps/web/e2e/private-mesh.realwebrtc.spec.ts` stays green; residuals: `docs/private-p2p/README.md` |
