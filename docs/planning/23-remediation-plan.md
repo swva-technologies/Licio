@@ -22,17 +22,17 @@ The plan fixes six things, in this order:
 5. **The public bar.** Legal duties in both jurisdictions are met, outside parties have tested security, cryptography and accessibility, and a staged rollout has been rehearsed (Phase 4).
 6. **Real money.** A few approved rooms hold real funds under low caps, once Knomosis is audited and counsel has signed off (Phase 5).
 
-The premise that reading is a better signal than voting is still untested. It is now tested on beta traffic by the XP workstream, against a chronological arm, with the decision rule written before the data is read. If PWAtt does not earn its place by the end of Phase 3, the public launch falls back to chronological order with the MERI diversity constraint, and the launch does not slip.
+The premise that participation-weighted attention orders a feed better than newest first is still untested. It is tested on beta traffic by the XP workstream, against a chronological arm, with the decision rule written before the data is read. If PWAtt does not earn its place by the end of Phase 3, the public launch falls back to chronological order with the MERI diversity constraint, and the launch does not slip.
 
 Private P2P rooms and the Android courier stay frozen and outside the launch bar. Room treasuries and the crypto flags are inside it. They launch on test funds, and real money follows in approved rooms.
 
 ## Decisions and ground rules
 
-The owner took these decisions between 2026-12-11 and 2026-12-23, by card, in a thread or in the Knomosis plan. The plan is built on them. Choices still to be made are listed at the end.
+The owner took these decisions between 2026-12-11 and 2026-12-25, by card, in a thread or in the Knomosis plan. The plan is built on them. Choices still to be made are listed at the end.
 
 | # | Decision | Choice | Effect on the plan |
 | --- | --- | --- | --- |
-| 1 | Goal | A production-ready project; no paper for now (2026-12-12) | PU is removed. EV and IV are replaced by XP, which measures on beta traffic. FS becomes optional and post-launch |
+| 1 | Goal | A production-ready project; no paper for now (2026-12-12) | PU is removed. EV and IV are replaced by XP, which measures on beta traffic. FS became optional, and was later dropped (decision 18) |
 | 2 | Launch shape | Invite-only beta, then public | L1 is the beta opening. L4 is public-launch readiness |
 | 3 | Legal scope of the first public launch | United States and European Union together | LR covers both regimes and grows to about 4 weeks plus counsel's time |
 | 4 | AI-governed rooms | Full AI-governed rooms at the first launch | GV grows to about 7 weeks. GPU model lanes become production infrastructure. Read here as: piloted in beta rooms, required for the public launch. Treasuries are included (decision 14) |
@@ -49,6 +49,7 @@ The owner took these decisions between 2026-12-11 and 2026-12-23, by card, in a 
 | 15 | What the AI may do with money | Spend without a vote on each payment, within a voted budget, and invest (2026-12-23) | Knomosis needs new laws for a voted budget and for trades within voted limits: about 6 weeks, not yet in its plan. Payments above the budget still need a member vote |
 | 16 | Test funds or real money on launch day | Test funds first, real money after (2026-12-23) | The public launch needs Knomosis M4 and not M5. Phase 5 (LM) carries real money, in approved rooms with low caps, after the external audit and counsel's sign-off |
 | 17 | Counsel and hosting | One firm for both the US and the EU, engaged by the owner; a dedicated-server host in the EU (2026-12-23) | LR.0 and OB build on these. The hosting provider is chosen from priced options before OB starts |
+| 18 | Promises withdrawn from the specification | Sharing outside the app as a signal, weights by jurisdiction, context patches, a weight for each kind of comment, and the claim that attention ranks better than votes (2026-12-25) | The field study against voting (FS) is dropped. CLM-003 and CLM-006 close; CLM-001 and CLM-008 narrow. An advantage over newest-first order is claimed only if XP.3 shows one |
 
 ### Ground rules for every workstream
 
@@ -63,7 +64,7 @@ The owner took these decisions between 2026-12-11 and 2026-12-23, by card, in a 
 
 ## Workstream map
 
-The 21 workstreams, with effort in focused weeks. Nineteen are on the road to the public launch. LM is the real-money stage after it, and FS is optional.
+The 20 workstreams, with effort in focused weeks. Nineteen are on the road to the public launch, and LM is the real-money stage after it.
 
 | ID | Workstream | Phase | Weeks | Needs | Done when |
 | --- | --- | --- | --- | --- | --- |
@@ -87,7 +88,6 @@ The 21 workstreams, with effort in focused weeks. Nineteen are on the road to th
 | KI | Knomosis integration | 0 to 4 | 1 now | Knomosis M4 for the rest, whose effort its own plan counts | Licio governs and pays through the real gateway on the Knomosis testnet |
 | **TM** | Room treasuries | 4 | 7 | KI, GV, Knomosis M4 | A room's AI spends and invests test funds inside voted limits, and people can stop it |
 | **LM** | Live money | 5 | 3 | TM, LR, RL, Knomosis M5 | Approved rooms hold real funds under low caps, with every gate in SPEC §17.11 signed |
-| FS | Field study | after launch | not counted | launch | Optional |
 
 Critical path to the beta: TB and SG, then CR, PF and OB, then XP, AB and AM, with beta terms from counsel (LR.1). Critical path from the beta to the public launch: AT, then GV, then TM, then SR and RL, with LR running beside all of them because counsel works in calendar time. TM also waits on Knomosis milestone M4, its Sepolia testnet, with the governance laws and the new spending and investing laws in it. RM and DT gate the public launch and nothing else waits on them. Real money waits on Knomosis M5 and on a mainnet deployment, which the Knomosis plan leaves to the owner.
 
@@ -189,7 +189,7 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 
 ### XP: experimentation and measurement
 
-**Problem.** No ranking experiment has ever run, and the product has no way to run one. The premise that reading is a better signal than voting is untested, and with no paper planned the beta is where it gets tested. Three of the five invariants are computed and never checked against anything. XP replaces the offline studies of the earlier draft (EV and IV) with measurement on real traffic.
+**Problem.** No ranking experiment has ever run, and the product has no way to run one. The premise that participation-weighted attention orders a feed better than newest first is untested, and with no paper planned the beta is where it gets tested. Three of the five invariants are computed and never checked against anything. XP replaces the offline studies of the earlier draft (EV and IV) with measurement on real traffic.
 
 | Unit | Work | Done when |
 | --- | --- | --- |
@@ -419,10 +419,6 @@ The limits have to be Knomosis laws and not Licio checks, because Licio's own fr
 | TM.6 | Screens and compliance: deposit and bridging, grant review, multi-signature approval, delegation, risk disclosures, sanctions screening and identity checks | Each flow passes an end-to-end and an accessibility test; no region is enabled without a policy |
 | TM.7 | Testnet pilot in beta rooms. The agent proposes first and a human submits; it then acts alone. Balances are reconciled daily and one incident is rehearsed | Pilot report signed; no unexplained difference in balances |
 
-### FS: field study (optional, after launch)
-
-FS was the head-to-head against voting, run as a browser extension that re-ranks the Hacker News front page for consenting users. It existed to support a paper and is not needed for a launch. It stays here as an option the owner can pick up after L4, and no effort is counted for it. XP gives the product its own evidence in the meantime.
-
 **Phase 4 exit (L4, public-launch ready).** LR.2 to LR.7 and the test-funds part of LR.8 signed off by counsel; SR.4 closed; KI.0 to KI.7 merged; the TM.7 pilot report signed; RL.6 signed. The crypto flags are on only for regions whose policy allows it, and every treasury is pinned to the testnet. The frozen surfaces are confirmed off in the production configuration.
 
 ## Phase 5: real money
@@ -513,7 +509,7 @@ Three things change the date of the public launch:
 
 | Risk | Effect | Response |
 | --- | --- | --- |
-| The beta shows PWAtt is no better than chronological order, or easier to game | The product's central claim fails in public | XP.5 rules before Phase 4. The fallback is chronological order with MERI, and the launch does not slip. The claim in the README changes to match (TB) |
+| The beta shows PWAtt is no better than chronological order, or easier to game | The premise of the ranking fails in public | XP.5 rules before Phase 4. The fallback is chronological order with MERI, and the launch does not slip. The README's description of the ranking changes to match (TB) |
 | The beta is too small for XP's power calculation | No statistical ruling | XP.5 says so and rules on what there is; invite waves (RL.3) are sized to the calculation |
 | The nullifier construction rests on a draft with no audited library | AT slips or ships weak cryptography | AT.0 chooses on evidence; SR.2 reviews; the fallback is plain rate-limited tokens without per-item deduplication, which the owner declined once and would have to accept |
 | A SNARK prover conflicts with the content security policy | The alternative construction is unavailable | AT.0 tests it first; BBS pseudonyms need no WebAssembly evaluation |
@@ -540,7 +536,7 @@ Three things change the date of the public launch:
 - New product features beyond what a workstream here needs.
 - Private P2P rooms and the Android courier, which stay frozen (decision 9).
 - Real money at the public launch, which waits for Phase 5; lending, staking and yield products; trading outside the Knomosis pool; and any investment advice to individual members.
-- The field study (FS), which is optional and after launch.
+- A comparison with ranking by votes, and the field study that would have made it (decision 18).
 - WS-O and WS-P as written in `docs/planning/16` and `17`. Their useful parts are absorbed into RT, OB, XP, SR and RL.
 - Jurisdictions beyond the United States and the European Union, the United Kingdom included.
 - Native mobile apps.

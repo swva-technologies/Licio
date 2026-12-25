@@ -62,7 +62,7 @@ The design treats the following as baselines, not ceilings: WCAG 2.2 for accessi
 
 ## 0.1 What Licio is
 
-Licio is a mobile-first Progressive Web App for social news and forum discussion built around a single rating primitive: **Participation-Weighted Attention (PWAtt)**. Users cannot like or upvote. Visibility is derived from active reading, source inspection, returning to a thread, substantive replies, added evidence, clarifying questions, useful summaries, and resolved cross-community confusion — always interpreted through participation, context, independence, fairness, and safety constraints, never treated as raw endorsement.
+Licio is a mobile-first Progressive Web App for social news and forum discussion built around a single rating primitive: **Participation-Weighted Attention (PWAtt)**. Users cannot like or upvote. Visibility is derived from active reading, source inspection, returning to a thread, substantive replies, sourced comments, corrections, and resolved cross-community confusion — always interpreted through participation, context, independence, fairness, and safety constraints, never treated as raw endorsement.
 
 ## 0.2 Revision history
 
@@ -123,7 +123,7 @@ The specification is execution-ready when the team can answer yes to each: Can a
 
 # 1. Executive summary
 
-Licio is a Progressive Web App for social news and forum discussion built around **Participation-Weighted Attention (PWAtt)**. There is no like button and no upvote button. Item visibility is computed from signals such as active reading, source opening, returning to a thread, writing a substantive reply, adding evidence, asking a clarifying question, producing a useful summary, or resolving confusion between communities.
+Licio is a Progressive Web App for social news and forum discussion built around **Participation-Weighted Attention (PWAtt)**. There is no like button and no upvote button. Item visibility is computed from signals such as active reading, source opening, returning to a thread, writing a substantive reply, citing a source, correcting an error, or resolving confusion between communities.
 
 The central insight is that **attention is not endorsement**. A story that attracts attention may be important, manipulative, tragic, confusing, entertaining, or polarizing. Attention becomes rankable only when interpreted through participation, context, independence, fairness, and safety constraints.
 
@@ -143,11 +143,13 @@ Licio is a hybrid of social news, public forum, and civic sensemaking tool: link
 
 ## 2.1 North-star statement
 
-Licio helps people discover, understand, and discuss important public information by ranking content according to meaningful attention and constructive participation rather than popularity gestures.
+Licio helps people discover, understand, and discuss important public information by ranking content according to meaningful attention and constructive participation. It has no popularity gestures.
+
+This describes how Licio ranks. It is not a claim that ranking this way gives better results than ranking by votes: the two have not been compared, and no comparison is planned. The beta compares it with newest-first order, and Licio will claim an advantage over that order only if the beta shows one.
 
 ## 2.2 Primary product goals
 
-1. **Replace popularity voting with participation-weighted attention.** Visibility emerges from active reading, evidence exploration, and contribution quality.
+1. **Rank by participation-weighted attention, with no votes.** Visibility emerges from active reading, evidence exploration, and contribution quality.
 2. **Make social news less redundant.** Surface independent sources, distinct arguments, and useful perspectives instead of repeating the same item.
 3. **Prevent engagement traps.** Rage, compulsion, and repetitive conflict do not automatically increase ranking.
 4. **Make context visible.** Users see why a story means different things to different communities before joining the discussion.
@@ -209,7 +211,6 @@ Two surfaces earlier revisions listed here have moved:
 | Thread | The comment section owned by its anchoring story; it is lightly nested and may be filtered for sources or corrections (Section 15.3). |
 | Contribution | A value-adding comment or typed enrichment: comment, evidence citation, correction, or a legacy contribution retained for back-compatible reads. |
 | Lens | A community-specific interpretation frame: local resident, domain expert, affected group, skeptic, beginner. |
-| Context Patch | A reusable piece of explanation that reduces context obstruction. |
 | Attention Receipt | A private, aggregated record of meaningful attention counted for the user. |
 | Invariant Run | A computation of one or more invariants over a time window, feed, thread, cohort, or topic. |
 
@@ -263,20 +264,19 @@ Attention can come from quality, outrage, confusion, fear, novelty, coordination
 | Return visit | Returning after time away, indicating sustained interest. | Avoid rewarding obsessive loops. |
 | Thread traversal | Reading multiple branches or opposing views. | Weight nonredundant traversal above repeated same-branch reading. |
 | Save for later | Privately marking content to revisit. | Private by default; low rank weight. |
-| Share outside app | Sending a link externally. | Low rank weight until recipient attention or participation occurs. |
 
 ### Participation signals (public actions that can improve the environment)
 
-| Contribution type | Examples | Ranking effect |
+A contribution is weighed by what it demonstrably adds, not by what kind of comment it is. There is no weight for a synthesis, a counterexample, an explanation or a steward action as such.
+
+| Outcome | Examples | Ranking effect |
 |---|---|---|
-| Clarifying question | "What evidence supports the employment claim?" | Positive if it elicits useful answers or identifies ambiguity. |
+| Question that draws a sourced answer | "What evidence supports the employment claim?", answered with a citation. | Positive once the sourced answer exists. |
 | Evidence addition | Adds primary source, dataset, transcript, legal text, credible report. | Strong positive if cited and relevant. |
 | Correction | Identifies false quote, wrong date, missing caveat, broken link. | Strong positive when accepted or corroborated. |
-| Synthesis | Summarizes multiple branches fairly. | Positive when it reduces context obstruction or repetition. |
-| Counterexample | Adds a relevant exception or opposing case. | Positive when it broadens the evidence base. |
-| Domain explanation | Explains technical, legal, scientific, or local context. | Positive if nonredundant and useful to readers. |
 | Bridge comment | Translates one community's interpretation for another. | Strong positive when SCOI decreases. |
-| Steward action | Moderation clarification, rule reminder, merge suggestion. | Positive for thread health, not personal fame. |
+
+Any other substantive comment carries the ordinary comment weight, and a low-information reply carries none.
 
 ### Anti-signals
 
@@ -321,7 +321,7 @@ The product exposes only a simplified explanation, such as: "Rising because many
 | Context coherence gain (`wC`) | 5–15% | Rewards bridge work and clear framing. |
 | Safety/manipulation penalties | Variable | Penalties can dominate when risk is high. |
 
-The five positive-value weights (`wA, wP, wE, wS, wC`) are **normalized to sum to 100%** per ranking profile; the ranges are per-component guardrails, and a deployed profile must choose shares within those ranges that sum to 100% (jointly satisfiable, e.g. 30/40/15/10/5). The penalties (`pM, pH, pT, pR`) are **not** part of this convex combination: they are separate nonnegative coefficients on the risk terms, so a high-risk item's penalties can drive its score below any positive contribution. The baseline `B_i,t` is on the same scale as the normalized positive score. Weights are not one global constant; they vary by surface, topic sensitivity, freshness, age group, jurisdiction, and risk state. Breaking disaster news emphasizes timeliness and verified source context; evergreen science discussion emphasizes evidence, synthesis, and nonredundancy.
+The five positive-value weights (`wA, wP, wE, wS, wC`) are **normalized to sum to 100%** per ranking profile; the ranges are per-component guardrails, and a deployed profile must choose shares within those ranges that sum to 100% (jointly satisfiable, e.g. 30/40/15/10/5). The penalties (`pM, pH, pT, pR`) are **not** part of this convex combination: they are separate nonnegative coefficients on the risk terms, so a high-risk item's penalties can drive its score below any positive contribution. The baseline `B_i,t` is on the same scale as the normalized positive score. Weights are not one global constant; they vary by surface, topic sensitivity, freshness, age group, and risk state. Breaking disaster news emphasizes timeliness and verified source context; evergreen science discussion emphasizes evidence, synthesis, and nonredundancy.
 
 ## 5.6 User-facing story-card signals
 
@@ -1916,7 +1916,7 @@ MFCI or tropical cascade detects an unusual pattern → integrity service assign
 
 ## 29.4 Context obstruction
 
-SCOI detects split/obstructed interpretations → the story surface shows "Where interpretations differ" → the thread requests bridge/synthesis contributions → users in relevant lenses are invited → a steward creates or approves a context patch → SCOI is recomputed → distribution expands when context is sufficiently repaired.
+SCOI detects split/obstructed interpretations → the story surface shows "Where interpretations differ" → the thread requests bridge/synthesis contributions → users in relevant lenses are invited → members add the missing context in sourced comments → SCOI is recomputed → distribution expands when context is sufficiently repaired.
 
 ## 29.5 Wallet and payment
 
@@ -1932,7 +1932,7 @@ Monitoring detects suspicious treasury movement, indexer divergence, a high-risk
 
 # 30. Implementation plan
 
-This single plan replaces the earlier coarse phase list and the redundant duplicate plans of prior revisions. The goal is not the mathematically richest version first; it is a safe PWA that proves the no-like/no-upvote model, then progressively strengthens the invariant services, with Knomosis staged separately so crypto never blocks the core product.
+This single plan replaces the earlier coarse phase list and the redundant duplicate plans of prior revisions. The goal is not the mathematically richest version first; it is a safe PWA that works without likes or upvotes, then progressively strengthens the invariant services, with Knomosis staged separately so crypto never blocks the core product.
 
 ## 30.1 Planning model
 
@@ -1965,7 +1965,7 @@ No crypto task blocks steps 1–9. The rule is: **PWAtt and MERI exist before pu
 - **D — Identity, accounts, privacy:** identity states; minimal-profile account service that records **no IP address and no location** (Section 19.1); age gate (minors excluded from wallet/governance); consent and privacy settings; new-device sign-in alerts using a coarse device descriptor only (no IP, no geolocation, no geo-IP lookup); wallet-link table isolated from profile/attention/ranking; retention/deletion/export jobs; staff access controls and audit logs that contain no IPs or locations; privacy-review workflow.
 - **E — Event pipeline and PWAtt:** event schema and classification; in-browser buffering with privacy filters; server ingestion/validation/replay protection/retention; PWAtt v0 shadow; participation-quality weighting; anti-signals; explanation logs; offline manipulation simulations; promotion to bounded ranking only after safety review.
 - **F — Ingestion, source, search:** URL canonicalization and duplicate detection; source profiles; claim extraction and evidence linking; search indexing; freshness/correction/merge workflows; crawler safety and copyright handling; MERI and SCOI hooks.
-- **G — Forum and conversation:** thread/branch/quote models; the comment/correction contribution taxonomy and composer; branch-quality scoring separate from popularity; moderation annotations and context patches; provenance-bearing summaries; rooms/lenses/steward roles; conversation-health metrics; Hodge and SCOI hooks; governance-discussion threads.
+- **G — Forum and conversation:** thread/branch/quote models; the comment/correction contribution taxonomy and composer; branch-quality scoring separate from popularity; moderation annotations; provenance-bearing summaries; rooms/lenses/steward roles; conversation-health metrics; Hodge and SCOI hooks; governance-discussion threads.
 - **H — Core invariant services:** Section 30.4.
 - **I — Ranking and distribution:** like/follower/wallet-independent candidate generation; feature store with allowlist/denylist; per-item decision logs; hard safety/legal/age/block filters; PWAtt as bounded input; MERI/MFCI/SCOI/PHI integration; GWEI experiment blocker; explanation service; ranking-neutrality tests (30.6); rollbacks and kill switches.
 - **J — Trust, safety, abuse ops:** policy classifiers; moderation queues with SLAs; report/block/mute/appeal/restore/notice flows; room-level tooling; coordinated-abuse workflows using MFCI evidence; wallet-drainer/scam detection; governance-capture playbook; child-safety escalation; red-team exercises.

@@ -202,9 +202,8 @@ describe('contribution-type hierarchy (WS-E.2.3b)', () => {
     expect(w.low_info_reply).toBe(0);
   });
 
-  it('gives bridge comments strong positive weight and stewards thread-health weight', () => {
+  it('gives bridge comments strong positive weight', () => {
     expect(V1_CONTRIBUTION_WEIGHTS.bridge_comment).toBeGreaterThanOrEqual(0.8);
-    expect(V1_CONTRIBUTION_WEIGHTS.steward_action).toBeGreaterThan(0);
   });
 
   it('rejects a broken hierarchy', () => {

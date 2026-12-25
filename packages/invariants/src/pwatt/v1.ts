@@ -43,13 +43,12 @@ import { clamp01 } from './types.js';
  * type maps here; sourced comments earn the citation bonus on top).
  * `bridge_comment` earns strong positive weight (a constant; the measured
  * SCOI-decrease condition lives in the WS-H.4.2d bridge-credit consumer, not
- * here). `steward_action` counts for thread health.
+ * here).
  */
 export const V1_CONTRIBUTION_WEIGHTS: Readonly<Record<EventContributionType, number>> = {
   correction: 0.9,
   bridge_comment: 0.85,
   explanation: 0.5,
-  steward_action: 0.5,
   low_info_reply: 0,
 };
 

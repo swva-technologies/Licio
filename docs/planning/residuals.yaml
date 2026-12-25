@@ -1412,7 +1412,7 @@ entries:
     evidence:
       - path: docs/planning/23-remediation-plan.md
         contains: "| XP.5 |"
-    note: The absence was established by search in the audit.
+    note: The absence was established by search in the audit. The baseline is newest-first order, in the beta. Licio no longer claims to rank better than votes (decision 18).
 
   - id: DEC-003
     source: 2026-12-11 audit
@@ -1612,11 +1612,11 @@ entries:
     severity: medium
     status: open
     owner: CR.6
-    title: SPEC §5.3 gives eight kinds of contribution their own ranking effect, and scoring is told of three
+    title: SPEC §5.3 credits a question that draws a sourced answer and a comment that closes a gap between communities, and neither outcome is recorded
     evidence:
       - path: apps/api/src/forum/contributions.ts
         contains: "comment: 'explanation',"
-    note: A comment scores as an explanation or as low in information, and a correction as a correction. Weights for bridge comments and steward actions exist, and nothing emits either.
+    note: A comment scores as an explanation or as low in information, and a correction as a correction. A weight for bridge comments exists, and nothing emits one. The bridge credit rests on SCOI, so it waits for XP.4 to validate SCOI. Weights by kind of comment were withdrawn on 2026-12-25.
 
   - id: CLM-002
     source: TB.2, 2026-12-24
@@ -1632,13 +1632,13 @@ entries:
   - id: CLM-003
     source: TB.2, 2026-12-24
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: SPEC §5.3 lists sharing outside the app as a low-weight signal, and nothing records it
     evidence:
-      - path: docs/SPEC.md
-        contains: "| Share outside app | Sending a link externally."
-    note: The absence was established by search. The client has no share control.
+      - path: docs/planning/23-remediation-plan.md
+        contains: "| 18 | Promises withdrawn from the specification |"
+    note: Closed by withdrawing the promise, on the owner's decision of 2026-12-25. Nothing ever recorded a share.
 
   - id: CLM-004
     source: TB.2, 2026-12-24
@@ -1667,13 +1667,13 @@ entries:
   - id: CLM-006
     source: TB.2, 2026-12-24
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: SPEC §3.3 lists the context patch as a core object, and no such object exists
     evidence:
-      - path: docs/SPEC.md
-        contains: "| Context Patch | A reusable piece of explanation"
-    note: The absence was established by search.
+      - path: docs/planning/23-remediation-plan.md
+        contains: "| 18 | Promises withdrawn from the specification |"
+    note: Closed by withdrawing the promise, on the owner's decision of 2026-12-25. No such object ever existed.
 
   - id: CLM-007
     source: TB.2, 2026-12-24
@@ -1693,13 +1693,11 @@ entries:
     severity: medium
     status: open
     owner: LR.5
-    title: SPEC §5.5 varies the ranking weights by age group and jurisdiction, and the shipped profiles vary them by neither
+    title: SPEC §5.5 varies the ranking weights by age group, and the shipped profiles do not
     evidence:
-      - path: apps/api/src/ranking/service.ts
-        contains: "jurisdiction: null,"
       - path: packages/ranking/src/schemas/profile.ts
         contains: room feeds, and minors.
-    note: The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone.
+    note: The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone. Weights by jurisdiction were withdrawn on 2026-12-25.
 
   - id: CLM-009
     source: TB.2, 2026-12-24

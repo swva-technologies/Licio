@@ -39,7 +39,6 @@ const CONTRIBUTION_PHRASES: Readonly<Record<EventContributionType, string | null
   correction: 'Your correction was counted as constructive participation.',
   explanation: 'Your comment was counted as constructive participation.',
   bridge_comment: 'Your bridge comment was counted as constructive participation.',
-  steward_action: 'Your steward action was counted toward thread health.',
   low_info_reply: null,
 };
 

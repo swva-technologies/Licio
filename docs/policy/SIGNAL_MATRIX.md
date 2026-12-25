@@ -11,7 +11,7 @@
 |---|---|
 | **Document ID** | `SIGNAL_MATRIX` |
 | **Produced by** | WS-A.1.1a (allowlist), WS-A.1.1b (denylist), WS-A.1.1c (anti-signals) |
-| **Version** | 1.0.0 |
+| **Version** | 1.1.0 |
 | **Owner** | Licio Maintainers — Doctrine & Policy Working Group |
 | **Effective date** | 2026-06-08 |
 | **Status** | Ratified by maintainer (hatter6822) — 2026-06-08 (M0 doctrine gate) |
@@ -54,24 +54,19 @@ These signals may contribute positively to PWAtt ranking, subject to guardrails:
 | `SIG-ATT-RETURN` | Return visit | Returning after time away, indicating sustained interest | Obsessive/rapid loops are excluded so compulsion is not rewarded |
 | `SIG-ATT-TRAVERSE` | Thread traversal | Reading multiple branches or opposing views | Nonredundant traversal is weighted above repeated same-branch reading |
 | `SIG-ATT-SAVE` | Save for later | Privately marking content to revisit | Private by default; low rank weight; never aggregated into a public score |
-| `SIG-ATT-SHARE` | Share outside app | Sending a link externally | Low rank weight until recipient attention or participation actually occurs |
 
 ### Participation signals (SPEC §5.3)
 
 These public actions may contribute positively to PWAtt ranking based on **quality and
-downstream thread improvement**, never volume. Each ranking effect is conditional on an
+downstream thread improvement**, never volume and never the kind of comment. Each ranking effect is conditional on an
 *outcome* (cited, accepted, corroborated, SCOI decreased) so quantity alone earns nothing:
 
 | Signal ID | Signal | Description | Ranking effect (outcome-conditioned) |
 |---|---|---|---|
-| `SIG-PART-QUESTION` | Clarifying question | Asks what evidence supports a claim, identifies ambiguity | Positive if it elicits useful answers or identifies ambiguity |
+| `SIG-PART-QUESTION` | Question that draws a sourced answer | Asks what supports a claim, and is answered with a citation | Positive **once the sourced answer exists** |
 | `SIG-PART-EVIDENCE` | Evidence addition | Adds primary source, dataset, transcript, legal text, credible report | Strong positive **if cited and relevant** |
 | `SIG-PART-CORRECT` | Correction | Identifies false quote, wrong date, missing caveat, broken link | Strong positive **when accepted or corroborated** |
-| `SIG-PART-SYNTH` | Synthesis | Summarizes multiple branches fairly | Positive **when it reduces context obstruction or repetition** |
-| `SIG-PART-COUNTER` | Counterexample | Adds a relevant exception or opposing case | Positive **when it broadens the evidence base** |
-| `SIG-PART-DOMAIN` | Domain explanation | Explains technical, legal, scientific, or local context | Positive **if nonredundant and useful to readers** |
 | `SIG-PART-BRIDGE` | Bridge comment | Translates one community's interpretation for another | Strong positive **when SCOI decreases** |
-| `SIG-PART-STEWARD` | Steward action | Moderation clarification, rule reminder, merge suggestion | Positive **for thread health, not personal fame** |
 
 **Guardrail rationale (no-applause doctrine).**
 - No signal in this allowlist may be aggregated into a **public per-user score**;
@@ -168,7 +163,7 @@ ambiguous cases.
 ```json
 {
   "document": "SIGNAL_MATRIX",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "signals": [
     { "id": "SIG-ATT-DWELL", "kind": "attention", "name": "Active dwell" },
     { "id": "SIG-ATT-SRCOPEN", "kind": "attention", "name": "Source open" },
@@ -176,15 +171,10 @@ ambiguous cases.
     { "id": "SIG-ATT-RETURN", "kind": "attention", "name": "Return visit" },
     { "id": "SIG-ATT-TRAVERSE", "kind": "attention", "name": "Thread traversal" },
     { "id": "SIG-ATT-SAVE", "kind": "attention", "name": "Save for later" },
-    { "id": "SIG-ATT-SHARE", "kind": "attention", "name": "Share outside app" },
-    { "id": "SIG-PART-QUESTION", "kind": "participation", "name": "Clarifying question" },
+    { "id": "SIG-PART-QUESTION", "kind": "participation", "name": "Question that draws a sourced answer" },
     { "id": "SIG-PART-EVIDENCE", "kind": "participation", "name": "Evidence addition" },
     { "id": "SIG-PART-CORRECT", "kind": "participation", "name": "Correction" },
-    { "id": "SIG-PART-SYNTH", "kind": "participation", "name": "Synthesis" },
-    { "id": "SIG-PART-COUNTER", "kind": "participation", "name": "Counterexample" },
-    { "id": "SIG-PART-DOMAIN", "kind": "participation", "name": "Domain explanation" },
     { "id": "SIG-PART-BRIDGE", "kind": "participation", "name": "Bridge comment" },
-    { "id": "SIG-PART-STEWARD", "kind": "participation", "name": "Steward action" },
     { "id": "SIG-PROH-LIKES", "kind": "prohibited", "name": "Likes", "rnt": "RNT-001", "suite": "WS-I.3.1a" },
     { "id": "SIG-PROH-UPVOTES", "kind": "prohibited", "name": "Upvotes", "rnt": "RNT-002", "suite": "WS-I.3.1a" },
     { "id": "SIG-PROH-REACT", "kind": "prohibited", "name": "Hearts / reactions", "rnt": "RNT-003", "suite": "WS-I.3.1b" },
@@ -217,3 +207,4 @@ ambiguous cases.
 | Version | Date | Author | Change | Sign-off |
 |---|---|---|---|---|
 | 1.0.0 | 2026-06-08 | Doctrine & Policy WG | Initial ratified Signal Matrix: 7 attention + 8 participation allowlist signals (WS-A.1.1a), 14 prohibited signals with RNT→suite mapping (WS-A.1.1b), 7 base-rate-conditioned anti-signals (WS-A.1.1c). Signal-ID classes verified disjoint; signal names cross-validated against SPEC §5.3. | Reviewed and ratified by hatter6822 (maintainer), 2026-06-08 |
+| 1.1.0 | 2026-12-25 | Doctrine & Policy WG | Allowlist narrowed to 6 attention + 4 participation signals. Removed sharing outside the app, which nothing ever recorded, and the weights by kind of comment: synthesis, counterexample, domain explanation and steward action. `SIG-PART-QUESTION` is now earned by drawing a sourced answer. Prohibited signals and anti-signals are unchanged. | Dropping these signals was decided by hatter6822 (maintainer), 2026-12-25 |

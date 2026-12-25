@@ -17,6 +17,10 @@ Workstream status is a separate question, answered in the README's status table.
 `scripts/claims.test.ts` checks that the evidence cited here exists, that every
 debt has an owner, and that no section of the two documents was left out.
 
+The owner withdrew three claims on 2026-12-25, and their numbers are not used
+again. Retired: CL-04 (attention ranks better than votes), CL-13 (sharing outside
+the app as a signal), CL-37 (context patches).
+
 ## Attention and ranking
 
 | Id | Claim | Made in | Layer | What holds it |
@@ -24,18 +28,16 @@ debt has an owner, and that no section of the two documents was left out.
 | CL-01 | There are no likes, votes, karma, reactions or follower counts, and none affects ranking | README: introduction; README: Attention is measured, never voted; SPEC §1, §2, §2.3, §2.4, §5, §5.1 | Gate | `check:no-applause` |
 | CL-02 | Payment cannot buy rank | README: Attention is measured, never voted | Gate | `check:neutrality`, `packages/db/src/__tests__/isolation.test.ts` |
 | CL-03 | Distribution is earned by genuine attention | README: introduction; README: Attention is measured, never voted; SPEC §2.1 | Debt | AT; DEC-001. A client reports its own attention, and new accounts are cheap, so a report shows a claim to have read and not reading |
-| CL-04 | Ranking by attention and participation is better than ranking by votes | SPEC §1, §2.1, §2.2 | Debt | XP.5; DEC-002. It has never been compared with a baseline |
 | CL-05 | A score combines five components whose weights sum to 100 and stay in their stated ranges | SPEC §5.4, §5.5 | Gate | `packages/ranking/src/__tests__/profiles.test.ts`, `packages/ranking/src/__tests__/scoring.test.ts` |
 | CL-06 | Those ranges are the right ones | SPEC §5.5 | Designed | XP.2 replays recorded traffic with other weights |
 | CL-07 | Improving shared context raises a story's score | SPEC §5.4, §5.5 | Debt | CR.6; CLM-002. The weight is reserved, 10 to 15% of the total, and nothing feeds it yet |
 | CL-08 | Weights vary by surface, topic sensitivity, freshness and risk | SPEC §5.5 | Gate | `packages/ranking/src/__tests__/profiles.test.ts` |
-| CL-09 | Weights vary by age group and jurisdiction | SPEC §5.5 | Debt | LR.5; CLM-008. A profile can name either, but neither shipped profile does, and ranking is always told the jurisdiction is unknown |
+| CL-09 | Weights vary by age group | SPEC §5.5 | Debt | LR.5; CLM-008. A profile can name an age group, but neither shipped profile does |
 | CL-10 | Attention counts active reading: idle time earns nothing, an immediate return from a source earns nothing, and each reader is capped | SPEC §1, §5.2, §5.3 | Gate | `packages/invariants/src/__tests__/pwatt-scoring.test.ts` |
 | CL-11 | No one dimension can supply more than half of a component | SPEC §5.3, §5.5 | Gate | `packages/invariants/src/__tests__/pwatt-v1.test.ts` |
 | CL-12 | Repeated hostile returns do not count as interest | SPEC §2.2, §5.3 | Gate | `apps/web/src/signals/trackers.test.ts` |
-| CL-13 | Sharing a story outside the app is a low-weight signal | SPEC §5.3 | Debt | CR.6; CLM-003. Nothing records it |
 | CL-14 | Corrections and sourced comments weigh more than plain replies, and low-information replies weigh nothing | README: Attention is measured, never voted; SPEC §1, §2.2, §5.3 | Gate | `packages/invariants/src/__tests__/pwatt-v1-components.test.ts` |
-| CL-15 | Questions, syntheses, counterexamples, explanations, bridges and steward actions are each weighed for what they add | SPEC §2.4, §5.3 | Debt | CR.6; CLM-001. Every comment that is not a correction or low in information is scored as one kind |
+| CL-15 | A question that draws a sourced answer, and a comment that closes a gap between communities, earn credit for it | SPEC §2.4, §5.3 | Debt | CR.6; CLM-001. Neither outcome is recorded |
 | CL-16 | An accusation without a source is weighed down | README: Attention is measured, never voted; SPEC §5.3 | Gate | `packages/invariants/src/__tests__/pwatt-v1-components.test.ts` |
 | CL-17 | Bursts, pile-ons and rapid repetition can only lower a score | README: Attention is measured, never voted; SPEC §5.3 | Gate | `packages/invariants/src/__tests__/pwatt-v1-components.test.ts`, `apps/api/src/__tests__/pwatt-pipeline.test.ts` |
 | CL-18 | Those detectors catch real manipulation | SPEC §2.2, §5.2, §5.3 | Designed | RT.3 attacks them with fleets their authors did not write; `check:adversarial` covers only our own attacks |
@@ -67,7 +69,6 @@ debt has an owner, and that no section of the two documents was left out.
 | CL-34 | In-room content never reaches the front page, topics, search or recommendation | README: Platform foundations; SPEC §1, §3.2, §3.4 | Gate | `check:neutrality`, `apps/api/src/__tests__/content-room.test.ts`, `apps/api/src/__tests__/search-public-content.test.ts` |
 | CL-35 | A private room makes everything in it in-room, and moderation still reaches it | SPEC §3.4 | Gate | `apps/api/src/__tests__/content-room.test.ts` |
 | CL-36 | Sources are cited on the comment that relies on them | README: Platform foundations; SPEC §3.2, §3.3 | Gate | `apps/api/src/__tests__/ranking-sourced-comments.test.ts` |
-| CL-37 | A context patch is a reusable explanation | SPEC §3.3 | Debt | CR.6; CLM-006. No such object exists |
 | CL-38 | A private ledger shows a reader which of their signals were counted | SPEC §3.2, §3.3 | Gate | `apps/web/src/components/profile/SignalLedger/SignalLedger.test.tsx` |
 | CL-39 | The attention map is for stewards and never for readers | SPEC §3.2 | Gate | `apps/api/src/__tests__/invariants-admin.test.ts` |
 | CL-40 | The product makes conversation deeper and clearer | SPEC §2.2, §3, §3.1, §4, §4.2 | Designed | XP.5, on the measures XP.0 fixes |

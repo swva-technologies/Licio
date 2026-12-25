@@ -40,8 +40,8 @@ describe('policy doctrine documents (WS-A)', () => {
     const json = loadDocs(POLICY_DIR).get('SIGNAL_MATRIX')?.json;
     const signals = (json?.['signals'] as { kind: string }[]) ?? [];
     const count = (kind: string) => signals.filter((s) => s.kind === kind).length;
-    expect(count('attention')).toBe(7);
-    expect(count('participation')).toBe(8);
+    expect(count('attention')).toBe(6);
+    expect(count('participation')).toBe(4);
     expect(count('prohibited')).toBe(14);
     expect(count('anti')).toBe(7);
   });

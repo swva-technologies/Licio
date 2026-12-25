@@ -23,9 +23,8 @@
 </p>
 
 Licio is a React 19 + Vite 8 Progressive Web App, a Hono BFF, and a set of
-pure TypeScript domain packages in a strict pnpm monorepo. It replaces
-popularity voting with **mathematical invariants** and
-**participation-weighted attention**: there are no likes, votes, karma scores,
+pure TypeScript domain packages in a strict pnpm monorepo. It ranks
+by **participation-weighted attention** within **mathematical invariants**: there are no likes, votes, karma scores,
 reaction bars, follower counts, or pay-to-rank paths anywhere in the product
 model. Those absences are enforced by wire schemas, runtime fail-closed
 guards, and CI gates — not by policy prose alone.

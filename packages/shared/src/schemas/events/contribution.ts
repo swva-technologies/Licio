@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Contribution events (WS-E.1.1c, SPEC §5.3/§15.1/§21.3). Contribution events
-// are `public`. The contribution-type enum (especially `bridge_comment`,
-// `steward_action`, and `low_info_reply`) is the bridge between the
+// are `public`. The contribution-type enum (especially `bridge_comment`
+// and `low_info_reply`) is the bridge between the
 // conversation model (WS-G) and PWAtt participation scoring (WS-E.2.1c); an
 // exhaustive enum prevents an unweighted type from silently entering scoring.
 import { z } from 'zod';
@@ -15,18 +15,17 @@ import { eventBaseShape } from './envelope.js';
  * volume but not constructive participation). This is the SCORING taxonomy;
  * the composer's two write types map onto it at the emission boundary
  * (comment→explanation, correction→correction; the low-info classifier can
- * downgrade a comment to low_info_reply).  `bridge_comment` and
- * `steward_action` are SPEC-live concepts whose emitters are pending (the
- * WS-H bridge flow / the WS-J console) — kept so their weights are ratified
- * before the producers land; the types whose producing features were
- * doctrinally retired (question/synthesis/counterexample/experience/flag)
- * were removed with the WS-G-era write taxonomy.
+ * downgrade a comment to low_info_reply).  `bridge_comment` is a SPEC-live
+ * concept whose emitter is pending (the WS-H bridge flow) — kept so its weight
+ * is ratified before the producer lands; the types whose producing features
+ * were doctrinally retired (question/synthesis/counterexample/experience/flag)
+ * were removed with the WS-G-era write taxonomy, and `steward_action` when
+ * SPEC §5.3 stopped giving steward actions a ranking effect.
  */
 export const EVENT_CONTRIBUTION_TYPES = [
   'correction',
   'explanation',
   'bridge_comment',
-  'steward_action',
   'low_info_reply',
 ] as const;
 export type EventContributionType = (typeof EVENT_CONTRIBUTION_TYPES)[number];
