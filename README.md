@@ -31,7 +31,9 @@ guards, and CI gates — not by policy prose alone.
 
 [**What Licio claims, and what holds each claim up**](docs/CLAIMS.md) says, line
 by line, which of the claims below a check enforces today, which are untested,
-and which are not true yet.
+and which are not true yet. [**What you have to trust**](docs/TRUST_MODEL.md) says
+what the operator can see, what stops fake accounts, and what the room AI and the
+ledger do and do not guarantee.
 
 On top of that foundation, Licio ships four things most platforms don't have:
 **community-governed AI moderation** (each room elects its steward, and the

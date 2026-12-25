@@ -1334,6 +1334,11 @@ Knomosis-enabled rooms introduce new abuse modes. T&S policy explicitly covers: 
 
 # 19. Privacy and data protection
 
+This section sets the rules. What the operator, other companies and the public can
+see today, and what stops fake accounts, is in
+[`TRUST_MODEL.md`](./TRUST_MODEL.md), line by line, with the unit that changes
+each line.
+
 ## 19.1 Posture and data minimization
 
 **Absolute data-minimization default (project-wide).** Licio collects the
@@ -1348,9 +1353,7 @@ no code path reads the forwarded-address headers or the socket remote address
 non-reversible ref of the account under attack — first-party data), per-target
 cooldowns (e.g. at most one email per mailbox per window, keyed by the protected
 resource), and global per-endpoint budgets (one process-wide counter that
-distinguishes no one). Connection-level flood fairness is the edge/gateway's
-concern, where packet routing already requires addresses; that information stays
-outside the application boundary. No persisted data structure contains an IP or
+distinguishes no one). No persisted data structure contains an IP or
 a location field. There is no geolocation lookup of any kind (no MaxMind or
 equivalent IP-to-country database). "Local" content features, where offered, are
 driven by an explicit user-chosen region preference (a content topic), never by
@@ -1380,7 +1383,7 @@ and deletion.
 | Private saves | Private; low/no ranking effect unless the user opts into an aggregate signal. |
 | Sensitive-topic interest | Protected; shorter retention and stricter use limits. |
 
-Attention and participation signals on **in-room** content (Section 14.5) feed only that room's surfaces, the owner's private Signal Ledger, and the safety invariants — they never promote the item onto a public surface, and in-room visibility bounds distribution without being end-to-end encryption (the honest limit stated in Section 14.5.7).
+Attention and participation signals on **in-room** content (Section 14.5) feed only that room's surfaces, the owner's private Signal Ledger, and the safety invariants — they never promote the item onto a public surface.
 
 ## 19.3 User controls
 
@@ -1392,7 +1395,7 @@ The default product is not directed to children under 13. Any jurisdiction suppo
 
 ## 19.5 On-chain privacy and data minimization
 
-On-chain data can be copied, indexed, clustered, and linked to off-chain identities. Therefore: do not place personal data on-chain unless legal review approves a specific field and retention cannot be satisfied off-chain; never place attention/reading/report history, private moderation data, reporter identities, minors' data, sensitive inferences, device IDs, IPs, private messages, or account-security events on-chain; use off-chain records with on-chain hash commitments where auditability is needed; show users before signing when an action is public, durable, and linkable; keep civic identity separate from wallet identity by default; let users hide wallet labels even though on-chain activity remains externally observable; provide privacy-preserving treasury views; apply small-cohort suppression to analytics combining wallet and civic activity; treat wallet addresses as personal data where applicable; and document that off-chain records can be deleted/anonymized but public chain records cannot be erased by Licio.
+On-chain data is public for good ([`TRUST_MODEL.md`](./TRUST_MODEL.md)). Therefore: do not place personal data on-chain unless legal review approves a specific field and retention cannot be satisfied off-chain; never place attention/reading/report history, private moderation data, reporter identities, minors' data, sensitive inferences, device IDs, IPs, private messages, or account-security events on-chain; use off-chain records with on-chain hash commitments where auditability is needed; show users before signing when an action is public, durable, and linkable; keep civic identity separate from wallet identity by default; let users hide wallet labels even though on-chain activity remains externally observable; provide privacy-preserving treasury views; apply small-cohort suppression to analytics combining wallet and civic activity; treat wallet addresses as personal data where applicable; and document that off-chain records can be deleted/anonymized but public chain records cannot be erased by Licio.
 
 # 20. Distribution, delivery, and update architecture
 
