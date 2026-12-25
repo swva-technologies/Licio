@@ -6,7 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { type LedgerAction, ledgerTypedData } from '@licio/shared';
+import { type LedgerAction, type LedgerUnsignedAction, ledgerTypedData } from '@licio/shared';
 import { isHex } from 'viem';
 import { generatePrivateKey, type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
@@ -84,7 +84,8 @@ export class KeyRegistrar implements Registrar {
   async #setRole(role: { room: string; actor: string; member: boolean }) {
     const gateway = this.gateway();
     const account = await this.#account();
-    if (gateway === null || account === null) return 'unavailable';
+    const proposed = await gateway?.getLimits();
+    if (gateway === null || account === null || proposed?.kind !== 'ok') return 'unavailable';
     const nextNonce = BigInt(account.nextNonce);
     const nonce = nextNonce > this.#next ? nextNonce : this.#next;
     const action: LedgerAction = {
@@ -93,13 +94,17 @@ export class KeyRegistrar implements Registrar {
       actor: BigInt(role.actor),
       member: role.member,
     };
-    const signer = BigInt(account.actorId);
-    const { domain, primaryType, types, message } = ledgerTypedData(
+    const unsigned: LedgerUnsignedAction = {
       action,
-      signer,
+      signer: BigInt(account.actorId),
       nonce,
-      this.salt,
-    );
+      limits: {
+        maxCharge: BigInt(proposed.value.maxCharge),
+        lastTurn: BigInt(proposed.value.lastTurn),
+        relayOnly: false,
+      },
+    };
+    const { domain, primaryType, types, message } = ledgerTypedData(unsigned, this.salt);
     const signature = await this.#key.signTypedData({
       domain: { ...domain, salt: this.salt },
       types: { [primaryType]: types[primaryType] ?? [] },
@@ -107,7 +112,7 @@ export class KeyRegistrar implements Registrar {
       message,
     });
     const verdict = await gateway.submitAction({
-      signedAction: { action, signer, nonce, signature: ledgerSignatureBytes(signature) },
+      signedAction: { ...unsigned, signature: ledgerSignatureBytes(signature) },
       idempotencyKey: randomUUID(),
     });
     // A nonce that was not taken up must not hold back every later action.

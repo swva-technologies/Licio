@@ -344,9 +344,13 @@ export function createKnomosisRoutes() {
           if (gateway === null || pinnedDeployment(body.deployment_id)?.status !== 'active') {
             return c.json(deny('unavailable', 'The ledger is unavailable.'), 503);
           }
-          const account = await gateway.getAccountByAddress(body.address);
-          if (account.kind === 'unavailable') {
-            services.log('knomosis.account.unavailable', { detail: account.detail });
+          const [account, limits] = await Promise.all([
+            gateway.getAccountByAddress(body.address),
+            gateway.getLimits(),
+          ]);
+          if (account.kind === 'unavailable' || limits.kind !== 'ok') {
+            const { detail } = account.kind === 'unavailable' ? account : { detail: 'no limits' };
+            services.log('knomosis.account.unavailable', { detail });
             return c.json(deny('unavailable', 'The ledger is unavailable.'), 503);
           }
           if (account.kind === 'missing') {
@@ -359,6 +363,8 @@ export function createKnomosisRoutes() {
             ledgerAccountResponseSchema.parse({
               signer: account.value.actorId,
               nonce: account.value.nextNonce,
+              max_charge: limits.value.maxCharge,
+              last_turn: limits.value.lastTurn,
             }),
           );
         },

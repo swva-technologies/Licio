@@ -73,6 +73,8 @@ const baseAction = (
       actor: testAccount.address,
       signer: '100',
       nonce: String(nextNonce),
+      maxCharge: '100',
+      lastTurn: '9',
       deploymentId: LOCAL_DEPLOYMENT.deployment_id,
       ...message,
     },
@@ -262,6 +264,8 @@ describe('reconciliation decision math (WS-L.3.4a/b)', () => {
 describe('signed human summary decimals (WS-L.3.1a / H6)', () => {
   const msg = (over: Record<string, string>): Record<string, string> => ({
     nonce: '7',
+    maxCharge: '100',
+    lastTurn: '9',
     ...over,
   });
 
@@ -568,6 +572,8 @@ describe('submission fail-closed paths (WS-L.3.2)', () => {
     actor: '0x0000000000000000000000000000000000000001',
     signer: '100',
     nonce: '0',
+    maxCharge: '100',
+    lastTurn: '9',
     deploymentId,
   });
 

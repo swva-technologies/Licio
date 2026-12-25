@@ -130,6 +130,10 @@ export const ledgerAccountResponseSchema = z
     signer: uint64StringSchema,
     /** The nonce the account's next action must carry. */
     nonce: uint64StringSchema,
+    /** The limits to propose for it: the most it may cost, in gwei, and the last
+     *  turn it may run in. */
+    max_charge: uint64StringSchema,
+    last_turn: uint64StringSchema,
   })
   .strict();
 export type LedgerAccountResponse = z.infer<typeof ledgerAccountResponseSchema>;

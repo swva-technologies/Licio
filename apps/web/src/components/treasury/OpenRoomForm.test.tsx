@@ -87,6 +87,8 @@ beforeEach(() => {
     actor: ADDRESS,
     signer: '4',
     nonce: '0',
+    maxCharge: '115220',
+    lastTurn: '90',
     deploymentId: DEPLOYMENT,
   });
 });

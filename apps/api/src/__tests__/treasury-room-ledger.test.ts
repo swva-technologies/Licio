@@ -14,7 +14,7 @@ import { createProductionProposal, payableAt } from '../treasury/proposals.js';
 import { loadRegistrar } from '../treasury/registrar.js';
 import { createTreasury } from '../treasury/treasury.js';
 import { registerVoter, syncVoters, voterRegistration, withdrawVoter } from '../treasury/voters.js';
-import { actionRecord, LOCAL_DEPLOYMENT } from './knomosis-test-helpers.js';
+import { actionRecord, LOCAL_DEPLOYMENT, NO_LIMITS } from './knomosis-test-helpers.js';
 import {
   accountOf,
   act,
@@ -69,6 +69,7 @@ async function onLedger(room: RoomFixture, who: Person, action: LedgerRoomAction
       action,
       signer: BigInt(signer),
       nonce: BigInt(read.value.nextNonce),
+      limits: NO_LIMITS,
       signature: new Uint8Array(65),
     },
     idempotencyKey: crypto.randomUUID(),
