@@ -79,7 +79,7 @@ const repeat =
 const RULES: Array<[Doc, string, (json: Json) => void]> = [
   ['SIGNAL_MATRIX', 'does not match the "SIG-ATT-" convention', set('signals', { id: 'X' })],
   ['SIGNAL_MATRIX', 'has unknown kind "odd"', set('signals', { kind: 'odd' })],
-  ['SIGNAL_MATRIX', 'expected 7 attention signals, found 6', drop('signals')],
+  ['SIGNAL_MATRIX', 'expected 6 attention signals, found 5', drop('signals')],
   [
     'SIGNAL_MATRIX',
     'has malformed RNT id "RNT-1"',

@@ -219,8 +219,8 @@ function validateSignalMatrix(doc: PolicyDoc, push: Push): void {
   }
 
   const expect: Record<string, number> = {
-    attention: 7,
-    participation: 8,
+    attention: 6,
+    participation: 4,
     prohibited: 14,
     anti: 7,
   };

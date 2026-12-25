@@ -143,7 +143,6 @@ describe('WS-I.2.3f deterministic profile selection', () => {
     freshness: 'breaking' as const,
     topicSensitivity: 'standard' as const,
     ageGroup: 'adult' as const,
-    jurisdiction: null,
     riskState: 'normal' as const,
   };
 
@@ -163,6 +162,15 @@ describe('WS-I.2.3f deterministic profile selection', () => {
         'evergreen',
       );
     }
+  });
+
+  it('reads a stored profile from when a selector could name jurisdictions, and refuses one that does', () => {
+    const stored = (jurisdictions: string[]) => ({
+      ...EVERGREEN_PROFILE,
+      selector: { ...EVERGREEN_PROFILE.selector, jurisdictions },
+    });
+    expect(loadRankingProfiles([stored([])])).toHaveLength(1);
+    expect(() => loadRankingProfiles([stored(['US'])])).toThrow(RankingProfileLoadError);
   });
 
   it('priority breaks multi-match; id breaks priority ties', () => {

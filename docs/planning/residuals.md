@@ -6,17 +6,17 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 16 | 14 | 41 |
+| open | 2 | 9 | 16 | 12 | 39 |
 | partial | 0 | 0 | 3 | 2 | 5 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 40 | 44 | 99 |
+| closed | 0 | 15 | 40 | 46 | 101 |
 
 ## Open
 
 | Id | Severity | Owner | Finding | Evidence |
 |---|---|---|---|---|
 | DEC-001 | critical | AT | Attention is self-reported and the cost of a Sybil account is near zero. *Bounded by AM, AT and AB.3. Until then no text may say the ranking resists Sybils.* | `apps/api/src/events/ingest.ts` |
-| DEC-002 | critical | XP.5 | The core hypothesis has never been evaluated against a baseline. *The absence was established by search in the audit.* | `docs/planning/23-remediation-plan.md` |
+| DEC-002 | critical | XP.5 | The core hypothesis has never been evaluated against a baseline. *The absence was established by search in the audit. The baseline is newest-first order, in the beta. Licio no longer claims to rank better than votes (decision 18).* | `docs/planning/23-remediation-plan.md` |
 | JUL-041 | high | PF.2 | Feed serving path issues one query per candidate story across four retrievers (~1500 sequential round-trips per /v1/feed request). *Room reads are memoised per serve. The per-story reads remain.* | `apps/api/src/ranking/retrievers.ts` |
 | JUL-043 | high | PF.4 | /v1/threads directory scan: three uncached queries per scanned thread, up to 15,000 per page request. *Three reads per scanned thread, one thread at a time, up to 25 batches of 200.* | `apps/api/src/routes/forum.ts` |
 | DEC-004 | high | AT.4 | Privacy is coarsening only: the server holds identified, per-story aggregates | `packages/shared/src/schemas/attention.ts` |
@@ -35,12 +35,12 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-010 | medium | CR.1 | Ingest is not atomic: an event row can exist with no aggregate row | `apps/api/src/events/ingest.ts` |
 | DEC-011 | medium | OB.2 | Migrations cannot be regenerated from the schema | `CLAUDE.md` |
 | DEC-012 | medium | GV.6 | No identity-verification or compliance provider is configured, so governance eligibility has no real check | `CLAUDE.md` |
-| CLM-001 | medium | CR.6 | SPEC §5.3 gives eight kinds of contribution their own ranking effect, and scoring is told of three. *A comment scores as an explanation or as low in information, and a correction as a correction. Weights for bridge comments and steward actions exist, and nothing emits either.* | `apps/api/src/forum/contributions.ts` |
+| CLM-001 | medium | CR.6 | SPEC §5.3 credits a question that draws a sourced answer and a comment that closes a gap between communities, and neither outcome is recorded. *A comment scores as an explanation or as low in information, and a correction as a correction. A weight for bridge comments exists, and nothing emits one. The bridge credit rests on SCOI, so it waits for XP.4 to validate SCOI. Weights by kind of comment were withdrawn on 2026-12-25.* | `apps/api/src/forum/contributions.ts` |
 | CLM-002 | medium | CR.6 | The context-coherence weight holds 10 to 15% of the PWAtt score and has no input. *Every story loses the same share, so the order is unaffected. It closes when a context-coherence measure feeds the weight in served scoring, before the XP.3 arms run, so that the arms test the formula SPEC §5.4 states.* | `packages/invariants/src/pwatt/profiles.ts` |
 | CLM-004 | medium | CR.6 | SPEC §5.3 conditions a report's weight on its reporter's reputation, and no reporter record exists. *The coordination half is built. A wave of reports from new accounts delays enforcement.* | `docs/SPEC.md`, `apps/api/src/moderation/config.ts` |
 | CLM-005 | medium | LR.3 | SPEC §5.4 promises readers an explanation of why a story ranks where it does, and none is shown. *The line on the card was removed as a product decision. The Digital Services Act's rules on recommender transparency bear on what replaces it.* | `packages/shared/src/schemas/feed.ts` |
 | CLM-007 | medium | XP.4 | The README and SPEC §1 say the invariants bound the feed, and only MERI does. *The rest are computed and logged. Each is promoted on evidence or demoted to a diagnostic by L3.* | `apps/api/src/lib/demo-seed.ts`, `CLAUDE.md` |
-| CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group and jurisdiction, and the shipped profiles vary them by neither. *The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone.* | `apps/api/src/ranking/service.ts`, `packages/ranking/src/schemas/profile.ts` |
+| CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group, and the shipped profiles do not. *The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone. Weights by jurisdiction were withdrawn on 2026-12-25.* | `packages/ranking/src/schemas/profile.ts` |
 | TRU-001 | medium | PV.2 | The operator can tie an attention event sent at the Minimum privacy level back to its account for about a week. *The stored event drops the account but keeps its nonce, and the replay key pairs that nonce with a keyed hash of the account that the operator can recompute. The accepted log line also names the account at the moment the row is stored. Closes when neither a stored key nor a log line pairs the account with a Minimum event.* | `apps/api/src/events/ingest.ts` |
 | JUL-105 | low | SG | Exports used only inside their own file, reported by the internal-exports survey. *Run the survey for the count. Not a gate.* | `package.json` |
 | JUL-106 | low | SG | Unchanged barrel re-exports, reported by the barrel survey, need a decision per barrel | `package.json` |
@@ -53,8 +53,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-116 | low | CR.6 | `SwipeableStoryCard` is not mounted in the feed | `apps/web/src/components/story/SwipeableStoryCard/SwipeableStoryCard.tsx` |
 | JUL-117 | low | CR.6 | `ScrollArea` and `SafeArea` are not mounted | `apps/web/src/components/ui/SafeArea/SafeArea.tsx` |
 | JUL-118 | low | LR.6 | The plain-language copy review has not been done | `docs/planning/audit-residuals-2026-07.md` |
-| CLM-003 | low | CR.6 | SPEC §5.3 lists sharing outside the app as a low-weight signal, and nothing records it. *The absence was established by search. The client has no share control.* | `docs/SPEC.md` |
-| CLM-006 | low | CR.6 | SPEC §3.3 lists the context patch as a core object, and no such object exists. *The absence was established by search.* | `docs/SPEC.md` |
 | CLM-009 | low | CR.8 | The README says every end-to-end page load is checked with axe, and eight of the 18 suites never run it. *The offline, performance, CSP, key-interoperability and WebRTC suites do not.* | `README.md` |
 
 ## Partial
@@ -176,3 +174,5 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-103 | low | SR.0 | Workbox's generated ungated SKIP_WAITING listener nullifies the private-bundle service-worker activation gate | `apps/web/src/__tests__/sw-push.test.ts` |
 | JUL-104 | low | SR.0 | Middle-click (auxclick) on a UGC/citation link navigates to a blocklisted drainer domain without the §18.5 interstitial | `apps/web/src/components/ugc/UgcBody.test.tsx` |
 | DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. TB.7 checks the counts.* | `.claude/hooks/session-start.sh`, `scripts/gate-fixtures.test.ts` |
+| CLM-003 | low | CR.6 | SPEC §5.3 lists sharing outside the app as a low-weight signal, and nothing records it. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. Nothing ever recorded a share.* | `docs/planning/23-remediation-plan.md` |
+| CLM-006 | low | CR.6 | SPEC §3.3 lists the context patch as a core object, and no such object exists. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. No such object ever existed.* | `docs/planning/23-remediation-plan.md` |

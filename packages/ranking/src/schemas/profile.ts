@@ -146,8 +146,11 @@ export const profileSelectorSchema = z
     freshness: z.array(z.enum(PROFILE_FRESHNESS)),
     topic_sensitivity: z.array(z.enum(['standard', 'sensitive'])),
     age_groups: z.array(z.enum(PROFILE_AGE_GROUPS)),
-    /** ISO 3166-1 alpha-2 codes; empty ⇒ all jurisdictions (WS-N seam). */
-    jurisdictions: z.array(z.string().length(2)),
+    /** DEPRECATED — weights no longer vary by jurisdiction (SPEC §5.5).  The key
+     *  stays optional ONLY so decision-log `replay_inputs.profile_snapshot` rows
+     *  written before the removal keep parsing.  It was only ever `[]`, and a
+     *  non-empty list is refused rather than silently ignored. */
+    jurisdictions: z.array(z.never()).optional(),
     risk_states: z.array(z.enum(PROFILE_RISK_STATES)),
     /** Higher wins when several profiles match (ties ⇒ lexicographic id). */
     priority: z.number().int().min(0).max(1000),
@@ -259,8 +262,6 @@ export interface ProfileRequestContext {
   freshness: (typeof PROFILE_FRESHNESS)[number];
   topicSensitivity: 'standard' | 'sensitive';
   ageGroup: ProfileAgeGroup;
-  /** ISO 3166-1 alpha-2 or null when unknown (WS-N seam). */
-  jurisdiction: string | null;
   riskState: (typeof PROFILE_RISK_STATES)[number];
 }
 
@@ -284,9 +285,6 @@ export function selectProfileForContext(
       dimensionMatches(p.selector.freshness, context.freshness) &&
       dimensionMatches(p.selector.topic_sensitivity, context.topicSensitivity) &&
       dimensionMatches(p.selector.age_groups, context.ageGroup) &&
-      (p.selector.jurisdictions.length === 0 ||
-        (context.jurisdiction !== null &&
-          p.selector.jurisdictions.includes(context.jurisdiction))) &&
       dimensionMatches(p.selector.risk_states, context.riskState),
   );
   if (matching.length === 0) return null;
@@ -346,7 +344,6 @@ export const BREAKING_NEWS_PROFILE: RankingProfileConfig = {
     freshness: ['breaking'],
     topic_sensitivity: ['standard'],
     age_groups: [],
-    jurisdictions: [],
     risk_states: ['normal'],
     priority: 100,
   },
@@ -379,7 +376,6 @@ export const EVERGREEN_PROFILE: RankingProfileConfig = {
     freshness: [],
     topic_sensitivity: [],
     age_groups: [],
-    jurisdictions: [],
     risk_states: [],
     priority: 0,
   },

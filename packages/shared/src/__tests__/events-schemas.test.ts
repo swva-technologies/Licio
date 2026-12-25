@@ -235,13 +235,12 @@ describe('attention events (WS-E.1.1b) — the privacy-critical schema', () => {
 
 describe('contribution events (WS-E.1.1c)', () => {
   it('parses each contribution type; low_info_reply is present for anti-signals', () => {
-    // The post-retirement event taxonomy is exactly the five live types.
+    // The post-retirement event taxonomy is exactly the four live types.
     expect([...EVENT_CONTRIBUTION_TYPES].sort()).toEqual(
-      ['correction', 'explanation', 'bridge_comment', 'steward_action', 'low_info_reply'].sort(),
+      ['correction', 'explanation', 'bridge_comment', 'low_info_reply'].sort(),
     );
     expect(EVENT_CONTRIBUTION_TYPES).toContain('low_info_reply');
     expect(EVENT_CONTRIBUTION_TYPES).toContain('bridge_comment');
-    expect(EVENT_CONTRIBUTION_TYPES).toContain('steward_action');
     for (const contributionType of EVENT_CONTRIBUTION_TYPES) {
       expect(
         contributionCreatedEventSchema.safeParse({
