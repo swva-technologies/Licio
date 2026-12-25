@@ -765,7 +765,7 @@ entries:
     evidence:
       - path: packages/private-p2p/src/sync/rendezvous.ts
         contains: export function jitteredAnnounceTime(
-    note: Only the package and its own test use the mitigations. Frozen with WS-S; it must close before WS-S unfreezes.
+    note: Only the package and its own test use the mitigations. Frozen with WS-S; it closes before any other work when WS-S restarts.
 
   - id: JUL-064
     source: 2026-07-28 deep audit
@@ -1526,13 +1526,13 @@ entries:
   - id: DEC-013
     source: 2026-12-11 audit
     severity: medium
-    status: partial
+    status: closed
     owner: TB.6
     title: Scope is far ahead of validation
     evidence:
-      - path: docs/planning/23-remediation-plan.md
-        contains: Private P2P rooms and the Android courier are frozen
-    note: The freeze is decided. TB.6 records it with unfreeze conditions.
+      - path: docs/planning/00-index.md
+        contains: "## Frozen work and open work"
+    note: The freeze and what ends it are written down, and every open unit of the plan is outside it.
 
   - id: DEC-014
     source: 2026-12-11 audit
