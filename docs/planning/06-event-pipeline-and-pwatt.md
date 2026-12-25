@@ -102,7 +102,7 @@ Define zod schemas for attention events. `source.opened.aggregate`: emitted when
 **Ref:** Sections 5.3, 15.1, 21.3
 
 **Description:**
-Define zod schemas for contribution events. `contribution.created`: emitted when a user submits a contribution; fields include `event_id`, `event_type`, `timestamp`, `contribution_id` (UUID), `thread_id`, `user_id`, `contribution_type` (enum: question, evidence, correction, synthesis, counterexample, explanation, experience, bridge_comment, steward_action, flag, low_info_reply), `target_claim_id` (nullable), `parent_contribution_id` (nullable), `has_citation` (boolean), `privacy_classification` (literal `public`), `retention_tier` (literal `public_contribution`). `evidence.added`: emitted when an evidence card is submitted; adds `evidence_id`, `claim_id`, `evidence_type`, `source_id`. `claim.updated`: emitted when a claim's status changes; includes `claim_id`, `story_id`, `old_status`, `new_status` (unverified, supported, challenged, corrected, retracted), `updated_by` (user_id or system).
+Define zod schemas for contribution events. `contribution.created`: emitted when a user submits a contribution; fields include `event_id`, `event_type`, `timestamp`, `contribution_id` (UUID), `thread_id`, `user_id`, `contribution_type` (enum: question, evidence, correction, synthesis, counterexample, explanation, experience, bridge_comment, flag, low_info_reply), `target_claim_id` (nullable), `parent_contribution_id` (nullable), `has_citation` (boolean), `privacy_classification` (literal `public`), `retention_tier` (literal `public_contribution`). `evidence.added`: emitted when an evidence card is submitted; adds `evidence_id`, `claim_id`, `evidence_type`, `source_id`. `claim.updated`: emitted when a claim's status changes; includes `claim_id`, `story_id`, `old_status`, `new_status` (unverified, supported, challenged, corrected, retracted), `updated_by` (user_id or system).
 
 **Acceptance criteria:**
 - All contribution types from Section 15.1 are represented in the enum.
@@ -116,7 +116,7 @@ Define zod schemas for contribution events. `contribution.created`: emitted when
 
 **Dependencies:** WS-E.1.1g (event envelope base schema), WS-G.1 (thread/contribution/evidence schemas for id shapes).
 
-**Security/Privacy:** Contribution events are `public`. The contribution-type enum (especially `bridge_comment`, `steward_action`, `low_info_reply`) is the bridge between the conversation model (WS-G) and PWAtt participation scoring; an exhaustive enum prevents an unweighted type from silently entering scoring.
+**Security/Privacy:** Contribution events are `public`. The contribution-type enum (especially `bridge_comment`, `low_info_reply`) is the bridge between the conversation model (WS-G) and PWAtt participation scoring; an exhaustive enum prevents an unweighted type from silently entering scoring.
 
 ---
 
@@ -698,7 +698,7 @@ Implement per-user/item/window saturation curves for PWAtt v1. Each signal dimen
 **Ref:** Sections 5.3, 15.1
 
 **Description:**
-Implement the contribution type weighting hierarchy for PWAtt v1. Types are weighted in descending order: evidence (highest -- adding primary sources, datasets, citations), correction (identifying errors with supporting evidence), synthesis (fair summary of multiple branches), question (clarifying questions that elicit useful answers), counterexample (relevant exceptions broadening the evidence base), explanation (domain context that is nonredundant and useful), low_info_reply (lowest -- counts as volume but not constructive participation). Bridge comments receive strong positive weight when SCOI decreases. Steward actions receive positive weight for thread health. Weights are relative multipliers applied to the participation score.
+Implement the contribution type weighting hierarchy for PWAtt v1. Types are weighted in descending order: evidence (highest -- adding primary sources, datasets, citations), correction (identifying errors with supporting evidence), synthesis (fair summary of multiple branches), question (clarifying questions that elicit useful answers), counterexample (relevant exceptions broadening the evidence base), explanation (domain context that is nonredundant and useful), low_info_reply (lowest -- counts as volume but not constructive participation). Bridge comments receive strong positive weight when SCOI decreases. Weights are relative multipliers applied to the participation score.
 
 **Acceptance criteria:**
 - Evidence contributions receive the highest weight.
@@ -706,7 +706,6 @@ Implement the contribution type weighting hierarchy for PWAtt v1. Types are weig
 - The weight ordering matches the hierarchy: evidence > correction > synthesis > question > counterexample > explanation > low_info_reply.
 - Weights are configurable (stored in configuration, not hardcoded).
 - Bridge comments are weighted based on SCOI reduction (placeholder in v1, full integration in v2).
-- Steward actions contribute to thread health, not personal ranking.
 
 **Testing:**
 - Unit: Compute participation scores with one contribution of each type -- verify ordering. Verify low_info_reply produces near-zero contribution. Verify evidence produces the highest contribution.

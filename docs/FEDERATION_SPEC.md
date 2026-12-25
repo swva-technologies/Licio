@@ -5086,7 +5086,7 @@ them equal). Fractional values are decimal strings (§8.1):
     "anchoring_address": "0x…"           // the steward's anchor submitter for epochs (§8.7)
   },
   "doctrine": {
-    "SIGNAL_MATRIX":           { "version": "1.0.0", "digest": "sha256:…" },
+    "SIGNAL_MATRIX":           { "version": "1.1.0", "digest": "sha256:…" },
     "MODERATION_TAXONOMY":     { "version": "1.1.0", "digest": "sha256:…" },
     "TRANSPARENCY_DICTIONARY": { "version": "1.0.0", "digest": "sha256:…" },
     "SIGNAL_TEST_MAP":         { "version": "1.0.0", "digest": "sha256:…" },

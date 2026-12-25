@@ -695,9 +695,9 @@ export async function serveFeed(
   }
 
   // Profile selection context: the topic surface derives its sensitivity
-  // from the requested topic; jurisdiction stays the WS-N seam (null) and
-  // request-level risk the WS-J seam ('normal') — item-level risk is
-  // enforced per item by the constraint stage regardless.
+  // from the requested topic; request-level risk stays the WS-J seam
+  // ('normal') — item-level risk is enforced per item by the constraint
+  // stage regardless.
   const topicSensitivity =
     request.surface === 'topic' &&
     request.surfaceTopicId !== null &&
@@ -709,7 +709,6 @@ export async function serveFeed(
     freshness: poolFreshnessClass(surfacePool, nowMs),
     topicSensitivity,
     ageGroup: (user.ageBand ?? 'unknown') as 'adult' | 'teen_16_17' | 'teen_13_15' | 'unknown',
-    jurisdiction: null,
     riskState: 'normal' as const,
   };
   const profile = selectProfileForContext(profileContext, config.profiles) ?? baseProfile;

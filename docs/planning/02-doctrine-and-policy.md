@@ -86,7 +86,6 @@ These signals may contribute positively to PWAtt ranking, subject to guardrails:
 | SIG-ATT-RETURN | Return visit | Returning after time away, indicating sustained interest | Avoid rewarding obsessive loops |
 | SIG-ATT-TRAVERSE | Thread traversal | Reading multiple branches or opposing views | Weight nonredundant traversal above repeated same-branch reading |
 | SIG-ATT-SAVE | Save for later | Privately marking content to revisit | Private by default; low rank weight |
-| SIG-ATT-SHARE | Share outside app | Sending a link externally | Low rank weight until recipient attention or participation occurs |
 
 **Allowed positive signals (Section 5.3 — participation signals):**
 
@@ -94,14 +93,10 @@ These public actions may contribute positively to PWAtt ranking based on quality
 
 | Signal ID | Signal | Description | Ranking effect |
 |---|---|---|---|
-| SIG-PART-QUESTION | Clarifying question | Asks what evidence supports a claim, identifies ambiguity | Positive if it elicits useful answers or identifies ambiguity |
+| SIG-PART-QUESTION | Question that draws a sourced answer | Asks what supports a claim, and is answered with a citation | Positive once the sourced answer exists |
 | SIG-PART-EVIDENCE | Evidence addition | Adds primary source, dataset, transcript, legal text, credible report | Strong positive if cited and relevant |
 | SIG-PART-CORRECT | Correction | Identifies false quote, wrong date, missing caveat, broken link | Strong positive when accepted or corroborated |
-| SIG-PART-SYNTH | Synthesis | Summarizes multiple branches fairly | Positive when it reduces context obstruction or repetition |
-| SIG-PART-COUNTER | Counterexample | Adds a relevant exception or opposing case | Positive when it broadens the evidence base |
-| SIG-PART-DOMAIN | Domain explanation | Explains technical, legal, scientific, or local context | Positive if nonredundant and useful to readers |
 | SIG-PART-BRIDGE | Bridge comment | Translates one community's interpretation for another | Strong positive when SCOI decreases |
-| SIG-PART-STEWARD | Steward action | Moderation clarification, rule reminder, merge suggestion | Positive for thread health, not personal fame |
 
 **Guardrail rationale (per the no-applause doctrine):**
 - Every attention signal is a *salience* signal, not an endorsement (SPEC 5.2); the guardrail column states the specific mechanism that prevents salience from being read as approval.
@@ -110,8 +105,8 @@ These public actions may contribute positively to PWAtt ranking based on quality
 
 **Acceptance criteria:**
 - The allowlist sections of `docs/policy/SIGNAL_MATRIX.md` exist and are complete.
-- All 7 attention signals from Section 5.3 are listed with stable signal IDs and guardrails.
-- All 8 participation signals from Section 5.3 are listed with stable signal IDs and ranking effects.
+- All 6 attention signals from Section 5.3 are listed with stable signal IDs and guardrails.
+- All 4 participation signals from Section 5.3 are listed with stable signal IDs and ranking effects.
 - The allowlist is explicitly stated to be closed (additions require a doctrine amendment).
 - Each guardrail names the concrete mechanism that prevents applause-proxy behavior.
 - The section is reviewed and approved by at least one project maintainer.
