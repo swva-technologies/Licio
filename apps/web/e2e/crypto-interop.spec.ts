@@ -20,7 +20,7 @@ import {
   signEs256,
   verifyEs256,
 } from '@licio/lcap';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './accessible-test.js';
 
 const MESSAGE = new TextEncoder().encode('licio-lcap ES256 interop · WS-R.18.5');
 

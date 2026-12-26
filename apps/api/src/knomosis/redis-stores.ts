@@ -9,6 +9,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { Redis } from 'ioredis';
+import { readCountReply } from '../lib/redis-reply.js';
 import type { WalletAbuseLimiterPort } from './stores.js';
 
 export class RedisWalletAbuseLimiter implements WalletAbuseLimiterPort {
@@ -34,8 +35,9 @@ export class RedisWalletAbuseLimiter implements WalletAbuseLimiterPort {
       .zcard(redisKey)
       .pexpire(redisKey, windowMs)
       .exec();
-    const raw = results?.[2]?.[1];
-    const total = typeof raw === 'number' ? raw : 0;
+    // Throws when the count is unreadable, which refuses the attempt just as a
+    // lost connection does.
+    const total = readCountReply(results, 2);
     if (total > limit) {
       // Over the limit: remove the rejected attempt so it does not pollute the
       // window (matches the in-memory check-before-add semantics).

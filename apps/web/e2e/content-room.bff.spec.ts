@@ -6,13 +6,11 @@
 // compose → submit (WS-Q.5.1) and a private-room member seeing a room_only item
 // with the in-room chip (WS-Q.5.3b). axe runs in the real browser on the
 // composer and the room shell.
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 // The seeded private room (Transit Working Group) the demo user stewards/joins.
 const PRIVATE_ROOM_ID = '5f5e3000-0000-4000-8000-000000000003';
-const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
-
 /** Mint the demo session via the test-only route, then wait for the client auth
  *  store to hydrate (confirmSession persists `licio:auth` on success). */
 async function loginAndReady(page: Page): Promise<void> {
@@ -53,8 +51,7 @@ test.describe('WS-Q content-room (authenticated, BFF-in-the-loop)', () => {
     await loginAndReady(page);
     await page.goto('/submit');
     await expect(page.getByText('Commons')).toBeVisible();
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
   });
 
   test('a private-room member sees a room_only item with the in-room chip', async ({ page }) => {
@@ -64,7 +61,6 @@ test.describe('WS-Q content-room (authenticated, BFF-in-the-loop)', () => {
     // The seeded room_only story renders for the member, tagged with the chip.
     await expect(page.getByText(/missing a key caveat/i)).toBeVisible();
     await expect(page.getByText('In room').first()).toBeVisible();
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
   });
 });

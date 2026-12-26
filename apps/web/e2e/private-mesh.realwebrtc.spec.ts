@@ -20,7 +20,8 @@
 // the in-memory API); Chromium only.  The three contexts live in ONE browser process, so their
 // ICE candidates resolve on loopback (mDNS obfuscation disabled in the config).
 
-import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
+import type { Browser, BrowserContext, Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 // Loose shapes for the REAL manager API (the `/src` dynamic import is unresolvable to tsc, so the
 // evaluate callbacks are transpiled, not type-checked; these keep the spec readable without `any`).
@@ -152,6 +153,7 @@ test.describe('private room MESH over the real rendezvous (three browsers, WS-S 
       const page = await ctx.newPage();
       page.on('pageerror', (e) => console.log(`[pageerror M${contexts.length}] ${e.message}`));
       await page.goto('/');
+      await expectAccessible(page);
       return page;
     };
 

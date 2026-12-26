@@ -41,4 +41,12 @@ describe.skipIf(!REDIS_URL)('RedisWalletAbuseLimiter', () => {
     now += 1;
     expect(await limiter.hit('unlink:alice', 1, windowMs)).toBe(true);
   });
+
+  it('refuses the attempt when Redis cannot give it the count', async () => {
+    // Redis answers the ZCARD inside the MULTI with an error and resolves the
+    // rest: the key holds a string, so no sorted-set command can read it.
+    await redis.set(`${prefix}link:broken`, 'not a sorted set');
+    const limiter = new RedisWalletAbuseLimiter(redis, () => 1_000_000, prefix);
+    await expect(limiter.hit('link:broken', 2, windowMs)).rejects.toThrow(/count/);
+  });
 });

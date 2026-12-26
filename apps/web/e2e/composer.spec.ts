@@ -4,8 +4,7 @@
 // longer a live browser surface. Story submission is covered by StoryComposer
 // unit tests and BFF story-flow tests; this preview-only E2E keeps the styleguide
 // from accidentally reintroducing the retired branch-first composer.
-import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 test.describe('retired participation composer (WS-T.8)', () => {
   test('styleguide documents retirement instead of mounting the eleven-mode composer', async ({
@@ -22,9 +21,6 @@ test.describe('retired participation composer (WS-T.8)', () => {
   test('retired-composer styleguide state has zero axe violations', async ({ page }) => {
     await page.goto('/styleguide');
     await expect(page.getByText(/comments now live inline on story pages/i)).toBeVisible();
-    const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
-      .analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
   });
 });

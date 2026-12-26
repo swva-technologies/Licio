@@ -11,10 +11,9 @@
 // drift, a CSRF-serialization failure, or a WS-U agent-moderator fault on the
 // post path fails here rather than reaching a user who finds a comment box
 // that silently does nothing.
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
-const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
 const PUBLIC_STORY_ID = '5f5e1000-0000-4000-8000-000000000001';
 
 // `POST /v1/contributions` sits behind `requireVerifiedAccount()` (WS-D.1.6a:
@@ -47,8 +46,7 @@ test.describe('WS-T comment flow (BFF-in-the-loop)', () => {
     await expect(page.getByRole('region', { name: 'Conversation' })).toBeVisible();
     await expect(page.getByLabel('Write a comment')).toBeVisible();
 
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
 
     const threadResponse = await page.request.get(`/v1/stories/${PUBLIC_STORY_ID}`);
     expect(threadResponse.ok()).toBe(true);
@@ -65,8 +63,7 @@ test.describe('WS-T comment flow (BFF-in-the-loop)', () => {
     // The comments-only page: its own <h1>, no story body — just the conversation.
     await expect(page.getByRole('heading', { name: 'Comments', level: 1 })).toBeVisible();
 
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
 
     // The upper-left page-header back button lands back on the story's comment
     // section (the duplicate lower "Back to the story" link was removed).

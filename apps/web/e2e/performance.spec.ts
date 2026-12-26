@@ -6,7 +6,7 @@
 // an always-present control, independent of fetched comment content. The preview
 // server serves static assets only; API reads are stubbed at the network layer
 // and the service worker is blocked so the stub is deterministic.
-import { expect, test } from '@playwright/test';
+import { expect, test } from './accessible-test.js';
 
 const STORY = '5f5e1000-0000-4000-8000-000000000001';
 const THREAD = '5f5e2000-0000-4000-8000-000000000001';

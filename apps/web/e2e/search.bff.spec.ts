@@ -7,10 +7,8 @@
 // (a story's conversation, a room's pool) narrow the corpus for real; and the
 // WS-Q containment holds live (a private room's room_only story never appears
 // in global search).
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
-
-const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 async function openSearch(page: Page) {
   await page.goto('/');
@@ -29,8 +27,7 @@ test.describe('search over the seeded corpus (anonymous, BFF-in-the-loop)', () =
     });
     await expect(hit).toBeVisible();
 
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
 
     await hit.click();
     await expect(page).toHaveURL(/\/stories\//);

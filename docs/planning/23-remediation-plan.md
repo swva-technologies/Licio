@@ -146,7 +146,7 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 | CR.5 | LCAP authorisation, the two open bugs: cross-room checkpoint elevation, and an edit accepted from any author | Done on main. Fixed while frozen, because both are write-authority defects |
 | CR.6 | Unwired guarantees, under the implement-the-improvement rule: wire `canExpandTreasury` and `canExpandWsmTreasury` or record them as debt owned by TM; make the four unreachable moderation-console calls reachable; correct `pwatt/shadow.ts`'s claim about the served fallback | `check:dead-exports` stays green; each has a caller or a debt entry. These are done on main; what remains is four unmounted interface parts, the reason-code version and the session-path axes |
 | CR.7 | Governance correctness that TM builds on: the `reputation_bounded` weight model that always resolves 0, and the grant that can never reach `paid` | Done on main: both are fixed |
-| CR.8 | End-to-end fidelity: the frontend Playwright suite asserts on product content and not loading skeletons; the comment-flow spec posts a comment; the not-found test asserts a not-found page | Done on main, except that the smoke test still omits the WCAG 2.1 AA rules. Accessibility gates cover rendered content |
+| CR.8 | End-to-end fidelity: the frontend Playwright suite asserts on product content and not loading skeletons; the comment-flow spec posts a comment; the not-found test asserts a not-found page | Done on main. Every suite checks each page it loads against WCAG 2.2 AA. Accessibility gates cover rendered content |
 
 ### PF: serving performance
 
@@ -165,7 +165,7 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 
 ### AB: abuse and availability
 
-**Problem.** The sign-up limiter is one global counter per process: 120 registrations a minute for the whole platform. One client can hold it at zero, and several instances multiply the cap. The server never reads the client address, so the usual fix is unavailable by design.
+**Problem.** The sign-up limiter is one global counter per process: 120 registrations a minute for the whole platform. Only a solved puzzle spends it, but puzzles are cheap, so one client can still hold it at zero, and several instances multiply the cap. The server never reads the client address, so the usual fix is unavailable by design.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
