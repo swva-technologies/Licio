@@ -17,6 +17,7 @@ import type {
   SourceOpenedAggregateEvent,
 } from '@licio/shared';
 import type { Redis } from 'ioredis';
+import { readCountReply } from '../lib/redis-reply.js';
 import type { SlidingWindowStore } from './ingest-limiter.js';
 import {
   REALTIME_TTL_MS,
@@ -66,8 +67,7 @@ export class RedisSlidingWindowStore implements SlidingWindowStore {
       .zcard(redisKey)
       .pexpire(redisKey, windowMs)
       .exec();
-    const count = results?.[2]?.[1];
-    return typeof count === 'number' ? count : 0;
+    return readCountReply(results, 2);
   }
 
   async nthOldest(key: string, nowMs: number, windowMs: number, k: number): Promise<number | null> {

@@ -4,7 +4,7 @@
 // service worker active and the shell precached, a navigation while offline is
 // served the precached app shell (navigateFallback /index.html) rather than the
 // browser's offline error — so client-side routing keeps working offline.
-import { expect, test } from '@playwright/test';
+import { expect, test } from './accessible-test.js';
 
 test.describe('offline app shell (WS-C.2)', () => {
   test('renders the app shell offline from the service-worker precache', async ({

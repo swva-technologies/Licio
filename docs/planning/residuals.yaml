@@ -204,7 +204,7 @@ entries:
     location: apps/web/playwright.config.ts:44
     evidence:
       - path: apps/web/e2e/front-page.bff.spec.ts
-        contains: AxeBuilder
+        contains: has zero axe violations, and the scan actually JUDGED the cards
       - path: apps/web/e2e/routing.spec.ts
         contains: passes WCAG 2.2 AA checks on the Rooms route
 
@@ -245,16 +245,14 @@ entries:
   - id: JUL-021
     source: 2026-07-28 deep audit
     severity: low
-    status: partial
+    status: closed
     owner: CR.8
     title: smoke.test.ts and routing.spec.ts drop the wcag21aa tag every other spec includes
     location: apps/web/e2e/routing.spec.ts:56
     evidence:
-      - path: apps/web/e2e/routing.spec.ts
-        contains: const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']
-      - path: apps/web/e2e/smoke.test.ts
-        contains: .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
-    note: "`routing.spec.ts` is fixed. `smoke.test.ts` still omits `wcag21aa`."
+      - path: apps/web/e2e/accessible-test.ts
+        contains: const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']
+    note: Every suite takes the list from one place.
 
   - id: JUL-022
     source: 2026-07-28 deep audit
@@ -1442,10 +1440,11 @@ entries:
     severity: high
     status: open
     owner: AB.1
-    title: The global sign-up limiter lets one client deny registration to everyone
+    title: One client that solves 120 cheap puzzles a minute can deny registration to everyone
     evidence:
       - path: apps/api/src/routes/auth-register.ts
-        contains: signupLimit
+        contains: "const signupBudget = new FixedWindowBudget({ limit: 120, windowMs: 60_000 })"
+    note: Narrowed on 2026-12-26. Any request used to spend the budget, so junk was enough. Now only a solved puzzle does, at about 20,000 hashes each. AB.1 replaces the fixed budget with a cost that scales.
 
   - id: DEC-006
     source: 2026-12-11 audit
@@ -1702,13 +1701,13 @@ entries:
   - id: CLM-009
     source: TB.2, 2026-12-24
     severity: low
-    status: open
+    status: closed
     owner: CR.8
     title: The README says every end-to-end page load is checked with axe, and eight of the 18 suites never run it
     evidence:
-      - path: README.md
-        contains: assertions in every E2E page load
-    note: The offline, performance, CSP, key-interoperability and WebRTC suites do not.
+      - path: scripts/e2e-accessibility.test.ts
+        contains: every end-to-end suite checks the pages it loads for accessibility
+    note: The suites share a `test` that checks each page a test loads, and a suite that does not use it fails the build.
 
   - id: TRU-001
     source: TB.5, 2026-12-25

@@ -3,13 +3,18 @@
 // Sign-up proof-of-work CAPTCHA (WS-D bot-prevention layer 1).  The server side
 // of the self-hosted, privacy-preserving challenge defined in
 // @licio/shared/schemas/captcha: issuance mints a random-secret partial-preimage
-// puzzle and remembers its id in the single-use ephemeral store (the WebAuthn
-// challenge pattern); verification is two hashes, one constant-time HMAC
-// compare, and one atomic `take`.
+// puzzle and signs it; verification is two hashes, one constant-time HMAC
+// compare, and one atomic claim of the challenge id in the ephemeral store.
+//
+// ISSUANCE STORES NOTHING.  Asking for a puzzle is free to the asker, so it must
+// not use up anything that other people need: a stored record or a request
+// budget per puzzle would let one client asking for thousands shut everyone
+// else out of sign-up.  The signature proves that a puzzle is ours, and only a
+// SOLVED one leaves a record, for as long as it could be presented again.
 //
 // PRIVACY (SPEC §19.1): nothing about the requester is read or stored — no
 // network identity, no cookie, no fingerprint.  The only state is the opaque
-// challenge id.  Difficulty adapts to PROCESS-WIDE sign-up pressure (the same
+// id of a redeemed challenge.  Difficulty adapts to PROCESS-WIDE sign-up pressure (the same
 // identity-free posture as lib/rate-limit.ts): under a registration flood every
 // prospective account costs more CPU, while the quiet-hours cost stays low.
 //
@@ -30,7 +35,7 @@ import type { EphemeralStore } from './ephemeral-store.js';
 /** Challenge lifetime: long enough to fill a sign-up form + solve on a slow
  *  device, short enough that a stockpile of pre-solved challenges (minted at a
  *  low difficulty during a quiet window) goes stale quickly — the stockpile an
- *  attacker can hold is bounded by (mint rate-limit × this TTL). */
+ *  attacker can hold is bounded by what they can solve within this TTL. */
 export const POW_CHALLENGE_TTL_MS = 5 * 60_000;
 
 /** Default work factor (expected solve = max/2 SHA-256 digests).  Calibrated
@@ -59,20 +64,25 @@ export function isPowCaptchaEnabled(config: PowCaptchaConfig): boolean {
 
 export interface SignupPressureConfig {
   windowMs: number;
-  /** Issuances per window at which the multiplier doubles, doubles again, … */
+  /** Redeemed solutions per window at which the multiplier doubles, doubles again, … */
   steps: readonly number[];
 }
 
-/** One doubling per crossed step: ≤30/min ×1, >30 ×2, >60 ×4, >120 ×8. */
+/** One doubling per step reached: from 30/min ×2, from 60 ×4, from 90 ×8.  The
+ *  last step sits below the sign-up budget (120/min, routes/auth-register.ts),
+ *  because a step at or above it could never be reached. */
 export const DEFAULT_SIGNUP_PRESSURE: SignupPressureConfig = {
   windowMs: 60_000,
-  steps: [30, 60, 120],
+  steps: [30, 60, 90],
 };
 
 /**
- * A fixed-window issuance counter that scales the work factor under load.
- * Deliberately process-local and identity-free — it measures aggregate demand
- * on this instance, never who is asking (the lib/rate-limit.ts posture).
+ * A fixed-window counter of REDEEMED solutions that scales the work factor under
+ * load.  It counts solved puzzles and not issued ones, because issuing is free:
+ * counting those would let one client make sign-up expensive for everyone at no
+ * cost to itself.  Deliberately process-local and identity-free — it measures
+ * aggregate demand on this instance, never who is asking (the lib/rate-limit.ts
+ * posture).
  */
 export class SignupPressure {
   #count = 0;
@@ -88,19 +98,24 @@ export class SignupPressure {
     this.#now = now;
   }
 
-  /** Record one issuance and return the multiplier that applies to it. */
-  record(): number {
+  /** Record one redeemed solution. */
+  record(): void {
+    this.#roll();
+    this.#count += 1;
+  }
+
+  /** The multiplier for a challenge issued now. */
+  multiplier(): number {
+    this.#roll();
+    return 2 ** this.#config.steps.filter((step) => this.#count >= step).length;
+  }
+
+  #roll(): void {
     const now = this.#now();
     if (now >= this.#resetAt) {
       this.#count = 0;
       this.#resetAt = now + this.#config.windowMs;
     }
-    this.#count += 1;
-    let multiplier = 1;
-    for (const step of this.#config.steps) {
-      if (this.#count > step) multiplier *= 2;
-    }
-    return multiplier;
   }
 }
 
@@ -108,7 +123,8 @@ export class SignupPressure {
 // Issuance + verification.
 // ---------------------------------------------------------------------------
 
-const storeKey = (challengeId: string) => `powcap:${challengeId}`;
+/** Present once the challenge has been redeemed. */
+const redeemedKey = (challengeId: string) => `powcap:redeemed:${challengeId}`;
 
 function signChallenge(
   masterSecret: string,
@@ -119,18 +135,17 @@ function signChallenge(
 }
 
 /**
- * Mint a challenge: draw the secret, publish its digest, sign the tuple, and
- * remember the id for single-use redemption.  The secret number itself is
- * DISCARDED — verification only ever recomputes the published digest.
+ * Mint a challenge: draw the secret, publish its digest, and sign the tuple.
+ * The secret number itself is DISCARDED — verification only ever recomputes the
+ * published digest.
  */
-export async function issuePowChallenge(
-  store: EphemeralStore,
+export function issuePowChallenge(
   masterSecret: string,
   config: PowCaptchaConfig,
   options: { now?: () => number; pressure?: SignupPressure } = {},
-): Promise<PowChallenge> {
+): PowChallenge {
   const now = options.now ?? Date.now;
-  const multiplier = options.pressure?.record() ?? 1;
+  const multiplier = options.pressure?.multiplier() ?? 1;
   const maxNumber = Math.min(POW_CAPTCHA_MAX_NUMBER_CEILING, config.maxNumber * multiplier);
   const challengeId = randomBytes(16).toString('hex');
   const salt = randomBytes(16).toString('hex');
@@ -146,22 +161,20 @@ export async function issuePowChallenge(
     max_number: maxNumber,
     expires_at: expiresAt,
   };
-  const challenge: PowChallenge = powChallengeSchema.parse({
+  return powChallengeSchema.parse({
     algorithm: 'SHA-256',
     ...fields,
     signature: signChallenge(masterSecret, fields),
   });
-  await store.set(storeKey(challengeId), '1', POW_CHALLENGE_TTL_MS);
-  return challenge;
 }
 
 export type PowVerdict = { ok: true } | { ok: false; code: 'captcha_required' | 'captcha_invalid' };
 
 /**
  * Verify a solved challenge.  Cheap checks first (HMAC authenticity, expiry,
- * bounds, digest); the single-use `take` runs LAST so a malformed or forged
+ * bounds, digest); the single-use claim runs LAST so a malformed or forged
  * attempt can never burn a victim's outstanding challenge, and a fully-valid
- * solution is consumed exactly once even under concurrent redemption.
+ * solution is redeemed exactly once even under concurrent redemption.
  */
 export async function verifyPowSolution(
   store: EphemeralStore,
@@ -193,11 +206,15 @@ export async function verifyPowSolution(
   if (!constantTimeEqual(digest, solution.target)) {
     return { ok: false, code: 'captcha_invalid' };
   }
-  // Single use: only a solution that passed every cheap check consumes the
-  // stored id.  A missing id means expired, never issued, or already redeemed.
-  const issued = await store.take(storeKey(solution.challenge_id));
-  if (issued === null) return { ok: false, code: 'captcha_invalid' };
-  return { ok: true };
+  // Single use: only a solution that passed every cheap check claims its id.
+  // The record is kept for twice a challenge's lifetime, so it outlasts the signed
+  // expiry checked above even when another instance's clock runs behind this one.
+  const claimed = await store.setIfAbsent(
+    redeemedKey(solution.challenge_id),
+    '1',
+    2 * POW_CHALLENGE_TTL_MS,
+  );
+  return claimed ? { ok: true } : { ok: false, code: 'captcha_invalid' };
 }
 
 /**

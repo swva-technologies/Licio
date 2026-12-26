@@ -31,7 +31,7 @@ import {
 import type { IdentityServices } from '../identity/services.js';
 import { buildSessionCookie, readSessionToken, rotateSession } from '../identity/sessions.js';
 import { createRegistrationOptions, verifyRegistration } from '../identity/webauthn.js';
-import { rateLimit } from '../lib/rate-limit.js';
+import { FixedWindowBudget, refuseWhenSpent } from '../lib/rate-limit.js';
 import { zValidator } from '../lib/validate.js';
 import { type AuthEnv, authMiddleware, requireStepUp } from '../middleware/auth.js';
 import {
@@ -79,44 +79,63 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
   // GLOBAL (identity-free) budget on unauthenticated ACCOUNT CREATION: bounds
   // signup spam per process without reading anything about the requester (§19.1).
   // The duplicate-email notice additionally sits under a per-mailbox cooldown.
-  const signupLimit = rateLimit({ limit: 120, windowMs: 60_000 });
-  // The cheap PUBLIC captcha mint gets its OWN budget, SEPARATE from the
-  // account-creation redeems above: a header-less bot spamming /captcha/challenge
-  // must not exhaust the shared budget and 429 legitimate /register or
-  // /webauthn/signup/options (the redeem paths). A roomier mint budget absorbs
-  // a genuine user's prime-ahead + one retry without self-starvation.
-  const challengeMintLimit = rateLimit({ limit: 240, windowMs: 60_000 });
+  //
+  // Only a request that carries a SOLVED puzzle spends it.  Spending it on every
+  // request let one client send 120 junk bodies a minute and shut everyone else
+  // out for nothing.  For the same reason the puzzle endpoint has no budget at
+  // all: issuing one is two random draws and two hashes and stores nothing, and
+  // a budget there would be the same lockout one step earlier.
+  const signupBudget = new FixedWindowBudget({ limit: 120, windowMs: 60_000 });
+  const signupLimit = refuseWhenSpent(signupBudget);
   // Bot-prevention layer 1: the sign-up proof-of-work gate.  Every account-
   // minting entry point below requires a solved, single-use challenge BEFORE
   // any store lookup or mail send, so bulk registration pays CPU per account.
-  // Difficulty scales with process-wide issuance pressure (identity-free).
+  // Difficulty scales with process-wide sign-up pressure (identity-free).
   const signupPressure = new SignupPressure();
-  const requirePowCaptcha = async (
+  const admitSignup = async (
     services: IdentityServices,
     captcha: Parameters<typeof verifyPowSolution>[3],
-  ) =>
-    verifyPowSolution(
+  ) => {
+    const pow = await verifyPowSolution(
       services.challenges,
       services.config.masterSecret,
       services.config.signupPow,
       captcha,
     );
+    if (!pow.ok) {
+      return {
+        ok: false,
+        status: 403,
+        error: err(pow.code, 'Sign-up verification required.'),
+      } as const;
+    }
+    signupPressure.record();
+    // `signupLimit` has already refused a request that arrived with nothing
+    // left.  This catches the ones that arrived together for the last units.
+    if (!signupBudget.spend()) {
+      return {
+        ok: false,
+        status: 429,
+        error: err('rate_limited', 'Too many attempts. Try again later.'),
+      } as const;
+    }
+    return { ok: true } as const;
+  };
   return (
     new Hono<AuthEnv>()
       // --- Sign-up proof-of-work challenge (WS-D bot-prevention layer 1) ----
-      // POST (not GET): issuance writes the single-use store, and the CSRF
-      // middleware Origin-checks state-changing /v1/auth/* requests. When the
+      // POST (not GET): every response is a fresh puzzle that must never be
+      // cached, and the CSRF middleware Origin-checks POSTs to /v1/auth/*. When the
       // gate is DISABLED (SIGNUP_POW_MAX_NUMBER=0, the operator opt-out) this
       // issues NO puzzle and returns the disabled sentinel — the client then
       // attaches no captcha and the redeem endpoints verify it as a no-op.
       // (Issuing here would throw: max_number 0 fails the schema's `.positive()`.)
-      .post('/captcha/challenge', challengeMintLimit, async (c) => {
+      .post('/captcha/challenge', (c) => {
         const services = resolve();
         if (!isPowCaptchaEnabled(services.config.signupPow)) {
           return c.json(powCaptchaDisabledSchema.parse({ disabled: true }));
         }
-        const challenge = await issuePowChallenge(
-          services.challenges,
+        const challenge = issuePowChallenge(
           services.config.masterSecret,
           services.config.signupPow,
           { pressure: signupPressure },
@@ -135,10 +154,8 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
           const body = c.req.valid('json');
           // Proof-of-work FIRST: nothing downstream (store lookups, challenge
           // minting) is reachable without paying the per-account CPU cost.
-          const pow = await requirePowCaptcha(services, body.captcha);
-          if (!pow.ok) {
-            return c.json(err(pow.code, 'Sign-up verification required.'), 403);
-          }
+          const admitted = await admitSignup(services, body.captcha);
+          if (!admitted.ok) return c.json(admitted.error, admitted.status);
           if (await services.store.getUserByHandle(body.handle)) {
             return c.json(err('handle_taken', 'That handle is unavailable.'), 409);
           }
@@ -260,10 +277,8 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
         const body = c.req.valid('json');
         // Proof-of-work FIRST — before the duplicate-email branch, so the
         // anti-enumeration notice mail path also sits behind the CPU cost.
-        const pow = await requirePowCaptcha(services, body.captcha);
-        if (!pow.ok) {
-          return c.json(err(pow.code, 'Sign-up verification required.'), 403);
-        }
+        const admitted = await admitSignup(services, body.captcha);
+        if (!admitted.ok) return c.json(admitted.error, admitted.status);
         // Anti-enumeration: a duplicate email returns the same generic response and
         // notifies the existing owner instead of creating a second account.  The
         // notice is under the same per-mailbox cooldown as code issuance, so

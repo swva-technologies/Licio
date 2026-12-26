@@ -55,7 +55,7 @@ not take a story's rank as proof of interest.
 | Defence | What it does today, and what gets past it | Changes with |
 |---|---|---|
 | A puzzle at sign-up | The browser computes about 20,000 hashes, and up to eight times that when many people sign up. It costs an attacker seconds of computing for each account (`apps/api/src/identity/pow-captcha.ts`) | AB.1 |
-| A limit on sign-ups | 120 a minute for the whole platform. It slows a fleet, and it lets one attacker use up the limit and keep honest people out (`apps/api/src/routes/auth-register.ts`, DEC-005) | AB.1 |
+| A limit on sign-ups | 120 a minute for the whole platform, spent only by requests that carry a solved puzzle. It slows a fleet, and one attacker who solves 120 puzzles a minute, which is seconds of computing, can use up the limit and keep honest people out (`apps/api/src/routes/auth-register.ts`, DEC-005) | AB.1 |
 | Less weight for new accounts | Half weight in the first week, 0.7 until three months, 0.9 until a year. Waiting gets past it (`apps/api/src/pwatt/anti-signals.ts`) | AB.3 |
 | Limits on one account | One account counts once per story in a window, with a ceiling, and can send 30 reports a minute. More accounts get past it (`apps/api/src/pwatt/aggregation.ts`, `apps/api/src/events/services.ts`) | AT.4 |
 | Detecting bursts | A sudden crowd on one story cuts its score by up to half. A slow crowd gets past it (`packages/invariants/src/pwatt/v1-components.ts`) | RT.4 |

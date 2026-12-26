@@ -116,7 +116,7 @@ followed on 2026-12-26, when Licio became adults-only.
 | CL-67 | Drafts are encrypted at rest under a key that cannot be exported | README: Privacy is a construction, not a setting | Gate | `apps/web/src/offline/draft-crypto.test.ts` |
 | CL-68 | Data exports are sealed before storage, and deletion purges after a grace period | README: Privacy is a construction, not a setting | Gate | `apps/api/src/__tests__/privacy-jobs.test.ts` |
 | CL-69 | Sign-up costs work, and costs more under pressure | README: Privacy is a construction, not a setting | Gate | `apps/api/src/identity/__tests__/pow-captcha.test.ts` |
-| CL-70 | The sign-up gate holds against a bot fleet | README: Privacy is a construction, not a setting | Debt | AB.1; DEC-005. One client can use up the whole platform's sign-up budget, which shuts honest people out |
+| CL-70 | The sign-up gate holds against a bot fleet | README: Privacy is a construction, not a setting | Debt | AB.1; DEC-005. Junk requests no longer use up the platform's sign-up budget, but one client that solves 120 cheap puzzles a minute still can, which shuts honest people out |
 | CL-71 | Automated accounts have less influence on ranking | README: Privacy is a construction, not a setting | Designed | RT.4 measures what it costs to move a story; `apps/api/src/__tests__/behavior-authenticity.test.ts` shows only that the damping applies |
 
 ## Offline and member-hosted
@@ -139,7 +139,7 @@ followed on 2026-12-26, when Licio became adults-only.
 | CL-80 | Fetching a submitted link cannot reach private networks | README: Platform foundations | Gate | `apps/api/src/__tests__/ssrf-guard.test.ts` |
 | CL-81 | Moderation gives reasons, allows appeals, and uses a different reviewer for them | README: Platform foundations; SPEC §2.4 | Gate | `apps/api/src/__tests__/moderation-units.test.ts` |
 | CL-82 | The colours meet WCAG contrast | README: Platform foundations | Gate | `apps/web/src/design-system/__tests__/tokens.test.ts` |
-| CL-83 | Every page an end-to-end test loads is checked for accessibility | README: Platform foundations | Debt | CR.8; CLM-009. Ten of the 18 end-to-end suites do this |
+| CL-83 | Every page an end-to-end test loads is checked for accessibility | README: Platform foundations | Gate | `apps/web/e2e/accessible-test.spec.ts`, `scripts/e2e-accessibility.test.ts` |
 | CL-84 | `pnpm dev` runs the whole product with no setup | README: Quick start | Gate | `packages/shared/src/__tests__/env.test.ts`, `apps/api/src/__tests__/demo-seed-showcase.test.ts` |
 | CL-85 | A half-configured production server refuses to start | README: Durable local services; README: Architecture | Gate | `check:prod-parity`, `apps/api/src/__tests__/parity-guard.test.ts` |
 | CL-86 | The platform underneath is complete and hardened | README: Platform foundations | Debt | OB.1; DEC-007. There is no production image, runbook or monitoring, and SR.1 is the first outside test |

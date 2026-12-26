@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
-
-// The repo-standard tag set (comments/content-room/search/composer/ugc-safety/
-// design-system all use exactly this list). WCAG 2.2 AA is a SUPERSET of 2.1
-// AA, so a scan named "WCAG 2.2 AA" that omits `wcag21aa` never even LOADS the
-// 2.1 rules: measured against the pinned axe-core 4.12.1, adding the tag back
-// registers `autocomplete-valid` (1.3.5) and `avoid-inline-spacing` (1.4.12).
-const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 // This suite runs against the frontend-only preview, where `/v1/*` falls
 // through to `server.proxy` → :3001 and nothing listens, so every API call
@@ -147,7 +140,6 @@ test.describe('routing (WS-C.1.1)', () => {
     // spinner, and a room card that lost its accessible name would ship green.
     await expect(page.getByRole('link', { name: /Watershed Monitoring/ })).toBeVisible();
     await expect(page.getByText('Private room')).toBeVisible();
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
   });
 });

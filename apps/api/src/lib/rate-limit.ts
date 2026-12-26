@@ -28,20 +28,61 @@ export interface RateLimitOptions {
   now?: () => number;
 }
 
+/**
+ * One global fixed-window budget.  `rateLimit` below spends it on every request;
+ * a route whose requests are not all worth the same checks it first and spends
+ * it later, once a request has shown that it counts.
+ */
+export class FixedWindowBudget {
+  #count = 0;
+  #resetAt = 0;
+  readonly #limit: number;
+  readonly #windowMs: number;
+  readonly #now: () => number;
+
+  constructor({ limit, windowMs, now = () => Date.now() }: RateLimitOptions) {
+    this.#limit = limit;
+    this.#windowMs = windowMs;
+    this.#now = now;
+  }
+
+  /** Seconds until the window resets when nothing is left; null while some is. */
+  retryAfterSec(): number | null {
+    const now = this.#now();
+    if (now >= this.#resetAt) {
+      this.#count = 0;
+      this.#resetAt = now + this.#windowMs;
+    }
+    if (this.#count < this.#limit) return null;
+    return Math.max(1, Math.ceil((this.#resetAt - now) / 1000));
+  }
+
+  /** Spend one unit; false, spending nothing, when none is left. */
+  spend(): boolean {
+    if (this.retryAfterSec() !== null) return false;
+    this.#count += 1;
+    return true;
+  }
+}
+
 /** Create a global fixed-window budget middleware (429 when exhausted). */
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
-  const { limit, windowMs, now: clock = () => Date.now() } = options;
-  let count = 0;
-  let resetAt = 0;
+  const budget = new FixedWindowBudget(options);
+  const refuse = refuseWhenSpent(budget);
+  return (c, next) =>
+    refuse(c, async () => {
+      budget.spend();
+      await next();
+    });
+}
 
+/** Refuse (429) while `budget` is spent, WITHOUT spending it: the route decides
+ *  which requests count. */
+export function refuseWhenSpent(budget: FixedWindowBudget): MiddlewareHandler {
   return async (c, next) => {
-    const now = clock();
-    if (now >= resetAt) {
-      count = 0;
-      resetAt = now + windowMs;
-    }
-    if (count >= limit) {
-      c.header('Retry-After', String(Math.max(1, Math.ceil((resetAt - now) / 1000))));
+    const retryAfterSec = budget.retryAfterSec();
+    if (retryAfterSec !== null) {
+      c.header('Retry-After', String(retryAfterSec));
       // The `apiErrorSchema` shape, and the SAME `rate_limited` code the
       // in-handler limiters return (e.g. auth.ts's per-target cooldowns): the
       // client switches on `error.code`, so a bare string here would leave the
@@ -54,7 +95,6 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
         429,
       );
     }
-    count += 1;
     await next();
     return;
   };

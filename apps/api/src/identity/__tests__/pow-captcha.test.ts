@@ -30,7 +30,7 @@ function fixedClock(startMs: number): { now: () => number; advance: (ms: number)
 describe('pow-captcha issue → solve → verify', () => {
   it('round-trips: an issued challenge solves and verifies exactly once', async () => {
     const store = new InMemoryEphemeralStore();
-    const challenge = await issuePowChallenge(store, SECRET, CONFIG);
+    const challenge = issuePowChallenge(SECRET, CONFIG);
     expect(challenge.algorithm).toBe('SHA-256');
     expect(challenge.max_number).toBe(64);
 
@@ -61,7 +61,7 @@ describe('pow-captcha issue → solve → verify', () => {
 
   it('rejects a wrong number without consuming the outstanding challenge', async () => {
     const store = new InMemoryEphemeralStore();
-    const challenge = await issuePowChallenge(store, SECRET, CONFIG);
+    const challenge = issuePowChallenge(SECRET, CONFIG);
     const solution = solvePowChallengeSync(challenge);
     const wrong = { ...solution, number: (solution.number + 1) % (challenge.max_number + 1) };
     expect(await verifyPowSolution(store, SECRET, CONFIG, wrong)).toEqual({
@@ -74,7 +74,7 @@ describe('pow-captcha issue → solve → verify', () => {
 
   it('rejects a tampered work factor (HMAC binds every field)', async () => {
     const store = new InMemoryEphemeralStore();
-    const challenge = await issuePowChallenge(store, SECRET, CONFIG);
+    const challenge = issuePowChallenge(SECRET, CONFIG);
     const solution = solvePowChallengeSync(challenge);
     // An attacker lowering max_number (or shifting expiry) breaks the HMAC.
     expect(await verifyPowSolution(store, SECRET, CONFIG, { ...solution, max_number: 1 })).toEqual({
@@ -91,11 +91,7 @@ describe('pow-captcha issue → solve → verify', () => {
 
   it('rejects a solution signed under a different master secret', async () => {
     const store = new InMemoryEphemeralStore();
-    const challenge = await issuePowChallenge(
-      store,
-      'other-master-secret-32-characters-min!!',
-      CONFIG,
-    );
+    const challenge = issuePowChallenge('other-master-secret-32-characters-min!!', CONFIG);
     const solution = solvePowChallengeSync(challenge);
     expect(await verifyPowSolution(store, SECRET, CONFIG, solution)).toEqual({
       ok: false,
@@ -103,11 +99,10 @@ describe('pow-captcha issue → solve → verify', () => {
     });
   });
 
-  it('rejects an expired solution even when the store record survives', async () => {
+  it('rejects an expired solution', async () => {
     const clock = fixedClock(1_700_000_000_000);
     const store = new InMemoryEphemeralStore(clock.now);
-    const challenge = await issuePowChallenge(store, SECRET, CONFIG, { now: clock.now });
-    const solution = solvePowChallengeSync(challenge);
+    const solution = solvePowChallengeSync(issuePowChallenge(SECRET, CONFIG, { now: clock.now }));
     clock.advance(POW_CHALLENGE_TTL_MS + 1);
     expect(await verifyPowSolution(store, SECRET, CONFIG, solution, clock.now)).toEqual({
       ok: false,
@@ -115,53 +110,60 @@ describe('pow-captcha issue → solve → verify', () => {
     });
   });
 
-  it('rejects a never-issued (fabricated store id) tuple even with a valid digest', async () => {
+  it('remembers a redeemed solution until it has expired', async () => {
+    const clock = fixedClock(1_700_000_000_000);
+    const store = new InMemoryEphemeralStore(clock.now);
+    const solution = solvePowChallengeSync(issuePowChallenge(SECRET, CONFIG, { now: clock.now }));
+    const verify = () => verifyPowSolution(store, SECRET, CONFIG, solution, clock.now);
+    expect(await verify()).toEqual({ ok: true });
+    // The last millisecond at which its signature still says it is good.
+    clock.advance(POW_CHALLENGE_TTL_MS);
+    expect(await verify()).toEqual({ ok: false, code: 'captcha_invalid' });
+  });
+
+  it('redeems a solution once when it is presented many times at once', async () => {
     const store = new InMemoryEphemeralStore();
-    const challenge = await issuePowChallenge(store, SECRET, CONFIG);
-    const solution = solvePowChallengeSync(challenge);
-    // Drop the issuance record (simulates expiry-by-TTL in the store).
-    await store.delete(`powcap:${challenge.challenge_id}`);
-    expect(await verifyPowSolution(store, SECRET, CONFIG, solution)).toEqual({
-      ok: false,
-      code: 'captcha_invalid',
-    });
+    const solution = solvePowChallengeSync(issuePowChallenge(SECRET, CONFIG));
+    const verdicts = await Promise.all(
+      Array.from({ length: 8 }, () => verifyPowSolution(store, SECRET, CONFIG, solution)),
+    );
+    expect(verdicts.filter((verdict) => verdict.ok)).toHaveLength(1);
   });
 });
 
 describe('pressure-scaled difficulty (identity-free)', () => {
-  it('doubles the work factor at each crossed issuance step and resets per window', async () => {
+  it('doubles the work factor at each step of redeemed solutions and resets per window', () => {
     const clock = fixedClock(0);
     const pressure = new SignupPressure(DEFAULT_SIGNUP_PRESSURE, clock.now);
-    const store = new InMemoryEphemeralStore(clock.now);
-    const maxAt = async () =>
-      (await issuePowChallenge(store, SECRET, { maxNumber: 100 }, { now: clock.now, pressure }))
-        .max_number;
+    const maxAfter = (redeemed: number) => {
+      for (let i = 0; i < redeemed; i += 1) pressure.record();
+      return issuePowChallenge(SECRET, { maxNumber: 100 }, { now: clock.now, pressure }).max_number;
+    };
 
-    // Below the first step (30/window): base difficulty.
-    expect(await maxAt()).toBe(100);
-    for (let i = 0; i < 29; i += 1) pressure.record();
-    // Crossing 30 → ×2; crossing 60 → ×4; crossing 120 → ×8.
-    expect(await maxAt()).toBe(200);
-    for (let i = 0; i < 29; i += 1) pressure.record();
-    expect(await maxAt()).toBe(400);
-    for (let i = 0; i < 60; i += 1) pressure.record();
-    expect(await maxAt()).toBe(800);
+    expect(maxAfter(0)).toBe(100);
+    expect(maxAfter(29)).toBe(100);
+    expect(maxAfter(1)).toBe(200); // 30 redeemed
+    expect(maxAfter(30)).toBe(400); // 60
+    expect(maxAfter(30)).toBe(800); // 90
 
     // A new window resets the counter to base difficulty.
     clock.advance(DEFAULT_SIGNUP_PRESSURE.windowMs + 1);
-    expect(await maxAt()).toBe(100);
+    expect(maxAfter(0)).toBe(100);
   });
 
-  it('never exceeds the schema ceiling under extreme pressure', async () => {
+  it('does not rise because puzzles were asked for, which costs the asker nothing', () => {
+    const pressure = new SignupPressure();
+    const maxNumbers = Array.from(
+      { length: 500 },
+      () => issuePowChallenge(SECRET, CONFIG, { pressure }).max_number,
+    );
+    expect(new Set(maxNumbers)).toEqual(new Set([CONFIG.maxNumber]));
+  });
+
+  it('never exceeds the schema ceiling under extreme pressure', () => {
     const pressure = new SignupPressure();
     for (let i = 0; i < 500; i += 1) pressure.record();
-    const store = new InMemoryEphemeralStore();
-    const challenge = await issuePowChallenge(
-      store,
-      SECRET,
-      { maxNumber: 9_000_000 },
-      { pressure },
-    );
-    expect(challenge.max_number).toBeLessThanOrEqual(10_000_000);
+    const challenge = issuePowChallenge(SECRET, { maxNumber: 9_000_000 }, { pressure });
+    expect(challenge.max_number).toBe(10_000_000);
   });
 });

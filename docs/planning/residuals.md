@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 15 | 12 | 38 |
-| partial | 0 | 0 | 3 | 2 | 5 |
+| open | 2 | 9 | 15 | 11 | 37 |
+| partial | 0 | 0 | 3 | 1 | 4 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 41 | 46 | 102 |
+| closed | 0 | 15 | 41 | 48 | 104 |
 
 ## Open
 
@@ -20,7 +20,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-041 | high | PF.2 | Feed serving path issues one query per candidate story across four retrievers (~1500 sequential round-trips per /v1/feed request). *Room reads are memoised per serve. The per-story reads remain.* | `apps/api/src/ranking/retrievers.ts` |
 | JUL-043 | high | PF.4 | /v1/threads directory scan: three uncached queries per scanned thread, up to 15,000 per page request. *Three reads per scanned thread, one thread at a time, up to 25 batches of 200.* | `apps/api/src/routes/forum.ts` |
 | DEC-004 | high | AT.4 | Privacy is coarsening only: the server holds identified, per-story aggregates | `packages/shared/src/schemas/attention.ts` |
-| DEC-005 | high | AB.1 | The global sign-up limiter lets one client deny registration to everyone | `apps/api/src/routes/auth-register.ts` |
+| DEC-005 | high | AB.1 | One client that solves 120 cheap puzzles a minute can deny registration to everyone. *Narrowed on 2026-12-26. Any request used to spend the budget, so junk was enough. Now only a solved puzzle does, at about 20,000 hashes each. AB.1 replaces the fixed budget with a cost that scales.* | `apps/api/src/routes/auth-register.ts` |
 | DEC-007 | high | OB.1 | No deployment artefacts: no application image, infrastructure definition, runbook, metrics or tracing. *The Compose file covers development services only.* | `docker-compose.yml` |
 | DEC-008 | high | PF.2 | Feed serving does not scale as written, and the schedulers run in the API process. *PF.6 owns the schedulers.* | `apps/api/src/ranking/retrievers.ts` |
 | EXT-001 | high | KI.6 | Wallet, treasury and room-vote actions have only ever settled on a local Knomosis ledger. *CI already runs the client against the real gateway in demo mode. No testnet deployment exists to run against.* **Waits for Knomosis M4.** Closes when: Knomosis unit OP.4 publishes the Sepolia manifest, `pin.config.json` holds its real hashes, and the Knomosis contract suite passes against that deployment. | `apps/api/src/knomosis/pin.config.json`, `CLAUDE.md`, `README.md`, `docs/knomosis/README.md` |
@@ -52,7 +52,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-116 | low | CR.6 | `SwipeableStoryCard` is not mounted in the feed | `apps/web/src/components/story/SwipeableStoryCard/SwipeableStoryCard.tsx` |
 | JUL-117 | low | CR.6 | `ScrollArea` and `SafeArea` are not mounted | `apps/web/src/components/ui/SafeArea/SafeArea.tsx` |
 | JUL-118 | low | LR.6 | The plain-language copy review has not been done | `docs/planning/audit-residuals-2026-07.md` |
-| CLM-009 | low | CR.8 | The README says every end-to-end page load is checked with axe, and eight of the 18 suites never run it. *The offline, performance, CSP, key-interoperability and WebRTC suites do not.* | `README.md` |
 
 ## Partial
 
@@ -61,7 +60,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-048 | medium | PF.2 | Five identical `stories.listRecent()` scans per feed serve, each transferring the generated tsvector column. *One read per serve now. The read still selects the generated tsvector column.* | `apps/api/src/ranking/retrievers.ts`, `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
 | JUL-095 | medium | CR | `await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created. *The registration, resend and add-address routes are guarded. The step-up email route still awaits the send.* | `apps/api/src/__tests__/auth-extended.test.ts`, `apps/api/src/routes/auth-credentials.ts` |
 | DEC-009 | medium | WS-S | WS-S was launch-blocking with open metadata leaks, and WS-R had two open authorisation bugs. *WS-S left the launch bar and both WS-R bugs are fixed. The metadata mitigations stay unwired.* | `CLAUDE.md`, `packages/lcap/src/__tests__/records.test.ts` |
-| JUL-021 | low | CR.8 | smoke.test.ts and routing.spec.ts drop the wcag21aa tag every other spec includes. *`routing.spec.ts` is fixed. `smoke.test.ts` still omits `wcag21aa`.* | `apps/web/e2e/routing.spec.ts`, `apps/web/e2e/smoke.test.ts` |
 | JUL-053 | low | PF.5 | /rooms/:roomId/join-requests: unbounded SELECT plus one user lookup per pending request. *Handle lookups are batched. The queue read itself has no limit.* | `apps/api/src/__tests__/rooms.test.ts`, `apps/api/src/forum/drizzle-forum-stores.ts` |
 
 ## Accepted
@@ -135,6 +133,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-014 | low | CR.2 | SIWE nonce burn on a MALFORMED message — the deliberate pre-validation `take` — is untested | `apps/api/src/identity/__tests__/siwe.test.ts` |
 | JUL-015 | low | CR.2 | SIWE `notBefore` in the future is never tested — only the `issuedAt` skew branch is | `apps/api/src/identity/__tests__/siwe.test.ts` |
 | JUL-020 | low | CR.8 | comments.bff.spec.ts is the designated WS-T comment-flow E2E and never posts a comment | `apps/web/e2e/comments.bff.spec.ts` |
+| JUL-021 | low | CR.8 | smoke.test.ts and routing.spec.ts drop the wcag21aa tag every other spec includes. *Every suite takes the list from one place.* | `apps/web/e2e/accessible-test.ts` |
 | JUL-024 | low | SG.2 | Every workspace-local vitest.config.ts omits the coverage block, so `pnpm --filter <ws> test --coverage` prints a number and always exits 0. *A workspace-local coverage run is refused and names the command that gates, so no second bar exists.* | `vitest.shared.ts` |
 | JUL-025 | low | SG.2 | `apps/api/src/knomosis/redis-stores.ts` is the one gated infrastructure adapter left in the denominator, and no test — unit or gated — ever loads it. *Closed by pull request 228, with a suite that runs against a live Redis.* | `apps/api/src/__tests__/knomosis-redis-stores.integration.test.ts` |
 | JUL-029 | low | CR.6 | `pwatt/shadow.ts` claims `rankFrontPageV0` is the WS-I safe fallback's ordering, but the served fallback uses `chronologicalOrder` and the shadow boundary never runs on any request path | `apps/api/src/pwatt/shadow.ts` |
@@ -176,3 +175,4 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. TB.7 checks the counts.* | `.claude/hooks/session-start.sh`, `scripts/gate-fixtures.test.ts` |
 | CLM-003 | low | CR.6 | SPEC §5.3 lists sharing outside the app as a low-weight signal, and nothing records it. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. Nothing ever recorded a share.* | `docs/planning/23-remediation-plan.md` |
 | CLM-006 | low | CR.6 | SPEC §3.3 lists the context patch as a core object, and no such object exists. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. No such object ever existed.* | `docs/planning/23-remediation-plan.md` |
+| CLM-009 | low | CR.8 | The README says every end-to-end page load is checked with axe, and eight of the 18 suites never run it. *The suites share a `test` that checks each page a test loads, and a suite that does not use it fails the build.* | `scripts/e2e-accessibility.test.ts` |

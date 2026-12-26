@@ -18,7 +18,11 @@
 import { randomUUID } from 'node:crypto';
 import IORedis from 'ioredis';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { RedisEphemeralStore, RedisSessionStore } from '../redis-stores.js';
+import {
+  RedisAuthRateLimitStore,
+  RedisEphemeralStore,
+  RedisSessionStore,
+} from '../redis-stores.js';
 import { createSession, type StoredSession } from '../sessions.js';
 
 const REDIS_URL = process.env['REDIS_URL'];
@@ -30,6 +34,7 @@ describe.skipIf(!REDIS_URL)('Redis identity adapters', () => {
   const run = randomUUID().slice(0, 8);
   const EPH_PREFIX = `test-eph-${run}:`;
   const SESSION_PREFIX = `test-session-${run}:`;
+  const AUTH_LIMIT_PREFIX = `test-authrl-${run}:`;
 
   /** Delete only what this file wrote — never a database-wide flush. */
   async function clearOwnKeys(): Promise<void> {
@@ -37,6 +42,7 @@ describe.skipIf(!REDIS_URL)('Redis identity adapters', () => {
     const keys = [
       ...(await redis.keys(`${EPH_PREFIX}*`)),
       ...(await redis.keys(`${SESSION_PREFIX}*`)),
+      ...(await redis.keys(`${AUTH_LIMIT_PREFIX}*`)),
     ];
     if (keys.length > 0) await redis.del(...keys);
   }
@@ -58,6 +64,21 @@ describe.skipIf(!REDIS_URL)('Redis identity adapters', () => {
     await store.set('ttl', 'x', 30);
     await new Promise((r) => setTimeout(r, 60));
     expect(await store.get('ttl')).toBeNull(); // expired
+  });
+
+  it('RedisAuthRateLimitStore: counts failures in the window, and never reads a broken count as none', async () => {
+    const live = redis as IORedis;
+    const store = new RedisAuthRateLimitStore(live, AUTH_LIMIT_PREFIX);
+    expect(await store.recordFailure('alice', 1_000_000, 60_000)).toBe(1);
+    expect(await store.recordFailure('alice', 1_000_001, 60_000)).toBe(2);
+    // Both earlier failures have left the window.
+    expect(await store.recordFailure('alice', 1_060_001, 60_000)).toBe(1);
+
+    // Redis answers the ZCARD inside the MULTI with an error and resolves the
+    // rest: the key holds a string, so no sorted-set command can read it.  A
+    // count of zero here would mean that the lockout never comes.
+    await live.set(`${AUTH_LIMIT_PREFIX}broken`, 'not a sorted set');
+    await expect(store.recordFailure('broken', 1_000_000, 60_000)).rejects.toThrow(/count/);
   });
 
   it('RedisEphemeralStore: setIfAbsent/increment are atomic against LIVE Redis', async () => {

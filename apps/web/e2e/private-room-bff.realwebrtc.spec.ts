@@ -20,7 +20,8 @@
 // modules AND proxies /v1 → the in-memory API); Chromium only (headless WebRTC is reliable
 // there).  The two contexts live in ONE browser process, so their ICE candidates resolve.
 
-import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
+import type { Browser, BrowserContext, Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 /** Loose shapes for the REAL harness/manager APIs (the `/src` dynamic import is unresolvable
  *  to tsc, so the callbacks are transpiled, not type-checked; these keep the spec readable
@@ -94,6 +95,8 @@ test.describe('private room over the real rendezvous (two browsers, WS-S launch 
       }
       await pageA.goto('/');
       await pageB.goto('/');
+      await expectAccessible(pageA);
+      await expectAccessible(pageB);
       expect(await pageA.evaluate(() => typeof RTCPeerConnection === 'function')).toBe(true);
 
       // 1) A founds the private room (stash the live session on the page globalThis so it

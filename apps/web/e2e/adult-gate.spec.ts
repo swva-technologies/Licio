@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The first-entry 18+ gate (SPEC §19.4) against the production build.
-import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 // A browser that has never been asked, and no service worker to answer for the
 // network the first test watches.
@@ -47,15 +46,9 @@ test('keeps a reader under 18 out, and does not remember the answer', async ({ p
 });
 
 test('passes WCAG 2.2 AA on both screens', async ({ page }) => {
-  const scan = async () =>
-    (
-      await new AxeBuilder({ page })
-        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
-        .analyze()
-    ).violations;
   await page.goto('/');
   await expect(page.getByRole('heading', { name: QUESTION })).toBeVisible();
-  expect(await scan()).toEqual([]);
+  await expectAccessible(page);
   await page.getByRole('button', { name: 'I am under 18' }).click();
-  expect(await scan()).toEqual([]);
+  await expectAccessible(page);
 });

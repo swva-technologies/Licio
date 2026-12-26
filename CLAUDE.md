@@ -544,8 +544,9 @@ write for a file the foreground agent may also touch.
   - Unit tests via Vitest (jsdom for web, node for api/packages).
   - A claim over all inputs (monotone, bounded, total, order-independent) is
     a `fast-check` property with a fixed seed.  `fc.assert` is async: await it.
-  - E2E tests via Playwright (Chromium, Firefox, WebKit) with
-    axe-core accessibility assertions.
+  - E2E tests via Playwright (Chromium, Firefox, WebKit).  Import `test` from
+    `e2e/accessible-test.ts`, never from Playwright: it checks each page a test
+    loads with axe-core, and a unit test refuses a suite that does not use it.
   - 80% coverage threshold on lines, functions, branches, statements.
   - Every TanStack Query response validated through zod before cache.
   - Offline tests use `fake-indexeddb/auto` for IndexedDB simulation.

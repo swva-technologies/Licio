@@ -108,6 +108,22 @@ describe.skipIf(!REDIS_URL)('Redis event-pipeline adapters integration (WS-E)', 
       expect(await store.hit('u:m', now + 61_000, 60_000)).toBe(1);
     });
 
+    it('falls back to the conservative limits when Redis cannot give it the count', async () => {
+      if (!redis) return;
+      // Redis answers the ZCARD inside the MULTI with an error and resolves the
+      // rest: the key holds a string, so no sorted-set command can read it.
+      const brokenPrefix = `${prefix}broken:`;
+      await redis.set(`${brokenPrefix}u:m`, 'not a sorted set');
+      const limiter = new IngestRateLimiter(new RedisSlidingWindowStore(redis, brokenPrefix), {
+        perMinute: 4,
+        perHour: 100,
+      });
+      const decisions = [];
+      for (let i = 0; i < 3; i += 1) decisions.push(await limiter.hit('u'));
+      expect(decisions.map((decision) => decision.allowed)).toEqual([true, true, false]);
+      expect(decisions.every((decision) => decision.degraded)).toBe(true);
+    });
+
     it('drives the limiter end to end with exact Retry-After math', async () => {
       if (!redis) return;
       const limiter = new IngestRateLimiter(store, { perMinute: 2, perHour: 100 });
