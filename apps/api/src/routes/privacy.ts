@@ -438,14 +438,17 @@ export function createPrivacyRoutes(resolve: () => IdentityServices = getIdentit
         // an account that is live with a purge still scheduled, or deactivated
         // with nothing scheduled to finish it — and the record belongs with them.
         await services.transact(async (tx) => {
+          // First, so that a sanction being imposed or lifted is not missed by the read.
+          await tx.store.lockAccount(userId);
+          const sanction = await tx.standingSanction(userId);
           await tx.store.setDeletion({
             ...req,
             state: 'cancelled',
             cancelledAt: new Date().toISOString(),
           });
-          // Only the deletion request's own closure is undone: a suspension that
-          // landed during the grace period stays.
-          await tx.store.reactivateIfDeactivated(userId);
+          // Only the deletion request's own closure is undone.  A suspension that landed
+          // during the grace period stays, and a sanction from before the request returns.
+          await tx.store.reopenIfDeactivated(userId, sanction);
           await tx.audit.append({
             actorUserId: userId,
             eventType: 'deletion_cancel',

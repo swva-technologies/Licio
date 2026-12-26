@@ -103,6 +103,9 @@ export interface StoredDeletionRequest {
   completedAt: string | null;
 }
 
+/** The account states that a moderation sanction puts an account in. */
+export type SanctionState = Extract<UserAccountState, 'restricted' | 'suspended'>;
+
 /**
  * The identity data surface the auth/privacy routes depend on.  Every method is
  * async so a database-backed adapter can implement the same contract; the
@@ -124,12 +127,26 @@ export interface IdentityStore {
   getUsersByIds(userIds: readonly string[]): Promise<StoredUser[]>;
   updateUser(userId: string, patch: Partial<StoredUser>, now?: number): Promise<StoredUser | null>;
   /**
-   * COMPARE-AND-SET: reopen an account that its own deletion request closed.
+   * Hold the account until this unit ends, so that a cancelled deletion and a sanction
+   * run one after the other and the second sees what the first did.  Take it before any
+   * read that decides the account state.
+   */
+  lockAccount(userId: string): Promise<void>;
+  /**
+   * COMPARE-AND-SET: reopen an account that its own deletion request closed, into the
+   * state that a standing sanction calls for, or `active` when there is none.
    *
    * `false` ⇒ the account is not `deactivated`: something else (a sanction) closed it
    * since, and cancelling the deletion must not undo that.
    */
-  reactivateIfDeactivated(userId: string): Promise<boolean>;
+  reopenIfDeactivated(userId: string, sanction: SanctionState | null): Promise<boolean>;
+  /**
+   * COMPARE-AND-SET: put an account under a sanction.
+   *
+   * `false` ⇒ the account is closed (`deactivated` or `deleted`), and a sanction must not
+   * reopen it.  The sanction's own record stands, so a cancelled deletion returns to it.
+   */
+  imposeSanction(userId: string, sanction: SanctionState): Promise<boolean>;
   /**
    * COMPARE-AND-SET: end a moderation sanction (`restricted` or `suspended`).
    *
@@ -335,12 +352,29 @@ export class InMemoryIdentityStore implements IdentityStore, InMemoryRollback {
     return updated;
   }
 
-  async reactivateIfDeactivated(userId: string): Promise<boolean> {
+  async lockAccount(): Promise<void> {
+    // One unit runs at a time here, so there is nothing to hold.
+  }
+
+  async reopenIfDeactivated(userId: string, sanction: SanctionState | null): Promise<boolean> {
     const user = this.#users.get(userId);
     if (user?.accountState !== 'deactivated') return false;
     this.#users.set(userId, {
       ...user,
-      accountState: 'active',
+      accountState: sanction ?? 'active',
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  }
+
+  async imposeSanction(userId: string, sanction: SanctionState): Promise<boolean> {
+    const user = this.#users.get(userId);
+    if (!user || user.accountState === 'deactivated' || user.accountState === 'deleted') {
+      return false;
+    }
+    this.#users.set(userId, {
+      ...user,
+      accountState: sanction,
       updatedAt: new Date().toISOString(),
     });
     return true;

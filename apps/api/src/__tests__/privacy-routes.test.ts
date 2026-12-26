@@ -12,6 +12,7 @@ import {
   type RecordingMailer,
   setIdentityServices,
 } from '../identity/services.js';
+import { InMemoryModerationActionStore } from '../moderation/stores.js';
 import { signupCaptcha } from './pow-test-helpers.js';
 
 const CONFIG: IdentityConfig = {
@@ -423,6 +424,56 @@ describe('account deletion lifecycle', () => {
     });
     expect(cancel.status).toBe(200);
     expect((await services.store.getUser(user.userId))?.accountState).toBe('suspended');
+  });
+
+  it('cancelling a deletion returns a sanctioned account to its standing sanction', async () => {
+    const user = await seedUser('shed@example.com', 'sheduser');
+    const actions = new InMemoryModerationActionStore();
+    services.standingSanction = (userId) => actions.standingAccountSanction(userId);
+    const restrict = await actions.insert({
+      actorUserId: null,
+      actorRole: null,
+      action: 'restrict',
+      targetType: 'account',
+      targetId: user.userId,
+      subjectUserId: user.userId,
+      reasonCode: null,
+      duration: null,
+      reviewerNote: null,
+      priorState: 'active',
+      nextState: 'restricted',
+      reversible: true,
+      reverted: false,
+      auditPending: false,
+      linkedActionId: null,
+      caseId: null,
+      coApproverUserId: null,
+      reportIds: [],
+    });
+    await services.store.imposeSanction(user.userId, 'restricted');
+    const app = createApp();
+    const deleteThenCancel = async (): Promise<string | undefined> => {
+      await services.otp.clear();
+      const sid = await login(app, 'shed@example.com');
+      const headers = jsonHeaders(sid);
+      expect(
+        (await app.request('/v1/privacy/delete-account', { method: 'POST', headers })).status,
+      ).toBe(200);
+      const token = (services.mailer as RecordingMailer).notices
+        .filter((n) => n.kind === 'deletion_requested')
+        .at(-1)?.payload?.['cancel_token'];
+      const cancel = await app.request('/v1/privacy/delete-account/cancel', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ token }),
+      });
+      expect(cancel.status).toBe(200);
+      return (await services.store.getUser(user.userId))?.accountState;
+    };
+    expect(await deleteThenCancel()).toBe('restricted');
+    // Once the sanction is lifted, nothing holds the account.
+    await actions.revertIfNotReverted(restrict.actionId);
+    expect(await deleteThenCancel()).toBe('active');
   });
 
   it('stores the cancel token hashed, never as the raw ephemeral-store key', async () => {

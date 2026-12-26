@@ -25,6 +25,7 @@ import {
 } from '@licio/shared';
 import { DAY_MS } from '../events/privacy-gate.js';
 import type { ItemSafetyStateStore, NewStoredEvent } from '../events/stores.js';
+import type { SanctionState } from '../identity/store.js';
 import {
   type AccountActionState,
   type CitedContribution,
@@ -93,7 +94,8 @@ export interface ContentEnforcementDeps {
    *  hides; `null` restores (the boot impl must never clobber a stronger
    *  takedown). */
   setStoryHiddenState?(storyId: string, hiddenState: 'safety' | null): Promise<unknown>;
-  setAccountState(userId: string, accountState: UserAccountState): Promise<unknown>;
+  /** Put the account under a sanction, unless the account is closed. */
+  imposeAccountSanction(userId: string, sanction: SanctionState): Promise<unknown>;
   /** End a sanction.  The account's own pending deletion request, if it has one, keeps
    *  the account closed. */
   liftAccountSanction(userId: string): Promise<unknown>;
@@ -111,7 +113,7 @@ export interface ContentPortDeps extends ContentEnforcementDeps {
   /** WS-J #23: resolve a thread report target → its story owner (or null). */
   getThread?(threadId: string): Promise<{ submittedBy: string | null } | null>;
   /** WS-J #17: whether the account exists (else an action against a deleted
-   *  account would no-op `setAccountState` and fail the notice FK as a 500). */
+   *  account would no-op the sanction and fail the notice FK as a 500). */
   accountExists?(userId: string): Promise<boolean>;
   /** WS-J.2.2d: the reported contribution's body + edit history (or null). */
   getContributionSnapshot?(contributionId: string): Promise<ContributionSnapshotInput | null>;
@@ -197,10 +199,8 @@ function contributionStateFor(state: ContentVisibilityState): 'published' | 'hid
  *  (read + self-service allowed, public contribution denied) — NOT collapsed to
  *  a full suspension; a `ban`'s permanence lives in the action record, so its
  *  coarse account state is `suspended`. */
-function accountStateFor(state: AccountActionState): UserAccountState {
+function accountStateFor(state: Exclude<AccountActionState, 'active'>): SanctionState {
   switch (state) {
-    case 'active':
-      return 'active';
     case 'restricted':
       return 'restricted';
     case 'suspended':
@@ -280,7 +280,7 @@ export function createProductionContentPort(deps: ContentPortDeps): ModerationCo
 
     async applyAccountState(userId, state): Promise<void> {
       if (state === 'active') await deps.liftAccountSanction(userId);
-      else await deps.setAccountState(userId, accountStateFor(state));
+      else await deps.imposeAccountSanction(userId, accountStateFor(state));
     },
 
     async contentSnapshot(targetId, reportTimeIso, contentKind): Promise<ContentSnapshot | null> {

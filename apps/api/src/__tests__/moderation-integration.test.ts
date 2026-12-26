@@ -13,6 +13,7 @@ import { createDbClient, migrationsFolder } from '@licio/db';
 import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DrizzleIdentityStore } from '../identity/drizzle-store.js';
 import {
   DrizzleAccountBlockStore,
   DrizzleAccountMuteStore,
@@ -277,6 +278,85 @@ describe.skipIf(!DB_URL)('WS-J moderation Drizzle adapters (live Postgres)', () 
     expect(await actions.claimAuditPending(held.actionId)).toBe(true);
     expect(await actions.claimAuditPending(held.actionId)).toBe(false);
     expect(await actions.listAuditPending()).toEqual([]);
+  });
+
+  it('actions: the newest standing sanction decides the account state', async () => {
+    const subject = await insertUser('standing');
+    const sanction = (action: string) =>
+      actions.insert({
+        actorUserId: null,
+        actorRole: null,
+        action,
+        targetType: 'account',
+        targetId: subject,
+        subjectUserId: subject,
+        reasonCode: null,
+        duration: null,
+        reviewerNote: null,
+        priorState: 'active',
+        nextState: null,
+        reversible: true,
+        reverted: false,
+        linkedActionId: null,
+        caseId: null,
+        coApproverUserId: null,
+        reportIds: [],
+      });
+    expect(await actions.standingAccountSanction(subject)).toBeNull();
+    const restrict = await sanction('restrict');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const ban = await sanction('ban');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await sanction('shadow'); // sets no account state
+    expect(await actions.standingAccountSanction(subject)).toBe('suspended');
+
+    await actions.revertIfNotReverted(ban.actionId);
+    expect(await actions.standingAccountSanction(subject)).toBe('restricted');
+    await actions.revertIfNotReverted(restrict.actionId);
+    expect(await actions.standingAccountSanction(subject)).toBeNull();
+  });
+
+  it('actions: a cancelled deletion waits for a sanction that is being recorded', async () => {
+    const subject = await insertUser('racing');
+    const identity = new DrizzleIdentityStore(db);
+    await identity.updateUser(subject, { accountState: 'deactivated' });
+    let cancel: Promise<unknown> | undefined;
+    // An appeal's replacement sanction: the account is closed, so its state stays, and the
+    // record that a cancellation must return it to is written after that.
+    await db.transaction(async (tx) => {
+      expect(await new DrizzleIdentityStore(tx).imposeSanction(subject, 'restricted')).toBe(false);
+      cancel = db.transaction(async (other) => {
+        const store = new DrizzleIdentityStore(other);
+        await store.lockAccount(subject);
+        const standing = await new DrizzleModerationActionStore(other).standingAccountSanction(
+          subject,
+        );
+        await store.reopenIfDeactivated(subject, standing);
+      });
+      // Time for the cancellation to read, if nothing held it back.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new DrizzleModerationActionStore(tx).insert({
+        actorUserId: null,
+        actorRole: null,
+        action: 'restrict',
+        targetType: 'account',
+        targetId: subject,
+        subjectUserId: subject,
+        reasonCode: null,
+        duration: null,
+        reviewerNote: null,
+        priorState: 'active',
+        nextState: 'restricted',
+        reversible: true,
+        reverted: false,
+        linkedActionId: null,
+        caseId: null,
+        coApproverUserId: null,
+        reportIds: [],
+      });
+    });
+    await cancel;
+    expect((await identity.getUser(subject))?.accountState).toBe('restricted');
   });
 
   it('actions: listActiveShadowedSubjects (active shadow vs reverted vs non-shadow)', async () => {

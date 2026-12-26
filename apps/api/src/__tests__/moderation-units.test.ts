@@ -26,6 +26,7 @@ import {
   createInMemoryModerationServices,
   type ModerationServices,
 } from '../moderation/services.js';
+import { newestSanctionState } from '../moderation/stores.js';
 import { buildSupportContact } from '../moderation/support.js';
 
 const A = '00000000-0000-4000-8000-00000000000a';
@@ -123,6 +124,46 @@ describe('runModerationTick', () => {
     expect(
       audit.some((r) => r.actorUserId === null && r.linkedActionId === restrict.actionId),
     ).toBe(true);
+  });
+
+  it('keeps an expired restriction standing when the account cannot be restored', async () => {
+    let t = Date.parse('2026-04-01T00:00:00.000Z');
+    let failing = true;
+    const svc = createInMemoryModerationServices({ now: () => t });
+    svc.content = {
+      ...svc.content,
+      async applyAccountState() {
+        if (failing) throw new Error('store down');
+      },
+    };
+    const { actionId } = await svc.actions.insert({
+      actorUserId: null,
+      actorRole: null,
+      action: 'restrict',
+      targetType: 'account',
+      targetId: B,
+      subjectUserId: B,
+      reasonCode: 'MOD_HARASS_001',
+      duration: '1d',
+      reviewerNote: null,
+      priorState: 'active',
+      nextState: 'restricted',
+      reversible: true,
+      reverted: false,
+      linkedActionId: null,
+      caseId: null,
+      coApproverUserId: null,
+      reportIds: [],
+    });
+    t += 2 * 86_400_000;
+    const errors: string[] = [];
+    await runModerationTick(svc, (_err, task) => errors.push(task));
+    expect(errors).toEqual(['account_expiry']);
+    expect((await svc.actions.getById(actionId))?.reverted).toBe(false);
+    // The next tick retries it.
+    failing = false;
+    await runModerationTick(svc);
+    expect((await svc.actions.getById(actionId))?.reverted).toBe(true);
   });
 
   it('writes the audit record of an action a migration recorded, once', async () => {
@@ -348,5 +389,22 @@ describe('notices phrasing', () => {
     });
     expect(view.notice_id).toBe('n1');
     expect(view.reason_code).toBe('MOD_HARASS_001');
+  });
+});
+
+describe('newestSanctionState', () => {
+  const at = (action: string, ms: number) => ({ action, createdAt: new Date(ms).toISOString() });
+
+  it('takes the newest action that sets a state, in any input order', () => {
+    const actions = [at('ban', 1), at('restrict', 2), at('shadow', 3)];
+    expect(newestSanctionState(actions)).toBe('restricted');
+    expect(newestSanctionState([...actions].reverse())).toBe('restricted');
+    expect(newestSanctionState([at('shadow', 1)])).toBeNull();
+  });
+
+  it('takes the stricter of two actions in the same millisecond', () => {
+    const actions = [at('restrict', 1), at('suspend', 1)];
+    expect(newestSanctionState(actions)).toBe('suspended');
+    expect(newestSanctionState([...actions].reverse())).toBe('suspended');
   });
 });

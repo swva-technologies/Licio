@@ -24,6 +24,7 @@ import type {
   StewardRoleId,
 } from '@licio/shared';
 import { isOpenCaseStatus } from '@licio/shared';
+import type { SanctionState } from '../identity/store.js';
 import { type InMemoryRollback, mapRollback } from '../lib/in-memory-rollback.js';
 
 type Clock = () => number;
@@ -382,6 +383,30 @@ export interface ModerationReportStore {
   clear(): Promise<void>;
 }
 
+/**
+ * The state that the newest of `actions` to set one calls for.  Two actions can carry the
+ * same millisecond, and then nothing says which came last: the stricter one decides.
+ */
+export function newestSanctionState(
+  actions: readonly { readonly action: string; readonly createdAt: string }[],
+): SanctionState | null {
+  let newest: { state: SanctionState; at: number } | null = null;
+  for (const { action, createdAt } of actions) {
+    const state =
+      action === 'restrict'
+        ? 'restricted'
+        : action === 'suspend' || action === 'ban'
+          ? 'suspended'
+          : null;
+    if (state === null) continue;
+    const at = Date.parse(createdAt);
+    if (newest === null || at > newest.at || (at === newest.at && state === 'suspended')) {
+      newest = { state, at };
+    }
+  }
+  return newest?.state ?? null;
+}
+
 export interface ModerationActionStore {
   insert(
     record: Omit<ModerationActionRecord, 'actionId' | 'createdAt'>,
@@ -415,6 +440,10 @@ export interface ModerationActionStore {
   /** Active (non-reverted) TEMPORARY account actions (restrict/suspend carrying a
    *  duration) — the auto-expiry sweep computes each one's expiry (WS-J.2.3a). */
   listActiveTemporaryAccountActions(): Promise<ModerationActionRecord[]>;
+  /** The account state that the NEWEST standing (non-reverted) restrict, suspend or ban
+   *  against a user calls for, or `null`.  A ban's coarse state is `suspended`.  Inside a
+   *  transaction the standing actions stay locked, so none is reverted before it commits. */
+  standingAccountSanction(userId: string): Promise<SanctionState | null>;
   /** WS-J.2.3 shadow enforcement: the subset of `userIds` under a STANDING
    *  shadow (`action='shadow'`, `reverted=false`).  The ranking safety filter
    *  consults this to drop a shadowed author's content from ORGANIC feeds while
@@ -1068,6 +1097,9 @@ export class InMemoryModerationActionStore implements ModerationActionStore, InM
           !r.reverted && r.duration !== null && (r.action === 'restrict' || r.action === 'suspend'),
       )
       .map((r) => ({ ...r }));
+  }
+  async standingAccountSanction(userId: string): Promise<SanctionState | null> {
+    return newestSanctionState((await this.listBySubject(userId)).filter((r) => !r.reverted));
   }
   async listActiveShadowedSubjects(userIds: readonly string[]): Promise<Set<string>> {
     if (userIds.length === 0) return new Set();

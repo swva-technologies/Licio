@@ -79,6 +79,10 @@ export function installDataRightsHooks(identity: IdentityServices, deps: DataRig
   identity.exportContributions = (userId) => exportUserContent(ingestion, forum, userId);
   identity.anonymizeContributions = (userId) => anonymizeUserContent(forum, userId);
 
+  // Sanctions (WS-J owns the actions): a cancelled deletion returns the account to the
+  // state that a standing sanction calls for.
+  identity.standingSanction = (userId) => moderation.actions.standingAccountSanction(userId);
+
   // A retention-preference change TIGHTENS existing purge deadlines (never
   // extends them), so disabling collection stops it rather than flipping a UI
   // toggle. Fire-and-forget by contract — the settings write must not fail on a
