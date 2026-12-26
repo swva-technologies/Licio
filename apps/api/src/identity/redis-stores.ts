@@ -9,6 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { sessionRecordSchema } from '@licio/shared';
 import type Redis from 'ioredis';
+import { readCountReply } from '../lib/redis-reply.js';
 import type { EphemeralStore } from './ephemeral-store.js';
 import type { AuthRateLimitStore } from './rate-limit-auth.js';
 import type { SessionStore, StoredSession } from './sessions.js';
@@ -351,9 +352,8 @@ export class RedisAuthRateLimitStore implements AuthRateLimitStore {
       .zcard(k)
       .pexpire(k, windowMs)
       .exec();
-    // ZCARD is the third command; its reply is [err, count].
-    const count = results?.[2]?.[1];
-    return typeof count === 'number' ? count : Number(count ?? 0);
+    // ZCARD is the third command.
+    return readCountReply(results, 2);
   }
 
   async reset(key: string): Promise<void> {
