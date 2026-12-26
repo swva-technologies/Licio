@@ -42,24 +42,31 @@ nothing about the requester is read or stored (§19.1). Scheme
 (ALTCHA-style): `POST /v1/auth/captcha/challenge` mints
 `SHA-256(salt || '.' || N)` for a secret `N ∈ [0, max_number]`, HMAC-signs the
 tuple under the `licio:pow-captcha:v1` domain key (`identity/crypto.ts`), and
-remembers the challenge id in the single-use `EphemeralStore` (the WebAuthn
-challenge pattern — Redis-backed in production). The browser brute-forces `N`
+stores nothing: asking for a puzzle is free, so it must not use up anything other
+people need. The browser brute-forces `N`
 in a Web Worker (`apps/web/src/lib/pow-captcha.ts`, primed while the user
 types, main-thread fallback with cooperative yielding); the server verifies
-with two hashes + one constant-time HMAC compare + one atomic `take`
-(single-use — cheap checks first, so a forged attempt never burns an
+with two hashes + one constant-time HMAC compare + one atomic claim of the
+challenge id in the `EphemeralStore` (Redis-backed in production; single-use —
+cheap checks first, so a forged attempt never burns an
 outstanding challenge). Errors are typed (`captcha_required` /
 `captcha_invalid`) and the client transparently re-solves once.
 
 Difficulty: `SIGNUP_POW_MAX_NUMBER` (validated env; default 40 000 —
 sub-second on desktop; `0` is the LOUD operator opt-out, warned at boot like
 `ALLOW_INSECURE_NULL_MAILER`), scaled ×2/×4/×8 by the identity-free
-process-wide issuance pressure tracker (`SignupPressure`) so bulk
-registration pays more under attack. Tests run the REAL flow at a tiny work
+process-wide pressure tracker (`SignupPressure`), which counts redeemed
+solutions, so bulk registration pays more under attack and asking for puzzles
+raises nobody's cost. Tests run the REAL flow at a tiny work
 factor (`identity/__tests__/pow-captcha.test.ts`,
 `__tests__/signup-captcha.test.ts`; the shared `signupCaptcha` helper solves
 against the live app). SCOPE: sign-up only — the LCAP relay plane's
 no-proof-of-work doctrine (OFFLINE_SPEC §27.4) is untouched.
+
+The platform-wide budget of 120 sign-ups a minute is spent only by a request that
+carries a solved puzzle (`routes/auth-register.ts`), so junk requests cannot use
+it up. A client that solves 120 puzzles a minute still can (DEC-005, owned by
+AB.1).
 
 ## Architecture
 

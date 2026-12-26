@@ -86,6 +86,73 @@ describe('the operator opt-out (SIGNUP_POW_MAX_NUMBER=0) disables the gate clean
   });
 });
 
+describe('one client cannot use up sign-up with requests that cost it nothing', () => {
+  type App = ReturnType<typeof createApp>;
+  const register = (app: App, handle: string, captcha?: unknown) =>
+    app.request('/v1/auth/register', {
+      method: 'POST',
+      headers,
+      body: registerBody(handle, captcha === undefined ? {} : { captcha }),
+    });
+  const solvedSignup = async (app: App, handle: string) =>
+    register(app, handle, await signupCaptcha(app));
+
+  // Each flood is larger than the whole budget (120 a minute).
+  const FLOOD = 400;
+  const flood = (send: () => Response | Promise<Response>) =>
+    Promise.all(Array.from({ length: FLOOD }, send));
+
+  it('survives a flood of requests with no solution, a malformed body or a replayed one', async () => {
+    const app = createApp();
+    const spent = await signupCaptcha(app);
+    expect((await register(app, 'first', spent)).status).toBe(200);
+
+    await flood(() => register(app, 'junk'));
+    await flood(() => register(app, 'junk', spent));
+    await flood(() => app.request('/v1/auth/register', { method: 'POST', headers, body: '{}' }));
+    await flood(() =>
+      app.request('/v1/auth/webauthn/signup/options', { method: 'POST', headers, body: '{}' }),
+    );
+
+    expect((await solvedSignup(app, 'honest')).status).toBe(200);
+  });
+
+  it('survives a flood of puzzle requests, and nobody is given a harder puzzle for it', async () => {
+    const app = createApp();
+    const issued = await flood(() => app.request('/v1/auth/captcha/challenge', { method: 'POST' }));
+    expect(new Set(issued.map((res) => res.status))).toEqual(new Set([200]));
+
+    const solution = await signupCaptcha(app);
+    expect(solution.max_number).toBe(CONFIG.signupPow.maxNumber);
+    expect((await register(app, 'honest', solution)).status).toBe(200);
+  });
+
+  it('still admits at most 120 solved sign-ups a minute, and leaves a refused solution unspent', async () => {
+    const app = createApp();
+    const solutions = await Promise.all(Array.from({ length: 125 }, () => signupCaptcha(app)));
+    const late = await signupCaptcha(app);
+    // An age-refused sign-up costs the budget too, without 125 accounts to make.
+    const statuses = await Promise.all(
+      solutions.map(async (captcha, i) => {
+        const res = await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers,
+          body: registerBody(`child${i}`, { captcha, date_of_birth: '2025-01-01' }),
+        });
+        return res.status;
+      }),
+    );
+    expect(statuses.filter((status) => status === 403)).toHaveLength(120);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(5);
+
+    const refused = await register(app, 'late', late);
+    expect(refused.status).toBe(429);
+    expect(await readError(refused)).toBe('rate_limited');
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(await services.challenges.get(`powcap:redeemed:${late.challenge_id}`)).toBeNull();
+  });
+});
+
 describe('sign-up endpoints demand the proof-of-work', () => {
   it('rejects /register without a captcha (captcha_required) and creates NO user', async () => {
     const app = createApp();
