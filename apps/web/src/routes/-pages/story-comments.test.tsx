@@ -18,6 +18,7 @@ let canGoBack: boolean;
 let search: { root?: string };
 let storyState: {
   isLoading?: boolean;
+  refetch?: () => void;
   data?: {
     story_id?: string;
     content_warnings?: ContentWarning[];
@@ -262,6 +263,23 @@ describe('StoryCommentsPage (dedicated comment page)', () => {
     commentsState = { data: { comments: [comment], anchor: null, next_cursor: null } };
     render(<StoryCommentsPage />);
     expect(screen.queryByText('What it showed.')).toBeNull();
+  });
+
+  it('asks before showing comments when the story, and so its warning, did not load', () => {
+    const refetch = vi.fn();
+    storyState = { refetch };
+    const comment = node('55555555-5555-4555-8555-555555555555', { body: 'What it showed.' });
+    commentsState = { data: { comments: [comment], anchor: null, next_cursor: null } };
+    render(<StoryCommentsPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/cannot tell whether/i);
+    expect(screen.queryByText('What it showed.')).toBeNull();
+    expect(setActiveStory).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show comments' }));
+    expect(screen.getByText('What it showed.')).toBeInTheDocument();
+    expect(setActiveStory).toHaveBeenCalledWith(STORY_ID);
   });
 
   it('renders the focused anchor with breadcrumbs when rooted', () => {

@@ -15,7 +15,7 @@
 import type { CommentItem } from '@licio/shared';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { useSpaFocus } from '../../components/a11y/index.js';
+import { focusMainHeading, useSpaFocus } from '../../components/a11y/index.js';
 import {
   CommentComposer,
   CommentHeader,
@@ -183,8 +183,11 @@ function StoryCommentsContent({
   const navigate = useNavigate();
   const story = useStoryQuery(storyId);
   const warnings = useContentWarning(story.data);
-  // Until the story has answered, whether it carries a warning is not known.
-  const onScreen = !story.isLoading && warnings.length === 0;
+  // Without the story, whether it carries a warning is not known.  Cached comments stay
+  // readable offline, but only once the reader has asked for them.
+  const [shownUnchecked, setShownUnchecked] = useState<string | null>(null);
+  const checked = story.data !== undefined || shownUnchecked === storyId;
+  const onScreen = checked && warnings.length === 0;
 
   // Mark this story the active item so deep-thread reading on THIS dedicated
   // page records the §5.3 reply-depth traversal: CommentNode calls
@@ -350,6 +353,27 @@ function StoryCommentsContent({
           <LoadingState />
         ) : warnings.length > 0 ? (
           <ContentWarningScreen storyId={storyId} warnings={warnings} onLeave={goBack} />
+        ) : !checked && !comments.isError ? (
+          <div className="flex flex-col items-center">
+            <ErrorState
+              title={t('comments.unchecked.title', 'Story unavailable')}
+              description={t(
+                'comments.unchecked.description',
+                'We could not load this story, so we cannot tell whether it carries a content warning.',
+              )}
+              onRetry={() => void story.refetch()}
+              className="pb-4"
+            />
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setShownUnchecked(storyId);
+                window.requestAnimationFrame(() => focusMainHeading());
+              }}
+            >
+              {t('comments.unchecked.show', 'Show comments')}
+            </Button>
+          </div>
         ) : (
           <>
             {story.data ? (
