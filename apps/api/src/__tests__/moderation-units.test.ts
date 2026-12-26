@@ -125,6 +125,46 @@ describe('runModerationTick', () => {
     ).toBe(true);
   });
 
+  it('keeps an expired restriction standing when the account cannot be restored', async () => {
+    let t = Date.parse('2026-04-01T00:00:00.000Z');
+    let failing = true;
+    const svc = createInMemoryModerationServices({ now: () => t });
+    svc.content = {
+      ...svc.content,
+      async applyAccountState() {
+        if (failing) throw new Error('store down');
+      },
+    };
+    const { actionId } = await svc.actions.insert({
+      actorUserId: null,
+      actorRole: null,
+      action: 'restrict',
+      targetType: 'account',
+      targetId: B,
+      subjectUserId: B,
+      reasonCode: 'MOD_HARASS_001',
+      duration: '1d',
+      reviewerNote: null,
+      priorState: 'active',
+      nextState: 'restricted',
+      reversible: true,
+      reverted: false,
+      linkedActionId: null,
+      caseId: null,
+      coApproverUserId: null,
+      reportIds: [],
+    });
+    t += 2 * 86_400_000;
+    const errors: string[] = [];
+    await runModerationTick(svc, (_err, task) => errors.push(task));
+    expect(errors).toEqual(['account_expiry']);
+    expect((await svc.actions.getById(actionId))?.reverted).toBe(false);
+    // The next tick retries it.
+    failing = false;
+    await runModerationTick(svc);
+    expect((await svc.actions.getById(actionId))?.reverted).toBe(true);
+  });
+
   it('writes the audit record of an action a migration recorded, once', async () => {
     const held = await services.actions.insert({
       actorUserId: null,

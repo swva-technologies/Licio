@@ -275,7 +275,10 @@ import { setUserSettingsStore } from './lib/user-settings.js';
 import { getTokenStore, RedisTokenStore, setTokenStore } from './middleware/csrf.js';
 import { notFoundHandler } from './middleware/error-handler.js';
 import { actorQueues } from './moderation/authz.js';
-import { createDrizzleModerationStores } from './moderation/drizzle-moderation-stores.js';
+import {
+  createDrizzleModerationStores,
+  DrizzleModerationActionStore,
+} from './moderation/drizzle-moderation-stores.js';
 import {
   createAutoModerationSink,
   createWsJContributionSafety,
@@ -468,6 +471,8 @@ if (db) {
       work({
         store: new DrizzleIdentityStore(tx),
         audit: new DrizzleAuditStore(tx),
+        standingSanction: (userId) =>
+          new DrizzleModerationActionStore(tx).standingAccountSanction(userId),
         // The §19.3 attention purge, ON THIS TRANSACTION.
         //
         // The WS-E stores live in the same database, so the erasure and the
@@ -1057,7 +1062,7 @@ interface ModerationEnforcementStores {
   safety: () => ItemSafetyStateStore;
   contributions: () => Pick<ContributionStore, 'setModerationState'>;
   stories: () => Pick<StoryStore, 'getById' | 'update' | 'getByCanonicalUrl'>;
-  users: () => Pick<IdentityStore, 'updateUser' | 'liftSanction'>;
+  users: () => Pick<IdentityStore, 'imposeSanction' | 'liftSanction'>;
   /** Run one write so that ITS failure is recoverable, leaving the caller able to
    *  continue.  Autocommit gets that for free — a failed statement is its own aborted
    *  transaction — but inside a unit of work it needs a SAVEPOINT, because Postgres
@@ -1133,7 +1138,7 @@ const moderationEnforcementWritesOver = (
       }
     }
   },
-  setAccountState: (userId, accountState) => stores.users().updateUser(userId, { accountState }),
+  imposeAccountSanction: (userId, sanction) => stores.users().imposeSanction(userId, sanction),
   liftAccountSanction: (userId) => stores.users().liftSanction(userId),
 });
 

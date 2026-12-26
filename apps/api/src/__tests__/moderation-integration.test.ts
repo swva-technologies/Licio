@@ -279,6 +279,48 @@ describe.skipIf(!DB_URL)('WS-J moderation Drizzle adapters (live Postgres)', () 
     expect(await actions.listAuditPending()).toEqual([]);
   });
 
+  it('actions: the newest standing sanction decides the account state', async () => {
+    const subject = await insertUser('standing');
+    const sanction = (action: string) =>
+      actions.insert({
+        actorUserId: null,
+        actorRole: null,
+        action,
+        targetType: 'account',
+        targetId: subject,
+        subjectUserId: subject,
+        reasonCode: null,
+        duration: null,
+        reviewerNote: null,
+        priorState: 'active',
+        nextState: null,
+        reversible: true,
+        reverted: false,
+        linkedActionId: null,
+        caseId: null,
+        coApproverUserId: null,
+        reportIds: [],
+      });
+    expect(await actions.standingAccountSanction(subject)).toBeNull();
+    const restrict = await sanction('restrict');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const ban = await sanction('ban');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await sanction('shadow'); // sets no account state
+    expect(await actions.standingAccountSanction(subject)).toBe('suspended');
+
+    // A revert that is committing is waited for, and its action no longer counts.
+    let read: Promise<unknown> | undefined;
+    await db.transaction(async (tx) => {
+      await new DrizzleModerationActionStore(tx).revertIfNotReverted(ban.actionId);
+      read = actions.standingAccountSanction(subject);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(await read).toBe('restricted');
+    await actions.revertIfNotReverted(restrict.actionId);
+    expect(await actions.standingAccountSanction(subject)).toBeNull();
+  });
+
   it('actions: listActiveShadowedSubjects (active shadow vs reverted vs non-shadow)', async () => {
     const steward = await insertUser('shdwstew');
     const shadowed = await insertUser('shadowsub');

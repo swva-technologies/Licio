@@ -52,6 +52,7 @@ import type { JobLeaseStore } from './job-lease.js';
 import { ROLES, type Role } from './rbac.js';
 import type {
   IdentityStore,
+  SanctionState,
   StoredDeletionRequest,
   StoredExportJob,
   StoredUser,
@@ -247,12 +248,27 @@ export class DrizzleIdentityStore implements IdentityStore {
     return rows.map((row) => rowToUser(row));
   }
 
-  async reactivateIfDeactivated(userId: string): Promise<boolean> {
+  async reopenIfDeactivated(userId: string, sanction: SanctionState | null): Promise<boolean> {
     if (!isUuid(userId)) return false;
     const rows = await this.#db
       .update(users)
-      .set({ accountState: 'active' })
+      .set({ accountState: sanction ?? 'active' })
       .where(and(eq(users.userId, userId), eq(users.accountState, 'deactivated')))
+      .returning({ userId: users.userId });
+    return rows.length > 0;
+  }
+
+  async imposeSanction(userId: string, sanction: SanctionState): Promise<boolean> {
+    if (!isUuid(userId)) return false;
+    const rows = await this.#db
+      .update(users)
+      .set({ accountState: sanction })
+      .where(
+        and(
+          eq(users.userId, userId),
+          inArray(users.accountState, ['active', 'restricted', 'suspended']),
+        ),
+      )
       .returning({ userId: users.userId });
     return rows.length > 0;
   }

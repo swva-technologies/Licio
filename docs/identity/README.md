@@ -249,6 +249,10 @@ double-submit token).
   chokepoint denies a suspended/deleted account a session even after a valid
   credential proof; a deactivated-in-grace account gets a session restricted to
   the deletion status/cancel routes (the no-email recovery path).
+- **Deletion sheds no sanction** — cancelling a deletion returns the account to
+  the state its newest standing sanction calls for (`standingAccountSanction`),
+  and to `active` only when none stands.  A sanction never reopens an account
+  that is closed by its own deletion request, and lifting one does not either.
 - **No mail bombing** — every email-sending path (login codes, duplicate
   registration/add notices) sits behind a uniform per-mailbox issuance cooldown
   with byte-identical responses, preserving anti-enumeration.

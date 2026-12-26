@@ -40,7 +40,7 @@ function contentDeps(over: Partial<ContentPortDeps> = {}): ContentPortDeps {
         : null,
     getContribution: async (id) => (id === CONTRIB ? { userId: AUTHOR } : null),
     setContributionModerationState: vi.fn(async () => undefined),
-    setAccountState: vi.fn(async () => undefined),
+    imposeAccountSanction: vi.fn(async () => undefined),
     liftAccountSanction: vi.fn(async () => undefined),
     now: () => 1_700_000_000_000,
     ...over,
@@ -181,21 +181,23 @@ describe('production content port', () => {
   });
 
   it('account action writes the coarse WS-D account state (restrict is its own state)', async () => {
-    const setAccountState = vi.fn(async () => undefined);
+    const imposeAccountSanction = vi.fn(async () => undefined);
     const liftAccountSanction = vi.fn(async () => undefined);
-    const port = createProductionContentPort(contentDeps({ setAccountState, liftAccountSanction }));
+    const port = createProductionContentPort(
+      contentDeps({ imposeAccountSanction, liftAccountSanction }),
+    );
     // A `restrict` is NOT collapsed to a suspension — it maps to `restricted`.
     await port.applyAccountState(AUTHOR, 'restricted', null);
-    expect(setAccountState).toHaveBeenCalledWith(AUTHOR, 'restricted');
+    expect(imposeAccountSanction).toHaveBeenCalledWith(AUTHOR, 'restricted');
     // A ban's permanence lives in the action record; the coarse state is suspended.
     await port.applyAccountState(AUTHOR, 'banned', null);
-    expect(setAccountState).toHaveBeenCalledWith(AUTHOR, 'suspended');
+    expect(imposeAccountSanction).toHaveBeenCalledWith(AUTHOR, 'suspended');
     await port.applyAccountState(AUTHOR, 'suspended', null);
-    expect(setAccountState).toHaveBeenCalledWith(AUTHOR, 'suspended');
+    expect(imposeAccountSanction).toHaveBeenCalledWith(AUTHOR, 'suspended');
     await port.applyAccountState(AUTHOR, 'active', null);
     // Lifting is not a blind write of `active`: a pending deletion keeps the account closed.
     expect(liftAccountSanction).toHaveBeenCalledWith(AUTHOR);
-    expect(setAccountState).toHaveBeenCalledTimes(3);
+    expect(imposeAccountSanction).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -509,7 +509,7 @@ async function matchCase(
 /** The scope a revert must be serialised within — the set its reversal-integrity scan
  *  reads.  Content actions scan BY TARGET, account sanctions BY SUBJECT; anything else
  *  scans nothing and only needs to not collide, so it takes its own action's scope. */
-function revertScopeKey(original: ModerationActionRecord): string {
+export function revertScopeKey(original: ModerationActionRecord): string {
   if (
     CONTENT_ACTIONS.has(original.action as ConsoleAction) &&
     original.targetType === 'content' &&

@@ -24,7 +24,7 @@ import { createLocalSecretBox, type SecretBox } from './secrets.js';
 import type { AlertTransports } from './security-alerts.js';
 import { InMemorySessionStore, type SessionStore } from './sessions.js';
 import type { SiweConfig } from './siwe.js';
-import { type IdentityStore, InMemoryIdentityStore } from './store.js';
+import { type IdentityStore, InMemoryIdentityStore, type SanctionState } from './store.js';
 import type { WebAuthnConfig } from './webauthn.js';
 
 export interface IdentityConfig {
@@ -180,6 +180,12 @@ export interface IdentityTx {
   /** The audit append, bound to the SAME handle as the writes above. */
   readonly audit: AuditStore;
   /**
+   * The state that the user's standing moderation sanction calls for, read on this
+   * handle, or `null`.  WS-J owns the actions; a cancelled deletion reads them because
+   * the deletion request overwrote the account state that they had set.
+   */
+  readonly standingSanction: (userId: string) => Promise<SanctionState | null>;
+  /**
    * The §19.3 attention purge, bound to THIS handle.
    *
    * Erasing attention history is the one identity action whose durable change
@@ -271,6 +277,8 @@ export interface IdentityServices {
     personalizationEnabled: boolean;
     retention: string;
   }) => void;
+  /** WS-J: the in-memory unit's {@link IdentityTx.standingSanction} (default none). */
+  standingSanction?: (userId: string) => Promise<SanctionState | null>;
   /** Attention-history purge (WS-E owns the store); returns the rows removed. */
   purgeAttention?: (userId: string, mode: 'delete' | 'reset') => Promise<number>;
   /** WS-C client-state purge on hard deletion: push subscriptions +
@@ -385,6 +393,7 @@ export function createInMemoryIdentityServices(config: IdentityConfig): Identity
       get audit(): AuditStore {
         return services.audit;
       },
+      standingSanction: (userId) => services.standingSanction?.(userId) ?? Promise.resolve(null),
       // In-memory: the same hook, run inside the unit so the ORDER holds (the
       // record is appended first, and a failing purge aborts it). It is NOT the
       // full guarantee — the WS-E in-memory stores register no rollback, so a

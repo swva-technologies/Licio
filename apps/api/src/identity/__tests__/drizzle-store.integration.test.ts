@@ -154,11 +154,31 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
   it('reopens only an account that is deactivated', async () => {
     const { userId } = await store.createUser(userInput());
     await store.updateUser(userId, { accountState: 'suspended' });
-    expect(await store.reactivateIfDeactivated(userId)).toBe(false);
+    expect(await store.reopenIfDeactivated(userId, null)).toBe(false);
     expect((await store.getUser(userId))?.accountState).toBe('suspended');
     await store.updateUser(userId, { accountState: 'deactivated' });
-    expect(await store.reactivateIfDeactivated(userId)).toBe(true);
+    expect(await store.reopenIfDeactivated(userId, null)).toBe(true);
     expect((await store.getUser(userId))?.accountState).toBe('active');
+  });
+
+  it('reopens an account into the state of its standing sanction', async () => {
+    const { userId } = await store.createUser(userInput());
+    await store.updateUser(userId, { accountState: 'deactivated' });
+    expect(await store.reopenIfDeactivated(userId, 'restricted')).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('restricted');
+  });
+
+  it('imposes a sanction on an open account only', async () => {
+    const { userId } = await store.createUser(userInput());
+    for (const sanction of ['restricted', 'suspended'] as const) {
+      expect(await store.imposeSanction(userId, sanction)).toBe(true);
+      expect((await store.getUser(userId))?.accountState).toBe(sanction);
+    }
+    for (const closed of ['deactivated', 'deleted'] as const) {
+      await store.updateUser(userId, { accountState: closed });
+      expect(await store.imposeSanction(userId, 'restricted')).toBe(false);
+      expect((await store.getUser(userId))?.accountState).toBe(closed);
+    }
   });
 
   it('lifts a sanction, but leaves an account closed while its deletion is pending', async () => {
@@ -204,7 +224,7 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     await db.transaction(async (tx) => {
       const inTx = new DrizzleIdentityStore(tx);
       await inTx.setDeletion({ ...deletion, state: 'cancelled' });
-      expect(await inTx.reactivateIfDeactivated(userId)).toBe(false);
+      expect(await inTx.reopenIfDeactivated(userId, null)).toBe(false);
       lift = store.liftSanction(userId);
       // Time for the lift to reach the row this transaction holds.
       await new Promise((resolve) => setTimeout(resolve, 200));

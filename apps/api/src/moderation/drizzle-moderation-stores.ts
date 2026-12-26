@@ -53,6 +53,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { DrizzlePwattConfigStore } from '../events/drizzle-event-stores.js';
+import type { SanctionState } from '../identity/store.js';
 import { keysetAfterRow } from '../lib/keyset.js';
 import { isUniqueViolation, uniqueViolationConstraint } from '../lib/pg-errors.js';
 import { appendAudit } from './audit.js';
@@ -84,7 +85,7 @@ import type {
   ReviewerStatusRecord,
   ReviewerStatusStore,
 } from './stores.js';
-import { DuplicateAuditKeyError } from './stores.js';
+import { DuplicateAuditKeyError, newestSanctionState } from './stores.js';
 import type { ModerationTransactor, ModerationTx } from './transactor.js';
 
 /** Binds the enforcement writes to one executor (see `ModerationTx.content`). */
@@ -830,6 +831,24 @@ export class DrizzleModerationActionStore implements ModerationActionStore {
         ),
       );
     return rows.map(mapAction);
+  }
+
+  async standingAccountSanction(userId: string): Promise<SanctionState | null> {
+    // `FOR SHARE` on ALL of them and no LIMIT: a revert that is committing drops its row
+    // from this result, and a LIMIT taken before that would come back empty.
+    const rows = await this.#db
+      .select({ action: moderationActions.action })
+      .from(moderationActions)
+      .where(
+        and(
+          eq(moderationActions.subjectUserId, userId),
+          eq(moderationActions.reverted, false),
+          inArray(moderationActions.action, ['restrict', 'suspend', 'ban']),
+        ),
+      )
+      .orderBy(desc(moderationActions.createdAt))
+      .for('share');
+    return newestSanctionState(rows);
   }
 
   async listActiveShadowedSubjects(userIds: readonly string[]): Promise<Set<string>> {

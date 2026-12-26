@@ -10,7 +10,7 @@ import type { ConsoleAction } from '@licio/shared';
 import { OPEN_CASE_STATUSES } from '@licio/shared';
 import { DAY_MS } from '../events/privacy-gate.js';
 import type { JobLeaseStore } from '../identity/job-lease.js';
-import { accountStateFor, parseDurationDays, restoreStateFrom } from './actions.js';
+import { accountStateFor, parseDurationDays, restoreStateFrom, revertScopeKey } from './actions.js';
 import type { ModerationServices } from './services.js';
 
 export type ModerationSchedulerTask =
@@ -88,37 +88,36 @@ export async function runModerationTick(
       const days = parseDurationDays(action.duration ?? undefined);
       if (days === null) continue;
       if (Date.parse(action.createdAt) + days * DAY_MS > nowMs) continue;
-      if (action.subjectUserId !== null) {
-        // Restore the account BEFORE marking the action reverted: a transient
-        // restore failure then leaves the action active for a later tick to
-        // retry, rather than skipping it forever with the account still
-        // sanctioned.  By SUBJECT, not target (an account sanction from a content
-        // case has the content as its target); EXCLUDE this action by id since it
-        // is not yet marked reverted.
-        const stillSanctioned = (await services.actions.listBySubject(action.subjectUserId)).some(
-          (a) =>
-            a.actionId !== action.actionId &&
-            !a.reverted &&
-            // Only WS-D-state-writing sanctions block the restore — `shadow` maps
-            // to no account state, so it must not keep the account sanctioned.
-            accountStateFor(a.action as ConsoleAction) !== null,
-        );
-        if (!stillSanctioned) {
-          // Restore the TRUE prior state (e.g. `restricted`), not always `active`.
-          await services.content.applyAccountState(
-            action.subjectUserId,
-            restoreStateFrom(action.priorState),
-            null,
-          );
-        }
-      }
-      // ONE UNIT: the compare-and-set that claims the lift, and the audit row for it.
+      // ONE UNIT: the compare-and-set that claims the lift, the restored account state, and
+      // the audit row.  A failed restore rolls the claim back, so a later tick retries it.
+      // The state must not be restored ahead of the claim: a deletion cancelled between
+      // the two would read the sanction as standing and return the account to it for good.
       //
       // COMPARE-AND-SET, not a blind write.  The distributed lease keeps two SWEEPS
       // apart and says nothing about a steward reverting the same action mid-sweep —
       // both used to succeed, and the append-only trail recorded one reversal twice.
       const claimed = await services.transactor.run(async (tx) => {
+        await tx.lockRevertScope(revertScopeKey(action));
         if ((await tx.actions.revertIfNotReverted(action.actionId)) === null) return false;
+        if (action.subjectUserId !== null) {
+          // By SUBJECT, not target (an account sanction from a content case has the
+          // content as its target).  Only WS-D-state-writing sanctions block the restore:
+          // `shadow` maps to no account state, so it must not keep the account sanctioned.
+          const stillSanctioned = (await tx.actions.listBySubject(action.subjectUserId)).some(
+            (a) =>
+              a.actionId !== action.actionId &&
+              !a.reverted &&
+              accountStateFor(a.action as ConsoleAction) !== null,
+          );
+          if (!stillSanctioned) {
+            // Restore the TRUE prior state (e.g. `restricted`), not always `active`.
+            await tx.content.applyAccountState(
+              action.subjectUserId,
+              restoreStateFrom(action.priorState),
+              null,
+            );
+          }
+        }
         await tx.audit({
           actorUserId: null,
           actorRole: null,
