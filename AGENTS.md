@@ -904,6 +904,10 @@ longer excuses anything.
 
 ## Pull request authoring policy (ABSOLUTE)
 
+**Use the template** (`.github/pull_request_template.md`), including when the
+PR is opened through the API, which does not fill it in.  "Claims introduced or
+changed" is never dropped: write "None." when it is empty.
+
 **Forbidden in PR summaries / descriptions / bodies:** session URLs
 of the shape `https://claude.ai/code/session_*` (or any equivalent
 agent-harness session permalink).

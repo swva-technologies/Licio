@@ -68,6 +68,9 @@ security gates are mandatory, not advisory:
 
 **Merge constraints:**
 - Every change reaches `main` through a pull request — direct pushes are blocked
+- The description follows `.github/pull_request_template.md`.  Its section "Claims
+  introduced or changed" gives each theorem, hypothesis or threshold in full, with
+  the witness that satisfies it or the test that fails without it
 - Branches must be up to date with `main` before merging
 - Every review conversation must be resolved before merging
 - Force-pushes to `main` are blocked; deletion of `main` is blocked
