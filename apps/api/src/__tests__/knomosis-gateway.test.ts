@@ -183,7 +183,7 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
 });
 
 describe('HttpKnomosisGateway', () => {
-  const INFO = { contractVersion: '0.14.42', deploymentId: 'aa' };
+  const INFO = { contractVersion: '0.14.64', deploymentId: 'aa' };
   type Call = { path: string; init: RequestInit | undefined };
 
   /** A client of a gateway that answers `/v1/info` with `info` and the rest with `answer`. */
@@ -196,7 +196,7 @@ describe('HttpKnomosisGateway', () => {
     const gw = new HttpKnomosisGateway({
       baseUrl: 'http://gw/',
       bearerToken: 'secret',
-      expected: { contractVersion: '0.14.42', deploymentId: 'aa' },
+      expected: { contractVersion: '0.14.64', deploymentId: 'aa' },
       fetchImpl: async (input, init) => {
         const url = new URL(String(input));
         calls.push({ path: url.pathname + url.search, init });

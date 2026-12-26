@@ -108,13 +108,12 @@ in-memory harness for race-condition reproduction.
 ## Area 3 — contract and L2 interactions
 
 Licio does not tail L1 directly: the L1 bridge,
-state-root submission, deposit/withdrawal, dispute/fault-proof, and sequencer
-staking surfaces live in the pinned Knomosis deployment, mediated by the
+the inbox, state claims and their refuter, withdrawals and sequencer bonds live in the pinned Knomosis deployment, mediated by the
 gateway. This area is therefore split:
 
 1. **Upstream contract audit** — the Solidity settlement layer and Rust
    runtime at the pinned commit: bridge fund theft, state-root manipulation,
-   fault-proof gaming, withdrawal-delay exploitation, sequencer compromise
+   refutation gaming, withdrawal-delay exploitation, sequencer compromise
    (threat model WS-L.1.2a), and Lean→Solidity/Rust mirroring fidelity
    (WS-L.1.1d cross-stack fixtures). Firms need the Knomosis repository at
    the commit recorded in `pin.config.json` (`toolchains`,
@@ -171,8 +170,8 @@ real execution path bleed, readiness-gate bypass, commingling, freeze evasion.
 | `apps/api/src/knomosis/killswitch.ts` | The `treasury_execution` switch reaches the hot path with no cache TTL |
 | `packages/db/src/schema/knomosis-gateway.ts` | Sim-treasury and governance-audit persistence; append-only audit log |
 
-Real multisig/timelock **execution** lives in the Knomosis contracts and is
-audited under area 3; the Licio-side kernel is the law-pack precondition
+A real vote, its delay and its payout run in the Knomosis ledger, and are audited
+under area 3; the Licio-side kernel is the law-pack precondition
 enforcer the agent and gateway cannot route around (SPEC §17.6: the kernel
 rejects any transition lacking proof, regardless of prompt or behavior). The
 auditors should specifically attempt to construct a treasury action the
@@ -260,7 +259,7 @@ on any of:
 4. **Typed-data or gateway contract version bump** —
    `KNOMOSIS_TYPED_DATA_REGISTRY_VERSION`
    (`packages/shared/src/knomosis/typed-data.ts`) or the pinned
-   `gateway_contract_version` (currently 0.14.42, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
+   `gateway_contract_version` (currently 0.14.64, the Knomosis release whose `docs/api/gateway.openapi.yaml` Licio consumes): both change what users sign
    or how verdicts are interpreted.
 5. **Custody model change** — leaving the non-custodial connector model
    (§17.10) re-opens the full scope.
@@ -277,7 +276,7 @@ must land in at least one audit area:
 
 | Threat model | Vectors (abridged) | Audit area(s) |
 |---|---|---|
-| WS-L.1.2a — L1 bridge | bridge fund theft, state-root manipulation, censorship, sequencer compromise, fault-proof gaming, withdrawal-delay exploitation | 3 (contracts + pin trust); 4 (monitoring reaches Licio via the event stream); 6 (divergence backstop) |
+| WS-L.1.2a — L1 bridge | bridge fund theft, state-root manipulation, censorship, sequencer compromise, refutation gaming, withdrawal-delay exploitation | 3 (contracts + pin trust); 4 (monitoring reaches Licio via the event stream); 6 (divergence backstop) |
 | WS-L.1.2b — Rust runtime and wallet signatures | runtime memory corruption, event replay, signature forgery, nonce reuse, domain-separator mismatch, blind signing, wallet-drainer phishing, multisig key compromise | 1 (signature flows, preview, phishing simulation); 3 (Rust runtime at pin); 2 (nonce/idempotency server side) |
 | WS-L.1.2c — treasury, indexer, law-pack registry | treasury drain via authorization bypass, timelock circumvention, freeze evasion, commingling, reorg double-spend, indexer desync/phantom balances, law-pack poisoning, hash-commitment forgery | 5 (kernel + law-pack + readiness); 4 (ingest/reorg); 6 (desync detection); cross-cutting (schema isolation forbids commingling joins) |
 | WS-L.1.2d — gateway, reconciliation, cross-chain replay | preflight bypass, idempotency-key collision, nonce reuse, gateway desync, reconciliation false negative, cross-chain replay | 2 (preflight/submit/idempotency/anti-replay); 6 (false-negative bar); 1 (chain-ID + `verifyingContract` + `deploymentId` binding in every signed struct) |

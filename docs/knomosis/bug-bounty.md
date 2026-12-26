@@ -84,7 +84,7 @@ reproduced and triaged against a concrete artifact.
   (address, chain ID, manifest hash, confirmation depth, reversibility
   wording), and any way to make Licio accept, forward, or reconcile an
   action against an unpinned or spoofed contract.
-- The L1 bridge, state-root, deposit/withdrawal, dispute, and fault-proof
+- The L1 bridge, inbox, state-claim, refutation, withdrawal, and exit
   behavior of the pinned Knomosis deployment are in scope insofar as a
   finding lets an attacker move Licio-treasury or user funds, or corrupt
   Licio's view of settled state. Vulnerabilities in the upstream Knomosis

@@ -100,8 +100,8 @@ connector** custody model (SPEC §17.10) and the K0–K5 staged rollout
 | Layer | Owner | Contents | Licio's binding artifact |
 |---|---|---|---|
 | Formal kernel | Knomosis | Law definitions, transition preconditions, invariant preservation, replay, legality evidence | Fixture-corpus CI gate (WS-L.1.1d); pinned commit in `pin.config.json` |
-| Solidity settlement | Knomosis | L1 bridge, deposit/withdrawal, state-root, dispute/fault-proof, sequencer staking, migration | `l1_bridge_address` + `contract_manifest_hash` pins (`apps/api/src/knomosis/pin.ts`, fail-closed zod validation at boot); contract allowlist in preflight |
-| Rust runtime | Knomosis | Host adapter, L1 event ingestion, storage/indexing, fault-proof observation, networking; fronted by `knomosis-gateway` | `gateway.ts` (verdict/standing/event client, zod on every response), `ingest.ts` (cursor ingestion), `reconciliation.ts` |
+| Solidity settlement | Knomosis | L1 bridge, inbox, state claims and their refuter, withdrawals, sequencer bonds, exit | `l1_bridge_address` + `contract_manifest_hash` pins (`apps/api/src/knomosis/pin.ts`, fail-closed zod validation at boot); contract allowlist in preflight |
+| Rust runtime | Knomosis | Host adapter, L1 event ingestion, storage/indexing, watching claims, networking; fronted by `knomosis-gateway` | `gateway.ts` (verdict/standing/event client, zod on every response), `ingest.ts` (cursor ingestion), `reconciliation.ts` |
 | Licio application | Licio | Rooms, charters, proposals, treasuries, bounties, grants, payment intents, wallet UX, compliance checks, ranking separation | `apps/api/src/knomosis/*`, `apps/api/src/routes/{wallet,knomosis,room-governance}.ts`, `packages/shared/src/knomosis/*`, `packages/db/src/schema/knomosis-gateway.ts` (migration 0059) |
 
 "Knomosis L2" in Licio documents means the deployable integration
@@ -259,7 +259,7 @@ never silently accepted.
 |---|---|---|---|
 | A1 | L2 block time and soft-confirmation latency are low enough for interactive preflight→sign→submit UX | Users abandon signed actions; retry storms | Measured twice on the pinned deployment → memo (WS-L.1.1b-1); tolerance documented |
 | A2 | Finality timing is bounded and observable via the gateway event stream | `finalized` shown prematurely; double-spend-style UX deception | Memo measurement; the §23.5 state machine only advances on gateway events (`VALID_SUBMISSION_TRANSITIONS`, `apps/api/src/knomosis/submission.ts`; transition tests WS-L.3.2b) |
-| A3 | L1 challenge / fault-proof window duration matches the reversibility statements shown before signing | Users misinformed about irreversibility (consumer-protection failure) | Memo measurement → per-action `reversibility` strings in `pin.config.json`; WS-L.2.6a test asserts preview wording matches the memo, never guessed at the call site (`packages/shared/src/knomosis/preview.ts`) |
+| A3 | The time an L1 claim can be refuted matches the reversibility statements shown before signing | Users misinformed about irreversibility (consumer-protection failure) | Memo measurement → per-action `reversibility` strings in `pin.config.json`; WS-L.2.6a test asserts preview wording matches the memo, never guessed at the call site (`packages/shared/src/knomosis/preview.ts`) |
 | A4 | Withdrawal delay is bounded and survivable during incidents | Stranded-funds expectations during a freeze | Memo measurement; treasury freeze/incident runbook (WS-L.3.5, WS-O) references the measured delay |
 | A5 | Supported tokens match the accepted-assets policy | Deposits in unsupported assets lost or stuck | Memo enumeration; preflight caps step rejects off-list assets (WS-L.3.1a, `apps/api/src/knomosis/preflight.ts`) |
 | A6 | Per-action cost is compatible with §17.7 action budgets | Budget economics collapse; fee shocks in previews | Memo measurement → preview `estimated network fee` field (WS-L.2.6a); gateway `GET /v1/info` config echoes (`actionCost`, `freeTier`) monitored for drift |

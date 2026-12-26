@@ -4,7 +4,7 @@
 |---|---|
 | Task | WS-L.1.2d |
 | Status | reviewed draft |
-| Date | 2026-07-06, revised 2026-12-24 for gateway contract 0.14.42 |
+| Date | 2026-07-06, revised 2026-12-26 for gateway contract 0.14.64 |
 | Spec refs | SPEC §17 (hard boundaries), §19.5, §22.2, §23.4/§23.5, §25.6, §30.7 (K0/K2) |
 | Feeds | WS-L.3.1a–c (preflight/submit), WS-L.3.4a–b (reconciliation) |
 

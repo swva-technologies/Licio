@@ -13,7 +13,7 @@
 This document threat-models two surfaces of the Licio–Knomosis integration:
 
 1. **The Knomosis Rust runtime layer** (SPEC §17.2: host adapter, L1 event
-   ingestion, storage/indexing, fault-proof observation, networking) *as Licio
+   ingestion, storage/indexing, watching claims, networking) *as Licio
    consumes it*. Under the pinned gateway contract
    (`apps/api/src/knomosis/pin.config.json`, `gateway_contract_version`), Licio
    never speaks to the runtime directly: every interaction is mediated by the
