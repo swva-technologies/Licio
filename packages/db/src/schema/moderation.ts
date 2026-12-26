@@ -185,6 +185,9 @@ export const moderationActions = pgTable(
       onDelete: 'set null',
     }),
     reportIds: jsonb('report_ids').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** A migration recorded this action and could not write its audit record, whose MAC
+     *  needs the server's key; the maintenance tick appends it and clears this. */
+    auditPending: boolean('audit_pending').notNull().default(false),
     createdAt: instant('created_at').notNull().defaultNow(),
   },
   (t) => [

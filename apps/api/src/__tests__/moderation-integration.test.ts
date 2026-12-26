@@ -251,6 +251,34 @@ describe.skipIf(!DB_URL)('WS-J moderation Drizzle adapters (live Postgres)', () 
     expect((await actions.listBySubject(subject))[0]?.actionId).toBe(a.actionId);
   });
 
+  it('actions: the audit record a migration owes is claimed once', async () => {
+    const subject = await insertUser('held');
+    const held = await actions.insert({
+      actorUserId: null,
+      actorRole: null,
+      action: 'suspend',
+      targetType: 'account',
+      targetId: subject,
+      subjectUserId: subject,
+      reasonCode: null,
+      duration: null,
+      reviewerNote: 'held',
+      priorState: 'active',
+      nextState: 'suspended',
+      reversible: true,
+      reverted: false,
+      linkedActionId: null,
+      caseId: null,
+      coApproverUserId: null,
+      reportIds: [],
+      auditPending: true,
+    });
+    expect((await actions.listAuditPending()).map((a) => a.actionId)).toEqual([held.actionId]);
+    expect(await actions.claimAuditPending(held.actionId)).toBe(true);
+    expect(await actions.claimAuditPending(held.actionId)).toBe(false);
+    expect(await actions.listAuditPending()).toEqual([]);
+  });
+
   it('actions: listActiveShadowedSubjects (active shadow vs reverted vs non-shadow)', async () => {
     const steward = await insertUser('shdwstew');
     const shadowed = await insertUser('shadowsub');

@@ -125,6 +125,39 @@ describe('runModerationTick', () => {
     ).toBe(true);
   });
 
+  it('writes the audit record of an action a migration recorded, once', async () => {
+    const held = await services.actions.insert({
+      actorUserId: null,
+      actorRole: null,
+      action: 'suspend',
+      targetType: 'account',
+      targetId: B,
+      subjectUserId: B,
+      reasonCode: null,
+      duration: null,
+      reviewerNote: 'held',
+      priorState: 'active',
+      nextState: 'suspended',
+      reversible: true,
+      reverted: false,
+      linkedActionId: null,
+      caseId: null,
+      coApproverUserId: null,
+      reportIds: [],
+      auditPending: true,
+    });
+    await runModerationTick(services);
+    await runModerationTick(services);
+    const records = await services.audit.list({ action: 'suspend', limit: 5 });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      linkedActionId: held.actionId,
+      subjectUserId: B,
+      nextState: 'suspended',
+    });
+    expect(records[0]?.integrityHash).not.toBeNull();
+  });
+
   it('routes every task failure to the error sink without throwing', async () => {
     const errs: ModerationSchedulerTask[] = [];
     services.reloadConfig = async () => {

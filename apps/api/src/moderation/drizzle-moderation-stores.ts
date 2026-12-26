@@ -720,6 +720,7 @@ export class DrizzleModerationActionStore implements ModerationActionStore {
         caseId: record.caseId,
         coApproverUserId: record.coApproverUserId,
         reportIds: record.reportIds,
+        auditPending: record.auditPending ?? false,
       })
       .returning();
     const row = rows[0];
@@ -778,6 +779,25 @@ export class DrizzleModerationActionStore implements ModerationActionStore {
       .where(eq(moderationActions.subjectUserId, userId))
       .orderBy(desc(moderationActions.createdAt));
     return rows.map(mapAction);
+  }
+
+  async listAuditPending(): Promise<ModerationActionRecord[]> {
+    const rows = await this.#db
+      .select()
+      .from(moderationActions)
+      .where(eq(moderationActions.auditPending, true));
+    return rows.map(mapAction);
+  }
+
+  async claimAuditPending(actionId: string): Promise<boolean> {
+    const rows = await this.#db
+      .update(moderationActions)
+      .set({ auditPending: false })
+      .where(
+        and(eq(moderationActions.actionId, actionId), eq(moderationActions.auditPending, true)),
+      )
+      .returning({ actionId: moderationActions.actionId });
+    return rows.length > 0;
   }
 
   async listActiveByTarget(

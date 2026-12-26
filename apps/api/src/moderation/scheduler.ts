@@ -17,6 +17,7 @@ export type ModerationSchedulerTask =
   | 'lease'
   | 'config_reload'
   | 'mute_expiry'
+  | 'pending_audit'
   | 'account_expiry'
   | 'submission_prune'
   | 'queue_metrics';
@@ -45,6 +46,35 @@ export async function runModerationTick(
     }
   } catch (err) {
     onError(err, 'mute_expiry');
+  }
+
+  try {
+    // An action recorded by a migration has no audit record yet: the record is a keyed
+    // link in the chain, and a migration does not hold the key.  Claim and append in one
+    // unit, so that each action gets exactly one.  First, so that its record precedes
+    // the record of a lift.
+    for (const action of await services.actions.listAuditPending()) {
+      await services.transactor.run(async (tx) => {
+        if (!(await tx.actions.claimAuditPending(action.actionId))) return;
+        await tx.audit({
+          actorUserId: null,
+          actorRole: null,
+          action: action.action,
+          caseId: action.caseId,
+          reasonCode: action.reasonCode,
+          targetType: action.targetType,
+          targetId: action.targetId,
+          subjectUserId: action.subjectUserId,
+          priorState: action.priorState,
+          nextState: action.nextState,
+          reversible: action.reversible,
+          linkedActionId: action.actionId,
+          notes: action.reviewerNote,
+        });
+      });
+    }
+  } catch (err) {
+    onError(err, 'pending_audit');
   }
 
   try {

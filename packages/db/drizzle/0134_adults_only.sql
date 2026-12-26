@@ -8,8 +8,13 @@
 --    temporary sanction from reopening the account, and what a steward reverts.  Its
 --    prior state is the one from before every standing sanction, so that reverting it
 --    after they have ended does not leave the account closed by nothing.
-INSERT INTO "moderation_actions" ("action", "target_type", "target_id", "subject_user_id", "reviewer_note", "prior_state", "next_state")
-SELECT 'suspend', 'account', "user_id", "user_id", 'Not recorded as an adult when Licio became adults-only (SPEC 19.4).',
+--
+--    Its audit record is a keyed link in a chain, and the key belongs to the server, not
+--    to this file.  "audit_pending" is what the server's moderation sweep clears in the
+--    same transaction that appends the record; the sweep runs when the server starts.
+ALTER TABLE "moderation_actions" ADD COLUMN "audit_pending" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+INSERT INTO "moderation_actions" ("action", "target_type", "target_id", "subject_user_id", "reviewer_note", "audit_pending", "prior_state", "next_state")
+SELECT 'suspend', 'account', "user_id", "user_id", 'Not recorded as an adult when Licio became adults-only (SPEC 19.4).', true,
   COALESCE(
     (SELECT COALESCE("standing"."prior_state", 'active') FROM "moderation_actions" AS "standing"
      WHERE "standing"."subject_user_id" = "users"."user_id" AND NOT "standing"."reverted"

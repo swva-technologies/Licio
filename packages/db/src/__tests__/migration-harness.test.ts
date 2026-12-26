@@ -287,7 +287,7 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     });
     // Each suspension has the record that keeps it closed, and that a steward can revert.
     const holds = await client.unsafe(
-      `SELECT subject_user_id, action, duration, reverted, prior_state FROM moderation_actions
+      `SELECT subject_user_id, action, duration, reverted, prior_state, audit_pending FROM moderation_actions
        WHERE subject_user_id IN ('${adult}', '${teen}', '${ageUnknown}', '${teenDeleted}')`,
     );
     expect(new Set(holds.map((row) => row['subject_user_id']))).toEqual(
@@ -299,6 +299,7 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
         duration: null,
         reverted: false,
         prior_state: 'active',
+        audit_pending: true,
       });
     }
   });
