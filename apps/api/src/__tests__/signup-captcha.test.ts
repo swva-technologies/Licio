@@ -38,7 +38,7 @@ const registerBody = (handle: string, extra: Record<string, unknown> = {}) =>
     handle,
     display_name: handle,
     email: `${handle}@example.com`,
-    date_of_birth: '1990-01-01',
+    adult_declared: true,
     ...extra,
   });
 
@@ -141,7 +141,7 @@ describe('sign-up endpoints demand the proof-of-work', () => {
     const res = await app.request('/v1/auth/webauthn/signup/options', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ handle: 'pkuser', display_name: 'P', date_of_birth: '1990-01-01' }),
+      body: JSON.stringify({ handle: 'pkuser', display_name: 'P', adult_declared: true }),
     });
     expect(res.status).toBe(403);
     expect(await readError(res)).toBe('captcha_required');
@@ -165,7 +165,7 @@ describe('sign-up endpoints demand the proof-of-work', () => {
         handle: 'prober',
         display_name: 'X',
         email: 'owner@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
       }),
     });
     expect(probe.status).toBe(403);

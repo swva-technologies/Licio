@@ -52,7 +52,6 @@ describe.skipIf(!DB_URL)('WS-G forum Drizzle adapters (live Postgres)', () => {
         handle: `wsg_${label}_${randomUUID().slice(0, 8)}`,
         displayName: `WS-G ${label}`,
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

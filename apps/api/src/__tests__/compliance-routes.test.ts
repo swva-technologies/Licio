@@ -60,7 +60,6 @@ async function seedUser(opts: {
     email: null,
     accountState: 'active',
     locale: opts.locale ?? null,
-    ageBand: 'adult',
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: opts.platformRoles ?? ['user'],
@@ -180,7 +179,6 @@ beforeEach(async () => {
     const match = locale?.match(/-([A-Za-z]{2})(?:-|$)/);
     return match?.[1]?.toUpperCase() ?? null;
   };
-  compliance.ageBand = async (userId) => (await identity.store.getUser(userId))?.ageBand ?? null;
   setComplianceServices(compliance);
 });
 

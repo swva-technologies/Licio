@@ -108,9 +108,6 @@ const DEPOSIT_LIMITS = {
   period_seconds: 86_400,
 };
 
-const codeOf = async (res: Response): Promise<string> =>
-  ((await res.json()) as { error: { code: string } }).error.code;
-
 afterEach(() => {
   resetTreasuryServicesForTests();
   resetKnomosisFixture();
@@ -363,7 +360,7 @@ describe('WS-M treasury + payment intents', () => {
     });
   });
 
-  it('hides the list of voters from a stranger, and holds a draft to an adult', async () => {
+  it('hides the list of voters from a stranger', async () => {
     const room = await openedRoom();
     const stranger = await seedUserWithSession(room.identity);
     const voter = `/rooms/${ROOM}/governance/voter`;
@@ -374,19 +371,6 @@ describe('WS-M treasury + payment intents', () => {
     };
     expect((await req('GET', voter, stranger.cookie)).status).toBe(404);
     expect((await req('POST', voter, stranger.cookie, ask)).status).toBe(404);
-
-    const member = await memberOf(room);
-    await room.identity.store.updateUser(member.userId, { ageBand: 'teen_16_17' });
-    expect(await codeOf(await req('POST', voter, member.cookie, ask))).toBe('adult_required');
-    const drafted = await req('POST', `/rooms/${ROOM}/governance/actions/draft`, member.cookie, {
-      action_type: 'proposal_vote',
-      deployment_id: LOCAL_DEPLOYMENT.deployment_id,
-      actor: member.address,
-      proposal_id: crypto.randomUUID(),
-      choice: 'approve',
-      exit_address: null,
-    });
-    expect(await codeOf(drafted)).toBe('adult_required');
   });
 
   it('governed rooms change charters via proposal, never the direct route (W10 review)', async () => {
@@ -446,59 +430,6 @@ describe('WS-M treasury + payment intents', () => {
         law_pack_version_id: row.lawPackVersionId,
       },
     });
-  });
-
-  it('real-asset mode transitions are adult-gated (W12 review)', async () => {
-    const fixture = await wsmFixture();
-    const { cookie, userId } = await seedUserWithSession(fixture.identity, { steward: true });
-    await fixture.identity.store.updateUser(userId, { ageBand: 'teen_16_17' });
-    const res = await req('POST', `/rooms/${ROOM}/governance/mode`, cookie, {
-      target_mode: 'testnet',
-      reason: 'graduating',
-    });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('adult_required');
-  });
-
-  it('challenge resolution is verified+adult gated (W14)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie, userId } = await seedUserWithSession(fixture.identity, { steward: true });
-    await fixture.identity.store.updateUser(userId, { ageBand: 'teen_16_17' });
-    // Resolution clears the LAST execution blocker on a real-asset proposal —
-    // a teen steward must not open the door another steward walks through.
-    const res = await req(
-      'POST',
-      `/rooms/${ROOM}/governance/challenges/${crypto.randomUUID()}/resolve`,
-      cookie,
-      { resolution: 'dismissed', resolution_note: 'Should never reach the service.' },
-    );
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('adult_required');
-  });
-
-  it('production proposal creation is adult-gated (W9 review)', async () => {
-    const fixture = await wsmFixture();
-    fixture.mode.value = 'testnet';
-    const { cookie, userId } = await seedUserWithSession(fixture.identity, { steward: true });
-    await fixture.identity.store.updateUser(userId, { ageBand: 'teen_16_17' });
-    const res = await req('POST', `/rooms/${ROOM}/governance/proposals`, cookie, {
-      proposal_type: 'capped_grant',
-      title: 'Teen spend attempt',
-      plain_language_summary: 'Should never reach the service.',
-      category: 'grant',
-      requested_amount: '100',
-      asset: 'USDC',
-      recipient_ref: 'coop:alpha',
-      conflict_disclosures: 'None.',
-      risk_assessment: 'Low.',
-      requested_action: { kind: 'grant' },
-      expected_deliverable: 'None.',
-      idempotency_key: crypto.randomUUID(),
-    });
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe('adult_required');
   });
 
   it('serves the §24.5 ADVISORIES attached to a proposal, and 404s a cross-room id', async () => {

@@ -320,7 +320,6 @@ describe.skipIf(!DB_URL)('WS-I serving-path reads on the WS-E/WS-F Drizzle adapt
         handle: `wsiapi_${randomUUID().slice(0, 8)}`,
         displayName: 'WS-I API Integration',
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

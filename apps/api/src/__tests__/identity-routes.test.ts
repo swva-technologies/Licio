@@ -47,7 +47,6 @@ async function seedVerifiedUser(overrides: { email?: string; handle?: string } =
     email: overrides.email ?? 'user@example.com',
     accountState: 'active',
     locale: null,
-    ageBand: 'adult',
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: ['user'],
@@ -85,26 +84,25 @@ afterEach(async () => {
   await services.store.clear();
 });
 
-describe('POST /v1/auth/register (age gating)', () => {
-  it('blocks under-13 and creates NO user', async () => {
+describe('POST /v1/auth/register (18+ declaration)', () => {
+  it.each([undefined, false, 'true'])('refuses %s and creates NO user', async (declared) => {
     const app = createApp();
-    const dob = `${new Date().getUTCFullYear() - 10}-01-01`;
     const res = await app.request('/v1/auth/register', {
       method: 'POST',
       headers: jsonHeaders(),
       body: JSON.stringify({
-        handle: 'kiddo',
-        display_name: 'Kid',
-        email: 'kid@example.com',
-        date_of_birth: dob,
+        handle: 'undeclared',
+        display_name: 'Undeclared',
+        email: 'undeclared@example.com',
+        adult_declared: declared,
         captcha: await signupCaptcha(app),
       }),
     });
-    expect(res.status).toBe(403);
-    expect(await services.store.getUserByHandle('kiddo')).toBeNull();
+    expect(res.status).toBe(400);
+    expect(await services.store.getUserByHandle('undeclared')).toBeNull();
   });
 
-  it('creates an adult account and emails a verification code', async () => {
+  it('creates a declared account and emails a verification code', async () => {
     const app = createApp();
     const res = await app.request('/v1/auth/register', {
       method: 'POST',
@@ -113,33 +111,15 @@ describe('POST /v1/auth/register (age gating)', () => {
         handle: 'adult1',
         display_name: 'Adult',
         email: 'adult@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
     expect(res.status).toBe(200);
-    expect((await readJson<{ age_band: string }>(res)).age_band).toBe('adult');
+    // The answer is the same whether or not the email had an account.
+    expect(await readJson(res)).toEqual({ status: 'accepted' });
     expect(await services.store.getUserByHandle('adult1')).not.toBeNull();
     expect((services.mailer as RecordingMailer).codes.some((c) => c.kind === 'verify')).toBe(true);
-  });
-
-  it('seeds teen accounts with the stricter privacy floor', async () => {
-    const app = createApp();
-    const dob = `${new Date().getUTCFullYear() - 14}-01-01`;
-    await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({
-        handle: 'teen1',
-        display_name: 'Teen',
-        email: 'teen@example.com',
-        date_of_birth: dob,
-        captcha: await signupCaptcha(app),
-      }),
-    });
-    const user = await services.store.getUserByHandle('teen1');
-    expect(user?.ageBand).toBe('teen_13_15');
-    expect(user?.privacySettings.attention_retention_preference).toBe('minimal');
   });
 
   it('returns a generic response on a duplicate email and notifies the owner (anti-enumeration)', async () => {
@@ -152,11 +132,12 @@ describe('POST /v1/auth/register (age gating)', () => {
         handle: 'attacker',
         display_name: 'X',
         email: 'dup@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
-    expect(res.status).toBe(200); // identical to the success shape
+    expect(res.status).toBe(200);
+    expect(await readJson(res)).toEqual({ status: 'accepted' }); // identical to the success shape
     expect(await services.store.getUserByHandle('attacker')).toBeNull(); // no second account
     expect(
       (services.mailer as RecordingMailer).notices.some((n) => n.kind === 'duplicate_registration'),
@@ -376,11 +357,11 @@ describe('WebAuthn passkey login (real assertion)', () => {
   });
 });
 
-describe('Sign-In with Ethereum (adult-only signup)', () => {
+describe('Sign-In with Ethereum (first-time signup)', () => {
   const key = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' as const;
   const account = privateKeyToAccount(key);
 
-  async function walletAttempt(app: ReturnType<typeof createApp>, dob: string | undefined) {
+  async function walletAttempt(app: ReturnType<typeof createApp>, declared: boolean) {
     const nonceRes = await app.request('/v1/auth/wallet/nonce', {
       method: 'POST',
       headers: jsonHeaders(),
@@ -405,32 +386,31 @@ describe('Sign-In with Ethereum (adult-only signup)', () => {
         signature,
         handle: 'walletuser',
         display_name: 'Wallet',
-        ...(dob ? { date_of_birth: dob } : {}),
+        ...(declared ? { adult_declared: true } : {}),
         // The account-minting branch requires the sign-up proof-of-work.
         captcha: await signupCaptcha(app),
       }),
     });
   }
 
-  it('creates an adult account on first wallet sign-in', async () => {
+  it('creates an account on first wallet sign-in', async () => {
     const app = createApp();
-    const res = await walletAttempt(app, '1990-01-01');
+    const res = await walletAttempt(app, true);
     expect(res.status).toBe(200);
     expect((await readJson<{ status: string }>(res)).status).toBe('authenticated');
     expect(await services.store.getUserByHandle('walletuser')).not.toBeNull();
   });
 
-  it('refuses a minor wallet signup (adult-only)', async () => {
+  it('refuses a wallet signup without the 18+ declaration', async () => {
     const app = createApp();
-    const dob = `${new Date().getUTCFullYear() - 15}-01-01`;
-    const res = await walletAttempt(app, dob);
-    expect(res.status).toBe(403);
+    const res = await walletAttempt(app, false);
+    expect(res.status).toBe(400);
     expect(await services.store.getUserByHandle('walletuser')).toBeNull();
   });
 
   it('resolves an EXISTING auth-wallet on a second sign-in (no signup details needed)', async () => {
     const app = createApp();
-    expect((await walletAttempt(app, '1990-01-01')).status).toBe(200);
+    expect((await walletAttempt(app, true)).status).toBe(200);
     const userId = (await services.store.getUserByHandle('walletuser'))?.userId;
 
     // A second nonce+verify with the same wallet and NO profile fields resolves

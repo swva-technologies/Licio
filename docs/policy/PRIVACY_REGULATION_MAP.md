@@ -64,9 +64,9 @@ matrix and user-rights mapping.
 - **No behavioral advertising to children** (Licio never does behavioral advertising for
   any user; SPEC §19.1).
 - **Parental access and deletion rights.**
-- **Posture:** the default product is **not directed to children under 13** (SPEC §19.4);
-  any jurisdiction supporting younger users requires compliant parental consent; **minors
-  are excluded from wallet/payment/treasury/governance features** (SPEC §19.4).
+- **Posture:** Licio is **for adults only** and is **not directed to children** (SPEC §19.4).
+  A reader declares on first entry, and again to open an account, that they are 18 or
+  older. The declaration is self-made; no date of birth or age is collected.
 
 ---
 
@@ -94,7 +94,7 @@ than — the per-jurisdiction matrix below, whose "Attention signals" row aggreg
 | Attention signals (dwell, scroll) | In-browser processing; aggregate upload; consent for personalization | Right to know and delete; opt-out of sharing | Not collected for children |
 | Participation signals (contributions) | Legitimate interest; retention per policy | Right to know and delete | Parental consent required |
 | Account data (email, credentials) | Contract performance; access/portability/erasure | Right to know, delete, correct | Verifiable parental consent |
-| Wallet data (addresses, transactions) | Consent; purpose limitation; separate from social identity | Right to know and delete; sensitive PI | Not applicable (minors excluded) |
+| Wallet data (addresses, transactions) | Consent; purpose limitation; separate from social identity | Right to know and delete; sensitive PI | Not applicable (adults only) |
 | Moderation data (reports, actions) | Legitimate interest; limited retention; access with restrictions | Right to know with restrictions | Protective defaults apply |
 | Minor-specific data | Article 8 age thresholds; protective defaults | CCPA opt-in for 13–16 | Full COPPA compliance |
 

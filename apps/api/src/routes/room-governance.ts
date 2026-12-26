@@ -408,13 +408,6 @@ export function createRoomGovernanceSimRoutes() {
           const body: unknown = c.req.valid('json');
           if (gate.mode !== 'simulated') {
             // WS-M production proposals (real-asset modes; WS-M.4.1a-c + 4.2a).
-            // Real-asset governance is ADULT-gated like signing, deposits, and
-            // treasury actions — the shared sim/production route makes the gate
-            // conditional here rather than middleware-wide (simulated practice
-            // stays age-open) (W9).
-            if (auth.ageBand !== 'adult') {
-              return c.json(deny('adult_required', 'This feature is not available'), 403);
-            }
             if (!treasuryServicesConfigured()) {
               return c.json(
                 deny('mode_invalid', 'Proposal templates are available in simulated mode.'),
@@ -804,17 +797,6 @@ export function createRoomGovernanceSimRoutes() {
           // readiness and a CAS mode write.  Falls back to the WS-L.4.1g
           // two-edge gate when the WS-M container is not wired.
           if (treasuryServicesConfigured()) {
-            // Entering a REAL-ASSET mode enables production governance for the
-            // whole room — the same adult bar every real-asset action carries
-            // (rollbacks and recovery edges stay open) (W12).
-            if (
-              (body.target_mode === 'testnet' ||
-                body.target_mode === 'capped_production' ||
-                body.target_mode === 'mature_production') &&
-              auth.ageBand !== 'adult'
-            ) {
-              return c.json(deny('adult_required', 'This feature is not available'), 403);
-            }
             const outcome = await requestWsmModeTransition(getTreasuryServices(), {
               roomId,
               targetMode: body.target_mode,

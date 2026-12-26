@@ -569,8 +569,6 @@ export async function assembleCohorts(
     const cohorts = [
       `locale:${user.locale ?? 'unknown'}`,
       `tenure:${accountAgeBucket(Date.parse(user.createdAt), nowMs) === 'new' ? 'new' : 'established'}`,
-      // Age-band cohorts only when the band is KNOWN (WS-H.5.1a).
-      ...(user.ageBand ? [`age:${user.ageBand}`] : []),
     ];
     for (const aggregate of aggregates) {
       const weight = DWELL_WEIGHT[aggregate.active_dwell_bucket] ?? 0.25;

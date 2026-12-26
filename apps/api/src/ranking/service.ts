@@ -708,7 +708,6 @@ export async function serveFeed(
     surface: request.surface,
     freshness: poolFreshnessClass(surfacePool, nowMs),
     topicSensitivity,
-    ageGroup: (user.ageBand ?? 'unknown') as 'adult' | 'teen_16_17' | 'teen_13_15' | 'unknown',
     riskState: 'normal' as const,
   };
   const profile = selectProfileForContext(profileContext, config.profiles) ?? baseProfile;
@@ -721,7 +720,6 @@ export async function serveFeed(
 
   // --- Stage 3: safety filter (before scoring; authoritative) -------------
   const safety = await applySafetyFilter(surfacePool, services.moderation, {
-    ageBand: user.ageBand,
     jurisdiction: null,
   });
   if (safety.exclusions.length > 0) {

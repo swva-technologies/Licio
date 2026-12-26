@@ -71,7 +71,6 @@ async function insertPolicy(
 /** Grant the user a fully-eligible posture; scenarios then break ONE leg. */
 async function fullyEligible(services: ComplianceServices, region = 'DE'): Promise<void> {
   services.knomosisFlags = () => ({ cryptoEnabled: true, governanceEnabled: true });
-  services.ageBand = async () => 'adult';
   await services.declarations.upsert({
     userId: USER,
     declaredRegion: region,
@@ -181,7 +180,6 @@ describe('WS-N.1.1d — the eight fail-closed scenarios', () => {
       updatedAt: new Date(NOW).toISOString(),
     });
     servicesFresh.knomosisFlags = () => ({ cryptoEnabled: true, governanceEnabled: true });
-    servicesFresh.ageBand = async () => 'adult';
     await insertPolicy(servicesFresh, {
       ...permissivePolicy('NL', '22222222-2222-4222-8222-222222222222'),
       effective_at: new Date(NOW + 86_400_000).toISOString(),
@@ -212,7 +210,6 @@ describe('WS-N.1.1d — the eight fail-closed scenarios', () => {
     // policy-missing, not fall back to an older permissive version.
     const servicesFresh = makeServices();
     servicesFresh.knomosisFlags = () => ({ cryptoEnabled: true, governanceEnabled: true });
-    servicesFresh.ageBand = async () => 'adult';
     await servicesFresh.declarations.upsert({
       userId: USER,
       declaredRegion: 'ES',
@@ -237,24 +234,6 @@ describe('WS-N.1.1d — the eight fail-closed scenarios', () => {
       expect(availability.features[cell].disableReason).toBe('policy_missing');
     }
     await expectAllDisabled(servicesFresh);
-  });
-
-  it('(7) a minor in a fully-supported permissive region still gets all-disabled', async () => {
-    const services = makeServices();
-    await fullyEligible(services);
-    services.ageBand = async () => 'teen_16_17';
-    const availability = await evaluateAvailabilityForUser(services, USER);
-    for (const cell of CRYPTO_FEATURE_CELLS) {
-      expect(availability.features[cell].available).toBe(false);
-      expect(availability.features[cell].disableReason).toBe('age_restricted');
-    }
-    const verdict = await buildCompliancePort(services).jurisdiction({
-      userId: USER,
-      region: 'DE',
-      featureCell: null,
-      asset: null,
-    });
-    expect(verdict).toBe('blocked'); // §19.4: minors are affirmatively excluded
   });
 
   it('(8) an UNVERIFIED declaration is never a basis: real funds stay verification_required', async () => {

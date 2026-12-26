@@ -16,8 +16,6 @@
 //   • WS-E item safety state `removed` (frozen items stay VISIBLE — a trend
 //     freeze is a constraint, not a removal)
 //   • WS-G thread safety state `restricted`
-//   • age gating (WS-D.1.7): graphic/crisis-labeled content is excluded for
-//     teen bands AND for unknown-age (signed-out) requests — fail closed
 //   • jurisdiction legal restriction (WS-N seam; defaults to none)
 //
 // Personalization-off is honored by the BASELINE stage (topic relevance is
@@ -38,8 +36,6 @@ export interface ItemPolicyState {
   removed: boolean;
   removalReason: string | null;
   moderationCaseRef: string | null;
-  /** Sensitivity labels that drive age gating. */
-  sensitivityLabels: readonly string[];
   /** ISO 3166-1 alpha-2 jurisdictions where the item is legally restricted. */
   legallyRestrictedIn: readonly string[];
   /** True under an active steward hold. */
@@ -53,8 +49,6 @@ export interface ModerationStateProvider {
 }
 
 export interface SafetyRequestContext {
-  /** WS-D age band of the requester; null = signed out / unknown. */
-  ageBand: 'adult' | 'teen_16_17' | 'teen_13_15' | null;
   /** Requesting jurisdiction (WS-N seam); null = unknown. */
   jurisdiction: string | null;
 }
@@ -64,15 +58,11 @@ export interface SafetyFilterResult {
   exclusions: SafetyExclusion[];
 }
 
-/** Sensitivity labels excluded for minors and unknown-age requests. */
-const AGE_RESTRICTED_LABELS: ReadonlySet<string> = new Set(['graphic', 'crisis']);
-
 /** The fail-closed state for an item the provider cannot verify. */
 const UNKNOWN_ITEM_STATE: ItemPolicyState = {
   removed: true,
   removalReason: 'unknown_item',
   moderationCaseRef: null,
-  sensitivityLabels: [],
   legallyRestrictedIn: [],
   stewardHold: false,
 };
@@ -114,18 +104,6 @@ export async function applySafetyFilter(
         item_id: candidate.item_id,
         policy_reason: 'jurisdiction_restricted',
         moderation_case_ref: state.moderationCaseRef,
-      });
-      continue;
-    }
-    // Age gating: adults see everything lawful; teens AND unknown-age
-    // (signed-out) requests exclude graphic/crisis content (fail closed,
-    // SPEC §19.4 minor-safety limits are non-overridable).
-    const ageRestricted = state.sensitivityLabels.some((label) => AGE_RESTRICTED_LABELS.has(label));
-    if (ageRestricted && context.ageBand !== 'adult') {
-      exclusions.push({
-        item_id: candidate.item_id,
-        policy_reason: 'age_inappropriate',
-        moderation_case_ref: null,
       });
       continue;
     }
@@ -190,7 +168,6 @@ export function createDefaultModerationStateProvider(
             removed: true,
             removalReason: story.hiddenState === 'takedown' ? 'takedown_removal' : 'safety_removal',
             moderationCaseRef: null,
-            sensitivityLabels: story.sensitivityLabels,
             legallyRestrictedIn: [],
             stewardHold: false,
           });
@@ -202,7 +179,6 @@ export function createDefaultModerationStateProvider(
             removed: true,
             removalReason: 'integrity_removal',
             moderationCaseRef: safety.caseId ?? null,
-            sensitivityLabels: story.sensitivityLabels,
             legallyRestrictedIn: [],
             stewardHold: false,
           });
@@ -214,7 +190,6 @@ export function createDefaultModerationStateProvider(
             removed: true,
             removalReason: 'thread_restricted',
             moderationCaseRef: null,
-            sensitivityLabels: story.sensitivityLabels,
             legallyRestrictedIn: [],
             stewardHold: false,
           });
@@ -228,7 +203,6 @@ export function createDefaultModerationStateProvider(
             removed: true,
             removalReason: 'author_shadow',
             moderationCaseRef: null,
-            sensitivityLabels: story.sensitivityLabels,
             legallyRestrictedIn: [],
             stewardHold: false,
           });
@@ -238,7 +212,6 @@ export function createDefaultModerationStateProvider(
           removed: false,
           removalReason: null,
           moderationCaseRef: null,
-          sensitivityLabels: story.sensitivityLabels,
           legallyRestrictedIn: [],
           stewardHold: false,
         });

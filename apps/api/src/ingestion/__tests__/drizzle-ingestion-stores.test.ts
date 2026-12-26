@@ -48,7 +48,6 @@ describe.skipIf(!DB_URL)('PostgresSearchIndex emits an ISO-8601 created_at', () 
         handle: `wsf_iso_${randomUUID().slice(0, 8)}`,
         displayName: 'WS-F iso timestamps',
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

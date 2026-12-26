@@ -54,7 +54,6 @@ describe.skipIf(!DB_URL)('DrizzleRoomStore.list `q` is a LITERAL substring searc
         handle: `wsg_like_${randomUUID().slice(0, 8)}`,
         displayName: 'WS-G like-escape',
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

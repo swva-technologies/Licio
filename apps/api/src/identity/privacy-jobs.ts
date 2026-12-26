@@ -36,7 +36,6 @@ export async function assembleExport(
       // Email included ONLY if present (passkey/wallet-only accounts carry none).
       ...(user.email ? { email: user.email } : {}),
       locale: user.locale,
-      age_band: user.ageBand,
       created_at: user.createdAt,
     },
     authentication_methods: {

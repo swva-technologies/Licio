@@ -21,10 +21,6 @@ import {
 import { z } from 'zod';
 import { RANKING_SURFACES } from './candidate.js';
 
-/** Age groups a profile can target (WS-D.1.7 bands + signed-out unknown). */
-export const PROFILE_AGE_GROUPS = ['adult', 'teen_16_17', 'teen_13_15', 'unknown'] as const;
-export type ProfileAgeGroup = (typeof PROFILE_AGE_GROUPS)[number];
-
 /** Item risk states a profile can target (WS-E safety states). */
 export const PROFILE_RISK_STATES = ['normal', 'elevated'] as const;
 
@@ -145,7 +141,9 @@ export const profileSelectorSchema = z
     surfaces: z.array(z.enum(RANKING_SURFACES)),
     freshness: z.array(z.enum(PROFILE_FRESHNESS)),
     topic_sensitivity: z.array(z.enum(['standard', 'sensitive'])),
-    age_groups: z.array(z.enum(PROFILE_AGE_GROUPS)),
+    /** DEPRECATED — every reader is an adult (SPEC §19.4), so weights do not vary
+     *  by age group.  Kept optional for the same reason as `jurisdictions`. */
+    age_groups: z.array(z.never()).optional(),
     /** DEPRECATED — weights no longer vary by jurisdiction (SPEC §5.5).  The key
      *  stays optional ONLY so decision-log `replay_inputs.profile_snapshot` rows
      *  written before the removal keep parsing.  It was only ever `[]`, and a
@@ -261,7 +259,6 @@ export interface ProfileRequestContext {
   surface: (typeof RANKING_SURFACES)[number];
   freshness: (typeof PROFILE_FRESHNESS)[number];
   topicSensitivity: 'standard' | 'sensitive';
-  ageGroup: ProfileAgeGroup;
   riskState: (typeof PROFILE_RISK_STATES)[number];
 }
 
@@ -284,7 +281,6 @@ export function selectProfileForContext(
       dimensionMatches(p.selector.surfaces, context.surface) &&
       dimensionMatches(p.selector.freshness, context.freshness) &&
       dimensionMatches(p.selector.topic_sensitivity, context.topicSensitivity) &&
-      dimensionMatches(p.selector.age_groups, context.ageGroup) &&
       dimensionMatches(p.selector.risk_states, context.riskState),
   );
   if (matching.length === 0) return null;
@@ -343,7 +339,6 @@ export const BREAKING_NEWS_PROFILE: RankingProfileConfig = {
     surfaces: ['front_page', 'topic'],
     freshness: ['breaking'],
     topic_sensitivity: ['standard'],
-    age_groups: [],
     risk_states: ['normal'],
     priority: 100,
   },
@@ -355,7 +350,7 @@ export const BREAKING_NEWS_PROFILE: RankingProfileConfig = {
  * The shipped evergreen profile: evidence/participation-weighted (wP at its
  * 40% cap), slow decay. The conservative DEFAULT for everything the breaking
  * profile does not match — including all sensitive topics, elevated risk,
- * room feeds, and minors.
+ * and room feeds.
  */
 export const EVERGREEN_PROFILE: RankingProfileConfig = {
   profile_id: 'evergreen',
@@ -375,7 +370,6 @@ export const EVERGREEN_PROFILE: RankingProfileConfig = {
     surfaces: [],
     freshness: [],
     topic_sensitivity: [],
-    age_groups: [],
     risk_states: [],
     priority: 0,
   },

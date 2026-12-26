@@ -1044,7 +1044,6 @@ describe('the staff delist is bound to the case it names', () => {
         email: null,
         accountState: 'active',
         locale: null,
-        ageBand: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
         roles: ['user', 'admin'],

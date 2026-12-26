@@ -26,8 +26,6 @@ export const accountStateEnum = pgEnum('account_state', [
   'deleted',
 ]);
 
-export const ageBandEnum = pgEnum('age_band_if_known', ['adult', 'teen_16_17', 'teen_13_15']);
-
 export const users = pgTable(
   'users',
   {
@@ -37,7 +35,6 @@ export const users = pgTable(
     email: text('email'), // nullable; unique-when-present (partial index below)
     accountState: accountStateEnum('account_state').notNull().default('active'),
     locale: text('locale'), // BCP 47, nullable
-    ageBandIfKnown: ageBandEnum('age_band_if_known'), // nullable; raw DOB never stored
     // RBAC roles (WS-D.1.6a/b).  Values are drawn from the closed application
     // policy table (user/moderator/steward/admin); the app validates membership.
     roles: text('roles').array().notNull().default(sql`'{user}'::text[]`),

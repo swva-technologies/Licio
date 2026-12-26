@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // /v1/privacy/* — the WS-D.2 privacy controls.  REAL controls, not placebo
-// toggles (§19.3): settings changes are clamped to the teen floor, audited
+// toggles (§19.3): settings changes are audited
 // old→new, and propagated downstream so collection actually changes; attention
 // history really deletes; DSAR export assembles → encrypts → serves via a signed,
 // step-up-protected, expiring URL; account deletion runs a 30-day grace period
@@ -9,10 +9,8 @@
 
 import {
   attentionDeleteRequestSchema,
-  clampPrivacySettingsToTeenFloor,
   deletionStatusSchema,
   exportJobStatusSchema,
-  isMinorBand,
   legacyPreservingFeedMode,
   personalizationSettingsSchema,
   privacySettingsPatchSchema,
@@ -64,7 +62,6 @@ export function createPrivacyRoutes(resolve: () => IdentityServices = getIdentit
           privacySettingsResponseSchema.parse({
             privacy_settings: user.privacySettings,
             personalization_settings: user.personalizationSettings,
-            teen_floor_applied: isMinorBand(user.ageBand),
           }),
         );
       })
@@ -87,13 +84,10 @@ export function createPrivacyRoutes(resolve: () => IdentityServices = getIdentit
           const changed: string[] = [];
 
           if (patch.privacy_settings) {
-            const merged = privacySettingsSchema.parse({
+            nextPrivacy = privacySettingsSchema.parse({
               ...user.privacySettings,
               ...patch.privacy_settings,
             });
-            nextPrivacy = isMinorBand(user.ageBand)
-              ? clampPrivacySettingsToTeenFloor(merged)
-              : merged;
             for (const key of Object.keys(patch.privacy_settings)) changed.push(key);
           }
           if (patch.personalization_settings) {
@@ -140,7 +134,6 @@ export function createPrivacyRoutes(resolve: () => IdentityServices = getIdentit
             privacySettingsResponseSchema.parse({
               privacy_settings: nextPrivacy,
               personalization_settings: nextPersonalization,
-              teen_floor_applied: isMinorBand(user.ageBand),
             }),
           );
         },

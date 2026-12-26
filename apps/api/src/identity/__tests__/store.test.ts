@@ -14,7 +14,6 @@ async function newUser(
     email: over.email === undefined ? 'u@example.com' : over.email,
     accountState: 'active',
     locale: null,
-    ageBand: 'adult',
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: ['user'],

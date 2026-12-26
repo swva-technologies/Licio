@@ -871,7 +871,6 @@ describe('the WS-D data-rights hooks (WS-N.2.1a)', () => {
     // gate pass — they dominate and report no reason at all, so without this
     // the assertions below would hold whatever the hold logic did.
     services.knomosisFlags = () => ({ cryptoEnabled: true, governanceEnabled: true });
-    services.ageBand = async () => 'adult';
     const deps = {
       requests: services.lawfulAccess,
       caseDeps: buildCaseDeps(services),
@@ -927,7 +926,6 @@ describe('the WS-D data-rights hooks (WS-N.2.1a)', () => {
     const userId = randomUUID();
     const walletAccountId = randomUUID();
     services.knomosisFlags = () => ({ cryptoEnabled: true, governanceEnabled: true });
-    services.ageBand = async () => 'adult';
     const intake = await intakeLawfulAccessRequest(
       {
         requests: services.lawfulAccess,

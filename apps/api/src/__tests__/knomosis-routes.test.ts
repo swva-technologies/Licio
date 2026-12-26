@@ -2,7 +2,7 @@
 //
 // WS-L route surface (over the in-process Hono app): the fail-closed
 // availability gate (crypto flag off ⇒ 503; wallet kill switch ⇒ 503), the
-// adult + step-up guards, deployment/manifest reads, the full wallet-link HTTP
+// verified + step-up guards, deployment/manifest reads, the full wallet-link HTTP
 // flow with REAL SIWE, action access control (404-over-403), and the
 // kill-switch admin surface (steward-gated).
 

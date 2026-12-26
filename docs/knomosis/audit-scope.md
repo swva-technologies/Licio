@@ -68,7 +68,7 @@ from signed payload), SIWE link hijack, address-privacy leakage.
 | `apps/api/src/treasury/room-ledger.ts` | The server writes every message a member signs, and preflight and submission accept only the message it would still write |
 | `apps/api/src/identity/siwe.ts` | EIP-4361 verification (domain, chain ID, address, expiration, nonce per §23.5); `hashFinancialWalletAddress` — the financial-domain HMAC distinct from the auth-wallet domain (no cross-context address correlation) |
 | `apps/api/src/knomosis/wallet.ts` | SIWE nonce issue/consume, link, label, obligation-checked unlink with cooling-off, fail-closed risk state; §19.5 at-rest minimization (HMAC + first-6/last-4 truncation only) |
-| `apps/api/src/routes/wallet.ts` | Guard order (session → verified account → adult age gate → step-up), crypto flag 503, wallet-connection kill switch, CSRF double-submit retained |
+| `apps/api/src/routes/wallet.ts` | Guard order (session → verified account → step-up), crypto flag 503, wallet-connection kill switch, CSRF double-submit retained |
 | `apps/api/src/identity/ephemeral-store.ts` | Single-use TTL'd nonce semantics (`take` = get+delete) |
 | `packages/shared/src/schemas/wallet-api.ts` | Wire contracts (zod at the trust boundary) |
 

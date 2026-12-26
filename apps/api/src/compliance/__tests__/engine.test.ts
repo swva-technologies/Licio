@@ -38,7 +38,6 @@ const POLICY: JurisdictionFeaturePolicy = {
 };
 
 const ELIGIBLE: AvailabilityInput = {
-  ageBand: 'adult',
   complianceHold: false,
   region: 'DE',
   basis: 'verified_declaration',
@@ -49,15 +48,12 @@ const ELIGIBLE: AvailabilityInput = {
 };
 
 describe('coarseVerdict — the port truth table', () => {
-  it('allowed: adult + no hold + valid policy + enabled real-funds cells + verified basis + crypto on', () => {
+  it('allowed: no hold + valid policy + enabled real-funds cells + verified basis + crypto on', () => {
     expect(coarseVerdict(ELIGIBLE)).toBe('allowed');
   });
 
   it.each([
-    ['minor (teen_13_15)', { ageBand: 'teen_13_15' as const }, 'blocked'],
-    ['minor (teen_16_17)', { ageBand: 'teen_16_17' as const }, 'blocked'],
     ['compliance hold', { complianceHold: true }, 'blocked'],
-    ['unknown age', { ageBand: null }, 'unknown'],
     ['locale basis only', { basis: 'locale_subtag' as const }, 'unknown'],
     ['unknown basis', { basis: 'unknown' as const, region: null }, 'unknown'],
     // A resolution that FAILED (declaration-store outage) fails CLOSED — distinct
@@ -157,11 +153,7 @@ describe('evaluateCell — precedence and levels', () => {
     expect(entry).toEqual({ state: 'enabled', available: false, disableReason: null });
   });
 
-  it('reason precedence: age → hold → unknown region → policy absence → cell state → basis', () => {
-    expect(
-      evaluateCell({ ...ELIGIBLE, ageBand: 'teen_16_17', complianceHold: true }, 'governance')
-        .disableReason,
-    ).toBe('age_restricted');
+  it('reason precedence: hold → unknown region → policy absence → cell state → basis', () => {
     expect(evaluateCell({ ...ELIGIBLE, complianceHold: true }, 'governance').disableReason).toBe(
       'compliance_hold',
     );
@@ -265,7 +257,7 @@ describe('coarseVerdict — the cell-scoped reading (WS-N.1.1c)', () => {
     expect(
       coarseVerdict({ ...ELIGIBLE, policy: { kind: 'malformed' } }, 'production_payments'),
     ).toBe('unknown');
-    // An enabled cell still requires the verified basis, the adult band, the
+    // An enabled cell still requires the verified basis, the
     // recorded legal approval, and the global flags.
     expect(coarseVerdict({ ...ELIGIBLE, basis: 'locale_subtag' }, 'production_payments')).toBe(
       'unknown',
@@ -294,10 +286,7 @@ describe('coarseVerdict — the cell-scoped reading (WS-N.1.1c)', () => {
     expect(coarseVerdict({ ...enabledGovernance, governanceEnabled: false }, 'governance')).toBe(
       'unknown',
     );
-    // Minor + hold outrank any cell.
-    expect(coarseVerdict({ ...ELIGIBLE, ageBand: 'teen_16_17' }, 'production_payments')).toBe(
-      'blocked',
-    );
+    // A hold outranks any cell.
     expect(coarseVerdict({ ...ELIGIBLE, complianceHold: true }, 'governance')).toBe('blocked');
   });
 });
@@ -324,10 +313,7 @@ describe('coarseVerdict — the asset gate (WS-N.1.1a asset_flags)', () => {
     expect(coarseVerdict(noAssets, 'production_payments')).toBe('allowed');
   });
 
-  it('the asset gate never overrides a prohibition or a minor', () => {
-    expect(
-      coarseVerdict({ ...ELIGIBLE, ageBand: 'teen_16_17' }, 'production_payments', 'USDC'),
-    ).toBe('blocked');
+  it('the asset gate never overrides a prohibition', () => {
     expect(
       coarseVerdict({ ...ELIGIBLE, complianceHold: true }, 'production_payments', 'USDC'),
     ).toBe('blocked');

@@ -4,9 +4,8 @@
 // POST /wallet/unlink/request, GET /wallets, PATCH /wallets/:id (label),
 // GET /wallets/:id/risk-state.
 //
-// Guard order on every route: session auth → verified account → ADULT age
-// gate (WS-D.1.7c: financial surfaces fail closed on unknown age) → step-up
-// assurance on mutations.  Every route is additionally gated by the runtime
+// Guard order on every route: session auth → verified account → step-up assurance on
+// mutations.  Every route is additionally gated by the runtime
 // crypto flag (fail-closed 503 when off — visible unavailability, §17.1
 // boundary 3) and the wallet-connection kill switch (WS-L.3.5a).  All routes
 // are CSRF-protected (session-bearing browser flows keep the double-submit
@@ -50,7 +49,6 @@ import { zValidator } from '../lib/validate.js';
 import {
   type AuthEnv,
   authMiddleware,
-  requireAdult,
   requireAuth,
   requireStepUp,
   requireVerifiedAccount,
@@ -164,37 +162,30 @@ export function createWalletRoutes() {
   return (
     new Hono<AuthEnv>()
       // --- POST /wallet/nonce (WS-L.2.3a) --------------------------------
-      .post(
-        '/wallet/nonce',
-        authMiddleware(),
-        requireVerifiedAccount(),
-        requireAdult(),
-        async (c) => {
-          const auth = requireAuth(c);
-          const services = getKnomosisServices();
-          const gate = await walletGate(services, auth.userId);
-          if (gate) return c.json(deny(gate.code, GATE_MESSAGES[gate.code]), 503);
-          const result = await issueWalletLinkNonce(walletDeps(services), {
-            userId: auth.userId,
-            sessionTokenHash: auth.tokenHash,
-          });
-          if (!result.ok) return c.json(deny(result.code, result.message), result.status);
-          return c.json(
-            walletNonceResponseSchema.parse({
-              nonce: result.nonce,
-              issued_at: result.issuedAt,
-              expires_at: result.expiresAt,
-            }),
-          );
-        },
-      )
+      .post('/wallet/nonce', authMiddleware(), requireVerifiedAccount(), async (c) => {
+        const auth = requireAuth(c);
+        const services = getKnomosisServices();
+        const gate = await walletGate(services, auth.userId);
+        if (gate) return c.json(deny(gate.code, GATE_MESSAGES[gate.code]), 503);
+        const result = await issueWalletLinkNonce(walletDeps(services), {
+          userId: auth.userId,
+          sessionTokenHash: auth.tokenHash,
+        });
+        if (!result.ok) return c.json(deny(result.code, result.message), result.status);
+        return c.json(
+          walletNonceResponseSchema.parse({
+            nonce: result.nonce,
+            issued_at: result.issuedAt,
+            expires_at: result.expiresAt,
+          }),
+        );
+      })
 
       // --- POST /wallet/link (WS-L.2.5a) ---------------------------------
       .post(
         '/wallet/link',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         requireStepUp(),
         zValidator('json', walletLinkRequestSchema),
         async (c) => {
@@ -229,7 +220,6 @@ export function createWalletRoutes() {
         '/wallet/unlink/request',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         requireStepUp(),
         zValidator('json', walletUnlinkRequestSchema),
         async (c) => {
@@ -276,7 +266,6 @@ export function createWalletRoutes() {
         '/wallets',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         zValidator('query', walletListQuerySchema),
         async (c) => {
           const auth = requireAuth(c);
@@ -299,7 +288,6 @@ export function createWalletRoutes() {
         '/wallets/:walletId',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         // A label mutation persists financial-wallet metadata + an audit entry, so
         // it requires the SAME fresh step-up assurance as link/unlink (WS-L.2.5c).
         requireStepUp(),
@@ -330,7 +318,6 @@ export function createWalletRoutes() {
         '/wallets/:walletId/risk-state',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         zValidator('param', z.object({ walletId: uuidSchema })),
         async (c) => {
           const auth = requireAuth(c);

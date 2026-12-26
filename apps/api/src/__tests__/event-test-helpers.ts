@@ -104,7 +104,7 @@ export async function seedUserWithSession(
     accountAgeMs?: number;
     /** Seed a reviewer-verified KYC standing (bot-prevention layer 3).
      *  Defaults TRUE — the standard test actor is fully capable, mirroring the
-     *  seeded webauthn credential + adult band; pass false to exercise the
+     *  seeded webauthn credential; pass false to exercise the
      *  governance-eligibility gate's denial path. */
     kyc?: boolean;
   } = {},
@@ -116,7 +116,6 @@ export async function seedUserWithSession(
       email: null,
       accountState: 'active',
       locale: null,
-      ageBand: 'adult',
       privacySettings: opts.privacySettings ?? defaultPrivacySettings(),
       personalizationSettings: defaultPersonalizationSettings(),
       roles: opts.admin

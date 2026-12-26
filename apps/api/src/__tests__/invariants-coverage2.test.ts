@@ -513,7 +513,6 @@ describe('config validator matrix (fail-closed, every key)', () => {
       'invariants.phiThresholds': {
         baseThreshold: 1.5,
         sensitiveTopicFactor: 0.5,
-        minorFactor: 0.6,
         baseRepeatThreshold: 3,
         repeatReduction: 1,
       },
@@ -547,7 +546,6 @@ describe('config validator matrix (fail-closed, every key)', () => {
       'invariants.phiThresholds': {
         baseThreshold: 1,
         sensitiveTopicFactor: 2,
-        minorFactor: 0.5,
         baseRepeatThreshold: 3,
         repeatReduction: 1,
       },

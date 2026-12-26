@@ -19,7 +19,7 @@ claims hold.
 | Your habits | For each hour, how many items you touched and a count of each kind of reading, kept 14 days, and a score for how human that looks (`apps/api/src/pwatt/behavior.ts`) | PV.2 |
 | What your reading earned | A private ledger, story by story, that only you are shown and the operator can read (`packages/db/src/schema/events.ts`) | AT.4 |
 | Reading at the Minimum level | The rows carry a shared label and not your account. For about a week the operator can still match an event to you, by the key that stops replays, and after that perhaps by its time (`apps/api/src/events/ingest.ts`, TRU-001) | PV.2 |
-| Who you are | Your email address if you gave one, in plain text, your handle, your age band, your passkeys and a rough name for each device (`packages/db/src/schema/user.ts`, `packages/db/src/schema/session.ts`) | Stays. Signing in needs it, and a passkey account needs no email |
+| Who you are | Your email address if you gave one, in plain text, your handle, your passkeys and a rough name for each device (`packages/db/src/schema/user.ts`, `packages/db/src/schema/session.ts`) | Stays. Signing in needs it, and a passkey account needs no email |
 | What you write | Every post and comment, in private rooms too. A private room limits who is shown it and is not encrypted from the server (`packages/db/src/schema/contribution.ts`) | Stays. The encrypted kind of room is WS-S, which is frozen |
 | Whom you report, block and mute | All of it, with your account (`packages/db/src/schema/moderation.ts`) | Stays. Moderation works from it |
 | How you voted in a room | Each vote for a steward or an AI model, with your account (`packages/db/src/schema/governance.ts`) | Stays. The votes are counted in Licio |

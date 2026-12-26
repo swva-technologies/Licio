@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // /v1/auth/* — the WS-D authentication surface.  WebAuthn-first, passwordless
-// always: passkey + email one-time-code + adult-only Sign-In with Ethereum.  No
+// always: passkey + email one-time-code + opt-in Sign-In with Ethereum.  No
 // password endpoint exists, and there is no password-reset route (recovery is
 // "sign in with a remaining enrolled method", WS-D.1.4d).
 //
@@ -16,10 +16,8 @@ import {
   authStatusResponseSchema,
   defaultPersonalizationSettings,
   defaultPrivacySettings,
-  deriveAgeBand,
   emailStartRequestSchema,
   emailVerifyRequestSchema,
-  isMinorBand,
   securityActivityResponseSchema,
   sessionListResponseSchema,
   siweVerifyRequestSchema,
@@ -328,7 +326,7 @@ function createLoginRoutes(resolve: () => IdentityServices) {
         },
       )
 
-      // --- Sign-In with Ethereum (adult-only; EOA + contract wallets) -------
+      // --- Sign-In with Ethereum (EOA + contract wallets) -------------------
       .post('/wallet/nonce', mintLimit, async (c) => {
         const services = resolve();
         const attemptId = randomUUID();
@@ -392,8 +390,8 @@ function createLoginRoutes(resolve: () => IdentityServices) {
           );
         }
 
-        // New wallet signup is ADULT-ONLY and requires profile fields.
-        if (!body.handle || !body.display_name || !body.date_of_birth) {
+        // New wallet signup requires the profile fields and the 18+ declaration.
+        if (!body.handle || !body.display_name || !body.adult_declared) {
           return c.json(err('signup_required', 'Additional details required.'), 400);
         }
         // Bot-prevention layer 1: the ACCOUNT-MINTING branch requires a solved
@@ -408,10 +406,6 @@ function createLoginRoutes(resolve: () => IdentityServices) {
         );
         if (!pow.ok) {
           return c.json(err(pow.code, 'Sign-up verification required.'), 403);
-        }
-        const gate = deriveAgeBand(body.date_of_birth);
-        if (!gate.allowed || isMinorBand(gate.band)) {
-          return c.json(err('adult_required', 'Wallet sign-in is adults only.'), 403);
         }
         if (await services.store.getUserByHandle(body.handle)) {
           return c.json(err('handle_taken', 'That handle is unavailable.'), 409);
@@ -429,7 +423,6 @@ function createLoginRoutes(resolve: () => IdentityServices) {
             email: null,
             accountState: 'active',
             locale: null,
-            ageBand: 'adult',
             privacySettings: defaultPrivacySettings(),
             personalizationSettings: defaultPersonalizationSettings(),
             roles: ['user'],

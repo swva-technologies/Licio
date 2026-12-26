@@ -12,7 +12,6 @@
 import { randomUUID } from 'node:crypto';
 import type { StewardRoleId } from '@licio/shared';
 import {
-  type AgeBand,
   defaultPersonalizationSettings,
   defaultPrivacySettings,
   type ExportJobState,
@@ -31,7 +30,6 @@ export interface StoredUser {
   email: string | null;
   accountState: UserAccountState;
   locale: string | null;
-  ageBand: AgeBand | null;
   privacySettings: PrivacySettings;
   personalizationSettings: PersonalizationSettings;
   roles: Role[];
@@ -505,7 +503,6 @@ export class InMemoryIdentityStore implements IdentityStore, InMemoryRollback {
         email: null,
         accountState: 'deleted',
         locale: null,
-        ageBand: null,
         // Settings are PERSONAL data (topic preferences):
         // reset to pristine defaults — nothing user-derived survives (WS-D.2.4c).
         privacySettings: defaultPrivacySettings(),

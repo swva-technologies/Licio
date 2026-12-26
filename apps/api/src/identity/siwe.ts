@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Sign-In with Ethereum (EIP-4361 / SIWE) — the adult-only, opt-in passwordless
+// Sign-In with Ethereum (EIP-4361 / SIWE) — the opt-in passwordless
 // fallback (WS-D.1.4c).  Cryptographic verification is delegated to viem (never
 // home-grown): EOA signatures via `recoverMessageAddress` (EIP-191), and contract
 // wallets / counterfactual smart accounts (EIP-1271 / EIP-6492) via an injected

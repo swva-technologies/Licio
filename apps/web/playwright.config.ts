@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { defineConfig, devices } from '@playwright/test';
+import { declaredAdult } from './e2e/declared-adult.js';
 
 const isCI = !!process.env['CI'];
 
@@ -21,6 +22,7 @@ export default defineConfig({
   timeout: 30_000,
   use: {
     baseURL: 'http://localhost:4173',
+    storageState: declaredAdult('http://localhost:4173'),
     screenshot: 'only-on-failure',
     trace: 'on-first-retry',
   },

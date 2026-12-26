@@ -389,7 +389,7 @@ Implement the experiment assignment system built on the feature-flag infrastruct
 **Description:**
 Implement the experiment registry -- a structured database of all experiments with mandatory fields: name (unique identifier), hypothesis (what the experiment is expected to show), primary metrics (the product-health metrics used to evaluate success), secondary metrics (additional metrics monitored but not used for launch decisions), guardrails (safety, anti-metric, and invariant health thresholds that trigger auto-rollback), owner (the person responsible for the experiment), start/end dates, variant descriptions, assignment method, target population, and invariant versions active during the experiment. The registry enforces that every experiment has at least one product-health metric (not just engagement), at least one guardrail, and an owner. Experiments cannot be started without passing the prohibited-type check (WS-P.1.3d). The registry provides a read-only view for transparency reporting.
 
-**Pre-launch guardrail check.** At experiment start, the registry queries the anti-metric monitoring API (WS-P.1.2c) for the current baseline and confirms every required guardrail (safety, each relevant anti-metric, each relevant invariant health metric) is wired to a live threshold. Ranking experiments are *required* to include safety, MERI, MFCI, GWEI, SCOI, and PHI metrics (§28.2); the registry rejects a ranking-tagged experiment that omits any of these. Experiments touching minors or sensitive topics are tagged for stricter review and cannot start without the elevated approval (§28.2).
+**Pre-launch guardrail check.** At experiment start, the registry queries the anti-metric monitoring API (WS-P.1.2c) for the current baseline and confirms every required guardrail (safety, each relevant anti-metric, each relevant invariant health metric) is wired to a live threshold. Ranking experiments are *required* to include safety, MERI, MFCI, GWEI, SCOI, and PHI metrics (§28.2); the registry rejects a ranking-tagged experiment that omits any of these. Experiments touching sensitive topics are tagged for stricter review and cannot start without the elevated approval (§28.2).
 
 **Acceptance criteria:**
 - All mandatory fields are enforced: name, hypothesis, primary metrics, guardrails, owner, dates, variants, assignment method.
@@ -399,15 +399,15 @@ Implement the experiment registry -- a structured database of all experiments wi
 - Invariant versions are recorded at experiment start.
 - A read-only view is available for transparency reporting.
 - Ranking-tagged experiments are required to include safety, MERI, MFCI, GWEI, SCOI, and PHI metrics, and are rejected if any is missing.
-- Experiments tagged as touching minors or sensitive topics require elevated approval before they can start.
+- Experiments tagged as touching sensitive topics require elevated approval before they can start.
 
 **Testing:**
 - Unit: Attempt to create an experiment missing each mandatory field. Verify rejection for each.
 - Integration: Create a complete experiment. Start it. Verify it appears in the registry with all fields. Verify the read-only view returns correct data. Attempt to start a prohibited experiment type. Verify rejection.
 - Unit: Create a ranking-tagged experiment missing MFCI; verify rejection naming the missing invariant metric.
-- Unit: Attempt to start a minors/sensitive-tagged experiment without elevated approval; verify rejection.
+- Unit: Attempt to start a sensitive-tagged experiment without elevated approval; verify rejection.
 
-**Dependencies:** WS-P.1.3a (assignment), WS-P.1.3d (prohibited-type check, implemented first), WS-P.1.2c (anti-metric baselines for guardrail wiring), WS-P.1.1b (invariant health metrics for ranking-experiment requirements), WS-A (sensitive-topic / minors policy definitions).
+**Dependencies:** WS-P.1.3a (assignment), WS-P.1.3d (prohibited-type check, implemented first), WS-P.1.2c (anti-metric baselines for guardrail wiring), WS-P.1.1b (invariant health metrics for ranking-experiment requirements), WS-A (sensitive-topic policy definitions).
 
 **Observability:** Emit `experiment.created`, `experiment.started`, and `experiment.start_rejected` (with the rejection reason). A registry dashboard shows all running experiments, their guardrail wiring, and their invariant-version snapshot.
 
@@ -1030,7 +1030,7 @@ Implement the go/no-go review board workflow referenced by the M5 ("Review board
 | WS-P.1.2c (Anti-metric monitoring) | WS-P.1.2a, WS-P.1.2b, WS-P.1.3a (experiment-arm mapping) |
 | WS-P.1.2d (Anti-metric reporting) | WS-P.1.2c, WS-P.2.1d (report generator), WS-0.4 (CI exclusion check) |
 | WS-P.1.3a (Experiment assignment) | WS-C.1.3 (feature flags), WS-D.1 (account age), WS-G.2 (room cohorts) |
-| WS-P.1.3b (Experiment registry) | WS-P.1.3a, WS-P.1.3d (prohibited types), WS-P.1.2c (baselines), WS-P.1.1b (invariant metrics for ranking experiments), WS-A (sensitive/minors policy) |
+| WS-P.1.3b (Experiment registry) | WS-P.1.3a, WS-P.1.3d (prohibited types), WS-P.1.2c (baselines), WS-P.1.1b (invariant metrics for ranking experiments), WS-A (sensitive-topic policy) |
 | WS-P.1.3c (Experiment guardrails) | WS-P.1.3b, WS-P.1.2c (anti-metric monitoring), WS-P.1.1b (invariant health), WS-P.1.1c (safety metrics), WS-P.1.3e (rollback mechanism) |
 | WS-P.1.3c-1 (Guardrail evaluation engine and auto-rollback) | WS-P.1.3b, WS-P.1.2c, WS-P.1.1b, WS-P.1.1c, WS-P.1.3e |
 | WS-P.1.3c-2 (Wellbeing/fairness guardrails) | WS-P.1.3c-1, WS-P.1.2a/b, WS-P.1.1b, WS-P.1.1a, WS-P.1.3b |

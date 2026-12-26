@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { powSolutionSchema } from './captcha.js';
 import { uuidSchema } from './common.js';
 import { sessionSummarySchema } from './identity-records.js';
-import { ageBandSchema, emailSchema, handleSchema, userPublicSchema } from './user.js';
+import { adultDeclarationSchema, emailSchema, handleSchema, userPublicSchema } from './user.js';
 
 /** A successfully established session (the user's public view is echoed back). */
 export const authSessionResultSchema = z
@@ -39,21 +39,16 @@ export const genericAckSchema = z.object({ status: z.literal('accepted') }).stri
 export type GenericAck = z.infer<typeof genericAckSchema>;
 
 // ---------------------------------------------------------------------------
-// Registration (passwordless).  The age screen sends a date of birth; the server
-// derives the band, blocks under-13, and discards the DOB (WS-D.1.7a).
+// Registration (passwordless).  Every account creation carries the 18+
+// declaration made at the first-entry gate (SPEC §19.4); no date of birth is asked.
 // ---------------------------------------------------------------------------
-
-/** `YYYY-MM-DD` date of birth — used transiently for banding, never stored. */
-export const dateOfBirthSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, {
-  message: 'date of birth must be YYYY-MM-DD',
-});
 
 export const emailRegisterRequestSchema = z
   .object({
     handle: handleSchema,
     display_name: z.string().min(1).max(80),
     email: emailSchema,
-    date_of_birth: dateOfBirthSchema,
+    adult_declared: adultDeclarationSchema,
     /** Solved sign-up proof-of-work (WS-D bot-prevention layer 1).  Optional in
      *  the SCHEMA so the wire shape stays stable when the gate is disabled; the
      *  route REQUIRES a valid solution whenever the gate is enabled. */
@@ -152,7 +147,7 @@ export const siweVerifyRequestSchema = z
     /** Profile fields, required only on first-time wallet signup. */
     handle: handleSchema.optional(),
     display_name: z.string().min(1).max(80).optional(),
-    date_of_birth: dateOfBirthSchema.optional(),
+    adult_declared: adultDeclarationSchema.optional(),
     /** Solved sign-up proof-of-work — required only on the first-time wallet
      *  SIGNUP branch (existing-wallet sign-in never pays it). */
     captcha: powSolutionSchema.optional(),
@@ -252,5 +247,5 @@ export const credentialListResponseSchema = z
   .strict();
 export type CredentialListResponse = z.infer<typeof credentialListResponseSchema>;
 
-/** Age band echoed to the client after registration (drives UI gating, never DOB). */
-export const registeredAgeBandSchema = z.object({ age_band: ageBandSchema }).strict();
+/** The /register answer: identical whether or not the email already had an account. */
+export const registrationAcceptedSchema = z.object({ status: z.literal('accepted') }).strict();

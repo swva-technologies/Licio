@@ -37,7 +37,6 @@ describe.skipIf(!DB_URL)('atomic development seed transaction (live Postgres)', 
         handle: `seedtx_${randomUUID().slice(0, 8)}`,
         displayName: 'Seed Tx',
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

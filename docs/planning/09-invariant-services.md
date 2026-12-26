@@ -1328,10 +1328,10 @@ Moderator tools to act on context state: merge threads that are fragments of one
 **Ref:** Section 9.4, 30.4
 
 **Description:**
-Define cohort categories for GWEI comparison: language, region, age band, new vs established users. Cohort membership is derived from user metadata (locale, registration date, age band if known) without inferring sensitive attributes unnecessarily. Cohort definitions are configurable and auditable.
+Define cohort categories for GWEI comparison: language, region, new vs established users. Cohort membership is derived from user metadata (locale, registration date) without inferring sensitive attributes unnecessarily. Cohort definitions are configurable and auditable.
 
 **Acceptance criteria:**
-- Cohort categories defined: language (primary locale), region (geographic), age band (if known; never inferred), new vs established (based on registration date threshold).
+- Cohort categories defined: language (primary locale), region (geographic), new vs established (based on registration date threshold).
 - Cohort membership computation is deterministic and reproducible.
 - Cohort definitions are version-controlled and auditable.
 - No sensitive attribute inference beyond what users provide.
@@ -1339,7 +1339,6 @@ Define cohort categories for GWEI comparison: language, region, age band, new vs
 
 **Testing:**
 - Unit: cohort assignment produces expected memberships from mock user data.
-- Unit: users with unknown age band are not assigned to age-based cohorts.
 - Unit: minimum cohort size threshold enforced.
 
 **Dependencies:** WS-H.1.2a, WS-D.1 (user metadata).
@@ -1474,7 +1473,7 @@ Integrate GWEI into the algorithm release gate. A new algorithm cannot launch if
 **Acceptance criteria:**
 - Release gate checks GWEI distance between cohorts under old and new algorithms.
 - If any protected cohort's experience degrades beyond threshold, launch is blocked.
-- Threshold is configurable per cohort type (stricter for minors, language minorities).
+- Threshold is configurable per cohort type (stricter for language minorities).
 - Block can be overridden with documented sign-off from a responsible owner.
 - Gate results are logged and included in experiment reports.
 
@@ -1708,18 +1707,16 @@ PHI v2 is "gauge-invariant holonomy diagnostics." Add an explicit verification l
 **Ref:** Section 11.5
 
 **Description:**
-Sensitive topics (self-harm, eating disorders, medical misinformation, extremist ideology, harassment) have stricter PHI loop thresholds. Minors receive stricter thresholds and less personalization. PHI-3 satisfied: sensitive topics use stricter thresholds.
+Sensitive topics (self-harm, eating disorders, medical misinformation, extremist ideology, harassment) have stricter PHI loop thresholds. PHI-3 satisfied: sensitive topics use stricter thresholds.
 
 **Acceptance criteria:**
 - Sensitive topic categories defined and configurable.
 - PHI thresholds for wellbeing intervention are lower (stricter) for sensitive topics.
-- Minor users receive stricter thresholds than adults.
 - Threshold configuration is auditable and version-controlled.
 - Topic sensitivity classification uses the same sensitivity labels from WS-F ingestion.
 
 **Testing:**
 - Unit: sensitive topic PHI threshold triggers intervention at lower PHI than general topics.
-- Unit: minor user thresholds are stricter than adult thresholds.
 - Integration: threshold changes propagate correctly to loop detection and wellbeing prompts.
 
 **Dependencies:** WS-H.6.2c, WS-F.1 (sensitivity labels).

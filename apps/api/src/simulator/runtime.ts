@@ -1908,7 +1908,6 @@ export class DevTrafficSimulator {
         email: null,
         accountState: 'active',
         locale: 'en',
-        ageBand: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
         roles: archetype.expertRole === true ? ['user', 'expert'] : ['user'],

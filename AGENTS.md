@@ -209,7 +209,8 @@ licio/
 │   │       │                       treasury, wallet, compliance, security, i18n,
 │   │       │                       wellbeing, migration, DEV-only simulator panel)
 │   │       ├── routes/          -- TanStack Router file-based routes (+ -pages/)
-│   │       ├── stores/          -- Zustand state (auth, ui, feature-flags) + zod persist
+│   │       ├── stores/          -- Zustand state (auth, ui, feature-flags,
+│   │       │                       adult-declaration) + zod persist
 │   │       ├── lib/             -- typed RPC client, per-WS API modules, queries,
 │   │       │                       telemetry, wallet-signing, link-safety
 │   │       ├── offline/         -- IndexedDB offline-first: db, store, queue, sync,
@@ -688,7 +689,7 @@ finer than the line below would be stale before it was reviewed.
 | `react` / `react-dom` 19.x | web | UI framework |
 | `@tanstack/react-router` 1.x | web | file-based routing (auto code-splitting) |
 | `@tanstack/react-query` 5.x | web | server-state (SWR, zod on every response) |
-| `zustand` 5.x | web | client-state (3 stores: auth, ui, feature-flags) |
+| `zustand` 5.x | web | client-state (4 stores: auth, ui, feature-flags, adult-declaration) |
 | `zod` 4.x | shared, web, api | schema validation at every trust boundary |
 | `dompurify` 3.x | shared, web | HTML sanitization (Trusted Types integration; the WS-G `licio-ugc` UGC sanitizer lives in `@licio/shared`) |
 | `hono` 4.x | web, api | typed RPC client (web) / BFF server (api) |

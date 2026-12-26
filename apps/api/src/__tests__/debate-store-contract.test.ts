@@ -1035,7 +1035,6 @@ describe.skipIf(!DB_URL)('DrizzleDebateStore (contract, live Postgres)', () => {
           handle: `wst_${randomUUID().slice(0, 8)}`,
           displayName: 'WS-T debate',
           email: null,
-          ageBandIfKnown: 'adult',
           privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
         },
@@ -1043,7 +1042,6 @@ describe.skipIf(!DB_URL)('DrizzleDebateStore (contract, live Postgres)', () => {
           handle: `wsto_${randomUUID().slice(0, 8)}`,
           displayName: 'WS-T opponent',
           email: null,
-          ageBandIfKnown: 'adult',
           privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
         },
@@ -1152,7 +1150,6 @@ describe.skipIf(!DB_URL)('DrizzleDebateStore (contract, live Postgres)', () => {
             handle: `wstu_${randomUUID().slice(0, 8)}`,
             displayName: 'WS-T standing',
             email: null,
-            ageBandIfKnown: 'adult',
             privacySettings: defaultPrivacySettings(),
             personalizationSettings: defaultPersonalizationSettings(),
           })

@@ -292,7 +292,7 @@ describe('per-user service helpers', () => {
     const anonymous = await fixture.ranking.userContext(null);
     expect(anonymous.personalizationEnabled).toBe(false);
     const unknown = await fixture.ranking.userContext(randomUUID());
-    expect(unknown.ageBand).toBeNull();
+    expect(unknown.personalizationEnabled).toBe(false);
     expect(unknown.topicPreferences).toEqual([]);
   });
 
@@ -525,14 +525,13 @@ describe('replay + serving edge branches', () => {
                 removed: false,
                 removalReason: null,
                 moderationCaseRef: 'hold-1',
-                sensitivityLabels: [],
                 legallyRestrictedIn: [],
                 stewardHold: true,
               },
             ]),
           ),
       },
-      { ageBand: 'adult', jurisdiction: null },
+      { jurisdiction: null },
     );
     expect(held.exclusions[0]?.policy_reason).toBe('steward_hold');
     const restricted = await applySafetyFilter(
@@ -546,14 +545,13 @@ describe('replay + serving edge branches', () => {
                 removed: false,
                 removalReason: null,
                 moderationCaseRef: null,
-                sensitivityLabels: [],
                 legallyRestrictedIn: ['DE'],
                 stewardHold: false,
               },
             ]),
           ),
       },
-      { ageBand: 'adult', jurisdiction: 'DE' },
+      { jurisdiction: 'DE' },
     );
     expect(restricted.exclusions[0]?.policy_reason).toBe('jurisdiction_restricted');
   });

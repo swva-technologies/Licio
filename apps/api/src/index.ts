@@ -1712,8 +1712,6 @@ if (
 // crypto/governance flags, the WS-S room storage axis, keyed opaque refs,
 // and durable persist + router publish for the registered compliance topics.
 complianceServices.localeRegion = (userId) => localeRegionResolver.regionForUser(userId);
-complianceServices.ageBand = async (userId) =>
-  (await identityServices.store.getUser(userId))?.ageBand ?? null;
 complianceServices.knomosisFlags = () => ({
   cryptoEnabled: knomosisServices.config().cryptoEnabled,
   governanceEnabled: knomosisServices.config().governanceEnabled,

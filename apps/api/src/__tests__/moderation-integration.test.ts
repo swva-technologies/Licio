@@ -61,7 +61,6 @@ describe.skipIf(!DB_URL)('WS-J moderation Drizzle adapters (live Postgres)', () 
         handle: `wsj_${label}_${randomUUID().slice(0, 8)}`,
         displayName: `WS-J ${label}`,
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

@@ -179,7 +179,7 @@ Confidentiality or abuse-control failures without fund loss. Examples:
   comprehension gate for a first governance action.
 - Leaking the existence or content of a private receipt to an unauthorized
   user.
-- CSRF on a financial mutation, or a step-up / adult-age-gate bypass on a
+- CSRF on a financial mutation, or a step-up bypass on a
   wallet route (`routes/wallet.ts` guard chain).
 
 ### 2.4 Low — UX disclosure gaps

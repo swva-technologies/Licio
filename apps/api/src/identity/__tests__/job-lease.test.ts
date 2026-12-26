@@ -62,7 +62,6 @@ async function servicesWithDuePurge(): Promise<{
     email: null,
     accountState: 'deactivated',
     locale: null,
-    ageBand: 'adult',
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: ['user'],

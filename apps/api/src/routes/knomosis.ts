@@ -61,7 +61,6 @@ import { zValidator } from '../lib/validate.js';
 import {
   type AuthEnv,
   authMiddleware,
-  requireAdult,
   requireAuth,
   requireStepUp,
   requireSteward,
@@ -315,7 +314,6 @@ export function createKnomosisRoutes() {
         '/accounts/lookup',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         zValidator('json', ledgerAccountRequestSchema),
         async (c) => {
           const auth = requireAuth(c);
@@ -375,7 +373,6 @@ export function createKnomosisRoutes() {
         '/actions/preflight',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         zValidator('json', knomosisPreflightRequestSchema),
         async (c) => {
           const auth = requireAuth(c);
@@ -457,7 +454,6 @@ export function createKnomosisRoutes() {
         '/actions/submit',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         requireStepUp(),
         zValidator('json', knomosisSubmitRequestSchema),
         async (c) => {
@@ -696,7 +692,6 @@ export function createKnomosisRoutes() {
         '/standing/:walletId/:deploymentId',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         zValidator('param', z.object({ walletId: uuidSchema, deploymentId: uuidSchema })),
         async (c) => {
           const auth = requireAuth(c);
@@ -751,9 +746,8 @@ export function createKnomosisRoutes() {
       )
 
       // --- GET /receipts (private, owner-scoped; WS-L.3.4c) ----------------
-      // ADULT gate like every other financial surface (WS-D.1.7c: fail closed on
-      // unknown/teen age) — these payloads carry the full signed financial fields.
-      .get('/receipts', authMiddleware(), requireVerifiedAccount(), requireAdult(), async (c) => {
+      // These payloads carry the full signed financial fields.
+      .get('/receipts', authMiddleware(), requireVerifiedAccount(), async (c) => {
         const auth = requireAuth(c);
         const services = getKnomosisServices();
         if (!services.config().cryptoEnabled) {

@@ -310,7 +310,6 @@ describe('safety filter (WS-I.2.2a, non-overridable)', () => {
       retrieval_origins: ['global_pwatt_v1'],
     }));
     const result = await applySafetyFilter(candidates, provider, {
-      ageBand: 'adult',
       jurisdiction: null,
     });
     expect(result.feasible.map((c) => c.item_id)).toEqual([visible.storyId]);
@@ -350,7 +349,6 @@ describe('safety filter (WS-I.2.2a, non-overridable)', () => {
       retrieval_origins: ['global_pwatt_v1'],
     }));
     const result = await applySafetyFilter(candidates, provider, {
-      ageBand: 'adult',
       jurisdiction: null,
     });
     const reasons = new Map(result.exclusions.map((e) => [e.item_id, e.policy_reason]));
@@ -362,8 +360,10 @@ describe('safety filter (WS-I.2.2a, non-overridable)', () => {
     expect(result.feasible.map((c) => c.item_id)).toEqual([other.storyId]);
   });
 
-  it('age-gates graphic/crisis content for teens AND unknown-age requests', async () => {
-    const graphic = await seedStory(fixture.ingestion, { sensitivityLabels: ['graphic'] });
+  it('serves graphic content to every reader: the first-entry gate is the only age check', async () => {
+    const graphic = await seedStory(fixture.ingestion, {
+      sensitivityLabels: ['graphic', 'crisis'],
+    });
     const provider = createDefaultModerationStateProvider({
       events: fixture.events,
       stories: fixture.ingestion.stories,
@@ -381,19 +381,9 @@ describe('safety filter (WS-I.2.2a, non-overridable)', () => {
       retrieval_score: 0.5,
       retrieval_origins: ['global_pwatt_v1'],
     };
-    for (const ageBand of ['teen_13_15', 'teen_16_17', null] as const) {
-      const filtered = await applySafetyFilter([candidate], provider, {
-        ageBand,
-        jurisdiction: null,
-      });
-      expect(filtered.feasible).toHaveLength(0);
-      expect(filtered.exclusions[0]?.policy_reason).toBe('age_inappropriate');
-    }
-    const adult = await applySafetyFilter([candidate], provider, {
-      ageBand: 'adult',
-      jurisdiction: null,
-    });
-    expect(adult.feasible).toHaveLength(1);
+    const result = await applySafetyFilter([candidate], provider, { jurisdiction: null });
+    expect(result.exclusions).toHaveLength(0);
+    expect(result.feasible).toHaveLength(1);
   });
 });
 

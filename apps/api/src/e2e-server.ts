@@ -356,8 +356,6 @@ const complianceServices = createInMemoryComplianceServices({
   log: (event, meta) => logger.info(meta, event),
 });
 complianceServices.localeRegion = (userId) => localeRegionResolver.regionForUser(userId);
-complianceServices.ageBand = async (userId) =>
-  (await identityServices.store.getUser(userId))?.ageBand ?? null;
 complianceServices.knomosisFlags = () => ({
   cryptoEnabled: knomosisServices.config().cryptoEnabled,
   governanceEnabled: knomosisServices.config().governanceEnabled,

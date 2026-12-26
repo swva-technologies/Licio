@@ -25,7 +25,7 @@ const DB_URL = process.env['DATABASE_URL'];
 const IT_DB = 'licio_drizzle_store_it';
 
 function userInput(
-  over: Partial<Pick<StoredUser, 'handle' | 'email' | 'roles' | 'ageBand'>> = {},
+  over: Partial<Pick<StoredUser, 'handle' | 'email' | 'roles'>> = {},
 ): Omit<StoredUser, 'userId' | 'createdAt' | 'updatedAt'> {
   return {
     handle: over.handle ?? `u_${randomUUID().slice(0, 8)}`,
@@ -33,7 +33,6 @@ function userInput(
     email: over.email === undefined ? `${randomUUID().slice(0, 8)}@Example.com` : over.email,
     accountState: 'active',
     locale: 'en-US',
-    ageBand: over.ageBand ?? 'adult',
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: over.roles ?? ['user'],
@@ -443,7 +442,6 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     expect(stub?.displayName).toBe('[deleted]');
     expect(stub?.email).toBeNull();
     expect(stub?.accountState).toBe('deleted');
-    expect(stub?.ageBand).toBeNull();
     expect(stub?.privacySettings).toEqual(defaultPrivacySettings());
     expect(await store.getAuth(userId)).toBeNull();
     expect(await store.listWebauthn(userId)).toHaveLength(0);

@@ -321,7 +321,7 @@ The product exposes only a simplified explanation, such as: "Rising because many
 | Context coherence gain (`wC`) | 5–15% | Rewards bridge work and clear framing. |
 | Safety/manipulation penalties | Variable | Penalties can dominate when risk is high. |
 
-The five positive-value weights (`wA, wP, wE, wS, wC`) are **normalized to sum to 100%** per ranking profile; the ranges are per-component guardrails, and a deployed profile must choose shares within those ranges that sum to 100% (jointly satisfiable, e.g. 30/40/15/10/5). The penalties (`pM, pH, pT, pR`) are **not** part of this convex combination: they are separate nonnegative coefficients on the risk terms, so a high-risk item's penalties can drive its score below any positive contribution. The baseline `B_i,t` is on the same scale as the normalized positive score. Weights are not one global constant; they vary by surface, topic sensitivity, freshness, age group, and risk state. Breaking disaster news emphasizes timeliness and verified source context; evergreen science discussion emphasizes evidence, synthesis, and nonredundancy.
+The five positive-value weights (`wA, wP, wE, wS, wC`) are **normalized to sum to 100%** per ranking profile; the ranges are per-component guardrails, and a deployed profile must choose shares within those ranges that sum to 100% (jointly satisfiable, e.g. 30/40/15/10/5). The penalties (`pM, pH, pT, pR`) are **not** part of this convex combination: they are separate nonnegative coefficients on the risk terms, so a high-risk item's penalties can drive its score below any positive contribution. The baseline `B_i,t` is on the same scale as the normalized positive score. Weights are not one global constant; they vary by surface, topic sensitivity, freshness, and risk state. Breaking disaster news emphasizes timeliness and verified source context; evergreen science discussion emphasizes evidence, synthesis, and nonredundancy.
 
 ## 5.6 User-facing story-card signals
 
@@ -807,7 +807,7 @@ Exact GW is a non-convex quadratic assignment problem (NP-hard in general), so p
 
 ## 9.3 Product interpretation
 
-GWEI powers cross-language fairness audits, regional news parity, new-user vs established-user comparison, cohort safety audits for minors or vulnerable groups, algorithm rollout comparisons, and creator-opportunity analysis.
+GWEI powers cross-language fairness audits, regional news parity, new-user vs established-user comparison, cohort safety audits for vulnerable groups, algorithm rollout comparisons, and creator-opportunity analysis.
 
 ## 9.4 Experience dimensions
 
@@ -815,7 +815,7 @@ Source diversity; topic diversity; evidence access (probability of seeing primar
 
 ## 9.5 Product constraints
 
-A new algorithm cannot launch if protected or sensitive cohorts receive structurally degraded experiences beyond threshold; language cohorts must not receive lower evidence completeness because fewer moderators speak that language; local cohorts must not be starved of local context when a story affects them directly; minors must not receive high-holonomy or high-risk rabbit-hole paths.
+A new algorithm cannot launch if protected or sensitive cohorts receive structurally degraded experiences beyond threshold; language cohorts must not receive lower evidence completeness because fewer moderators speak that language; local cohorts must not be starved of local context when a story affects them directly.
 
 ## 9.6 UI and transparency
 
@@ -918,7 +918,7 @@ If `H(gamma)` differs from the identity, returning to the same apparent topic ha
 
 ## 11.3 Product interpretation
 
-PHI powers rabbit-hole detection, safe-exploration limits, minors' feed protection, topic-loop dampening, recommender-audit explanations, and wellbeing prompts.
+PHI powers rabbit-hole detection, safe-exploration limits, topic-loop dampening, recommender-audit explanations, and wellbeing prompts.
 
 ## 11.4 Example
 
@@ -926,7 +926,7 @@ Two users both end up viewing nutrition content. One arrived via sports performa
 
 ## 11.5 Ranking constraints
 
-No sequence should repeatedly route a user through high-risk loops without deliberate user choice; high-holonomy transitions are dampened or diversified; sensitive topics (self-harm, eating disorders, medical misinformation, extremist ideology, harassment) have stricter loop thresholds; minors receive stricter thresholds and less personalization; users can choose the non-attention sort orders (New, Sources, Debates) at any time — complete, deterministic orderings with no personalization term.
+No sequence should repeatedly route a user through high-risk loops without deliberate user choice; high-holonomy transitions are dampened or diversified; sensitive topics (self-harm, eating disorders, medical misinformation, extremist ideology, harassment) have stricter loop thresholds; users can choose the non-attention sort orders (New, Sources, Debates) at any time — complete, deterministic orderings with no personalization term.
 
 ## 11.6 UX requirements
 
@@ -1389,9 +1389,11 @@ Attention and participation signals on **in-room** content (Section 14.5) feed o
 
 Users can view the Signal Ledger; disable personalized recommendations; reset topic history; delete attention history; export account data; choose local vs server personalization; set notification quiet hours; disable cross-device sync; and request moderation data related to their account where legally feasible.
 
-## 19.4 Children and minors
+## 19.4 Adults only
 
-The default product is not directed to children under 13. Any jurisdiction supporting younger users requires compliant parental consent, data minimization, retention limits, advertising restrictions, and age-appropriate design. Teens default to stricter privacy, reduced personalization, limited direct contact, safer recommendations, and stronger filters. Minors are excluded from wallet, payment, treasury, and governance-signing features.
+Licio is for people aged 18 or older and is not directed to children. The first screen a browser shows asks the reader to say that they are 18 or older, and no story, room, or form is requested until they do. An answer of "under 18" is not stored and opens nothing. Creating an account needs the same declaration, and the server refuses an account without it.
+
+The check is self-declared. It asks for no date of birth and no document, no account records an age, and it does not stop someone who gives a false answer. Everything past it treats the reader as an adult: there is no separate mode, setting, ranking, or feed for younger readers, and content that carries a sensitivity label is shown to every reader, signed in or not. A jurisdiction whose approved policy needs more than a declaration for a financial feature can require verified identity for that feature (Section 22).
 
 ## 19.5 On-chain privacy and data minimization
 
@@ -1420,7 +1422,7 @@ Because no store vouches for the code, Licio assumes the integrity role explicit
 
 ## 20.3 Discovery, onboarding, and age assurance
 
-Without store search: invest in web discovery (the Licio site; shareable story/thread links that render as installable pages); first-run guidance on installing safely and enabling notifications, with explicit "this is the official source" cues; and Licio's own age gating plus a self-declared content rating, since no store supplies one. Minors remain excluded from wallet/payment/treasury/governance-signing by default.
+Without store search: invest in web discovery (the Licio site; shareable story/thread links that render as installable pages); first-run guidance on installing safely and enabling notifications, with explicit "this is the official source" cues; and Licio's own first-entry 18+ gate (Section 19.4) plus a self-declared content rating, since no store supplies one.
 
 ## 20.4 Licensing posture
 
@@ -1476,7 +1478,7 @@ Knomosis is an isolated bounded context: ranking services read only sanitized, a
 ## 22.1 Core entities
 
     User { user_id, handle, display_name, account_state, created_at, locale,
-           age_band_if_known, privacy_settings, personalization_settings }
+           privacy_settings, personalization_settings }
 
     Room { room_id, slug, name, description, room_type, visibility,
            join_model, posting_policy, governance_mode, created_at }
@@ -1692,7 +1694,7 @@ When an AI summary is generated (for governance/evaluation), it must cite source
 
 ## 24.4 Ranking-ML constraints
 
-The ranking model may learn weights but must obey hard constraints from safety, privacy, and invariant guardrails. It cannot override content removals, severe coordination freezes, minor-safety limits, user personalization-off settings, privacy deletion/retention states, or accessibility-critical rendering rules. Wallet, token, payment, and treasury fields are excluded from organic ranking features by schema and verified by audit (Section 30.6).
+The ranking model may learn weights but must obey hard constraints from safety, privacy, and invariant guardrails. It cannot override content removals, severe coordination freezes, user personalization-off settings, privacy deletion/retention states, or accessibility-critical rendering rules. Wallet, token, payment, and treasury fields are excluded from organic ranking features by schema and verified by audit (Section 30.6).
 
 ## 24.5 AI around Knomosis governance
 
@@ -1745,7 +1747,7 @@ XSS is the dominant risk for a UGC platform that also connects wallets — a sin
 
 ## 25.3 Account security
 
-WebAuthn/passkeys as the preferred, phishing-resistant authentication. **Authentication is passwordless: Licio uses no passwords and has no password-reset flow.** The fallbacks -- for devices/browsers without a platform authenticator, and offered depending on jurisdiction and risk -- are a single-use one-time code sent to a verified email and, for adults who opt in, Sign-In with Ethereum (EIP-4361, verified per Section 25.6); SMS/phone codes are deliberately not used as a factor (SIM-swap and privacy concerns). The authentication-wallet credential is kept domain-separated from the financial wallet identity so logging in with a wallet does not link it to payments/governance (Section 19.5). Multi-factor (TOTP) for stewards and moderators; session management and a device list labelled by a coarse device descriptor only (never an IP or location, Section 19.1); **new-device sign-in alerts** (the security-alert feature compares only a coarse device descriptor, never an IP, country, or any geolocation — there is no geo-IP lookup); rate limits for credential attacks that are identity-free by construction (per-account lockouts, per-target cooldowns, and global budgets — the application never reads the client address, Section 19.1); abuse-resistant account recovery via remaining enrolled factors rather than any resettable shared secret.
+WebAuthn/passkeys as the preferred, phishing-resistant authentication. **Authentication is passwordless: Licio uses no passwords and has no password-reset flow.** The fallbacks -- for devices/browsers without a platform authenticator, and offered depending on jurisdiction and risk -- are a single-use one-time code sent to a verified email and, for people who opt in, Sign-In with Ethereum (EIP-4361, verified per Section 25.6); SMS/phone codes are deliberately not used as a factor (SIM-swap and privacy concerns). The authentication-wallet credential is kept domain-separated from the financial wallet identity so logging in with a wallet does not link it to payments/governance (Section 19.5). Multi-factor (TOTP) for stewards and moderators; session management and a device list labelled by a coarse device descriptor only (never an IP or location, Section 19.1); **new-device sign-in alerts** (the security-alert feature compares only a coarse device descriptor, never an IP, country, or any geolocation — there is no geo-IP lookup); rate limits for credential attacks that are identity-free by construction (per-account lockouts, per-target cooldowns, and global budgets — the application never reads the client address, Section 19.1); abuse-resistant account recovery via remaining enrolled factors rather than any resettable shared secret.
 
 ## 25.4 Backend security
 
@@ -1882,7 +1884,7 @@ Constructive-participation rate; source-open rate; evidence-addition rate; quest
 
 ## 28.2 Experimentation rules
 
-No experiment may introduce likes, upvotes, public reaction counts, or follower leaderboards; ranking experiments must include safety, MERI, MFCI, GWEI, SCOI, and PHI metrics; experiments on minors or sensitive topics require stricter review; experiments have rollback switches; major user-facing changes require notice; experiment logs include invariant versions; and experiments optimizing attention must also monitor wellbeing and participation quality. No launch uses engagement alone as a success criterion.
+No experiment may introduce likes, upvotes, public reaction counts, or follower leaderboards; ranking experiments must include safety, MERI, MFCI, GWEI, SCOI, and PHI metrics; experiments on sensitive topics require stricter review; experiments have rollback switches; major user-facing changes require notice; experiment logs include invariant versions; and experiments optimizing attention must also monitor wellbeing and participation quality. No launch uses engagement alone as a success criterion.
 
 ## 28.3 Knomosis governance and payment metrics
 
@@ -1965,7 +1967,7 @@ No crypto task blocks steps 1–9. The rule is: **PWAtt and MERI exist before pu
 - **A — Doctrine, policy, governance:** no-applause doctrine; allowed/prohibited signal matrix (prohibited: money, wallet connection, token holdings, payment amount, paid membership, treasury status, follower count); policy hierarchy; charter templates; moderation-escalation taxonomy; transparency-report data dictionary; jurisdiction/feature matrix.
 - **B — PWA UX and design system:** information architecture; story cards with no applause affordances; ranking explanations; contribution chips; the story divergence section; two-tap report/block/mute; AI-summary disclosure; wallet/governance screens; empty/loading/offline/error/restricted states; accessibility specs; usability testing.
 - **C — PWA client:** app shell, routing, service worker, install, feature flags; auth/passkeys; core surfaces; UGC reporting/blocking/appeals; offline cache and background sync; in-browser attention aggregation; composer; explanation cards; optional wallet/governance modules behind flags; performance, accessibility, and security testing.
-- **D — Identity, accounts, privacy:** identity states; minimal-profile account service that records **no IP address and no location** (Section 19.1); age gate (minors excluded from wallet/governance); consent and privacy settings; new-device sign-in alerts using a coarse device descriptor only (no IP, no geolocation, no geo-IP lookup); wallet-link table isolated from profile/attention/ranking; retention/deletion/export jobs; staff access controls and audit logs that contain no IPs or locations; privacy-review workflow.
+- **D — Identity, accounts, privacy:** identity states; minimal-profile account service that records **no IP address and no location** (Section 19.1); a self-declared 18+ gate on first entry and at sign-up; consent and privacy settings; new-device sign-in alerts using a coarse device descriptor only (no IP, no geolocation, no geo-IP lookup); wallet-link table isolated from profile/attention/ranking; retention/deletion/export jobs; staff access controls and audit logs that contain no IPs or locations; privacy-review workflow.
 - **E — Event pipeline and PWAtt:** event schema and classification; in-browser buffering with privacy filters; server ingestion/validation/replay protection/retention; PWAtt v0 shadow; participation-quality weighting; anti-signals; explanation logs; offline manipulation simulations; promotion to bounded ranking only after safety review.
 - **F — Ingestion, source, search:** URL canonicalization and duplicate detection; source profiles; claim extraction and evidence linking; search indexing; freshness/correction/merge workflows; crawler safety and copyright handling; MERI and SCOI hooks.
 - **G — Forum and conversation:** thread/branch/quote models; the comment/correction contribution taxonomy and composer; branch-quality scoring separate from popularity; moderation annotations; provenance-bearing summaries; rooms/lenses/steward roles; conversation-health metrics; Hodge and SCOI hooks; governance-discussion threads.

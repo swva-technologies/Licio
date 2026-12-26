@@ -312,7 +312,6 @@ describe('WS-H runtime config (fail closed)', () => {
       validateInvariantsConfigValue('invariants.phiThresholds', {
         baseThreshold: 1,
         sensitiveTopicFactor: 2, // would WEAKEN protection
-        minorFactor: 0.5,
         baseRepeatThreshold: 3,
         repeatReduction: 1,
       }),

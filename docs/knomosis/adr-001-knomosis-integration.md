@@ -141,8 +141,8 @@ nothing else:
   financial wallet address is stored only as a domain-separated HMAC
   plus a first-6+last-4 truncation, with the financial HMAC domain
   distinct from the auth-wallet (SIWE sign-in) domain so the two can
-  never be correlated (`apps/api/src/knomosis/wallet.ts`). Age gating,
-  step-up assurance, and session auth stay in the WS-D identity layer
+  never be correlated (`apps/api/src/knomosis/wallet.ts`). Step-up
+  assurance and session auth stay in the WS-D identity layer
   (`apps/api/src/routes/wallet.ts` guard order).
 - **Privacy.** No attention, reading/report history, moderation data,
   reporter identity, minors' data, sensitive inference, device ID, IP,
@@ -219,7 +219,7 @@ governance purely off-chain in Postgres.
   reintroduce the platform-policy gate the PWA distribution model
   deliberately avoids (SPEC §20.1).
 - **Disposition:** rejected as the end state, but effectively adopted
-  as the *default* state: crypto flags default off, minors and
+  as the *default* state: crypto flags default off,
   unknown jurisdictions never see the surface, and K0–K1 (education +
   simulation, `apps/api/src/knomosis/simulation.ts`) is exactly the
   no-crypto product. Fiat-only remains the permanent fallback if the

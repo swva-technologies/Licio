@@ -184,8 +184,8 @@ describe('engine vocabulary', () => {
   it('resolution bases are ordered strongest-first and closed', () => {
     expect(REGION_RESOLUTION_BASES).toEqual(['verified_declaration', 'locale_subtag', 'unknown']);
   });
-  it('disable reasons carry the seven WS-N.1.1c values', () => {
-    expect(FEATURE_DISABLE_REASONS).toHaveLength(7);
+  it('disable reasons carry the six WS-N.1.1c values', () => {
+    expect(FEATURE_DISABLE_REASONS).toHaveLength(6);
     expect(FEATURE_DISABLE_REASONS).toContain('verification_required');
   });
 });
