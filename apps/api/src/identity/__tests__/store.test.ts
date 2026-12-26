@@ -54,6 +54,32 @@ describe('IdentityStore users', () => {
   });
 });
 
+describe('IdentityStore sanction lift', () => {
+  it('ends a sanction, but leaves an account closed while its deletion is pending', async () => {
+    const store = new InMemoryIdentityStore();
+    const { userId } = await newUser(store);
+    expect(await store.liftSanction('missing')).toBe(false);
+    expect(await store.liftSanction(userId)).toBe(false);
+    for (const sanction of ['restricted', 'suspended'] as const) {
+      await store.updateUser(userId, { accountState: sanction });
+      expect(await store.liftSanction(userId)).toBe(true);
+      expect((await store.getUser(userId))?.accountState).toBe('active');
+    }
+    await store.setDeletion({
+      userId,
+      state: 'grace_period',
+      requestedAt: '2026-06-01T00:00:00.000Z',
+      purgeAt: '2026-07-01T00:00:00.000Z',
+      cancelledAt: null,
+      completedAt: null,
+    });
+    await store.updateUser(userId, { accountState: 'suspended' });
+    expect(await store.liftSanction(userId)).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('deactivated');
+    expect(await store.liftSanction(userId)).toBe(false);
+  });
+});
+
 describe('IdentityStore credentials', () => {
   it('adds/lists/gets/deletes webauthn credentials', async () => {
     const store = new InMemoryIdentityStore();

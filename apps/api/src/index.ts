@@ -1057,7 +1057,7 @@ interface ModerationEnforcementStores {
   safety: () => ItemSafetyStateStore;
   contributions: () => Pick<ContributionStore, 'setModerationState'>;
   stories: () => Pick<StoryStore, 'getById' | 'update' | 'getByCanonicalUrl'>;
-  users: () => Pick<IdentityStore, 'updateUser'>;
+  users: () => Pick<IdentityStore, 'updateUser' | 'liftSanction'>;
   /** Run one write so that ITS failure is recoverable, leaving the caller able to
    *  continue.  Autocommit gets that for free — a failed statement is its own aborted
    *  transaction — but inside a unit of work it needs a SAVEPOINT, because Postgres
@@ -1134,6 +1134,7 @@ const moderationEnforcementWritesOver = (
     }
   },
   setAccountState: (userId, accountState) => stores.users().updateUser(userId, { accountState }),
+  liftAccountSanction: (userId) => stores.users().liftSanction(userId),
 });
 
 /** The ambient binding — every store resolved from its container at call time. */

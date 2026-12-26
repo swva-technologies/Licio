@@ -257,6 +257,31 @@ export class DrizzleIdentityStore implements IdentityStore {
     return rows.length > 0;
   }
 
+  async liftSanction(userId: string): Promise<boolean> {
+    if (!isUuid(userId)) return false;
+    // `FOR SHARE` waits for a cancellation that is committing and then sees its result;
+    // without it, the account could be left `deactivated` with no deletion pending.  A
+    // deletion request that commits first moves the account out of the two states below.
+    const pending = this.#db.$with('pending_deletion').as(
+      this.#db
+        .select({ userId: deletionRequests.userId })
+        .from(deletionRequests)
+        .where(and(eq(deletionRequests.userId, userId), eq(deletionRequests.state, 'grace_period')))
+        .for('share'),
+    );
+    const rows = await this.#db
+      .with(pending)
+      .update(users)
+      .set({
+        accountState: sql`(CASE WHEN EXISTS (SELECT 1 FROM ${pending}) THEN 'deactivated' ELSE 'active' END)::account_state`,
+      })
+      .where(
+        and(eq(users.userId, userId), inArray(users.accountState, ['restricted', 'suspended'])),
+      )
+      .returning({ userId: users.userId });
+    return rows.length > 0;
+  }
+
   async updateUser(
     userId: string,
     patch: Partial<StoredUser>,

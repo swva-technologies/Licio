@@ -130,6 +130,14 @@ export interface IdentityStore {
    * since, and cancelling the deletion must not undo that.
    */
   reactivateIfDeactivated(userId: string): Promise<boolean>;
+  /**
+   * COMPARE-AND-SET: end a moderation sanction (`restricted` or `suspended`).
+   *
+   * The account becomes `active`, or `deactivated` when its own deletion request is
+   * still in the grace period: lifting a sanction must not reopen an account that is
+   * going to be erased.  `false` ⇒ no sanction holds the account; nothing changed.
+   */
+  liftSanction(userId: string): Promise<boolean>;
   // --- User auth ---
   getAuth(userId: string): Promise<StoredUserAuth | null>;
   setAuth(userId: string, patch: Partial<StoredUserAuth>): Promise<StoredUserAuth | null>;
@@ -333,6 +341,18 @@ export class InMemoryIdentityStore implements IdentityStore, InMemoryRollback {
     this.#users.set(userId, {
       ...user,
       accountState: 'active',
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  }
+
+  async liftSanction(userId: string): Promise<boolean> {
+    const user = this.#users.get(userId);
+    if (user?.accountState !== 'restricted' && user?.accountState !== 'suspended') return false;
+    const deletionPending = this.#deletions.get(userId)?.state === 'grace_period';
+    this.#users.set(userId, {
+      ...user,
+      accountState: deletionPending ? 'deactivated' : 'active',
       updatedAt: new Date().toISOString(),
     });
     return true;

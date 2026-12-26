@@ -94,6 +94,9 @@ export interface ContentEnforcementDeps {
    *  takedown). */
   setStoryHiddenState?(storyId: string, hiddenState: 'safety' | null): Promise<unknown>;
   setAccountState(userId: string, accountState: UserAccountState): Promise<unknown>;
+  /** End a sanction.  The account's own pending deletion request, if it has one, keeps
+   *  the account closed. */
+  liftAccountSanction(userId: string): Promise<unknown>;
 }
 
 /** Binds the enforcement writes to one executor — the base client for ordinary calls, an
@@ -276,7 +279,8 @@ export function createProductionContentPort(deps: ContentPortDeps): ModerationCo
     },
 
     async applyAccountState(userId, state): Promise<void> {
-      await deps.setAccountState(userId, accountStateFor(state));
+      if (state === 'active') await deps.liftAccountSanction(userId);
+      else await deps.setAccountState(userId, accountStateFor(state));
     },
 
     async contentSnapshot(targetId, reportTimeIso, contentKind): Promise<ContentSnapshot | null> {

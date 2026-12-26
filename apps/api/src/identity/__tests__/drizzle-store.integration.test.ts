@@ -161,6 +161,59 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     expect((await store.getUser(userId))?.accountState).toBe('active');
   });
 
+  it('lifts a sanction, but leaves an account closed while its deletion is pending', async () => {
+    const { userId } = await store.createUser(userInput());
+    expect(await store.liftSanction(userId)).toBe(false);
+    for (const sanction of ['restricted', 'suspended'] as const) {
+      await store.updateUser(userId, { accountState: sanction });
+      expect(await store.liftSanction(userId)).toBe(true);
+      expect((await store.getUser(userId))?.accountState).toBe('active');
+    }
+    const deletion = {
+      userId,
+      requestedAt: new Date().toISOString(),
+      purgeAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      cancelledAt: null,
+      completedAt: null,
+    };
+    await store.setDeletion({ ...deletion, state: 'grace_period' });
+    await store.updateUser(userId, { accountState: 'suspended' });
+    expect(await store.liftSanction(userId)).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('deactivated');
+    // The deletion's own closure is not a sanction, so there is nothing more to lift.
+    expect(await store.liftSanction(userId)).toBe(false);
+
+    await store.setDeletion({ ...deletion, state: 'cancelled' });
+    await store.updateUser(userId, { accountState: 'suspended' });
+    expect(await store.liftSanction(userId)).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('active');
+  });
+
+  it('waits for a cancellation in progress before lifting a sanction', async () => {
+    const { userId } = await store.createUser(userInput());
+    const deletion = {
+      userId,
+      requestedAt: new Date().toISOString(),
+      purgeAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      cancelledAt: null,
+      completedAt: null,
+    };
+    await store.setDeletion({ ...deletion, state: 'grace_period' });
+    await store.updateUser(userId, { accountState: 'suspended' });
+    let lift: Promise<boolean> | undefined;
+    await db.transaction(async (tx) => {
+      const inTx = new DrizzleIdentityStore(tx);
+      await inTx.setDeletion({ ...deletion, state: 'cancelled' });
+      expect(await inTx.reactivateIfDeactivated(userId)).toBe(false);
+      lift = store.liftSanction(userId);
+      // Time for the lift to reach the row this transaction holds.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(await lift).toBe(true);
+    // Not `deactivated`, which nothing would ever undo: the deletion is cancelled.
+    expect((await store.getUser(userId))?.accountState).toBe('active');
+  });
+
   // --- User auth + recovery codes ---------------------------------------------
   it('round-trips the auth row: pending email, sealed secret, recovery codes', async () => {
     const { userId } = await store.createUser(userInput());
