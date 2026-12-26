@@ -624,10 +624,11 @@ describe.skipIf(!DB_URL)('WS-F Drizzle adapters (live Postgres + pgvector)', () 
       body: string,
       moderationState: 'published' | 'hidden' = 'published',
       authorUserId: string | null = null,
+      threadId: string = host.thread.threadId,
     ): Promise<string> => {
       const outcome = await contributions.insert({
         contributionId: randomUUID(),
-        threadId: host.thread.threadId,
+        threadId,
         userId: authorUserId,
         type: 'comment',
         body,
@@ -642,6 +643,26 @@ describe.skipIf(!DB_URL)('WS-F Drizzle adapters (live Postgres + pgvector)', () 
       if (!outcome.ok) throw new Error('comment setup failed');
       return outcome.contribution.contributionId;
     };
+
+    // Hits in a story that carries a content warning show its title and no snippet.
+    const warned = await stories.createWithThread(
+      storyInput({ title: 'Glasswort footage released', sensitivityLabels: ['graphic'] }),
+      randomUUID(),
+    );
+    if (!warned.ok) throw new Error('setup failed');
+    const warnedComment = await comment(
+      'The glasswort injuries are described here.',
+      'published',
+      null,
+      warned.thread.threadId,
+    );
+    const glasswort = await search.search({ q: 'glasswort', limit: 20, prefix: false });
+    expect(glasswort.items.map((i) => [i.id, i.snippet]).sort()).toEqual(
+      [
+        [warned.story.storyId, null],
+        [warnedComment, null],
+      ].sort(),
+    );
 
     // Identical bodies ⇒ identical ts_rank_cd; only the WS-T boost and the
     // recency tiebreak can separate them.
@@ -707,6 +728,8 @@ describe.skipIf(!DB_URL)('WS-F Drizzle adapters (live Postgres + pgvector)', () 
 
       // Comment matching is BODY-only: a story-title token hits no comment.
       const estuary = await search.search({ q: 'estuary', limit: 20, prefix: false });
+      const storyHit = () => estuary.items.find((i) => i.id === host.story.storyId);
+      expect(storyHit()?.snippet).toContain('Harbor dredging');
       expect(estuary.items.some((i) => i.result_type === 'comment')).toBe(false);
       // (description text matches the public room via its own tsvector)
       expect(estuary.items.some((i) => i.id === pubRoom.room.roomId)).toBe(true);

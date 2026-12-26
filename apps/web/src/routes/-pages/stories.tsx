@@ -25,6 +25,10 @@ import { SourceReader } from '../../components/reader/SourceReader/index.js';
 import { ReportButton } from '../../components/safety/ReportSheet.js';
 import { SearchButton } from '../../components/search/SearchButton/index.js';
 import { AuthorVisibilityControl } from '../../components/story/AuthorVisibilityControl/index.js';
+import {
+  ContentWarningScreen,
+  useContentWarning,
+} from '../../components/story/ContentWarning/index.js';
 import { DisputeBanner } from '../../components/story/DisputeBadge/index.js';
 import { ShareStoryButton } from '../../components/story/ShareStoryButton/index.js';
 import { StoryArticleCard } from '../../components/story/StoryArticleCard/index.js';
@@ -32,7 +36,7 @@ import { Button } from '../../components/ui/Button/index.js';
 import { Dialog } from '../../components/ui/Dialog/index.js';
 import { ErrorState } from '../../components/ui/ErrorState/index.js';
 import { Icon } from '../../components/ui/Icon/index.js';
-import { PageHeader } from '../../components/ui/PageHeader/index.js';
+import { PageHeader, PageTitle } from '../../components/ui/PageHeader/index.js';
 import { Tooltip } from '../../components/ui/Tooltip/index.js';
 import { useGoBack } from '../../hooks/useGoBack.js';
 import { useT } from '../../i18n/index.js';
@@ -145,6 +149,8 @@ function StoryCorrectionButton({
 function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElement {
   const t = useT();
   const story = useStoryQuery(storyId);
+  const warnings = useContentWarning(story.data);
+  const onScreen = story.data !== undefined && warnings.length === 0;
   const [readerOpen, setReaderOpen] = useState(false);
   const openId = useRef(`source-${storyId}`);
   const navigate = useNavigate();
@@ -166,20 +172,22 @@ function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElemen
   // Leaving captures its §22.1 aggregate on the "done attending" boundary; the
   // buffered batch is uploaded on the processor's interval, never eagerly per
   // navigation (WS-C.4.4: batched at intervals, not per interaction).
+  // A story behind its warning is not being read, and may never be.
   useEffect(() => {
+    if (!onScreen) return;
     const processor = getSignalProcessor();
     processor.setActiveStory(storyId);
     return () => {
       processor.setActiveStory(null);
     };
-  }, [storyId]);
+  }, [storyId, onScreen]);
 
   // PHI v0 (WS-H.6.1a/b, SPEC §11.6): record the TOPIC-CLUSTER visit in the
   // in-browser session sequence (topic ids + timing only — never the story id).
   // This feeds the CLIENT-SIDE topic-frequency dampener (the front page shows a
   // circled topic steadily less often, down to a floor — the quiet replacement
   // for the old interrupting prompt) and the quiet-notification policy below.
-  const topicIds = story.data?.topic_ids;
+  const topicIds = onScreen ? story.data?.topic_ids : undefined;
   // The story's own TRUSTED primary topic — but never the UNCLASSIFIED sentinel
   // (an unclassified story has no real topic, so it must not contribute to the
   // circling signal, which would falsely read as "circling one topic").
@@ -244,7 +252,12 @@ function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElemen
       query={story}
     >
       {(data) =>
-        readerOpen && data.url ? (
+        warnings.length > 0 ? (
+          <div className="flex flex-col gap-4">
+            <PageTitle>{data.title}</PageTitle>
+            <ContentWarningScreen storyId={storyId} warnings={warnings} onLeave={goBack} />
+          </div>
+        ) : readerOpen && data.url ? (
           <SourceReader url={data.url} title={data.title} onClose={closeReader} />
         ) : (
           <div className="flex flex-col gap-4">

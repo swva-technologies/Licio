@@ -18,9 +18,10 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useUIStore } from '../../stores/ui.js';
+import { checkA11y } from '../../test/axe.js';
 
 const STORY: StoryDetail = {
   story_id: '33333333-3333-4333-8333-333333333333',
@@ -56,12 +57,20 @@ vi.mock('../../lib/api.js', async (importOriginal) => {
 
 const { StoryDetailPage } = await import('./stories.js');
 const { fetchStory } = await import('../../lib/api.js');
+const { getSignalProcessor } = await import('../../signals/runtime.js');
 
 describe('StoryDetailPage conversation link (WS-G.3.3)', () => {
   const THREAD_ID = '44444444-4444-4444-8444-444444444444';
 
   function renderWithThreadRoute() {
-    const rootRoute = createRootRoute({ component: Outlet });
+    // The app shell's landmark, where focus management looks for the page heading.
+    const rootRoute = createRootRoute({
+      component: () => (
+        <main id="main">
+          <Outlet />
+        </main>
+      ),
+    });
     const storyRoute = createRoute({
       getParentRoute: () => rootRoute,
       path: '/stories/$storyId',
@@ -165,5 +174,46 @@ describe('StoryDetailPage conversation link (WS-G.3.3)', () => {
       label: STORY.title,
     });
     useUIStore.getState().closeSearch();
+  });
+
+  it('puts a warning in front of a labelled story until the reader asks for it', async () => {
+    useUIStore.setState({ revealedStories: new Set() });
+    const setActiveStory = vi.spyOn(getSignalProcessor(), 'setActiveStory');
+    vi.mocked(fetchStory).mockResolvedValueOnce({
+      ...STORY,
+      thread_id: THREAD_ID,
+      content_warnings: ['graphic'],
+    });
+    renderWithThreadRoute();
+    expect(await screen.findByRole('region', { name: 'Content warning' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: STORY.title })).toBeInTheDocument();
+    expect(screen.getByText('Graphic content')).toBeInTheDocument();
+    expect(screen.queryByText(STORY.body_summary)).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Conversation' })).toBeNull();
+    // A story behind its warning earns no attention.
+    expect(setActiveStory).not.toHaveBeenCalledWith(STORY.story_id);
+    expect(await checkA11y(document.body)).toHaveNoViolations();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show story' }));
+    expect(screen.getByText(STORY.body_summary)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Conversation' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Content warning' })).toBeNull();
+    expect(setActiveStory).toHaveBeenCalledWith(STORY.story_id);
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1, name: STORY.title })).toHaveFocus(),
+    );
+    setActiveStory.mockRestore();
+  });
+
+  it('does not warn the author about their own story', async () => {
+    useUIStore.setState({ revealedStories: new Set() });
+    vi.mocked(fetchStory).mockResolvedValueOnce({
+      ...STORY,
+      content_warnings: ['crisis'],
+      is_owner: true,
+    });
+    renderWithThreadRoute();
+    expect(await screen.findByText(STORY.body_summary)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Content warning' })).toBeNull();
   });
 });

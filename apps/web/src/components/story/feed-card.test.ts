@@ -35,3 +35,10 @@ describe('feedItemToCard — dispute + settle projection', () => {
     expect(card.disputeSettled).toBe(true);
   });
 });
+
+it('carries the content warnings, and leaves the field out when there are none', () => {
+  expect(feedItemToCard({ ...base, content_warnings: ['crisis'] }).contentWarnings).toEqual([
+    'crisis',
+  ]);
+  expect(feedItemToCard(base).contentWarnings).toBeUndefined();
+});

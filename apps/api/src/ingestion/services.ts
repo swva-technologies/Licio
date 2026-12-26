@@ -14,10 +14,11 @@
 // 201 response (WS-F.1.4c ≤ 500 ms budget); crash-safety is the durable
 // log + checkpoint replay, not the in-flight promise.
 
-import type {
-  ContentNormalizedEvent,
-  ContentSubmittedEvent,
-  ContributionDisputeStatus,
+import {
+  type ContentNormalizedEvent,
+  type ContentSubmittedEvent,
+  type ContributionDisputeStatus,
+  contentWarningsFor,
 } from '@licio/shared';
 import { InMemorySlidingWindowStore } from '../events/ingest-limiter.js';
 import type { EventPipelineServices } from '../events/services.js';
@@ -231,6 +232,7 @@ export function buildSearchDocuments(
     const documents: SearchDocument[] = [];
     const { roomMetaById, documents: forumDocuments } = await forumCorpus();
     const storyMeta = new Map<string, StoryDocMeta>();
+    const warnedStories = new Set<string>();
     for (const story of await allStories()) {
       const roomMeta = roomMetaById.get(story.roomId);
       const meta: StoryDocMeta = {
@@ -245,13 +247,17 @@ export function buildSearchDocuments(
         roomStorageMode: roomMeta?.storageMode ?? 'p2p',
       };
       storyMeta.set(story.storyId, meta);
+      const warned = contentWarningsFor(story.sensitivityLabels).length > 0;
+      if (warned) warnedStories.add(story.storyId);
       documents.push({
         resultType: 'story',
         id: story.storyId,
         storyId: story.storyId,
         title: story.title,
         body: `${story.excerpt ?? ''} ${story.publisher ?? ''} ${story.author ?? ''}`,
-        snippet: story.excerpt,
+        // A search result has no warning screen, so it shows only the title of a story
+        // that carries a warning (the Drizzle adapter does the same).
+        snippet: warned ? null : story.excerpt,
         authorUserId: null,
         disputeStatus: story.disputeStatus ?? 'none',
         topicIds: story.topicIds,
@@ -290,7 +296,11 @@ export function buildSearchDocuments(
         roomStorageMode: meta.roomStorageMode,
       });
     }
-    documents.push(...forumDocuments);
+    documents.push(
+      ...forumDocuments.map((doc) =>
+        doc.storyId !== null && warnedStories.has(doc.storyId) ? { ...doc, snippet: null } : doc,
+      ),
+    );
     return documents;
   };
 }
@@ -306,6 +316,7 @@ interface StoryRecordLike {
   language: string | null;
   createdAt: string;
   hiddenState: StoryHiddenState | null;
+  sensitivityLabels: readonly string[];
   /** WS-T dispute posture (absent ⇒ `none`) — the search validation weight. */
   disputeStatus?: ContributionDisputeStatus;
   /** WS-Q.2.5a — the home room + item visibility (the global tier predicate). */

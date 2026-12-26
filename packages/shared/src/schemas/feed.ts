@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import { cursorSchema, httpUrlSchema, paginatedSchema, uuidSchema } from './common.js';
 import { contributionDisputeStatusSchema } from './contribution.js';
+import { CONTENT_WARNINGS } from './story.js';
 
 /**
  * Feed sort modes (SPEC §11.6; WS-B.2.9 switcher). Every mode is an OBJECTIVE,
@@ -266,6 +267,9 @@ export const feedItemSchema = z.object({
    *  every response that carries no settled story. Always co-occurs with
    *  `dispute_status: 'validated'`. A content-integrity terminal, never a count. */
   dispute_settled: z.boolean().optional(),
+  /** What the reader is warned about before the story is shown (SPEC §19.4).  Absent ⇒
+   *  no warning; emitted only when there is one. */
+  content_warnings: z.array(z.enum(CONTENT_WARNINGS)).min(1).optional(),
 });
 export type FeedItem = z.infer<typeof feedItemSchema>;
 

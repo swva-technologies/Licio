@@ -52,3 +52,27 @@ test.describe('front page over the seeded corpus (anonymous, BFF-in-the-loop)', 
     expect(linkNameNodes).toBeGreaterThan(1);
   });
 });
+
+test('a labelled story opens behind its content warning', async ({ page }) => {
+  // The seeded corpus carries no labelled story, so the label is added to the REAL
+  // payload on its way in; the rest of the page is served as it is.
+  await page.route(/\/v1\/stories\/[0-9a-f-]{36}$/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({ response, json: { ...body, content_warnings: ['graphic', 'crisis'] } });
+  });
+  const title = /Regional water board publishes the full testing dataset/;
+  await feedLoaded(page);
+  await page.getByRole('link', { name: title }).first().click();
+
+  const warning = page.getByRole('region', { name: 'Content warning' });
+  await expect(warning).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation' })).toHaveCount(0);
+  await expectAccessible(page);
+
+  await warning.getByRole('button', { name: 'Show story' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Conversation' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused();
+});

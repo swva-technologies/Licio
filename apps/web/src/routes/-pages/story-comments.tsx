@@ -31,6 +31,10 @@ import { useCloseDebate, useCloseDebateList } from '../../components/debate/open
 import { StoryGovernanceControl } from '../../components/governance/StoryGovernanceControl.js';
 import { lensDisplayName } from '../../components/rooms/RoomLensControl/RoomLensSelector.js';
 import { SearchButton } from '../../components/search/SearchButton/index.js';
+import {
+  ContentWarningScreen,
+  useContentWarning,
+} from '../../components/story/ContentWarning/index.js';
 import { DisputeBanner } from '../../components/story/DisputeBadge/index.js';
 import { UgcBody } from '../../components/ugc/UgcBody.js';
 import { Button } from '../../components/ui/Button/index.js';
@@ -178,6 +182,9 @@ function StoryCommentsContent({
   const t = useT();
   const navigate = useNavigate();
   const story = useStoryQuery(storyId);
+  const warnings = useContentWarning(story.data);
+  // Until the story has answered, whether it carries a warning is not known.
+  const onScreen = !story.isLoading && warnings.length === 0;
 
   // Mark this story the active item so deep-thread reading on THIS dedicated
   // page records the §5.3 reply-depth traversal: CommentNode calls
@@ -188,12 +195,13 @@ function StoryCommentsContent({
   // comments hop is not scored as a return: setActiveStory TOUCHES the outgoing
   // surface's story, so a continuous in-story session never looks like a return.
   useEffect(() => {
+    if (!onScreen) return;
     const processor = getSignalProcessor();
     processor.setActiveStory(storyId);
     return () => {
       processor.setActiveStory(null);
     };
-  }, [storyId]);
+  }, [storyId, onScreen]);
 
   const isRooted = root !== undefined;
   const depth = isRooted ? FOCUSED_DEPTH : ALL_COMMENTS_DEPTH;
@@ -338,50 +346,58 @@ function StoryCommentsContent({
           </p>
         ) : null}
 
-        {story.data ? (
-          <DisputeBanner
-            status={story.data.dispute_status}
-            settled={story.data.dispute_settled ?? false}
-          />
-        ) : null}
-        <LiveDebatesButton debates={debates.data?.debates} error={debates.isError} />
-        <LiveDebatesModal storyId={storyId} open={debateListOpen} onClose={closeDebateList} />
-        <DebateArenaModal debateId={debateParam ?? null} onClose={closeDebate} />
-
-        {comments.isError ? (
-          <ErrorState
-            title={t('comments.error.title', 'Conversation unavailable')}
-            description={t(
-              'comments.error.description',
-              'This comment thread is unavailable or you do not have permission to read it.',
-            )}
-          />
-        ) : comments.isLoading ? (
+        {story.isLoading ? (
           <LoadingState />
-        ) : isRooted ? (
-          // Focused view: this level's comments nest INSIDE the anchor's article
-          // (a tighter reading column) rather than as separate sibling articles.
-          anchor ? (
-            <AnchorComment storyId={storyId} anchor={anchor}>
-              {listAndMore}
-            </AnchorComment>
-          ) : (
-            listAndMore
-          )
+        ) : warnings.length > 0 ? (
+          <ContentWarningScreen storyId={storyId} warnings={warnings} onLeave={goBack} />
         ) : (
           <>
-            {/* A top-level composer for the unrooted view; the focused view's
-                composer lives on the anchor (a reply to it). It posts through the
-                member's room posting lens (WS-G.2.2), identical to the inline
-                story-page composer. */}
-            {threadId ? (
-              <CommentComposer
-                storyId={storyId}
-                threadId={threadId}
-                {...(postingLens ? { postingLens } : {})}
+            {story.data ? (
+              <DisputeBanner
+                status={story.data.dispute_status}
+                settled={story.data.dispute_settled ?? false}
               />
             ) : null}
-            {listAndMore}
+            <LiveDebatesButton debates={debates.data?.debates} error={debates.isError} />
+            <LiveDebatesModal storyId={storyId} open={debateListOpen} onClose={closeDebateList} />
+            <DebateArenaModal debateId={debateParam ?? null} onClose={closeDebate} />
+
+            {comments.isError ? (
+              <ErrorState
+                title={t('comments.error.title', 'Conversation unavailable')}
+                description={t(
+                  'comments.error.description',
+                  'This comment thread is unavailable or you do not have permission to read it.',
+                )}
+              />
+            ) : comments.isLoading ? (
+              <LoadingState />
+            ) : isRooted ? (
+              // Focused view: this level's comments nest INSIDE the anchor's article
+              // (a tighter reading column) rather than as separate sibling articles.
+              anchor ? (
+                <AnchorComment storyId={storyId} anchor={anchor}>
+                  {listAndMore}
+                </AnchorComment>
+              ) : (
+                listAndMore
+              )
+            ) : (
+              <>
+                {/* A top-level composer for the unrooted view; the focused view's
+                    composer lives on the anchor (a reply to it). It posts through
+                    the member's room posting lens (WS-G.2.2), identical to the
+                    inline story-page composer. */}
+                {threadId ? (
+                  <CommentComposer
+                    storyId={storyId}
+                    threadId={threadId}
+                    {...(postingLens ? { postingLens } : {})}
+                  />
+                ) : null}
+                {listAndMore}
+              </>
+            )}
           </>
         )}
       </div>

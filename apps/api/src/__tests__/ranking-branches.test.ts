@@ -380,6 +380,24 @@ describe('scheduler lease behavior', () => {
     expect(ticks).toBe(0);
   });
 
+  it('names a story’s content warnings on its feed item, and nothing on the others', async () => {
+    const warned = await seedStory(fixture.ingestion, {
+      sensitivityLabels: ['political', 'crisis', 'graphic'],
+    });
+    const plain = await seedStory(fixture.ingestion, { sensitivityLabels: ['medical'] });
+    const served = await serveFeed(fixture.ranking, {
+      userId: null,
+      surface: 'front_page',
+      surfaceRoomId: null,
+      surfaceTopicId: null,
+      mode: undefined,
+    });
+    const item = (id: string) => served.items.find((candidate) => candidate.story_id === id);
+    expect(item(warned.storyId)?.content_warnings).toEqual(['graphic', 'crisis']);
+    expect(item(plain.storyId)).toBeDefined();
+    expect(item(plain.storyId)).not.toHaveProperty('content_warnings');
+  });
+
   it('the replay-regression sample flags mismatches as metrics', async () => {
     // A clearly nonzero age: at age 0 every decay curve gives freshness
     // exactly 1, so a tampered curve would (correctly) replay to a match.

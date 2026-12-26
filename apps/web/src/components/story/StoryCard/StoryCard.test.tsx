@@ -200,3 +200,34 @@ describe('dispute posture on the card edge (WS-T)', () => {
     expect(screen.queryByText('Validated')).not.toBeInTheDocument();
   });
 });
+
+describe('StoryCard content warning (SPEC §19.4)', () => {
+  const media = {
+    url: 'https://example.org/m.jpg',
+    kind: 'image' as const,
+    altText: 'The collapsed bridge',
+    captionsText: null,
+    captionsUrl: null,
+    posterUrl: null,
+    width: 800,
+    height: 600,
+  };
+
+  it('names the warning and never requests the media', async () => {
+    const { container } = render(
+      <StoryCard {...sample} media={media} contentWarnings={['graphic', 'crisis']} />,
+    );
+    expect(screen.getByRole('heading', { name: sample.story.title })).toBeInTheDocument();
+    expect(screen.getByText('Graphic content')).toBeInTheDocument();
+    expect(screen.getByText('Crisis or disaster')).toBeInTheDocument();
+    expect(screen.getByText(/media is hidden/i)).toBeInTheDocument();
+    expect(container.querySelector('img, video')).toBeNull();
+    expect(await checkA11y(container)).toHaveNoViolations();
+  });
+
+  it('says nothing about media on a warned story that has none', () => {
+    render(<StoryCard {...sample} contentWarnings={['crisis']} />);
+    expect(screen.getByText('Crisis or disaster')).toBeInTheDocument();
+    expect(screen.queryByText(/media is hidden/i)).toBeNull();
+  });
+});

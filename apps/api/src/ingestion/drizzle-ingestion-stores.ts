@@ -41,7 +41,7 @@ import type {
   StoryLifecycleState,
   StoryVisibility,
 } from '@licio/shared';
-import { SEARCH_RESULT_TYPES } from '@licio/shared';
+import { CONTENT_WARNINGS, SEARCH_RESULT_TYPES } from '@licio/shared';
 import {
   and,
   asc,
@@ -1699,6 +1699,10 @@ export class PostgresSearchIndex implements SearchIndex {
     // WS-T validation weighting (identical to the in-memory index): a
     // `validated` story/comment multiplies its textual relevance; an
     // `incorrect` one is excluded outright by the per-branch predicate below.
+    // A search result has no warning screen in front of it, so a hit in a story that
+    // carries a warning shows the title and no snippet.
+    const unlessWarned = (snippet: ReturnType<typeof sql>) =>
+      sql`case when s.sensitivity_labels && ${sql.param([...CONTENT_WARNINGS])}::text[] then null else ${snippet} end`;
     const validatedBoost = (disputeCol: ReturnType<typeof sql>) =>
       sql`(case when ${disputeCol} = 'validated' then ${SEARCH_VALIDATED_BOOST}::float8 else 1.0 end)`;
 
@@ -1786,7 +1790,7 @@ export class PostgresSearchIndex implements SearchIndex {
       const storyRank = sql`(ts_rank_cd(s.search_tsv, ${match}) * ${validatedBoost(sql`s.dispute_status`)})::float8`;
       const storyRows = (await this.#db.execute(sql`
         select 'story' as result_type, s.story_id as id, s.story_id as story_id,
-               s.title as title, s.excerpt as snippet,
+               s.title as title, ${unlessWarned(sql`s.excerpt`)} as snippet,
                ${storyRank} as relevance,
                s.created_at as created_at,
                s.dispute_status as dispute_status
@@ -1875,7 +1879,8 @@ export class PostgresSearchIndex implements SearchIndex {
       const commentRank = sql`(ts_rank_cd(c.search_tsv, ${match}) * ${validatedBoost(sql`c.dispute_status`)})::float8`;
       const commentRows = (await this.#db.execute(sql`
         select 'comment' as result_type, c.contribution_id as id, t.story_id as story_id,
-               s.title as title, left(c.body, ${SEARCH_COMMENT_SNIPPET_LENGTH}) as snippet,
+               s.title as title,
+               ${unlessWarned(sql`left(c.body, ${SEARCH_COMMENT_SNIPPET_LENGTH})`)} as snippet,
                ${commentRank} as relevance,
                c.created_at as created_at,
                c.dispute_status as dispute_status

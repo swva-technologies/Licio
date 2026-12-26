@@ -4,6 +4,7 @@ import { formatReadingEstimate, useI18n } from '../../../i18n/index.js';
 import { cn } from '../../../lib/cn.js';
 import { Button } from '../../ui/Button/index.js';
 import { Icon } from '../../ui/Icon/index.js';
+import { ContentWarningNotice } from '../ContentWarning/index.js';
 import { DisputeBadge, disputeBorderClass } from '../DisputeBadge/index.js';
 import { StoryMedia } from '../StoryMedia/index.js';
 import { StorySignals } from '../StorySignals/index.js';
@@ -44,6 +45,7 @@ export function StoryCard({
   branchPreview,
   inRoom,
   media,
+  contentWarnings = [],
   headingLevel = 3,
   onOpenContext,
   onSave,
@@ -113,7 +115,9 @@ export function StoryCard({
           is rendered inside the route-level <Link>, so media is a NON-interactive
           preview (a video shows its poster, never <video controls> nested in a
           link); the full player lives on the story page. */}
-      {media ? (
+      {contentWarnings.length > 0 ? (
+        <ContentWarningNotice warnings={contentWarnings} hidesMedia={media !== undefined} />
+      ) : media ? (
         <StoryMedia
           url={media.url}
           kind={media.kind}
