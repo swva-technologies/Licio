@@ -51,7 +51,8 @@ const actor = ['actor', 'u64'] as const;
 const recipient = ['recipient', 'u64'] as const;
 const amount = ['amount', 'amount'] as const;
 const depositId = ['depositId', 'u64'] as const;
-const reserveActor = ['reserveActor', 'u64'] as const;
+const round = ['round', 'u64'] as const;
+const fromResource = ['fromResource', 'u64'] as const;
 const room = ['room', 'u64'] as const;
 const proposal = ['proposal', 'u64'] as const;
 
@@ -88,9 +89,11 @@ export const LEDGER_ACTION_LAYOUTS = {
   reward: { tag: 5, fields: [resource, recipient, amount] },
   distributeOthers: { tag: 6, fields: [resource, ['excluded', 'u64'], amount] },
   proportionalDilute: { tag: 7, fields: [resource, ['excluded', 'u64'], amount] },
-  registerIdentity: { tag: 12, fields: [actor, ['key', 'bytes']] },
   deposit: { tag: 13, fields: [resource, recipient, amount, depositId] },
-  withdraw: { tag: 14, fields: [resource, ['sender', 'u64'], amount, ['recipientL1', 'address']] },
+  withdraw: {
+    tag: 14,
+    fields: [resource, ['sender', 'u64'], amount, ['recipientL1', 'address'], ['maxFee', 'amount']],
+  },
   declareLocalPolicy: { tag: 15, fields: [['policy', 'cbe']] },
   revokeLocalPolicy: { tag: 16, fields: [] },
   depositWithFee: {
@@ -105,21 +108,6 @@ export const LEDGER_ACTION_LAYOUTS = {
   },
   topUpActionBudget: { tag: 20, fields: [recipient, ['units', 'u64']] },
   sellBudget: { tag: 32, fields: [['units', 'u64']] },
-  reclaimAmmReserves: {
-    tag: 24,
-    fields: [resource, amount, reserveActor, ['poolActor', 'u64']],
-  },
-  reserveSwap: {
-    tag: 25,
-    fields: [
-      ['fromResource', 'u64'],
-      ['toResource', 'u64'],
-      actor,
-      ['amountIn', 'amount'],
-      ['minAmountOut', 'amount'],
-      reserveActor,
-    ],
-  },
   openRoom: { tag: 26, fields: [room, ...officers, ...charter] },
   setRole: { tag: 27, fields: [room, actor, ['member', 'bool']] },
   proposeCharter: { tag: 28, effect: 0, fields: [room, proposal, ...charter] },
@@ -130,6 +118,11 @@ export const LEDGER_ACTION_LAYOUTS = {
   enactCharter: { tag: 31, effect: 0, fields: [room, proposal, ...charter] },
   enactOfficers: { tag: 31, effect: 1, fields: [room, proposal, ...officers] },
   enactPayout: { tag: 31, effect: 2, fields: [room, proposal, ...payout] },
+  swapOrder: { tag: 33, fields: [round, fromResource, amount, ['minAmountOut', 'amount']] },
+  swapSettle: {
+    tag: 34,
+    fields: [round, fromResource, ['account', 'u64'], ['amountOut', 'amount']],
+  },
 } as const satisfies Record<string, LedgerActionLayout>;
 
 type Layouts = typeof LEDGER_ACTION_LAYOUTS;

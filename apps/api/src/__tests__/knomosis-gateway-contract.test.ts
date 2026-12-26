@@ -84,7 +84,7 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
 
   it('reads balances, the action budget, a room and its proposal', async () => {
     expect(await client().getBalances('1')).toMatchObject({
-      value: { balances: { '0': '920', '1': '25000' } },
+      value: { balances: { '0': '920', '1': '24900' } },
     });
     expect(await client().getBudget('1')).toMatchObject({ value: { actorId: '1' } });
     expect(await client().getRoom('1')).toMatchObject({

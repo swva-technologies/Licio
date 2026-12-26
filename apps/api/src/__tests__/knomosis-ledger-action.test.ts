@@ -171,7 +171,13 @@ describe('ledger action encoding (LI.1)', () => {
     const short = { ...signed, action: rest as unknown as LedgerAction };
     expect(() => encodeLedgerSignedAction(short)).toThrow('transfer has no amount');
     expect(() => ledgerTypedData(short, '0x')).toThrow('transfer has no amount');
-    const withdraw = { kind: 'withdraw', resource: 0n, sender: 1n, amount: 1n } as const;
+    const withdraw = {
+      kind: 'withdraw',
+      resource: 0n,
+      sender: 1n,
+      amount: 1n,
+      maxFee: 0n,
+    } as const;
     expect(() =>
       encodeLedgerSignedAction({
         ...signed,

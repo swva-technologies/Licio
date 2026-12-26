@@ -93,8 +93,8 @@ The rest is trust:
 ## What Knomosis guarantees, and what it does not
 
 Knomosis is the ledger under room treasuries. Licio is pinned to its version
-0.14.42, and this section describes that version. Its
-[own trust model](https://github.com/swva-technologies/knomosis/blob/9df9172cc0f2945a580f3130d7adbffcbaba7d10/docs/TRUST_MODEL.md)
+0.14.64, and this section describes that version. Its
+[own trust model](https://github.com/swva-technologies/knomosis/blob/9232cbcb53f2dfd53caa90b60c399f4937e97764/docs/TRUST_MODEL.md)
 has the full list. Licio has used it only as a local ledger (EXT-001), and the
 features that touch it are off by default.
 
@@ -108,14 +108,19 @@ Proved in Lean, about the ledger's model:
 - Money leaves a room's treasury only by a payment that passed its vote, and
   nobody holds a key to the treasury (`treasury_outflow_requires_enactment`,
   `treasury_keyless`).
+- If one honest party watches Ethereum and answers every false claim within
+  seven days, every settled state of the ledger is the true one (its workstream
+  RF, `settled_root_true`).
+- A withdrawal is paid once, to its owner, and only out of what the ledger owes
+  (its workstream BF, `withdrawal_claim_sound`, `withdrawal_paid_once`).
 
 Not guaranteed:
 
 | You trust | Why, today | Changes with |
 |---|---|---|
-| The code that runs to match the proofs | The contracts and the server program are written by hand after the Lean model. They are tested against it and not proved equal to it | LM.1, through Knomosis MV.1 to MV.3 |
-| One key on withdrawals to Ethereum | The bridge pays out what a single signing key approves | KI.6, through Knomosis BF.1 and BF.2 |
-| Small groups with emergency powers | They can pause deposits of one asset or lower its limit. They cannot take funds | KI.6, through Knomosis BF.6a |
+| The code that runs to match the proofs | The two contracts that decide a single step are proved equal to the Lean model. The other contracts and the server program are written by hand after it and only tested against it | LM.1, through Knomosis MV.2 and MV.3 |
+| Somebody to watch the withdrawals | The bridge pays what a claimed state of the ledger owes once that has stood on Ethereum for seven days. No key approves it. A false claim that nobody answers in that time is paid | Stays. Watchers are paid from fees, and anyone can be one |
+| Nobody to have to step in | No one can pause, repair or upgrade the contracts. If the ledger stops settling for a month, anyone can close it, and the bridge then pays users from the last settled state | Stays. A bug cannot be undone, which is why LM.1 comes first |
 | One node to carry your action | Sequencers take turns, and Ethereum has a queue that none of them can refuse. Licio still sends every action through the one node behind its gateway, which can leave it out or stop (`apps/api/src/knomosis/gateway.ts`) | KI.6 |
 | Licio's registrar | The API server holds the key that writes each room's list of voters. Whoever has it could add false voters and win a later vote. It cannot vote for a member, change an open vote or move money, and the list is public (`apps/api/src/treasury/registrar.ts`) | Stays. The members can vote in another registrar |
 | Licio to show the ledger as it is | The app shows what one gateway answers. The ledger is public, so anyone can check it another way once it is on a public network (`apps/api/src/knomosis/gateway.ts`) | KI.6 |

@@ -1,4 +1,4 @@
-# Knomosis finality, withdrawal-window, and fault-proof validation memo
+# Knomosis finality, withdrawal-window, and refutation validation memo
 
 | | |
 |---|---|
@@ -12,7 +12,7 @@
 ## 1. Purpose and honest current state
 
 SPEC §17.2 forbids assuming any unstated finality, throughput, settlement,
-withdrawal-timing, fault-proof-window, supported-token, or cost property of
+withdrawal-timing, refutation-window, supported-token, or cost property of
 "Knomosis L2": each must be validated **against the exact pinned deployment**.
 This memo is the single artifact that records those validations and the
 configuration constants they imply.
@@ -23,7 +23,7 @@ the deterministic in-memory `FakeKnomosisGateway`
 (`apps/api/src/knomosis/gateway.ts`), standing for a ledger that settles to
 Sepolia (`chain_id = 11155111`; the ledger itself has no chain id), with all-zero
 sentinel commit/manifest hashes. There is no chain, no L1 bridge, no
-fault-proof window, and no real asset behind it. Consequently:
+refutation window, and no real asset behind it. Consequently:
 
 - **Every "measured value" in this memo is UNMEASURED.** The tables below are
   the measurement *template*; no row may be treated as validated.
@@ -124,12 +124,12 @@ the alert threshold for stuck-in-`submitted` sweeps.
 |---|---|
 | Measured value, `finalized` (runs 1/2) | UNMEASURED / UNMEASURED |
 | Agreed values | UNMEASURED — **launch-blocking for testnet promotion** |
-| Tolerance | runs agree within ±30% at p95 over ≥50 actions; `finalized` must strictly dominate the measured challenge window (§3.4) |
+| Tolerance | runs agree within ±30% at p95 over ≥50 actions; no action is `finalized` before Ethereum has finalized the block that carries it |
 
 **Procedure.** For the same ≥50 actions, measure time to the action's entry in
 the gateway's event log, which has final entries only (`finalized`,
-`apps/api/src/knomosis/ingest.ts`), and separately to the end of the challenge
-window of the state root that covers it (§3.4).
+`apps/api/src/knomosis/ingest.ts`), and separately to the end of the refutation
+window of the state root that covers it (§3.4), which only withdrawals wait for.
 
 **Feeds.** The `accepted → finalized` transition and the terminality of
 `finalized` (`submission.ts`; `finalized` and `failed` are terminal),
@@ -138,7 +138,7 @@ finality here is the double-spend-UX failure mode called out in the task's
 security considerations; the state machine makes "final" a distinct state
 that only an entry of the gateway's final log can reach.
 
-### 3.4 L1 challenge / fault-proof window
+### 3.4 L1 refutation window
 
 | Field | Value |
 |---|---|
@@ -147,19 +147,19 @@ that only an entry of the gateway's final log can reach.
 | Agreed value | UNMEASURED — **launch-blocking for testnet promotion** |
 | Tolerance | the two runs must observe an identical configured window (a protocol constant, not a latency); verify on-contract, not from docs |
 
-**Procedure.** Read the dispute/fault-proof window directly from the pinned
+**Procedure.** Read the refutation window (`STAND_BLOCKS`) directly from the pinned
 Solidity settlement contracts (`l1_bridge_address` /
 `verifying_contract_address` in `pin.config.json`) on the pinned commit;
 then observe one full window elapse on a real action (submission →
-`finalized` timestamp delta minus settlement latency). File and exercise one
-test challenge if the testnet deployment supports it, confirming the
-contracts delete the disputed root. The ledger's actions stand: a dispute is
-about a claimed root, never about an action.
+settlement of the claim that covers it). Claim one false root on the testnet
+and refute it, confirming that the contracts delete the claim and burn its bond.
+The ledger's actions stand: a refutation is about a claimed root, never about an
+action.
 
 **Feeds.** The preview's
 `timelock` field (`PreviewContext.timelock`,
 `packages/shared/src/knomosis/preview.ts`), and every reversibility
-statement of the form "irreversible after the challenge period ends" — the
+statement of the form "paid once the claim can no longer be refuted" — the
 phrase is only permitted once this number is measured (§4).
 
 ### 3.5 Withdrawal delay (L2 → L1 exit)
@@ -173,7 +173,7 @@ phrase is only permitted once this number is measured (§4).
 
 **Procedure.** Execute two full withdrawal cycles through the pinned L1
 bridge (deposit → L2 balance → withdrawal initiation → L1 claim) and record
-the end-to-end delay, including the fault-proof window contribution.
+the end-to-end delay, including the refutation window.
 
 **Feeds.** Incident-response and user-communication copy for treasury exits
 (SPEC §17.6 emergency-freeze and reserve policy; SPEC §25.6 withdrawal
@@ -249,9 +249,9 @@ route (`apps/api/src/routes/knomosis.ts`):
    — never from call-site guesses. Until §3.3–§3.5 are measured, no
    statement may name a specific duration or claim finality timing; the
    local wording is deliberately duration-free. At testnet promotion each
-   statement is rewritten from the measured challenge window / withdrawal
-   delay (e.g. "irreversible N hours after settlement, when the challenge
-   period ends") and the WS-L.2.6a unit test asserting statement-per-action
+   statement is rewritten from the measured finality latency and, for a
+   withdrawal, the refutation window (e.g. "paid on Ethereum about N days
+   after it is final here") and the WS-L.2.6a unit test asserting statement-per-action
    agreement with this memo is updated in the same PR.
 
 ## 5. Open Question resolution: DEFERRED

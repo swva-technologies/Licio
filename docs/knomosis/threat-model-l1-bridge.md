@@ -4,7 +4,7 @@
 |---|---|
 | Task | WS-L.1.2a |
 | Status | reviewed draft |
-| Date | 2026-07-06 |
+| Date | 2026-07-06, revised 2026-12-26 for Knomosis 0.14.64 |
 | Spec references | SPEC §17.2, §17.6, §19.5, §22.2, §23.4/§23.5, §25.6, §30.7 (K0) |
 | Dependencies | WS-L.1.1b (architecture boundaries), WS-L.1.1b-1 (validated finality/withdrawal facts) |
 | Review requirement | security review by at least two engineers before this leaves draft (WS-L.1.2a testing criteria) |
@@ -13,9 +13,8 @@
 
 This document threat-models the **Knomosis L1 bridge** — the Solidity settlement
 layer of the four-layer stack SPEC §17.2 defines: formal kernel (Lean 4),
-Solidity settlement (L1 bridge, deposit/withdrawal, state-root, dispute,
-fault-proof, sequencer staking, migration), Rust runtime, and the Licio
-application layer. Per §17.2, Licio treats Knomosis's formal-verification
+Solidity settlement (L1 bridge, inbox, state claims and their refuter,
+sequencer bonds), Rust runtime, and the Licio application layer. Per §17.2, Licio treats Knomosis's formal-verification
 claims as *engineering inputs requiring production validation, not a
 substitute for security audit* — nothing below assumes an unvalidated
 finality, withdrawal-timing, or fault-proof-window property. Measured values
@@ -24,7 +23,7 @@ come from the WS-L.1.1b-1 validation memo
 `apps/api/src/knomosis/pin.config.json` `validation_memo`); values marked
 provisional there are launch-blocking for testnet promotion.
 
-**Licio's consumption posture (gateway contract 0.14.42).** Licio never observes
+**Licio's consumption posture (gateway contract 0.14.64).** Licio never observes
 L1 directly and never holds user or bridge keys (§17.3.1; non-custodial
 connector is the MVP custody model, §17.10). The BFF consumes the
 `knomosis-gateway` HTTP/JSON surface
@@ -50,16 +49,18 @@ before real funds (§17.11 production gates).
 ## 2. Bridge components in scope
 
 1. **Deposit/withdrawal flows** — L1 escrow in the bridge contract, L2
-   crediting, withdrawal initiation, the challenge window, L1 release.
-2. **State-root submission** — the sequencer/proposer posting L2 state
-   commitments to L1.
-3. **Dispute/fault-proof mechanism** — challenging an invalid root within the
-   fault-proof window; proof-carrying transition replay.
-4. **Sequencer staking** — the bond a sequencer/proposer posts, slashable on
-   proven faults.
-5. **Migration paths** — contract upgrades, law-pack/deployment migration
-   (§17.3.3 prohibits altering immutable settlement parameters absent a
-   documented, reviewed migration).
+   crediting, withdrawal initiation, the seven days a claim stands, L1 release.
+2. **State claims** — anybody with a claimant's bond claims the state roots of a
+   six-hour period on L1.
+3. **Refutation** — anybody deletes a false claim in one transaction, in which
+   L1 runs the disputed step itself; the whole bond of the claimant burns.
+4. **Sequencer bonds** — the bond behind a seat, burned when its holder does not
+   post what it promised.
+5. **The exit** — a ledger that has not settled for 31 days can be closed by
+   anybody, and the bridge pays its users from the last settled state.
+6. **Migration paths** — the contracts have no role and no upgrade, so a new
+   version is a new deployment (§17.3.3 prohibits altering immutable settlement
+   parameters absent a documented, reviewed migration).
 
 ## 3. Attack vector analysis
 
@@ -69,18 +70,18 @@ posture; impact is assessed against user funds plus Licio product integrity.
 
 | # | Vector | Likelihood | Impact | Knomosis mitigation | Licio mitigation |
 |---|--------|-----------|--------|--------------------|------------------|
-| V1 | Bridge fund theft (contract exploit, upgrade-key compromise) | Low | Critical — total loss of escrowed funds | Lean-mirrored Solidity; fault proofs; multisig + timelock on upgrades; external audit (§17.11 gate) | The ledger's id in every signature and the bridge address, from the pin alone (`pin.ts`); `treasury_execution` + `action_submission` kill switches (`killswitch.ts`); deposit caps + `canExpandTreasury` gate (`reconciliation.ts`); critical-divergence alert + treasury freeze review |
-| V2 | State-root manipulation (invalid root posted, proof suppressed) | Low | Critical — fraudulent withdrawals, corrupted balances | Proof-carrying kernel rejects unprovable transitions; fault-proof challenge; sequencer bond slashing | Three-source reconciliation (`reconciliation.ts` `reconcileDeployment`); halt-on-gap ingestion (`ingest.ts`); `canExpandTreasury` blocks growth while any mismatch is unresolved; five kill switches for containment |
-| V3 | Censorship (sequencer refuses actions; bridge-level deposit/withdrawal censorship) | Medium | Medium — denial of service, stranded exits; no direct fund loss | Forced-inclusion / escape-hatch path at the settlement layer (validation required per WS-L.1.1b-1); permissionless proposing after sequencer failure | Submission leaves the record `submitted` for idempotent re-submit, never silently dropped (`submission.ts`); reconciliation classifies persistent non-reflection as mismatch → alert; `wallet_connection`/`action_submission` switches stop new intake during an incident; §17.11: Knomosis never blocks non-wallet journeys |
-| V4 | Sequencer compromise (key theft; malicious ordering/insertion) | Medium | High — invalid or reordered actions until fault-proofed; MEV-style abuse | Kernel preconditions make an unauthorized transition unprovable; staking bond; fault-proof window catches invalid roots | Every action Licio submits is user-signed EIP-712 with domain separation and the account's own next nonce (`signatures.ts`, `submission.ts`) — a compromised sequencer cannot mint Licio-side actions; event-stream state transitions validated against the §23.5 state machine (`submission.ts` `VALID_SUBMISSION_TRANSITIONS`) |
-| V5 | Fault-proof gaming (challenge griefing, bond exhaustion, proof-window timing attacks) | Medium | High — delayed finality, wrongly finalized roots at the margin | Bonded challenges; proof replay from the formal kernel; window sized per measured data (WS-L.1.1b-1) | a dispute is about a claimed state root, never about an action, so it moves no action's state; reversibility statements in the pin (`pin.config.json`) tell users an action is reversible until the challenge period ends; `finalized` requires an entry of the gateway's final log, never inferred |
-| V6 | Withdrawal-delay exploitation (finality misrepresentation, exit-race/mass-exit congestion, social engineering during the window) | Medium | Medium–High — double-spend-style UX deception; users act on unsettled funds | Withdrawal delay is a defense (the fault-proof window); measured duration per WS-L.1.1b-1 | Per-deployment `confirmation_depth` + per-action-type `reversibility` are pinned (`pin.ts` schema, served via the deployment manifest in `routes/knomosis.ts`) and must match the memo; `accepted` ≠ `finalized` in every user surface; a receipt is written only once its action is final (`receipts.ts`, `ingest.ts`) |
-| V7 | Migration-path attack (malicious upgrade, law-pack swap, deployment substitution) | Low | Critical — funds or governance redirected to attacker contracts | Documented, reviewed migration requirement (§17.3.3); timelock + multisig on upgrades | The pin file is the single source of deployment truth: strict zod at boot, sentinel values rejected outside `environment=local`, bridge + verifying contract must be allowlisted (`pin.ts` `pinConfigSchema.superRefine`); any pin change requires a reviewed PR (`pin.config.json` `$comment`); an unknown `deployment_id` fails closed (`pinnedDeployment` → undefined → reject) |
+| V1 | Bridge fund theft (contract exploit) | Low | Critical — total loss of escrowed funds | Lean-mirrored Solidity, whose step contracts are proved equal to their model; refutation of false state; no upgrade key and no role; external audit (§17.11 gate) | The ledger's id in every signature and the bridge address, from the pin alone (`pin.ts`); `treasury_execution` + `action_submission` kill switches (`killswitch.ts`); deposit caps + `canExpandTreasury` gate (`reconciliation.ts`); critical-divergence alert + treasury freeze review |
+| V2 | State-root manipulation (invalid root posted, proof suppressed) | Low | Critical — fraudulent withdrawals, corrupted balances | Seven days in which anybody refutes a false claim in one transaction; the claimant's whole bond burns | Three-source reconciliation (`reconciliation.ts` `reconcileDeployment`); halt-on-gap ingestion (`ingest.ts`); `canExpandTreasury` blocks growth while any mismatch is unresolved; five kill switches for containment |
+| V3 | Censorship (sequencer refuses actions; bridge-level deposit/withdrawal censorship) | Medium | Medium — denial of service, stranded exits; no direct fund loss | The L1 queue, which no sequencer can refuse; relayed batches of signed actions; sequencers drawn turn by turn; the exit when nothing settles (validation required per WS-L.1.1b-1) | Submission leaves the record `submitted` for idempotent re-submit, never silently dropped (`submission.ts`); reconciliation classifies persistent non-reflection as mismatch → alert; `wallet_connection`/`action_submission` switches stop new intake during an incident; §17.11: Knomosis never blocks non-wallet journeys |
+| V4 | Sequencer compromise (key theft; malicious ordering/insertion) | Medium | High — invalid or reordered actions until fault-proofed; MEV-style abuse | An action needs its signer's signature on L1 too; a turn lasts six minutes and the next holder is drawn; a broken promise burns the seat's bond; a false root can be refuted | Every action Licio submits is user-signed EIP-712 with domain separation and the account's own next nonce (`signatures.ts`, `submission.ts`) — a compromised sequencer cannot mint Licio-side actions; event-stream state transitions validated against the §23.5 state machine (`submission.ts` `VALID_SUBMISSION_TRANSITIONS`) |
+| V5 | Refutation gaming (floods of false claims, claims stacked on true ones, timing at the end of the window) | Medium | High — delayed finality, wrongly finalized roots at the margin | A true claim cannot be refuted (`refute_sound`) and an honest claimant loses nothing (`honest_bond_safe`); refuting needs no bond and is refunded from the burned one; every false claim costs a whole bond | a dispute is about a claimed state root, never about an action, so it moves no action's state; reversibility statements in the pin (`pin.config.json`) tell users an action is reversible until the challenge period ends; `finalized` requires an entry of the gateway's final log, never inferred |
+| V6 | Withdrawal-delay exploitation (finality misrepresentation, exit-race/mass-exit congestion, social engineering during the window) | Medium | Medium–High — double-spend-style UX deception; users act on unsettled funds | The delay is the seven days in which a claim can be refuted; a user who will not wait can sell the withdrawal on L1 | Per-deployment `confirmation_depth` + per-action-type `reversibility` are pinned (`pin.ts` schema, served via the deployment manifest in `routes/knomosis.ts`) and must match the memo; `accepted` ≠ `finalized` in every user surface; a receipt is written only once its action is final (`receipts.ts`, `ingest.ts`) |
+| V7 | Migration-path attack (malicious upgrade, law-pack swap, deployment substitution) | Low | Critical — funds or governance redirected to attacker contracts | No contract can be changed or replaced in place; a new version is a new deployment, with another ledger id in every signature (§17.3.3) | The pin file is the single source of deployment truth: strict zod at boot, sentinel values rejected outside `environment=local`, bridge + verifying contract must be allowlisted (`pin.ts` `pinConfigSchema.superRefine`); any pin change requires a reviewed PR (`pin.config.json` `$comment`); an unknown `deployment_id` fails closed (`pinnedDeployment` → undefined → reject) |
 
 ### V1 — bridge fund theft
 
-The classic bridge catastrophe: a re-entrancy/logic bug in the escrow, or a
-compromised upgrade key, drains the L1 contract. Likelihood is low for an
+The classic bridge catastrophe: a re-entrancy/logic bug in the escrow drains
+the L1 contract. There is no upgrade key to steal, and nobody who could stop it. Likelihood is low for an
 audited, formally mirrored contract but the impact is total, so Licio treats
 it as the design-basis incident. Licio cannot prevent the exploit; it can
 (1) refuse to route users to any other ledger — what a wallet signs names
@@ -96,8 +97,9 @@ unexplained divergence existed.
 
 ### V2 — state-root manipulation
 
-A malicious proposer posts a root that credits balances that never existed or
-erases withdrawals. Knomosis's proof-carrying kernel is the primary defense;
+A malicious claimant claims a root that credits balances that never existed or
+erases withdrawals. The primary defense is that anybody can refute it on L1 for
+seven days;
 Licio's job is to notice the product DB and the chain-derived view diverging.
 `reconciliation.ts` `reconcileDeployment` compares product-DB action state,
 Knomosis receipts, and the ledger event that applied each action, and compares
@@ -112,8 +114,8 @@ into expanded treasury limits.
 ### V3 — censorship
 
 A sequencer that drops Licio-originated actions, or bridge-level censorship
-of deposits/exits, is a liveness failure. The settlement-layer escape hatch
-is upstream and **must be validated, not assumed** (WS-L.1.1b-1 flags
+of deposits/exits, is a liveness failure. The L1 queue and the exit
+are upstream and **must be validated, not assumed** (WS-L.1.1b-1 flags
 unvalidatable assumptions as launch blockers). Licio-side, a censored action
 never silently disappears: `submission.ts` leaves it `submitted` for the
 scheduler's idempotent re-submit, and reconciliation eventually classifies a
@@ -132,14 +134,14 @@ transitions arriving from the event stream are constrained by the §23.5
 machine — an event sequence that implies an illegal transition (e.g.
 `finalized` → `submitted`) is rejected and logged rather than applied.
 
-### V5 — fault-proof gaming
+### V5 — refutation gaming
 
-Griefing challenges or exhausting challenger bonds delays finality or, at the
-margin, finalizes an invalid root. Licio's exposure is presenting contested
+A flood of false claims delays finality or, if nobody can refute them all in
+time, finalizes an invalid root. Licio's exposure is presenting contested
 state as settled. A dispute deletes a claimed root and changes no action, and
 a receipt is written only for an action whose log entry L1 has made final
-(`writeReceipts`, `ingest.ts`). Licio does not run its own challenger; fault-proof
-observation is the Rust runtime's role (threat-modeled in WS-L.1.2b). This is
+(`writeReceipts`, `ingest.ts`). Licio does not run its own watcher; watching
+claims is the role of `knomosis-l1 --watch` (threat-modeled in WS-L.1.2b). This is
 a tracked gap (§5, G4).
 
 ### V6 — withdrawal-delay exploitation
@@ -250,8 +252,8 @@ stop; gateway unavailable → degrade closed.
   only the sentinel `local` deployment; `confirmation_depth: 0` and the
   toolchain/fixture refs are sentinels. Testnet promotion is blocked until
   the WS-L.1.1b-1 memo supplies measured values.
-- **G4 — no Licio-side fault-proof observation or challenge capability.**
-  Licio depends entirely on upstream challengers (see V5; runtime
+- **G4 — no Licio-side watcher.**
+  Licio depends entirely on upstream watchers (see V5; runtime
   observation is WS-L.1.2b scope).
 - **G5 — the contract test runs in demo mode only.** CI builds the gateway of
   the pinned commit and compares the signing corpus, but no run against a
@@ -267,12 +269,14 @@ closure target — none is accepted by documentation alone.
 | G1 gateway single-trust | testnet (K2/K3) only; capped production requires the reorg/reconciliation tests of §17.11 | WS-L.3.3b/WS-L.3.4a hardening + WS-O monitoring; external audit of backend gateways (§17.11) |
 | G2 acceptance is not finality | as long as the final log is the only path to `finalized` and reconciliation runs at ≤ `reconciliationIntervalMs` (15 min default) | none needed: L1 finality is a property of Ethereum |
 | G3 sentinel-only pin | local/dev only — the `pin.ts` sentinel rule structurally blocks a testnet deployment with sentinels | WS-L.1.1a-1 + WS-L.1.1b-1 memo with measured values |
-| G4 no first-party fault-proof observation | until mature production (K5) | WS-L.1.2b runtime threat model → WS-O.1.4 security tests |
+| G4 no first-party watcher | until mature production (K5) | WS-L.1.2b runtime threat model → WS-O.1.4 security tests |
 | G5 missing CI gates | pre-testnet only (boot-time zod already fails closed) | WS-L.1.1d cross-stack fixture gate; land `scripts/check-knomosis-pins.ts` |
 | Bridge contract exploit despite all controls | never accepted for real funds without the full §17.11 gate set (external contract audit, bug bounty live, tested freeze controls) | §30.7 K4 production gates; WS-L.1.3a/b |
 
 ## 8. Review record
 
+- 2026-12-26 — revised for Knomosis 0.14.64, whose contracts have no roles, no
+  upgrades, one-transaction refutations and an exit.
 - 2026-07-06 — drafted from the landed WS-L implementation; all cited
   artifacts verified against `apps/api/src/knomosis/` at the
   `claude/room-lens-authoring-ux` branch head.
