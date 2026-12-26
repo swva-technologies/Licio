@@ -106,6 +106,7 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
   const teen = randomUUID();
   const ageUnknown = randomUUID();
   const teenDeleted = randomUUID();
+  const teenSanctioned = randomUUID();
 
   beforeAll(async () => {
     root = postgres(DB_URL as string, { max: 1 });
@@ -209,7 +210,12 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
         ${account(adult, 'adult', 'active')},
         ${account(teen, 'teen_16_17', 'active')},
         ${account(ageUnknown, null, 'active')},
-        ${account(teenDeleted, 'teen_13_15', 'deleted')}`,
+        ${account(teenDeleted, 'teen_13_15', 'deleted')},
+        ${account(teenSanctioned, 'teen_16_17', 'suspended')}`,
+    );
+    await client.unsafe(
+      `INSERT INTO moderation_actions (action, target_type, target_id, subject_user_id, duration, prior_state, next_state)
+       VALUES ('suspend', 'account', '${teenSanctioned}', '${teenSanctioned}', '7d', 'active', 'suspended')`,
     );
     await client.unsafe(
       `INSERT INTO pwatt_config (config_key, value)
@@ -295,6 +301,13 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
         prior_state: 'active',
       });
     }
+  });
+
+  it('records the state from before a standing sanction, so the hold can be reverted', async () => {
+    const [hold] = await client.unsafe(
+      `SELECT prior_state FROM moderation_actions WHERE subject_user_id = '${teenSanctioned}' AND duration IS NULL`,
+    );
+    expect(hold?.['prior_state']).toBe('active');
   });
 
   it('drops the recorded age and the threshold factor that depended on it', async () => {

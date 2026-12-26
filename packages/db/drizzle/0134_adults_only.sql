@@ -5,10 +5,18 @@
 --    declared adult.  Dropping the column would turn it into one, so it is suspended
 --    first and stays closed until somebody looks at it.  The suspension is recorded as
 --    a permanent system action: that record is what stops the expiry of an unrelated
---    temporary sanction from reopening the account, and what a steward reverts.
+--    temporary sanction from reopening the account, and what a steward reverts.  Its
+--    prior state is the one from before every standing sanction, so that reverting it
+--    after they have ended does not leave the account closed by nothing.
 INSERT INTO "moderation_actions" ("action", "target_type", "target_id", "subject_user_id", "reviewer_note", "prior_state", "next_state")
 SELECT 'suspend', 'account', "user_id", "user_id", 'Not recorded as an adult when Licio became adults-only (SPEC 19.4).',
-  CASE WHEN "account_state" = 'deactivated' THEN 'active' ELSE "account_state"::text END, 'suspended'
+  COALESCE(
+    (SELECT COALESCE("standing"."prior_state", 'active') FROM "moderation_actions" AS "standing"
+     WHERE "standing"."subject_user_id" = "users"."user_id" AND NOT "standing"."reverted"
+       AND "standing"."action" IN ('restrict', 'suspend', 'ban')
+     ORDER BY "standing"."created_at" LIMIT 1),
+    CASE WHEN "account_state" = 'deactivated' THEN 'active' ELSE "account_state"::text END
+  ), 'suspended'
 FROM "users" WHERE "age_band_if_known" IS DISTINCT FROM 'adult' AND "account_state" <> 'deleted';--> statement-breakpoint
 UPDATE "users" SET "account_state" = 'suspended' WHERE "age_band_if_known" IS DISTINCT FROM 'adult' AND "account_state" <> 'deleted';--> statement-breakpoint
 
