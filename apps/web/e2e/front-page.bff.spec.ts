@@ -13,10 +13,8 @@
 // So the front-page gates live here, where the seeded corpus is served through
 // the production read path.  Anonymous on purpose: the front page is what a
 // signed-out visitor meets first.
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
-
-const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 /** Wait for real feed CONTENT — never the skeleton the scan must not judge. */
 async function feedLoaded(page: Page): Promise<void> {
@@ -40,8 +38,7 @@ test.describe('front page over the seeded corpus (anonymous, BFF-in-the-loop)', 
 
   test('has zero axe violations, and the scan actually JUDGED the cards', async ({ page }) => {
     await feedLoaded(page);
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    const results = await expectAccessible(page);
     // An empty violations list is what a skeleton scan returns too, so the
     // assertion that matters is that the rules had NODES to judge.  A passing
     // rule appears in `passes` only when it inspected at least one element, so

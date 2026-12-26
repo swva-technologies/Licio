@@ -6,10 +6,9 @@
 // mocked at the page layer (the preview server serves static assets only); the
 // authenticated/seeded flow lives in search.bff.spec.ts. axe runs with the
 // dialog open.
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
-const A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
 const STORY_ID = '5f5e1000-0000-4000-8000-000000000001';
 const COMMENT_ID = '5f5e1000-0000-4000-8000-000000000002';
 const COMMENT_STORY_ID = '5f5e1000-0000-4000-8000-000000000003';
@@ -96,8 +95,7 @@ test.describe('search modal (WS-F.3.1b, mocked API)', () => {
     // WS-T: the validated hit is labelled (content integrity, never applause).
     await expect(dialog.getByText('Validated')).toBeVisible();
 
-    const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
   });
 
   test('keyboard: Ctrl+K toggles; Escape closes and restores focus; Enter opens a result', async ({

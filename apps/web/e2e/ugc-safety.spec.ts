@@ -7,8 +7,8 @@
 // policy creating TrustedHTML under enforcement, real-engine sanitization of
 // the attack fixtures (mXSS is parser-dependent), and the WS-G.4.2c
 // interstitial's click interception with genuine user activation.
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './accessible-test.js';
 
 async function gotoStyleguide(page: Page): Promise<void> {
   await page.goto('/styleguide');
@@ -90,11 +90,6 @@ test.describe('UGC pipeline under real Trusted Types enforcement', () => {
 
   test('the UGC section has zero axe violations', async ({ page }) => {
     await gotoStyleguide(page);
-    const results = await new AxeBuilder({ page })
-      .include('[data-testid="ugc-formatting"]')
-      .include('[data-testid="ugc-attack"]')
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
-      .analyze();
-    expect(results.violations).toEqual([]);
+    await expectAccessible(page);
   });
 });

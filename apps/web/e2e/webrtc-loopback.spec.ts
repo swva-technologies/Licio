@@ -9,7 +9,7 @@
 // against real WebRTC, not only a mock.  Two real peers connect via an in-page signaling
 // relay + host ICE candidates (localhost), so it is deterministic in headless Chromium.
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './accessible-test.js';
 
 test.describe('real WebRTC datachannel loopback (WS-R.15.6a network testing)', () => {
   test('two real RTCPeerConnections establish a datachannel and exchange bytes', async ({

@@ -14,7 +14,7 @@
 // candidate's sdpMid/sdpMLineIndex, which a real addIceCandidate rejects (the fake pc
 // accepted anything) — so it is a genuine real-WebRTC regression guard, not a smoke test.
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './accessible-test.js';
 
 test.describe('private carrier over real WebRTC (WP-9, finding 13)', () => {
   test('two members handshake + exchange a frame over a real RTCPeerConnection', async ({
