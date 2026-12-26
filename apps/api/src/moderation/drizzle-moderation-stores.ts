@@ -834,10 +834,8 @@ export class DrizzleModerationActionStore implements ModerationActionStore {
   }
 
   async standingAccountSanction(userId: string): Promise<SanctionState | null> {
-    // `FOR SHARE` on ALL of them and no LIMIT: a revert that is committing drops its row
-    // from this result, and a LIMIT taken before that would come back empty.
     const rows = await this.#db
-      .select({ action: moderationActions.action })
+      .select({ action: moderationActions.action, createdAt: moderationActions.createdAt })
       .from(moderationActions)
       .where(
         and(
@@ -845,10 +843,10 @@ export class DrizzleModerationActionStore implements ModerationActionStore {
           eq(moderationActions.reverted, false),
           inArray(moderationActions.action, ['restrict', 'suspend', 'ban']),
         ),
-      )
-      .orderBy(desc(moderationActions.createdAt))
-      .for('share');
-    return newestSanctionState(rows);
+      );
+    return newestSanctionState(
+      rows.map((row) => ({ action: row.action, createdAt: row.createdAt.toISOString() })),
+    );
   }
 
   async listActiveShadowedSubjects(userIds: readonly string[]): Promise<Set<string>> {

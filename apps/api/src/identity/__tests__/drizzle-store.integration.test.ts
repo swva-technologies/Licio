@@ -223,6 +223,7 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     let lift: Promise<boolean> | undefined;
     await db.transaction(async (tx) => {
       const inTx = new DrizzleIdentityStore(tx);
+      await inTx.lockAccount(userId);
       await inTx.setDeletion({ ...deletion, state: 'cancelled' });
       expect(await inTx.reopenIfDeactivated(userId, null)).toBe(false);
       lift = store.liftSanction(userId);

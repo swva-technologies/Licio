@@ -26,6 +26,7 @@ import {
   createInMemoryModerationServices,
   type ModerationServices,
 } from '../moderation/services.js';
+import { newestSanctionState } from '../moderation/stores.js';
 import { buildSupportContact } from '../moderation/support.js';
 
 const A = '00000000-0000-4000-8000-00000000000a';
@@ -388,5 +389,22 @@ describe('notices phrasing', () => {
     });
     expect(view.notice_id).toBe('n1');
     expect(view.reason_code).toBe('MOD_HARASS_001');
+  });
+});
+
+describe('newestSanctionState', () => {
+  const at = (action: string, ms: number) => ({ action, createdAt: new Date(ms).toISOString() });
+
+  it('takes the newest action that sets a state, in any input order', () => {
+    const actions = [at('ban', 1), at('restrict', 2), at('shadow', 3)];
+    expect(newestSanctionState(actions)).toBe('restricted');
+    expect(newestSanctionState([...actions].reverse())).toBe('restricted');
+    expect(newestSanctionState([at('shadow', 1)])).toBeNull();
+  });
+
+  it('takes the stricter of two actions in the same millisecond', () => {
+    const actions = [at('restrict', 1), at('suspend', 1)];
+    expect(newestSanctionState(actions)).toBe('suspended');
+    expect(newestSanctionState([...actions].reverse())).toBe('suspended');
   });
 });

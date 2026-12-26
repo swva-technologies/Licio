@@ -438,7 +438,8 @@ export function createPrivacyRoutes(resolve: () => IdentityServices = getIdentit
         // an account that is live with a purge still scheduled, or deactivated
         // with nothing scheduled to finish it — and the record belongs with them.
         await services.transact(async (tx) => {
-          // First: a revert locks the action, then the deletion, and so must this.
+          // First, so that a sanction being imposed or lifted is not missed by the read.
+          await tx.store.lockAccount(userId);
           const sanction = await tx.standingSanction(userId);
           await tx.store.setDeletion({
             ...req,

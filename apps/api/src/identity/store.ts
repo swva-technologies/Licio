@@ -127,6 +127,12 @@ export interface IdentityStore {
   getUsersByIds(userIds: readonly string[]): Promise<StoredUser[]>;
   updateUser(userId: string, patch: Partial<StoredUser>, now?: number): Promise<StoredUser | null>;
   /**
+   * Hold the account until this unit ends, so that a cancelled deletion and a sanction
+   * run one after the other and the second sees what the first did.  Take it before any
+   * read that decides the account state.
+   */
+  lockAccount(userId: string): Promise<void>;
+  /**
    * COMPARE-AND-SET: reopen an account that its own deletion request closed, into the
    * state that a standing sanction calls for, or `active` when there is none.
    *
@@ -344,6 +350,10 @@ export class InMemoryIdentityStore implements IdentityStore, InMemoryRollback {
     const updated = { ...user, ...patch, updatedAt: new Date(now).toISOString() };
     this.#users.set(userId, updated);
     return updated;
+  }
+
+  async lockAccount(): Promise<void> {
+    // One unit runs at a time here, so there is nothing to hold.
   }
 
   async reopenIfDeactivated(userId: string, sanction: SanctionState | null): Promise<boolean> {

@@ -248,6 +248,16 @@ export class DrizzleIdentityStore implements IdentityStore {
     return rows.map((row) => rowToUser(row));
   }
 
+  async lockAccount(userId: string): Promise<void> {
+    if (!isUuid(userId)) return;
+    // Not `FOR UPDATE`: that would also block every insert that references the user.
+    await this.#db
+      .select({ userId: users.userId })
+      .from(users)
+      .where(eq(users.userId, userId))
+      .for('no key update');
+  }
+
   async reopenIfDeactivated(userId: string, sanction: SanctionState | null): Promise<boolean> {
     if (!isUuid(userId)) return false;
     const rows = await this.#db
@@ -260,6 +270,9 @@ export class DrizzleIdentityStore implements IdentityStore {
 
   async imposeSanction(userId: string, sanction: SanctionState): Promise<boolean> {
     if (!isUuid(userId)) return false;
+    // Held for a closed account too, which the update below does not touch: a cancellation
+    // then waits for the sanction's record and returns the account to it.
+    await this.lockAccount(userId);
     const rows = await this.#db
       .update(users)
       .set({ accountState: sanction })
@@ -275,15 +288,16 @@ export class DrizzleIdentityStore implements IdentityStore {
 
   async liftSanction(userId: string): Promise<boolean> {
     if (!isUuid(userId)) return false;
-    // `FOR SHARE` waits for a cancellation that is committing and then sees its result;
-    // without it, the account could be left `deactivated` with no deletion pending.  A
-    // deletion request that commits first moves the account out of the two states below.
+    // A cancellation that is committing goes first, and its result is then visible here.
+    // Without this the account could be left `deactivated` with no deletion pending.
+    await this.lockAccount(userId);
     const pending = this.#db.$with('pending_deletion').as(
       this.#db
         .select({ userId: deletionRequests.userId })
         .from(deletionRequests)
-        .where(and(eq(deletionRequests.userId, userId), eq(deletionRequests.state, 'grace_period')))
-        .for('share'),
+        .where(
+          and(eq(deletionRequests.userId, userId), eq(deletionRequests.state, 'grace_period')),
+        ),
     );
     const rows = await this.#db
       .with(pending)

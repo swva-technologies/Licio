@@ -383,15 +383,28 @@ export interface ModerationReportStore {
   clear(): Promise<void>;
 }
 
-/** The state the first action that sets one calls for; `actions` are newest first. */
+/**
+ * The state that the newest of `actions` to set one calls for.  Two actions can carry the
+ * same millisecond, and then nothing says which came last: the stricter one decides.
+ */
 export function newestSanctionState(
-  actions: readonly { readonly action: string }[],
+  actions: readonly { readonly action: string; readonly createdAt: string }[],
 ): SanctionState | null {
-  for (const { action } of actions) {
-    if (action === 'restrict') return 'restricted';
-    if (action === 'suspend' || action === 'ban') return 'suspended';
+  let newest: { state: SanctionState; at: number } | null = null;
+  for (const { action, createdAt } of actions) {
+    const state =
+      action === 'restrict'
+        ? 'restricted'
+        : action === 'suspend' || action === 'ban'
+          ? 'suspended'
+          : null;
+    if (state === null) continue;
+    const at = Date.parse(createdAt);
+    if (newest === null || at > newest.at || (at === newest.at && state === 'suspended')) {
+      newest = { state, at };
+    }
   }
-  return null;
+  return newest?.state ?? null;
 }
 
 export interface ModerationActionStore {
