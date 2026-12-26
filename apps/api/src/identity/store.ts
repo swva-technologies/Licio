@@ -123,6 +123,13 @@ export interface IdentityStore {
   /** Batch read (WS-E retention sweeps); unknown ids are simply absent. */
   getUsersByIds(userIds: readonly string[]): Promise<StoredUser[]>;
   updateUser(userId: string, patch: Partial<StoredUser>, now?: number): Promise<StoredUser | null>;
+  /**
+   * COMPARE-AND-SET: reopen an account that its own deletion request closed.
+   *
+   * `false` ⇒ the account is not `deactivated`: something else (a sanction) closed it
+   * since, and cancelling the deletion must not undo that.
+   */
+  reactivateIfDeactivated(userId: string): Promise<boolean>;
   // --- User auth ---
   getAuth(userId: string): Promise<StoredUserAuth | null>;
   setAuth(userId: string, patch: Partial<StoredUserAuth>): Promise<StoredUserAuth | null>;
@@ -318,6 +325,17 @@ export class InMemoryIdentityStore implements IdentityStore, InMemoryRollback {
     const updated = { ...user, ...patch, updatedAt: new Date(now).toISOString() };
     this.#users.set(userId, updated);
     return updated;
+  }
+
+  async reactivateIfDeactivated(userId: string): Promise<boolean> {
+    const user = this.#users.get(userId);
+    if (user?.accountState !== 'deactivated') return false;
+    this.#users.set(userId, {
+      ...user,
+      accountState: 'active',
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
   }
 
   // --- User auth -----------------------------------------------------------

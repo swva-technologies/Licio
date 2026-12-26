@@ -247,6 +247,16 @@ export class DrizzleIdentityStore implements IdentityStore {
     return rows.map((row) => rowToUser(row));
   }
 
+  async reactivateIfDeactivated(userId: string): Promise<boolean> {
+    if (!isUuid(userId)) return false;
+    const rows = await this.#db
+      .update(users)
+      .set({ accountState: 'active' })
+      .where(and(eq(users.userId, userId), eq(users.accountState, 'deactivated')))
+      .returning({ userId: users.userId });
+    return rows.length > 0;
+  }
+
   async updateUser(
     userId: string,
     patch: Partial<StoredUser>,

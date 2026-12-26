@@ -443,7 +443,9 @@ export function createPrivacyRoutes(resolve: () => IdentityServices = getIdentit
             state: 'cancelled',
             cancelledAt: new Date().toISOString(),
           });
-          await tx.store.updateUser(userId, { accountState: 'active' });
+          // Only the deletion request's own closure is undone: a suspension that
+          // landed during the grace period stays.
+          await tx.store.reactivateIfDeactivated(userId);
           await tx.audit.append({
             actorUserId: userId,
             eventType: 'deletion_cancel',

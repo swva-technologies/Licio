@@ -279,6 +279,22 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
       [ageUnknown]: 'suspended',
       [teenDeleted]: 'deleted',
     });
+    // Each suspension has the record that keeps it closed, and that a steward can revert.
+    const holds = await client.unsafe(
+      `SELECT subject_user_id, action, duration, reverted, prior_state FROM moderation_actions
+       WHERE subject_user_id IN ('${adult}', '${teen}', '${ageUnknown}', '${teenDeleted}')`,
+    );
+    expect(new Set(holds.map((row) => row['subject_user_id']))).toEqual(
+      new Set([teen, ageUnknown]),
+    );
+    for (const hold of holds) {
+      expect(hold).toMatchObject({
+        action: 'suspend',
+        duration: null,
+        reverted: false,
+        prior_state: 'active',
+      });
+    }
   });
 
   it('drops the recorded age and the threshold factor that depended on it', async () => {

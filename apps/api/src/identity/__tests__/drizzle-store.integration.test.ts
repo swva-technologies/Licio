@@ -151,6 +151,16 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     expect(await store.updateUser('not-a-uuid', {})).toBeNull();
   });
 
+  it('reopens only an account that is deactivated', async () => {
+    const { userId } = await store.createUser(userInput());
+    await store.updateUser(userId, { accountState: 'suspended' });
+    expect(await store.reactivateIfDeactivated(userId)).toBe(false);
+    expect((await store.getUser(userId))?.accountState).toBe('suspended');
+    await store.updateUser(userId, { accountState: 'deactivated' });
+    expect(await store.reactivateIfDeactivated(userId)).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('active');
+  });
+
   // --- User auth + recovery codes ---------------------------------------------
   it('round-trips the auth row: pending email, sealed secret, recovery codes', async () => {
     const { userId } = await store.createUser(userInput());

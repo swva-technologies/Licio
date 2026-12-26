@@ -406,6 +406,25 @@ describe('account deletion lifecycle', () => {
     expect(replay.status).toBe(404);
   });
 
+  it('cancelling a deletion does not lift a suspension placed during the grace period', async () => {
+    const user = await seedUser('held@example.com', 'helduser');
+    const app = createApp();
+    const sid = await login(app, 'held@example.com');
+    await app.request('/v1/privacy/delete-account', { method: 'POST', headers: jsonHeaders(sid) });
+    const token = (services.mailer as RecordingMailer).notices.find(
+      (n) => n.kind === 'deletion_requested',
+    )?.payload?.['cancel_token'];
+    await services.store.updateUser(user.userId, { accountState: 'suspended' });
+
+    const cancel = await app.request('/v1/privacy/delete-account/cancel', {
+      method: 'POST',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ token }),
+    });
+    expect(cancel.status).toBe(200);
+    expect((await services.store.getUser(user.userId))?.accountState).toBe('suspended');
+  });
+
   it('stores the cancel token hashed, never as the raw ephemeral-store key', async () => {
     await seedUser('hash@example.com', 'hashuser');
     const app = createApp();
