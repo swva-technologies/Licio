@@ -201,7 +201,13 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     applying = '';
   }, 120_000);
 
-  /** One account per age band, and a configuration that still holds the minors' factor. */
+  const storedProfile = (id: string, ageGroups?: string[]) => ({
+    profile_id: id,
+    weights: { wP: 40 },
+    selector: { surfaces: ['topic'], ...(ageGroups && { age_groups: ageGroups }) },
+  });
+
+  /** One account per age band, and configuration that still tells readers apart by age. */
   async function seedAgeBands(): Promise<void> {
     const account = (id: string, band: string | null, state: string) =>
       `('${id}', 'age_${id.slice(0, 8)}', 'Age', '${state}', ${band === null ? 'NULL' : `'${band}'`}, '{}'::jsonb, '{}'::jsonb)`;
@@ -219,7 +225,16 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     );
     await client.unsafe(
       `INSERT INTO pwatt_config (config_key, value)
-       VALUES ('invariants.phiThresholds', '{"minorFactor":0.5,"kept":1}'::jsonb)`,
+       VALUES ('invariants.phiThresholds', '{"minorFactor":0.5,"kept":1}'::jsonb),
+              ('ranking.profiles', '${JSON.stringify({
+                profiles: [
+                  storedProfile('no_groups'),
+                  storedProfile('everyone', []),
+                  storedProfile('teens', ['teen_13_15', 'teen_16_17']),
+                  storedProfile('adults', ['adult', 'unknown']),
+                  storedProfile('signed_out', ['unknown']),
+                ],
+              })}'::jsonb)`,
     );
   }
 
@@ -320,6 +335,15 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
       `SELECT value FROM pwatt_config WHERE config_key = 'invariants.phiThresholds'`,
     );
     expect(config?.['value']).toEqual({ kept: 1 });
+  });
+
+  it('keeps the ranking profiles that served adults, without their age groups', async () => {
+    const [config] = await client.unsafe(
+      `SELECT value FROM pwatt_config WHERE config_key = 'ranking.profiles'`,
+    );
+    expect(config?.['value']).toEqual({
+      profiles: ['no_groups', 'everyone', 'adults'].map((id) => storedProfile(id)),
+    });
   });
 
   it('sends again an action that had settled without becoming final', async () => {

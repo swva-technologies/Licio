@@ -31,4 +31,19 @@ DROP TYPE "public"."age_band_if_known";--> statement-breakpoint
 
 -- 3. A stored PHI threshold override may still name the factor for minors, which the
 --    validator now refuses; the rest of the override is kept.
-UPDATE "pwatt_config" SET "value" = "value" - 'minorFactor' WHERE "config_key" = 'invariants.phiThresholds' AND jsonb_typeof("value") = 'object';
+UPDATE "pwatt_config" SET "value" = "value" - 'minorFactor' WHERE "config_key" = 'invariants.phiThresholds' AND jsonb_typeof("value") = 'object';--> statement-breakpoint
+
+-- 4. A stored ranking profile may still name age groups, which the loader now refuses, and
+--    one refused profile discards the operator's whole set.  A profile that served adults
+--    keeps everything but the age groups; one that served only minors or readers of
+--    unknown age is dropped, because letting it match adults would change their feed.  A
+--    set left empty is removed, so the shipped profiles apply.
+UPDATE "pwatt_config" SET "value" = jsonb_set("value", '{profiles}', COALESCE(
+  (SELECT jsonb_agg("profile" #- '{selector,age_groups}' ORDER BY "position")
+   FROM jsonb_array_elements("value" -> 'profiles') WITH ORDINALITY AS "stored" ("profile", "position")
+   WHERE COALESCE("profile" #> '{selector,age_groups}', '[]') = '[]'
+      OR "profile" #> '{selector,age_groups}' @> '["adult"]'),
+  '[]'))
+WHERE "config_key" = 'ranking.profiles' AND jsonb_typeof("value" -> 'profiles') = 'array'
+  AND jsonb_path_exists("value", '$.profiles[*].selector.age_groups[*]');--> statement-breakpoint
+DELETE FROM "pwatt_config" WHERE "config_key" = 'ranking.profiles' AND "value" -> 'profiles' = '[]';
