@@ -38,10 +38,15 @@
 >   application boundary.
 > - **Audit metadata** carries a coarse device descriptor + method + setting
 >   diffs only — no IP, no location.
-> - **The under-13 retry deterrent is client-side only** (a short cooldown); there
->   is no server-side per-IP soft signal.
 > - **`user_agent_truncated` is not stored;** only a coarse, derived device
 >   descriptor is kept (minimal data).
+
+> **⚠ ADULTS ONLY (overrides every task below, December 2026).** Licio is for people
+> aged 18 or older (SPEC Section 19.4; `23-remediation-plan.md`, decision 19). A reader
+> declares it once on first entry, and sign-up carries the same declaration
+> (`adult_declared`). WS-D.1.7a to WS-D.1.7c are the record of what was built before
+> and no longer hold: there is no date of birth, no `age_band_if_known` column, no
+> teen default or floor (including in WS-D.2.1), and no `requireAdult` guard.
 
 ---
 

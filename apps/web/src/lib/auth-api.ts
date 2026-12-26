@@ -19,7 +19,7 @@ import {
   credentialListResponseSchema,
   genericAckSchema,
   type PowSolution,
-  registeredAgeBandSchema,
+  registrationAcceptedSchema,
   type SecurityActivityEntry,
   type SessionSummary,
   securityActivityResponseSchema,
@@ -86,8 +86,8 @@ async function refreshedUserContext(echoed: AuthSessionResult['user']): Promise<
 export interface SignupProfile {
   handle: string;
   display_name: string;
-  /** YYYY-MM-DD; used transiently server-side for age banding, never stored. */
-  date_of_birth: string;
+  /** The answer given at the first-entry gate, which every route sits behind. */
+  adult_declared: true;
 }
 
 /**
@@ -184,7 +184,7 @@ export async function registerWithEmail(
 ): Promise<EmailRegistrationOutcome> {
   await withSignupCaptcha(async (captcha) => {
     const res = await client.v1.auth.register.$post({ json: { ...input, captcha } });
-    return parseResponse(res, registeredAgeBandSchema);
+    return parseResponse(res, registrationAcceptedSchema);
   });
   const status = await fetchAuthStatus();
   return { user: status.authenticated ? status.user : null };

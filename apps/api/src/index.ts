@@ -1057,7 +1057,7 @@ interface ModerationEnforcementStores {
   safety: () => ItemSafetyStateStore;
   contributions: () => Pick<ContributionStore, 'setModerationState'>;
   stories: () => Pick<StoryStore, 'getById' | 'update' | 'getByCanonicalUrl'>;
-  users: () => Pick<IdentityStore, 'updateUser'>;
+  users: () => Pick<IdentityStore, 'updateUser' | 'liftSanction'>;
   /** Run one write so that ITS failure is recoverable, leaving the caller able to
    *  continue.  Autocommit gets that for free — a failed statement is its own aborted
    *  transaction — but inside a unit of work it needs a SAVEPOINT, because Postgres
@@ -1134,6 +1134,7 @@ const moderationEnforcementWritesOver = (
     }
   },
   setAccountState: (userId, accountState) => stores.users().updateUser(userId, { accountState }),
+  liftAccountSanction: (userId) => stores.users().liftSanction(userId),
 });
 
 /** The ambient binding — every store resolved from its container at call time. */
@@ -1712,8 +1713,6 @@ if (
 // crypto/governance flags, the WS-S room storage axis, keyed opaque refs,
 // and durable persist + router publish for the registered compliance topics.
 complianceServices.localeRegion = (userId) => localeRegionResolver.regionForUser(userId);
-complianceServices.ageBand = async (userId) =>
-  (await identityServices.store.getUser(userId))?.ageBand ?? null;
 complianceServices.knomosisFlags = () => ({
   cryptoEnabled: knomosisServices.config().cryptoEnabled,
   governanceEnabled: knomosisServices.config().governanceEnabled,

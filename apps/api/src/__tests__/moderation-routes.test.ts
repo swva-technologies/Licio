@@ -97,7 +97,6 @@ async function seedUser(opts: {
     email: null,
     accountState: 'active',
     locale: null,
-    ageBand: 'adult',
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: opts.platformRoles ?? ['user'],

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Canonical User entity (SPEC §22.1) plus the registration/profile zod schemas
-// (WS-D.1.1a/b/d) and the age-gate derivation (WS-D.1.7a).
+// (WS-D.1.1a/b/d).  No schema here carries an age: Licio is for adults only
+// (SPEC §19.4), the first-entry gate asks once, and a sign-up repeats the answer
+// as a declaration that is checked and not stored.
 //
 // WebAuthn-first, passwordless ALWAYS: there is no password field anywhere in
 // this surface (WS-D overview).  `userCreateSchema` names exactly one primary
@@ -40,11 +42,6 @@ export const USER_ACCOUNT_STATES = [
 ] as const;
 export type UserAccountState = (typeof USER_ACCOUNT_STATES)[number];
 export const userAccountStateSchema = z.enum(USER_ACCOUNT_STATES);
-
-/** Coarse age band — the ONLY age attribute ever persisted (§19.4 minimization). */
-export const AGE_BANDS = ['adult', 'teen_16_17', 'teen_13_15'] as const;
-export type AgeBand = (typeof AGE_BANDS)[number];
-export const ageBandSchema = z.enum(AGE_BANDS);
 
 /**
  * The closed platform-RBAC role vocabulary (WS-D.1.6b, §25.4).  This tuple is
@@ -105,93 +102,12 @@ export const emailSchema = z.string().email().max(254);
 /** BCP-47 language tag (loose bounds; full validation is a WS-i18n concern). */
 export const localeSchema = z.string().min(2).max(35);
 
-// ---------------------------------------------------------------------------
-// Age-gate derivation (WS-D.1.7a).  The raw date of birth is used transiently
-// to compute a band and then discarded — it is NEVER stored (§19.4).  Under-13
-// is a hard BLOCK: no User row is created.  The function is total: every input,
-// including malformed or future dates, maps to a defined result.
-// ---------------------------------------------------------------------------
-
-export type AgeGateResult =
-  { allowed: true; band: AgeBand } | { allowed: false; reason: 'under_13' | 'invalid_date' };
-
-/** Minimum age (years) for any account at all (§19.4 "not directed to children under 13"). */
-export const MINIMUM_AGE_YEARS = 13;
-
 /**
- * Completed whole years between `dob` and `reference`, using the standard
- * birthday rule: a person born on Feb-29 or any date "turns N" only once the
- * month/day has been reached in the reference year.  Returns a non-negative
- * integer for any `dob <= reference`.
+ * The 18+ declaration every account creation must carry (SPEC §19.4).  A literal
+ * `true`: a request without it, or with any other value, never reaches a handler,
+ * so an account's existence is the record that its owner declared it.
  */
-function completedYears(dob: Date, reference: Date): number {
-  let age = reference.getUTCFullYear() - dob.getUTCFullYear();
-  const monthDelta = reference.getUTCMonth() - dob.getUTCMonth();
-  const dayDelta = reference.getUTCDate() - dob.getUTCDate();
-  if (monthDelta < 0 || (monthDelta === 0 && dayDelta < 0)) {
-    age -= 1;
-  }
-  return age;
-}
-
-/**
- * Derive the age band from a date of birth.  Accepts a `Date` or a `YYYY-MM-DD`
- * string.  A future, non-finite, or unparseable date yields `invalid_date`; an
- * age under 13 yields `under_13` (the registration BLOCK); otherwise the band.
- *
- * Banding (completed years):
- *   13–15 → teen_13_15, 16–17 → teen_16_17, 18+ → adult.
- */
-export function deriveAgeBand(dob: Date | string, reference: Date = new Date()): AgeGateResult {
-  const birth = typeof dob === 'string' ? parseBirthDate(dob) : dob;
-  if (birth === null || Number.isNaN(birth.getTime())) {
-    return { allowed: false, reason: 'invalid_date' };
-  }
-  if (Number.isNaN(reference.getTime()) || birth.getTime() > reference.getTime()) {
-    return { allowed: false, reason: 'invalid_date' };
-  }
-  const age = completedYears(birth, reference);
-  // A 150+ age almost certainly indicates a typo/garbage input; reject rather
-  // than silently classify as adult.
-  if (age > 150) {
-    return { allowed: false, reason: 'invalid_date' };
-  }
-  if (age < MINIMUM_AGE_YEARS) {
-    return { allowed: false, reason: 'under_13' };
-  }
-  if (age <= 15) return { allowed: true, band: 'teen_13_15' };
-  if (age <= 17) return { allowed: true, band: 'teen_16_17' };
-  return { allowed: true, band: 'adult' };
-}
-
-/** Whether an age band denotes a minor (any teen band). */
-export function isMinorBand(band: AgeBand | null): boolean {
-  return band === 'teen_13_15' || band === 'teen_16_17';
-}
-
-/**
- * Parse a strict `YYYY-MM-DD` date as UTC midnight, rejecting values that the
- * `Date` constructor would silently roll over (e.g. `2021-02-30`).  Returns null
- * on any structural or range violation.
- */
-function parseBirthDate(value: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  // Reject rollover: if any component changed, the calendar date was invalid.
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return null;
-  }
-  return date;
-}
+export const adultDeclarationSchema = z.literal(true);
 
 // ---------------------------------------------------------------------------
 // Registration / profile schemas (WS-D.1.1d).
@@ -212,7 +128,6 @@ export const userCreateSchema = z
     handle: handleSchema,
     display_name: z.string().min(1).max(80),
     email: emailSchema.optional(),
-    age_band: ageBandSchema,
     primary_credential: primaryCredentialMethodSchema,
   })
   .strict();
@@ -239,7 +154,6 @@ export const userRecordSchema = z
     email: emailSchema.nullable(),
     account_state: userAccountStateSchema,
     locale: localeSchema.nullable(),
-    age_band_if_known: ageBandSchema.nullable(),
     privacy_settings: privacySettingsSchema,
     personalization_settings: personalizationSettingsSchema,
     /** Doctrine steward-role grants (WS-J / STEWARD_ROLES.md); empty for a

@@ -250,7 +250,7 @@ the SW-update / eviction toasts, and emits a navigation breadcrumb (route PATTER
 
 ## Client state (WS-C.1.3)
 
-Three Zustand stores. Non-sensitive slices persist to `localStorage` through a
+Four Zustand stores. Non-sensitive slices persist to `localStorage` through a
 **zod-validated** helper (`stores/persist.ts`): corrupt JSON, a wrong shape, or a
 version mismatch is discarded and the store falls back to its defaults.
 
@@ -270,6 +270,24 @@ version mismatch is discarded and the store falls back to its defaults.
   per-region flags, **fail-closed** and **never persisted** (a server-side
   disable must take effect immediately). A garbled hydration response is rejected
   wholesale.
+- **`useAdultDeclarationStore`:** whether this browser's reader has said they are 18
+  or older (SPEC §19.4). Only a "yes" can be stored; "under 18" is never written.
+
+## The first-entry 18+ gate (SPEC §19.4)
+
+`components/adult-gate/AdultGate.tsx` wraps the router in `main.tsx`. Until the
+reader says they are 18 or older no route renders, so no feed, story or form is
+requested, at whichever address they arrived. The address is left alone, and a
+shared link opens where it pointed once they answer. Answering "under 18" shows a
+page that opens nothing.
+
+The gate asks once per browser and is self-declared: it stores no date of birth.
+It is a question put to the reader and not an access control on the API, whose
+public reads answer without it. The one place the server enforces the declaration
+is account creation. After the gate the app has no teen mode of any kind.
+
+`e2e/adult-gate.spec.ts` checks it in a browser; the other suites start from
+`e2e/declared-adult.ts`, a browser that has already answered.
 
 ## Type-safe data path (WS-C.1.2, WS-C.3.1)
 

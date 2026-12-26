@@ -9,16 +9,11 @@ import { z } from 'zod';
 import { isoTimestampSchema, uuidSchema } from './common.js';
 import { personalizationSettingsSchema, privacySettingsSchema } from './privacy-settings.js';
 
-/**
- * GET /v1/privacy/settings — the user's settings plus a derived view of the
- * effective teen floor (so the UI can show which controls are clamped).
- */
+/** GET /v1/privacy/settings — the user's settings. */
 export const privacySettingsResponseSchema = z
   .object({
     privacy_settings: privacySettingsSchema,
     personalization_settings: personalizationSettingsSchema,
-    /** True when a teen floor is being enforced for this account. */
-    teen_floor_applied: z.boolean(),
   })
   .strict();
 export type PrivacySettingsResponse = z.infer<typeof privacySettingsResponseSchema>;

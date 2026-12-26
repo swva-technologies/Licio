@@ -18,7 +18,7 @@ identity is schema-isolated from ranking/attention at the database level.
 |---|---|---|---|
 | Passkey (WebAuthn/FIDO2) | **Primary** | `webauthn` | Strong (origin-bound, UV-required) |
 | Email one-time code | Fallback (universal) | `email_otp` | Moderate (single-use, browser-bound, attempt-capped) |
-| Sign-In with Ethereum (EIP-4361) | Fallback (adults only, opt-in) | `wallet` | Strong (canonical-origin binding, single-use nonce) |
+| Sign-In with Ethereum (EIP-4361) | Fallback (opt-in) | `wallet` | Strong (canonical-origin binding, single-use nonce) |
 | ~~Password~~ | **Never exists** | — | — |
 
 Every account holds **at least one** method at all times (the `countAuthMethods`
@@ -79,8 +79,8 @@ interfaces.
 
 | File | Contents |
 |---|---|
-| `schemas/user.ts` | `userAccountStateSchema`, `ageBandSchema`, `handleSchema`, `userCreate/Update/Public/Private`, `deriveAgeBand` (age-gate) |
-| `schemas/privacy-settings.ts` | `PrivacySettings`/`PersonalizationSettings`, defaults, **teen-floor** clamp (idempotent, monotone-toward-privacy), forward migration |
+| `schemas/user.ts` | `userAccountStateSchema`, `adultDeclarationSchema` (the 18+ declaration every sign-up carries), `handleSchema`, `userCreate/Update/Public/Private` |
+| `schemas/privacy-settings.ts` | `PrivacySettings`/`PersonalizationSettings`, defaults, forward migration |
 | `schemas/identity-records.ts` | zod mirrors of session / user_auth / WebAuthn / auth-wallet / WalletAccount rows; unlink state machine |
 | `schemas/auth-api.ts`, `schemas/privacy-api.ts` | request/response wire contracts |
 | `schemas/audit.ts` | audit event taxonomy + owner-visible security-activity view |
@@ -137,7 +137,7 @@ interfaces.
 - `authMiddleware` validates the session, attaches a typed `AuthContext`, gates
   account state, and **fails closed** (a store error → 503, never pass-through).
 - Capability guards: `requireVerifiedAccount`, `requireStepUp`, `requireSteward`
-  (role **and** active MFA), `requireAdult` (fails closed on teen/unknown age).
+  (role **and** active MFA).
   A freshly **email-registered** account is `active` but unverified, so
   `requireVerifiedAccount` surfaces (e.g. `GET /v1/privacy/settings`) answer 403
   until the email is confirmed. For local development a dev-only shortcut,
@@ -146,10 +146,10 @@ interfaces.
   allowlist that answers only when `NODE_ENV` is `development`/`test` and 404s on
   any other value (production, a staging/preview env, or unset) — and the calling
   control is gated to `import.meta.env.DEV`.
-- `/v1/auth/*`: status, registration (age-gated), email-OTP start/verify,
+- `/v1/auth/*`: status, registration (needs the 18+ declaration), email-OTP start/verify,
   WebAuthn register/authenticate, wallet nonce/verify, session list/revoke,
   security-activity.
-- `/v1/privacy/*`: settings get/patch (teen-clamped, audited, propagated
+- `/v1/privacy/*`: settings get/patch (audited, propagated
   downstream — including `attention_privacy_level`, the durable §19.2
   identification floor the WS-E ingestion boundary clamps every accepted
   attention event to, so a compromised client can never weaken the user's
@@ -229,7 +229,7 @@ double-submit token).
 - **Cloned-authenticator detection** — WebAuthn counter regression is surfaced and
   raises a security alert.
 - **Privacy by default** — analytics/aggregate-signal sharing off, local
-  personalization, strictest sensitive-topic handling; teens clamped server-side.
+  personalization, strictest sensitive-topic handling.
 - **Export = own data, encrypted, expiring** — the DSAR archive includes only the
   requesting user's own data (never an address hash, reporter identity, IP, or
   location); it is encrypted at rest and reachable only via a step-up-protected,

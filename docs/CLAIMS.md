@@ -19,7 +19,8 @@ debt has an owner, and that no section of the two documents was left out.
 
 The owner withdrew three claims on 2026-12-25, and their numbers are not used
 again. Retired: CL-04 (attention ranks better than votes), CL-13 (sharing outside
-the app as a signal), CL-37 (context patches).
+the app as a signal), CL-37 (context patches). CL-09 (weights vary by age group)
+followed on 2026-12-26, when Licio became adults-only.
 
 ## Attention and ranking
 
@@ -32,7 +33,6 @@ the app as a signal), CL-37 (context patches).
 | CL-06 | Those ranges are the right ones | SPEC §5.5 | Designed | XP.2 replays recorded traffic with other weights |
 | CL-07 | Improving shared context raises a story's score | SPEC §5.4, §5.5 | Debt | CR.6; CLM-002. The weight is reserved, 10 to 15% of the total, and nothing feeds it yet |
 | CL-08 | Weights vary by surface, topic sensitivity, freshness and risk | SPEC §5.5 | Gate | `packages/ranking/src/__tests__/profiles.test.ts` |
-| CL-09 | Weights vary by age group | SPEC §5.5 | Debt | LR.5; CLM-008. A profile can name an age group, but neither shipped profile does |
 | CL-10 | Attention counts active reading: idle time earns nothing, an immediate return from a source earns nothing, and each reader is capped | SPEC §1, §5.2, §5.3 | Gate | `packages/invariants/src/__tests__/pwatt-scoring.test.ts` |
 | CL-11 | No one dimension can supply more than half of a component | SPEC §5.3, §5.5 | Gate | `packages/invariants/src/__tests__/pwatt-v1.test.ts` |
 | CL-12 | Repeated hostile returns do not count as interest | SPEC §2.2, §5.3 | Gate | `apps/web/src/signals/trackers.test.ts` |
@@ -146,6 +146,7 @@ the app as a signal), CL-37 (context patches).
 | CL-87 | The packages keep to their stated boundaries and dependency budgets | README: Workspace map | Gate | `check:workspace-deps`, `check:deps` |
 | CL-88 | Every gate runs on every pull request, and each can fail | README: Doctrine enforcement | Gate | `scripts/gate-fixtures.test.ts`, `.github/workflows/ci.yml` |
 | CL-89 | The source is open under the AGPL, and dependency licences are checked | README: Licensing and security; SPEC §2.4 | Gate | `scripts/generate-sbom.ts`, run by `.github/workflows/ci.yml` |
+| CL-90 | Nothing on the site is shown until the reader says they are 18 or older | README: Platform foundations | Gate | `apps/web/e2e/adult-gate.spec.ts` |
 
 ## Sections that make no claim of their own
 

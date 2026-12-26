@@ -572,7 +572,7 @@ Author the anti-metric and experimentation-rule section of `docs/policy/TRANSPAR
 - No experiment may introduce likes, upvotes, public reaction counts, or follower leaderboards.
 - Ranking experiments must include safety, MERI, MFCI, GWEI, SCOI, and PHI metrics alongside any engagement metric.
 - Experiments optimizing attention must also monitor wellbeing and participation quality.
-- Experiments on minors or sensitive topics require stricter review.
+- Experiments on sensitive topics require stricter review.
 - All experiments have rollback switches.
 - Major user-facing changes require user notice.
 - Experiment logs include invariant versions.
@@ -828,7 +828,7 @@ Create `docs/policy/PRIVACY_REGULATION_MAP.md` mapping privacy-regulation requir
 - Retention limits: delete when no longer needed for purpose.
 - No behavioral advertising to children (Licio never does behavioral advertising for any user; SPEC 19.1).
 - Parental access and deletion rights.
-- Posture: the default product is not directed to children under 13 (SPEC 19.4); any jurisdiction supporting younger users requires compliant parental consent; minors are excluded from wallet/payment/treasury/governance features (SPEC 19.4).
+- Posture: Licio is for adults only, by self-declaration, and is not directed to children (SPEC 19.4).
 
 **Per-jurisdiction data-handling matrix:**
 
@@ -837,7 +837,7 @@ Create `docs/policy/PRIVACY_REGULATION_MAP.md` mapping privacy-regulation requir
 | Attention signals (dwell, scroll) | In-browser processing; aggregate upload; consent for personalization | Right to know and delete; opt-out of sharing | Not collected for children |
 | Participation signals (contributions) | Legitimate interest; retention per policy | Right to know and delete | Parental consent required |
 | Account data (email, credentials) | Contract performance; access/portability/erasure | Right to know, delete, correct | Verifiable parental consent |
-| Wallet data (addresses, transactions) | Consent; purpose limitation; separate from social identity | Right to know and delete; sensitive PI | Not applicable (minors excluded) |
+| Wallet data (addresses, transactions) | Consent; purpose limitation; separate from social identity | Right to know and delete; sensitive PI | Not applicable (adults only) |
 | Moderation data (reports, actions) | Legitimate interest; limited retention; access with restrictions | Right to know with restrictions | Protective defaults apply |
 | Minor-specific data | Article 8 age thresholds; protective defaults | CCPA opt-in for 13-16 | Full COPPA compliance |
 
@@ -864,7 +864,7 @@ The document restates the hard rule that attention/reading/report history, priva
 
 **Testing:**
 - Coverage check: every data category in SPEC 19.2 appears in the handling matrix; every user right in SPEC 19.3 maps to a control/endpoint.
-- Consistency check: minor exclusions match SPEC 19.4; on-chain prohibitions match SPEC 19.5 and WS-A.1.2d.
+- Consistency check: the adults-only posture matches SPEC 19.4; on-chain prohibitions match SPEC 19.5 and WS-A.1.2d.
 - Cross-reference check: endpoints cited exist in the API spec (SPEC 23.2).
 - Legal-review status recorded in the changelog.
 

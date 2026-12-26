@@ -18,8 +18,6 @@ const messages: Messages = {
     'Licio hat die für {region} erforderliche rechtliche Prüfung noch nicht abgeschlossen. Die Funktion bleibt dort deaktiviert, bis diese Prüfung abgeschlossen ist — niemals stillschweigend aktiv.',
   'disabled.wallet_connection.policy_missing':
     'Für {region} wurde noch keine Jurisdiktionsrichtlinie freigegeben; die Funktion ist daher standardmäßig deaktiviert (fail-closed).',
-  'disabled.wallet_connection.age_restricted':
-    'Finanzfunktionen erfordern ein bestätigtes Erwachsenenkonto (Plattformrichtlinie §19.4).',
   'disabled.wallet_connection.compliance_hold':
     'Ihr Konto befindet sich in einer Compliance-Prüfung. Finanzfunktionen bleiben pausiert, bis diese abgeschlossen ist.',
   'disabled.wallet_connection.policy_not_yet_effective':
@@ -32,8 +30,6 @@ const messages: Messages = {
     'Licio hat die für {region} erforderliche rechtliche Prüfung noch nicht abgeschlossen. Die Funktion bleibt dort deaktiviert, bis diese Prüfung abgeschlossen ist — niemals stillschweigend aktiv.',
   'disabled.testnet_transactions.policy_missing':
     'Für {region} wurde noch keine Jurisdiktionsrichtlinie freigegeben; die Funktion ist daher standardmäßig deaktiviert (fail-closed).',
-  'disabled.testnet_transactions.age_restricted':
-    'Finanzfunktionen erfordern ein bestätigtes Erwachsenenkonto (Plattformrichtlinie §19.4).',
   'disabled.testnet_transactions.compliance_hold':
     'Ihr Konto befindet sich in einer Compliance-Prüfung. Finanzfunktionen bleiben pausiert, bis diese abgeschlossen ist.',
   'disabled.testnet_transactions.policy_not_yet_effective':
@@ -46,8 +42,6 @@ const messages: Messages = {
     'Licio hat die für {region} erforderliche rechtliche Prüfung noch nicht abgeschlossen. Die Funktion bleibt dort deaktiviert, bis diese Prüfung abgeschlossen ist — niemals stillschweigend aktiv.',
   'disabled.production_payments.policy_missing':
     'Für {region} wurde noch keine Jurisdiktionsrichtlinie freigegeben; die Funktion ist daher standardmäßig deaktiviert (fail-closed).',
-  'disabled.production_payments.age_restricted':
-    'Finanzfunktionen erfordern ein bestätigtes Erwachsenenkonto (Plattformrichtlinie §19.4).',
   'disabled.production_payments.compliance_hold':
     'Ihr Konto befindet sich in einer Compliance-Prüfung. Finanzfunktionen bleiben pausiert, bis diese abgeschlossen ist.',
   'disabled.production_payments.policy_not_yet_effective':
@@ -60,8 +54,6 @@ const messages: Messages = {
     'Licio hat die für {region} erforderliche rechtliche Prüfung noch nicht abgeschlossen. Die Funktion bleibt dort deaktiviert, bis diese Prüfung abgeschlossen ist — niemals stillschweigend aktiv.',
   'disabled.treasury_operations.policy_missing':
     'Für {region} wurde noch keine Jurisdiktionsrichtlinie freigegeben; die Funktion ist daher standardmäßig deaktiviert (fail-closed).',
-  'disabled.treasury_operations.age_restricted':
-    'Finanzfunktionen erfordern ein bestätigtes Erwachsenenkonto (Plattformrichtlinie §19.4).',
   'disabled.treasury_operations.compliance_hold':
     'Ihr Konto befindet sich in einer Compliance-Prüfung. Finanzfunktionen bleiben pausiert, bis diese abgeschlossen ist.',
   'disabled.treasury_operations.policy_not_yet_effective':
@@ -74,8 +66,6 @@ const messages: Messages = {
     'Licio hat die für {region} erforderliche rechtliche Prüfung noch nicht abgeschlossen. Die Funktion bleibt dort deaktiviert, bis diese Prüfung abgeschlossen ist — niemals stillschweigend aktiv.',
   'disabled.governance.policy_missing':
     'Für {region} wurde noch keine Jurisdiktionsrichtlinie freigegeben; die Funktion ist daher standardmäßig deaktiviert (fail-closed).',
-  'disabled.governance.age_restricted':
-    'Finanzfunktionen erfordern ein bestätigtes Erwachsenenkonto (Plattformrichtlinie §19.4).',
   'disabled.governance.compliance_hold':
     'Ihr Konto befindet sich in einer Compliance-Prüfung. Finanzfunktionen bleiben pausiert, bis diese abgeschlossen ist.',
   'disabled.governance.policy_not_yet_effective':

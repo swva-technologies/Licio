@@ -6,18 +6,16 @@
 // account confirm or attach an email.  Passwordless throughout.
 import { randomUUID } from 'node:crypto';
 import {
+  adultDeclarationSchema,
   authSessionResultSchema,
   defaultPersonalizationSettings,
   defaultPrivacySettings,
-  deriveAgeBand,
   emailRegisterRequestSchema,
   emailSchema,
   handleSchema,
-  isMinorBand,
   powCaptchaDisabledSchema,
   powSolutionSchema,
-  registeredAgeBandSchema,
-  teenFloorPrivacySettings,
+  registrationAcceptedSchema,
   webauthnRegisterVerifyRequestSchema,
 } from '@licio/shared';
 import type { RegistrationResponseJSON } from '@simplewebauthn/server';
@@ -56,7 +54,8 @@ const passkeySignupRequestSchema = z
   .object({
     handle: handleSchema,
     display_name: z.string().min(1).max(80),
-    date_of_birth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    /** The 18+ declaration made at the first-entry gate (SPEC §19.4). */
+    adult_declared: adultDeclarationSchema,
     /** Solved sign-up proof-of-work (WS-D bot-prevention layer 1); required
      *  whenever the gate is enabled — checked before any store work. */
     captcha: powSolutionSchema.optional(),
@@ -72,7 +71,6 @@ const pendingSignupSchema = z
   .object({
     handle: handleSchema,
     displayName: z.string().min(1).max(80),
-    ageBand: z.enum(['adult', 'teen_16_17', 'teen_13_15']),
   })
   .strict();
 type PendingSignup = z.infer<typeof pendingSignupSchema>;
@@ -158,10 +156,6 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
           // minting) is reachable without paying the per-account CPU cost.
           const admitted = await admitSignup(services, body.captcha);
           if (!admitted.ok) return c.json(admitted.error, admitted.status);
-          const gate = deriveAgeBand(body.date_of_birth);
-          if (!gate.allowed) {
-            return c.json(err('age_restricted', 'We are unable to create an account.'), 403);
-          }
           if (await services.store.getUserByHandle(body.handle)) {
             return c.json(err('handle_taken', 'That handle is unavailable.'), 409);
           }
@@ -171,7 +165,6 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
           const pending: PendingSignup = {
             handle: body.handle,
             displayName: body.display_name,
-            ageBand: gate.band,
           };
           await services.challenges.set(
             pendingKey(attemptId),
@@ -225,7 +218,6 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
           if (!result.ok)
             return c.json(err('registration_failed', 'Could not register passkey.'), 400);
 
-          const teen = isMinorBand(pending.ageBand);
           // ONE UNIT: the account, the passkey that is its only way in, and the
           // record of it. A failure between the first two left an account nobody
           // — including its owner — could ever sign into.
@@ -236,8 +228,7 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
               email: null,
               accountState: 'active',
               locale: null,
-              ageBand: pending.ageBand,
-              privacySettings: teen ? teenFloorPrivacySettings() : defaultPrivacySettings(),
+              privacySettings: defaultPrivacySettings(),
               personalizationSettings: defaultPersonalizationSettings(),
               roles: ['user'],
             });
@@ -280,7 +271,7 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
         },
       )
 
-      // --- Passwordless email registration (age-gated; logs in, reduced cap) -
+      // --- Passwordless email registration (logs in, reduced cap) ------------
       .post('/register', signupLimit, zValidator('json', emailRegisterRequestSchema), async (c) => {
         const services = resolve();
         const body = c.req.valid('json');
@@ -288,10 +279,6 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
         // anti-enumeration notice mail path also sits behind the CPU cost.
         const admitted = await admitSignup(services, body.captcha);
         if (!admitted.ok) return c.json(admitted.error, admitted.status);
-        const gate = deriveAgeBand(body.date_of_birth);
-        if (!gate.allowed) {
-          return c.json(err('age_restricted', 'We are unable to create an account.'), 403);
-        }
         // Anti-enumeration: a duplicate email returns the same generic response and
         // notifies the existing owner instead of creating a second account.  The
         // notice is under the same per-mailbox cooldown as code issuance, so
@@ -306,20 +293,18 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
               'duplicate_registration',
             );
           }
-          return c.json(registeredAgeBandSchema.parse({ age_band: gate.band }));
+          return c.json(registrationAcceptedSchema.parse({ status: 'accepted' }));
         }
         if (await services.store.getUserByHandle(body.handle)) {
           return c.json(err('handle_taken', 'That handle is unavailable.'), 409);
         }
-        const teen = isMinorBand(gate.band);
         const user = await services.store.createUser({
           handle: body.handle,
           displayName: body.display_name,
           email: body.email,
           accountState: 'active',
           locale: null,
-          ageBand: gate.band,
-          privacySettings: teen ? teenFloorPrivacySettings() : defaultPrivacySettings(),
+          privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
           roles: ['user'],
         });
@@ -339,7 +324,7 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
         c.header('Set-Cookie', buildSessionCookie(fin.session.token, fin.session.maxAgeSec), {
           append: true,
         });
-        return c.json(registeredAgeBandSchema.parse({ age_band: gate.band }));
+        return c.json(registrationAcceptedSchema.parse({ status: 'accepted' }));
       })
 
       // --- Email factor verify / resend / add (authenticated) ---------------

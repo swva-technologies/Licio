@@ -50,6 +50,7 @@ The owner took these decisions between 2026-12-11 and 2026-12-25, by card, in a 
 | 16 | Test funds or real money on launch day | Test funds first, real money after (2026-12-23) | The public launch needs Knomosis M4 and not M5. Phase 5 (LM) carries real money, in approved rooms with low caps, after the external audit and counsel's sign-off |
 | 17 | Counsel and hosting | One firm for both the US and the EU, engaged by the owner; a dedicated-server host in the EU (2026-12-23) | LR.0 and OB build on these. The hosting provider is chosen from priced options before OB starts |
 | 18 | Promises withdrawn from the specification | Sharing outside the app as a signal, weights by jurisdiction, context patches, a weight for each kind of comment, and the claim that attention ranks better than votes (2026-12-25) | The field study against voting (FS) is dropped. CLM-003 and CLM-006 close; CLM-001 and CLM-008 narrow. An advantage over newest-first order is claimed only if XP.3 shows one |
+| 19 | Minors | Licio is for adults only. A reader declares once, on first entry, that they are 18 or older, and everything after treats them as an adult (2026-12-26) | Dates of birth, age bands and every rule that depended on them are gone, and so is the promise to vary ranking weights by age group. CLM-008 closes. LR.0 asks counsel whether a self-declaration is enough for the public launch |
 
 ### Ground rules for every workstream
 

@@ -58,7 +58,6 @@ import {
 /** Per-request user context resolved from WS-D (never financial fields). */
 export interface RankingUserContext {
   userId: string | null;
-  ageBand: 'adult' | 'teen_16_17' | 'teen_13_15' | null;
   personalizationEnabled: boolean;
   topicPreferences: readonly string[];
   feedModeDefault: string | null;
@@ -312,7 +311,6 @@ export function createInMemoryRankingServices(
       if (userId === null) {
         return {
           userId: null,
-          ageBand: null,
           personalizationEnabled: false,
           topicPreferences: [],
           feedModeDefault: null,
@@ -322,7 +320,6 @@ export function createInMemoryRankingServices(
       if (user === null) {
         return {
           userId,
-          ageBand: null,
           personalizationEnabled: false,
           topicPreferences: [],
           feedModeDefault: null,
@@ -330,7 +327,6 @@ export function createInMemoryRankingServices(
       }
       return {
         userId,
-        ageBand: user.ageBand,
         personalizationEnabled: user.privacySettings.personalization_enabled,
         // Resolve stored preference SLUGS to catalog UUIDs so they match
         // candidates' trusted catalog topic ids (UUIDs) in `topicRelevance`; an

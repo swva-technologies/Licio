@@ -539,13 +539,8 @@ export class PhiService extends BaseInvariantService {
 
     // Two detection passes (PHI-3, WS-H.6.2d): the stricter (lower) repeat
     // threshold is honored when the flagged cluster turns out to be a
-    // sensitive topic. Minor strictness stays CLIENT-side by design — the
-    // server session store is keyed by opaque digest and carries no
-    // identity to resolve an age band against.
-    const strictRepeats = effectiveRepeatThreshold(
-      { sensitiveTopic: true, isMinor: false },
-      config.phiThresholds,
-    );
+    // sensitive topic.
+    const strictRepeats = effectiveRepeatThreshold({ sensitiveTopic: true }, config.phiThresholds);
     const candidates: Array<{
       sessionKey: string;
       base: ReturnType<typeof detectNarrowLoop>;
@@ -886,9 +881,9 @@ export class CidService extends BaseInvariantService {
     const group = generateGroup([
       { id: 'locale:swap', attribute: 'locale', mapping: { en: 'es', es: 'en' } },
       {
-        id: 'age_band:swap',
-        attribute: 'age_band',
-        mapping: { adult: 'unknown', unknown: 'adult' },
+        id: 'tenure:swap',
+        attribute: 'tenure',
+        mapping: { new: 'established', established: 'new' },
       },
     ]);
     const stories = await this.deps.ingestion.stories.listRecent(20);
@@ -903,7 +898,7 @@ export class CidService extends BaseInvariantService {
       const result = counterfactualInvarianceDefect(
         () => freshness,
         { topic: story.topicIds.find((id) => !isSentinelTopicId(id)) ?? 'untagged' },
-        { locale: 'en', age_band: 'adult' },
+        { locale: 'en', tenure: 'new' },
         group,
       );
       worst = Math.max(worst, result.cid);

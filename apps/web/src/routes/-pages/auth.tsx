@@ -55,8 +55,6 @@ function messageFor(error: unknown, t: Translate): string {
         return t('login.error.authFailed', 'Sign-in failed. Please try again.');
       case 'handle_taken':
         return t('login.error.handleTaken', 'That handle is unavailable.');
-      case 'age_restricted':
-        return t('login.error.ageRestricted', 'We are unable to create an account.');
       case 'captcha_required':
       case 'captcha_invalid':
         // The flows auto-solve and retry once; reaching the UI means both
@@ -180,7 +178,6 @@ function CreateAccountPanel({ onSignedIn }: PanelProps): React.ReactElement {
   const t = useT();
   const [handle, setHandle] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [dateOfBirth, setDateOfBirth] = useState('');
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -195,8 +192,10 @@ function CreateAccountPanel({ onSignedIn }: PanelProps): React.ReactElement {
     primeSignupCaptcha();
   }, []);
 
-  const profile = { handle, display_name: displayName, date_of_birth: dateOfBirth };
-  const profileReady = handle.length >= 3 && displayName.length > 0 && dateOfBirth.length === 10;
+  // The first-entry gate (components/adult-gate) has the reader's 18+ answer before
+  // any route renders, so the form repeats it to the server and does not ask again.
+  const profile = { handle, display_name: displayName, adult_declared: true as const };
+  const profileReady = handle.length >= 3 && displayName.length > 0;
 
   const run = async (flow: () => Promise<void>): Promise<void> => {
     setBusy(true);
@@ -226,15 +225,6 @@ function CreateAccountPanel({ onSignedIn }: PanelProps): React.ReactElement {
         autoComplete="name"
         value={displayName}
         onChange={(e) => setDisplayName(e.target.value)}
-        required
-      />
-      <Input
-        label={t('login.create.dob', 'Date of birth')}
-        helperText={t('login.create.dobHelp', 'Used once to confirm your age band — never stored.')}
-        type="date"
-        autoComplete="bday"
-        value={dateOfBirth}
-        onChange={(e) => setDateOfBirth(e.target.value)}
         required
       />
 

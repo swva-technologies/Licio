@@ -278,20 +278,21 @@ describe('PHI v0 loop detection (WS-H.6.1a/b)', () => {
 });
 
 describe('PHI thresholds (WS-H.6.2d)', () => {
-  it('sensitive topics and minors get strictly lower thresholds', () => {
-    const base = effectivePhiThreshold({ sensitiveTopic: false, isMinor: false });
-    const sensitive = effectivePhiThreshold({ sensitiveTopic: true, isMinor: false });
-    const minor = effectivePhiThreshold({ sensitiveTopic: false, isMinor: true });
-    const both = effectivePhiThreshold({ sensitiveTopic: true, isMinor: true });
-    expect(sensitive).toBeLessThan(base);
-    expect(minor).toBeLessThan(base);
-    expect(both).toBeLessThan(sensitive);
-    expect(both).toBeLessThan(minor);
+  it('sensitive topics get a strictly lower threshold', () => {
+    expect(effectivePhiThreshold({ sensitiveTopic: true })).toBeLessThan(
+      effectivePhiThreshold({ sensitiveTopic: false }),
+    );
   });
 
   it('repeat thresholds tighten but never drop below 2', () => {
-    expect(effectiveRepeatThreshold({ sensitiveTopic: false, isMinor: false })).toBe(3);
-    expect(effectiveRepeatThreshold({ sensitiveTopic: true, isMinor: true })).toBe(2);
+    expect(effectiveRepeatThreshold({ sensitiveTopic: false })).toBe(3);
+    expect(effectiveRepeatThreshold({ sensitiveTopic: true })).toBe(2);
+    expect(
+      effectiveRepeatThreshold(
+        { sensitiveTopic: true },
+        { ...DEFAULT_PHI_THRESHOLD_CONFIG, repeatReduction: 5 },
+      ),
+    ).toBe(2);
   });
 
   it('rejects configs that would weaken protection (factor > 1)', () => {

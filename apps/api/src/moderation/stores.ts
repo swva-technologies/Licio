@@ -92,6 +92,8 @@ export interface ModerationActionRecord {
   caseId: string | null;
   coApproverUserId: string | null;
   reportIds: string[];
+  /** Recorded by a migration, which cannot write the keyed audit record itself. */
+  auditPending?: boolean;
   createdAt: string;
 }
 
@@ -403,6 +405,10 @@ export interface ModerationActionStore {
    * Null ⇒ someone else got there first, and the caller takes its idempotent path.
    */
   revertIfNotReverted(actionId: string): Promise<ModerationActionRecord | null>;
+  /** Actions a migration recorded whose audit record is still to be written. */
+  listAuditPending(): Promise<ModerationActionRecord[]>;
+  /** COMPARE-AND-SET: claim the writing of that record.  `false` ⇒ already claimed. */
+  claimAuditPending(actionId: string): Promise<boolean>;
   listBySubject(userId: string): Promise<ModerationActionRecord[]>;
   /** Active (non-reverted) actions against an item, newest first. */
   listActiveByTarget(targetType: string, targetId: string): Promise<ModerationActionRecord[]>;
@@ -995,6 +1001,15 @@ export class InMemoryModerationActionStore implements ModerationActionStore, InM
     const updated: ModerationActionRecord = { ...row, reverted: true };
     this.#rows.set(actionId, updated);
     return { ...updated };
+  }
+  async listAuditPending(): Promise<ModerationActionRecord[]> {
+    return [...this.#rows.values()].filter((r) => r.auditPending === true).map((r) => ({ ...r }));
+  }
+  async claimAuditPending(actionId: string): Promise<boolean> {
+    const row = this.#rows.get(actionId);
+    if (row?.auditPending !== true) return false;
+    this.#rows.set(actionId, { ...row, auditPending: false });
+    return true;
   }
   /** @see InMemoryRollback — replace-only writes make the shallow copy complete. */
   beginRollback(): () => void {

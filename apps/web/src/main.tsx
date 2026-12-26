@@ -5,6 +5,7 @@ import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouteAnnouncer } from './components/a11y/index.js';
+import { AdultGate } from './components/adult-gate/index.js';
 import { ToastProvider } from './components/ui/Toast/index.js';
 import { LocalizedI18nProvider } from './i18n/index.js';
 import { startRuntime } from './lib/bootstrap.js';
@@ -47,11 +48,13 @@ createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <LocalizedI18nProvider>
-        <RouteAnnouncer>
-          <ToastProvider>
-            <RouterProvider router={router} />
-          </ToastProvider>
-        </RouteAnnouncer>
+        <AdultGate>
+          <RouteAnnouncer>
+            <ToastProvider>
+              <RouterProvider router={router} />
+            </ToastProvider>
+          </RouteAnnouncer>
+        </AdultGate>
       </LocalizedI18nProvider>
     </QueryClientProvider>
   </StrictMode>,

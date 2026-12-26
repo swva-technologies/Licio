@@ -73,6 +73,9 @@ wins.
                             trigger cannot speak for a superuser session or a
                             restore from a doctored dump.  KEYED, so repairing a
                             doctored chain needs a secret the database lacks
+  drizzle/0134_*.sql        moderation_actions.audit_pending — an action recorded by
+                            a migration, which lacks that secret; the maintenance
+                            tick appends its audit record and clears the mark
 
 apps/api/src/moderation/
   transactor.ts    the UNIT OF WORK: a state change and its audit record commit

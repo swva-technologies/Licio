@@ -23,7 +23,6 @@ function identityWith(user?: { state: 'active' | 'suspended' }) {
       email: null,
       accountState: user.state,
       locale: 'en',
-      ageBand: 'adult',
       privacySettings: defaultPrivacySettings(),
       personalizationSettings: defaultPersonalizationSettings(),
       roles: ['user'],

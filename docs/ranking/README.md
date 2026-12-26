@@ -243,8 +243,8 @@ then PHI's ranking effect is diversification only.)
 
 - **Profiles (WS-I.2.3f).** `breaking_news` (wA at its 30% cap, 6h breaking
   half-life) and `evergreen` (wP at its 40% cap — the conservative default
-  for everything else, including all sensitive topics, room feeds, elevated
-  risk, and minors). Weights validate through the SAME §5.5 guardrail code
+  for everything else, including all sensitive topics, room feeds, and
+  elevated risk). Weights validate through the SAME §5.5 guardrail code
   WS-E uses (`validateRankingProfile` — integer percents, in-range, summing
   to exactly 100); the loader refuses the WHOLE set on any invalid profile;
   profiles are versioned and snapshot-tested; runtime additions go through

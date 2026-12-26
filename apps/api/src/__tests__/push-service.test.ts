@@ -106,7 +106,6 @@ describe.skipIf(!DB_URL)('DrizzlePushStateStore (live Postgres)', () => {
           handle: `push_${Date.now().toString(36)}`,
           displayName: 'Push Integration',
           email: null,
-          ageBandIfKnown: 'adult',
           privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
         })

@@ -279,10 +279,8 @@ sessionStorage) still stores topic + time only. v0 narrow-loop/compulsive
 detection is the same pure math on both the client and the server batch
 tier. Sensitive-topic strictness is applied server-side from WS-F
 sensitivity labels (a second detection pass at the reduced repeat
-threshold, honored when the flagged cluster is sensitive); minor
-strictness stays client-side where age is known — the opaque session key
-carries no identity to resolve an age band against. Config that would
-weaken either (factor > 1) is rejected at write time.
+threshold, honored when the flagged cluster is sensitive). Config that would
+weaken it (factor > 1) is rejected at write time.
 
 ### Supporting invariants (SPEC §12)
 

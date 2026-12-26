@@ -66,7 +66,6 @@ async function makeUser(db: Db, handle: string): Promise<string> {
       handle: `${handle}_${randomUUID().slice(0, 8)}`,
       displayName: 'WS-U Integration',
       email: null,
-      ageBandIfKnown: 'adult',
       privacySettings: defaultPrivacySettings(),
       personalizationSettings: defaultPersonalizationSettings(),
     })

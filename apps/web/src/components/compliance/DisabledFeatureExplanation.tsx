@@ -39,10 +39,6 @@ const REASON_COPY: Record<FeatureDisableReason, { reason: string; nextStep: stri
       'No jurisdiction policy has been approved for {region} yet, so this feature is off by default (fail-closed).',
     nextStep: null,
   },
-  age_restricted: {
-    reason: 'Financial features require a confirmed adult account (platform policy §19.4).',
-    nextStep: null,
-  },
   compliance_hold: {
     reason:
       'Your account is under a compliance review. Financial features stay paused until it concludes.',

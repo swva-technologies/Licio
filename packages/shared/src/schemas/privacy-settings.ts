@@ -3,18 +3,13 @@
 // Authoritative PrivacySettings / PersonalizationSettings schemas (WS-D.2.1a,
 // SPEC §19.1/§19.3/§22.1). These are the single source of truth consumed by:
 //   • the User JSONB columns (WS-D.1.1b),
-//   • teen-floor seeding and clamping (WS-D.1.7b), and
 //   • the privacy-settings API (WS-D.2.1b).
 //
-// Two properties are load-bearing and tested exhaustively:
+// One property is load-bearing and tested exhaustively:
 //   • Privacy-by-default — the defaults factory yields the most privacy-protective
 //     values (analytics/aggregate-signal sharing OFF, local personalization,
 //     strictest sensitive-topic handling, sync OFF).  Sharing is opt-IN, never
 //     opt-out (§19.1 "never sell attention data … behavioral advertising").
-//   • A teen FLOOR that is a genuine partial order — clamping is idempotent and
-//     can only ever make a setting MORE private, never less (§19.4).  Clamping is
-//     applied server-side so a teen cannot weaken a protection via a direct API
-//     call (fail-closed), not merely hidden in the UI.
 import { z } from 'zod';
 import { privacyLevelSchema } from './attention.js';
 import { feedModeCompatSchema } from './feed.js';
@@ -24,9 +19,7 @@ import { topicRepeatPreferenceSchema } from './invariants-api.js';
 export const PRIVACY_SETTINGS_VERSION = 1 as const;
 
 // ---------------------------------------------------------------------------
-// Enumerations, each ordered so the FIRST element is the LEAST private and the
-// LAST is the MOST private.  `privacyRank` (below) turns this ordering into the
-// total order the teen-floor clamp relies on.
+// Enumerations, each ordered from the LEAST private to the MOST private.
 // ---------------------------------------------------------------------------
 
 /** How long per-user attention history is retained.  Ordered most→least retentive. */
@@ -140,23 +133,7 @@ export const personalizationSettingsSchema = z
   .strict();
 export type PersonalizationSettings = z.infer<typeof personalizationSettingsSchema>;
 
-// ---------------------------------------------------------------------------
-// Privacy ordering.  `privacyRank` maps each enum value to its index in the
-// (least→most private) arrays above; a HIGHER rank is MORE private.  The
-// teen-floor clamp keeps each setting at rank >= the floor's rank, so it can
-// only ever increase privacy.
-// ---------------------------------------------------------------------------
-
-function privacyRank<T extends string>(order: readonly T[], value: T): number {
-  return order.indexOf(value);
-}
-
-/** Return whichever of `value`/`floor` is MORE private (higher rank). */
-function atLeastAsPrivate<T extends string>(order: readonly T[], value: T, floor: T): T {
-  return privacyRank(order, value) >= privacyRank(order, floor) ? value : floor;
-}
-
-/** The most privacy-protective adult defaults (§19.1).  Sharing is OFF. */
+/** The most privacy-protective defaults (§19.1).  Sharing is OFF. */
 export function defaultPrivacySettings(): PrivacySettings {
   return {
     schema_version: PRIVACY_SETTINGS_VERSION,
@@ -197,71 +174,6 @@ export function defaultPersonalizationSettings(): PersonalizationSettings {
     // docs/ranking/README.md).
     feed_mode: 'balanced',
     locale_overrides: [],
-  };
-}
-
-/**
- * The teen FLOOR (§19.4): stricter than the adult defaults and, critically, the
- * minimum protection a teen account may hold.  Used both to SEED a new teen
- * account and (via {@link clampPrivacySettingsToTeenFloor}) to bound every later
- * edit.  Retention is capped at `minimal`, personalization forced `local`, sync
- * off, sharing off, sensitive-topic handling forced `strict`.
- */
-export function teenFloorPrivacySettings(): PrivacySettings {
-  return {
-    schema_version: PRIVACY_SETTINGS_VERSION,
-    personalization_enabled: true,
-    cross_device_sync: false,
-    attention_retention_preference: 'minimal',
-    // The teen floor does not constrain the identification level (a teen may
-    // choose any level; the seed matches the adult default) — retention is
-    // already clamped to `minimal`, bounding the linkable window to 90 days.
-    attention_privacy_level: 'standard',
-    local_vs_server_personalization: 'local',
-    notification_preferences: {
-      quiet_hours_start: '21:00',
-      quiet_hours_end: '07:00',
-      digest_mode: 'daily',
-      push_enabled: false,
-    },
-    data_sharing_preferences: {
-      analytics_opt_in: false,
-      aggregate_signal_opt_in: false,
-    },
-    sensitive_topic_handling: 'strict',
-  };
-}
-
-/**
- * Clamp `settings` up to the teen floor.  Every field is forced to be at least
- * as private as the floor; fields the floor does not constrain (e.g. quiet
- * hours, push on/off, personalization on/off) pass through untouched.  Idempotent:
- * `clamp(clamp(x)) === clamp(x)`.  This is the server-side enforcement that a
- * teen cannot weaken a protection via a direct API call (WS-D.1.7b, fail-closed).
- */
-export function clampPrivacySettingsToTeenFloor(settings: PrivacySettings): PrivacySettings {
-  return {
-    ...settings,
-    cross_device_sync: false,
-    local_vs_server_personalization: atLeastAsPrivate(
-      PERSONALIZATION_LOCALITIES,
-      settings.local_vs_server_personalization,
-      'local',
-    ),
-    attention_retention_preference: atLeastAsPrivate(
-      ATTENTION_RETENTION_PREFERENCES,
-      settings.attention_retention_preference,
-      'minimal',
-    ),
-    sensitive_topic_handling: atLeastAsPrivate(
-      SENSITIVE_TOPIC_HANDLINGS,
-      settings.sensitive_topic_handling,
-      'strict',
-    ),
-    data_sharing_preferences: {
-      analytics_opt_in: false,
-      aggregate_signal_opt_in: false,
-    },
   };
 }
 

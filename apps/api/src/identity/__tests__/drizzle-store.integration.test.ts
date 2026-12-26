@@ -25,7 +25,7 @@ const DB_URL = process.env['DATABASE_URL'];
 const IT_DB = 'licio_drizzle_store_it';
 
 function userInput(
-  over: Partial<Pick<StoredUser, 'handle' | 'email' | 'roles' | 'ageBand'>> = {},
+  over: Partial<Pick<StoredUser, 'handle' | 'email' | 'roles'>> = {},
 ): Omit<StoredUser, 'userId' | 'createdAt' | 'updatedAt'> {
   return {
     handle: over.handle ?? `u_${randomUUID().slice(0, 8)}`,
@@ -33,7 +33,6 @@ function userInput(
     email: over.email === undefined ? `${randomUUID().slice(0, 8)}@Example.com` : over.email,
     accountState: 'active',
     locale: 'en-US',
-    ageBand: over.ageBand ?? 'adult',
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: over.roles ?? ['user'],
@@ -150,6 +149,69 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     expect(Date.parse(updated?.updatedAt ?? '')).toBeGreaterThan(Date.parse(created.updatedAt));
     expect(await store.updateUser(randomUUID(), { displayName: 'x' })).toBeNull();
     expect(await store.updateUser('not-a-uuid', {})).toBeNull();
+  });
+
+  it('reopens only an account that is deactivated', async () => {
+    const { userId } = await store.createUser(userInput());
+    await store.updateUser(userId, { accountState: 'suspended' });
+    expect(await store.reactivateIfDeactivated(userId)).toBe(false);
+    expect((await store.getUser(userId))?.accountState).toBe('suspended');
+    await store.updateUser(userId, { accountState: 'deactivated' });
+    expect(await store.reactivateIfDeactivated(userId)).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('active');
+  });
+
+  it('lifts a sanction, but leaves an account closed while its deletion is pending', async () => {
+    const { userId } = await store.createUser(userInput());
+    expect(await store.liftSanction(userId)).toBe(false);
+    for (const sanction of ['restricted', 'suspended'] as const) {
+      await store.updateUser(userId, { accountState: sanction });
+      expect(await store.liftSanction(userId)).toBe(true);
+      expect((await store.getUser(userId))?.accountState).toBe('active');
+    }
+    const deletion = {
+      userId,
+      requestedAt: new Date().toISOString(),
+      purgeAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      cancelledAt: null,
+      completedAt: null,
+    };
+    await store.setDeletion({ ...deletion, state: 'grace_period' });
+    await store.updateUser(userId, { accountState: 'suspended' });
+    expect(await store.liftSanction(userId)).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('deactivated');
+    // The deletion's own closure is not a sanction, so there is nothing more to lift.
+    expect(await store.liftSanction(userId)).toBe(false);
+
+    await store.setDeletion({ ...deletion, state: 'cancelled' });
+    await store.updateUser(userId, { accountState: 'suspended' });
+    expect(await store.liftSanction(userId)).toBe(true);
+    expect((await store.getUser(userId))?.accountState).toBe('active');
+  });
+
+  it('waits for a cancellation in progress before lifting a sanction', async () => {
+    const { userId } = await store.createUser(userInput());
+    const deletion = {
+      userId,
+      requestedAt: new Date().toISOString(),
+      purgeAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      cancelledAt: null,
+      completedAt: null,
+    };
+    await store.setDeletion({ ...deletion, state: 'grace_period' });
+    await store.updateUser(userId, { accountState: 'suspended' });
+    let lift: Promise<boolean> | undefined;
+    await db.transaction(async (tx) => {
+      const inTx = new DrizzleIdentityStore(tx);
+      await inTx.setDeletion({ ...deletion, state: 'cancelled' });
+      expect(await inTx.reactivateIfDeactivated(userId)).toBe(false);
+      lift = store.liftSanction(userId);
+      // Time for the lift to reach the row this transaction holds.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(await lift).toBe(true);
+    // Not `deactivated`, which nothing would ever undo: the deletion is cancelled.
+    expect((await store.getUser(userId))?.accountState).toBe('active');
   });
 
   // --- User auth + recovery codes ---------------------------------------------
@@ -443,7 +505,6 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     expect(stub?.displayName).toBe('[deleted]');
     expect(stub?.email).toBeNull();
     expect(stub?.accountState).toBe('deleted');
-    expect(stub?.ageBand).toBeNull();
     expect(stub?.privacySettings).toEqual(defaultPrivacySettings());
     expect(await store.getAuth(userId)).toBeNull();
     expect(await store.listWebauthn(userId)).toHaveLength(0);

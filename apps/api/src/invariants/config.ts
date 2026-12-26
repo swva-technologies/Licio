@@ -47,7 +47,7 @@ export interface InvariantsRuntimeConfig {
   mfciRiskThresholds: typeof DEFAULT_MFCI_RISK_THRESHOLDS;
   /** SCOI context-state thresholds. */
   scoiStateThresholds: typeof DEFAULT_SCOI_STATE_THRESHOLDS;
-  /** PHI loop/threshold config (sensitive/minor strictness, WS-H.6.2d). */
+  /** PHI loop/threshold config (sensitive-topic strictness, WS-H.6.2d). */
   phiThresholds: typeof DEFAULT_PHI_THRESHOLD_CONFIG;
   /** PHI narrow-loop detection window/repeats (WS-H.6.1b). */
   phiNarrowLoop: typeof DEFAULT_NARROW_LOOP_CONFIG;
@@ -140,13 +140,12 @@ const CONFIG_VALIDATORS: Record<string, z.ZodType> = {
     .object({
       baseThreshold: positiveNum,
       sensitiveTopicFactor: z.number(),
-      minorFactor: z.number(),
       baseRepeatThreshold: z.number().int(),
       repeatReduction: z.number().int(),
     })
     .strict()
     .refine((t) => validatePhiThresholdConfig(t) === null, {
-      message: 'factors must lie in (0, 1] and repeat threshold >= 2',
+      message: 'the factor must lie in (0, 1] and repeat threshold >= 2',
     }),
   'invariants.phiNarrowLoop': z
     .object({ repeatThreshold: positiveInt.gte(2), windowMs: positiveInt })

@@ -5,13 +5,7 @@
 // FAILS CLOSED: any error loading/validating the session denies rather than
 // allows.  Routes never re-parse cookies — AuthContext is the single identity
 // source.
-import type {
-  AgeBand,
-  AuthAssurance,
-  AuthMethod,
-  StewardRoleId,
-  UserAccountState,
-} from '@licio/shared';
+import type { AuthAssurance, AuthMethod, StewardRoleId, UserAccountState } from '@licio/shared';
 import { accountMayHoldSession } from '@licio/shared';
 import type { MiddlewareHandler } from 'hono';
 import { hasVerifiedCredential } from '../identity/auth-methods.js';
@@ -45,7 +39,6 @@ export interface AuthContext {
   emailVerified: boolean;
   /** True when the account holds any verified credential (passkey/wallet/verified email). */
   accountVerified: boolean;
-  ageBand: AgeBand | null;
   /** Whether the account has TOTP MFA enrolled+active. */
   mfaActive: boolean;
   /** Whether THIS session has cleared a TOTP code (per-session steward MFA). */
@@ -129,7 +122,6 @@ export function authMiddleware(
         authAssurance: validated.record.auth_assurance,
         emailVerified: auth?.emailVerified ?? false,
         accountVerified: hasVerifiedCredential(inv),
-        ageBand: user.ageBand,
         mfaActive,
         mfaVerified,
         tokenHash: validated.tokenHash,
@@ -332,17 +324,4 @@ async function denyAudit(actorUserId: string): Promise<void> {
   } catch {
     // Auditing must never block the deny path.
   }
-}
-
-/** Require a confirmed adult.  Fails closed on teen OR unknown age (WS-D.1.7c). */
-export function requireAdult(): MiddlewareHandler<AuthEnv> {
-  return async (c, next) => {
-    const auth = c.get('auth');
-    if (!auth) return c.json(deny('unauthenticated', 'Authentication required'), 401);
-    if (auth.ageBand !== 'adult') {
-      return c.json(deny('adult_required', 'This feature is not available'), 403);
-    }
-    await next();
-    return;
-  };
 }

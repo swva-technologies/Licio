@@ -39,7 +39,6 @@ function userInsert(over: { handle?: string; email?: string | null } = {}) {
     handle: over.handle ?? `u_${randomUUID().slice(0, 8)}`,
     displayName: 'Integration User',
     email: over.email === undefined ? `${randomUUID().slice(0, 8)}@example.com` : over.email,
-    ageBandIfKnown: 'adult' as const,
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
   };

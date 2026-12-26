@@ -125,7 +125,7 @@ export const jurisdictionFeaturePolicies = complianceSchema.table(
     /** { [cryptoFeatureCell]: the closed six-value matrix vocabulary }. */
     featureFlags: jsonb('feature_flags').notNull(),
     assetFlags: jsonb('asset_flags').notNull().default({}),
-    /** Band-based (§19.4): { [cell]: { required_band: 'adult', assurance? } }. */
+    /** Per cell (§19.4): { [cell]: { required_band: 'adult', assurance? } }. */
     ageGatePolicy: jsonb('age_gate_policy').notNull(),
     kycPolicy: jsonb('kyc_policy').notNull().default({}),
     disclosureRefs: jsonb('disclosure_refs').notNull().default([]),

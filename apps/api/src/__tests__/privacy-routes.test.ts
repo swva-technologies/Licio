@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { AgeBand } from '@licio/shared';
-import {
-  defaultPersonalizationSettings,
-  defaultPrivacySettings,
-  teenFloorPrivacySettings,
-} from '@licio/shared';
+import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { sha256Hex } from '../identity/crypto.js';
@@ -45,15 +40,14 @@ function extractCookie(res: Response, name: string): string | undefined {
   return undefined;
 }
 
-async function seedUser(ageBand: AgeBand, email = 'p@example.com', handle = 'puser') {
+async function seedUser(email = 'p@example.com', handle = 'puser') {
   const user = await services.store.createUser({
     handle,
     displayName: 'P User',
     email,
     accountState: 'active',
     locale: null,
-    ageBand,
-    privacySettings: ageBand === 'adult' ? defaultPrivacySettings() : teenFloorPrivacySettings(),
+    privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: ['user'],
   });
@@ -92,7 +86,7 @@ describe('GET/PATCH /v1/privacy/settings', () => {
   it('returns settings and persists a personalization opt-out (audited + propagated)', async () => {
     const propagated: Array<{ personalizationEnabled: boolean }> = [];
     services.onPrivacyChange = (change) => propagated.push(change);
-    await seedUser('adult', 'set@example.com', 'setuser');
+    await seedUser('set@example.com', 'setuser');
     const app = createApp();
     const sid = await login(app, 'set@example.com');
 
@@ -117,35 +111,8 @@ describe('GET/PATCH /v1/privacy/settings', () => {
     expect(propagated.at(-1)?.personalizationEnabled).toBe(false);
   });
 
-  it('clamps a teen attempt to weaken below the floor (server-side)', async () => {
-    await seedUser('teen_13_15', 'teen@example.com', 'teenuser');
-    const app = createApp();
-    const sid = await login(app, 'teen@example.com');
-    const patch = await app.request('/v1/privacy/settings', {
-      method: 'PATCH',
-      headers: jsonHeaders(sid),
-      body: JSON.stringify({
-        privacy_settings: {
-          attention_retention_preference: 'default', // tries to weaken
-          data_sharing_preferences: { analytics_opt_in: true, aggregate_signal_opt_in: true },
-        },
-      }),
-    });
-    expect(patch.status).toBe(200);
-    const body = await readJson<{
-      privacy_settings: {
-        attention_retention_preference: string;
-        data_sharing_preferences: { analytics_opt_in: boolean };
-      };
-      teen_floor_applied: boolean;
-    }>(patch);
-    expect(body.privacy_settings.attention_retention_preference).toBe('minimal'); // clamped
-    expect(body.privacy_settings.data_sharing_preferences.analytics_opt_in).toBe(false);
-    expect(body.teen_floor_applied).toBe(true);
-  });
-
   it('patches the personalization settings blob (topic preferences)', async () => {
-    await seedUser('adult', 'pers@example.com', 'persuser');
+    await seedUser('pers@example.com', 'persuser');
     const app = createApp();
     const sid = await login(app, 'pers@example.com');
     const patch = await app.request('/v1/privacy/settings', {
@@ -165,7 +132,7 @@ describe('GET/PATCH /v1/privacy/settings', () => {
     // against the OLD mode enum: `best`/`new` store their lossless legacy
     // spellings; the genuinely new sorts store canonically (no legacy
     // spelling exists — see legacyPreservingFeedMode).
-    await seedUser('adult', 'mode@example.com', 'modeuser');
+    await seedUser('mode@example.com', 'modeuser');
     const app = createApp();
     const sid = await login(app, 'mode@example.com');
     const cases: Array<[string, string]> = [
@@ -186,7 +153,7 @@ describe('GET/PATCH /v1/privacy/settings', () => {
   });
 
   it('round-trips the durable identification floor (defaults standard, settable to minimum)', async () => {
-    await seedUser('adult', 'floor@example.com', 'flooruser');
+    await seedUser('floor@example.com', 'flooruser');
     const app = createApp();
     const sid = await login(app, 'floor@example.com');
     const get = await app.request('/v1/privacy/settings', { headers: { cookie: sid } });
@@ -214,7 +181,7 @@ describe('POST /v1/privacy/attention/delete', () => {
       purgedFor = userId;
       return 42;
     };
-    const user = await seedUser('adult', 'att@example.com', 'attuser');
+    const user = await seedUser('att@example.com', 'attuser');
     const app = createApp();
     const sid = await login(app, 'att@example.com');
     const res = await app.request('/v1/privacy/attention/delete', {
@@ -258,7 +225,7 @@ describe('POST /v1/privacy/attention/delete', () => {
           },
         }),
       );
-    const user = await seedUser('adult', 'bound@example.com', 'bounduser');
+    const user = await seedUser('bound@example.com', 'bounduser');
     const app = createApp();
     const sid = await login(app, 'bound@example.com');
     const res = await app.request('/v1/privacy/attention/delete', {
@@ -280,8 +247,8 @@ describe('POST /v1/privacy/attention/delete', () => {
 
 describe('DSAR export', () => {
   it('creates one job, dedupes a second request, and 404s a cross-user read', async () => {
-    await seedUser('adult', 'exp@example.com', 'expuser');
-    const other = await seedUser('adult', 'other@example.com', 'otheruser');
+    await seedUser('exp@example.com', 'expuser');
+    const other = await seedUser('other@example.com', 'otheruser');
     const app = createApp();
     const sid = await login(app, 'exp@example.com');
 
@@ -313,7 +280,7 @@ describe('DSAR export', () => {
   });
 
   it('processes on first poll, then serves the archive via a signed download token', async () => {
-    const user = await seedUser('adult', 'dl@example.com', 'dluser');
+    const user = await seedUser('dl@example.com', 'dluser');
     const app = createApp();
     const sid = await login(app, 'dl@example.com');
 
@@ -350,7 +317,7 @@ describe('DSAR export', () => {
   });
 
   it('returns 410 when a valid token outlives a swept archive', async () => {
-    await seedUser('adult', 'gone@example.com', 'goneuser');
+    await seedUser('gone@example.com', 'goneuser');
     const app = createApp();
     const sid = await login(app, 'gone@example.com');
     const create = await app.request('/v1/privacy/export', {
@@ -373,7 +340,7 @@ describe('DSAR export', () => {
 
 describe('account deletion lifecycle', () => {
   it('requests deletion (deactivate + revoke sessions), then cancels back to active', async () => {
-    const user = await seedUser('adult', 'del@example.com', 'deluser');
+    const user = await seedUser('del@example.com', 'deluser');
     const app = createApp();
     const sid = await login(app, 'del@example.com');
 
@@ -409,7 +376,7 @@ describe('account deletion lifecycle', () => {
   });
 
   it('cancels via the emailed single-use token (no session required)', async () => {
-    const user = await seedUser('adult', 'tok@example.com', 'tokuser');
+    const user = await seedUser('tok@example.com', 'tokuser');
     const app = createApp();
     const sid = await login(app, 'tok@example.com');
 
@@ -439,8 +406,27 @@ describe('account deletion lifecycle', () => {
     expect(replay.status).toBe(404);
   });
 
+  it('cancelling a deletion does not lift a suspension placed during the grace period', async () => {
+    const user = await seedUser('held@example.com', 'helduser');
+    const app = createApp();
+    const sid = await login(app, 'held@example.com');
+    await app.request('/v1/privacy/delete-account', { method: 'POST', headers: jsonHeaders(sid) });
+    const token = (services.mailer as RecordingMailer).notices.find(
+      (n) => n.kind === 'deletion_requested',
+    )?.payload?.['cancel_token'];
+    await services.store.updateUser(user.userId, { accountState: 'suspended' });
+
+    const cancel = await app.request('/v1/privacy/delete-account/cancel', {
+      method: 'POST',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ token }),
+    });
+    expect(cancel.status).toBe(200);
+    expect((await services.store.getUser(user.userId))?.accountState).toBe('suspended');
+  });
+
   it('stores the cancel token hashed, never as the raw ephemeral-store key', async () => {
-    await seedUser('adult', 'hash@example.com', 'hashuser');
+    await seedUser('hash@example.com', 'hashuser');
     const app = createApp();
     const sid = await login(app, 'hash@example.com');
 
@@ -480,7 +466,7 @@ describe('development-only verification shortcut (POST /v1/auth/dev/verify)', ()
         handle,
         display_name: 'Dev User',
         email,
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });

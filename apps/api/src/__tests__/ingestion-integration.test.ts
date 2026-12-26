@@ -91,7 +91,6 @@ describe.skipIf(!DB_URL)('WS-F Drizzle adapters (live Postgres + pgvector)', () 
         handle: `wsfapi_${randomUUID().slice(0, 8)}`,
         displayName: 'WS-F API Integration',
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

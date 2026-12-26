@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { AgeBand, UserAccountState } from '@licio/shared';
+import type { UserAccountState } from '@licio/shared';
 import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -17,7 +17,6 @@ import {
   type AuthEnv,
   assuranceStale,
   authMiddleware,
-  requireAdult,
   requireAuth,
   requireStepUp,
   requireSteward,
@@ -39,7 +38,6 @@ beforeEach(async () => {
 });
 
 interface SeedOpts {
-  ageBand?: AgeBand | null;
   roles?: Role[];
   mfa?: boolean;
   /** Whether the SESSION has cleared TOTP (per-session steward MFA, WS-D.1.5b). */
@@ -56,7 +54,6 @@ async function seedSessionCookie(opts: SeedOpts = {}): Promise<string> {
     email: opts.verified === false ? 'g@example.com' : null,
     accountState: opts.accountState ?? 'active',
     locale: null,
-    ageBand: opts.ageBand === undefined ? 'adult' : opts.ageBand,
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: opts.roles ?? ['user'],
@@ -98,7 +95,7 @@ function guardedApp() {
     .get('/verified', authMiddleware(resolve), requireVerifiedAccount(), (c) =>
       c.json({ ok: true }),
     )
-    .get('/adult', authMiddleware(resolve), requireAdult(), (c) => c.json({ ok: true }))
+    .get('/session', authMiddleware(resolve), (c) => c.json({ ok: true }))
     .get('/steward', authMiddleware(resolve), requireSteward(), (c) => c.json({ ok: true }))
     .get('/stepup', authMiddleware(resolve), requireStepUp(), (c) => c.json({ ok: true }))
     .get('/open', authMiddleware(resolve), (c) => c.json({ ok: true }))
@@ -137,7 +134,7 @@ describe('assuranceStale', () => {
 
 describe('authMiddleware', () => {
   it('rejects requests with no session (401)', async () => {
-    const res = await guardedApp().request('/adult');
+    const res = await guardedApp().request('/session');
     expect(res.status).toBe(401);
   });
 
@@ -220,32 +217,6 @@ describe('authMiddleware', () => {
     );
     const res = await app.request('/x', { headers: { cookie } });
     expect(res.status).toBe(200);
-  });
-});
-
-describe('requireAdult (fails closed on teen/unknown)', () => {
-  it('allows adults, blocks teens and unknown-age', async () => {
-    expect(
-      (
-        await guardedApp().request('/adult', {
-          headers: { cookie: await seedSessionCookie({ ageBand: 'adult' }) },
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await guardedApp().request('/adult', {
-          headers: { cookie: await seedSessionCookie({ ageBand: 'teen_16_17' }) },
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await guardedApp().request('/adult', {
-          headers: { cookie: await seedSessionCookie({ ageBand: null }) },
-        })
-      ).status,
-    ).toBe(403);
   });
 });
 

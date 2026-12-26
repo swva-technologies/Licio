@@ -10,6 +10,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { defineConfig, devices } from '@playwright/test';
+import { declaredAdult } from './e2e/declared-adult.js';
 
 const isCI = !!process.env['CI'];
 const chromiumExecutable = process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE'];
@@ -25,6 +26,7 @@ export default defineConfig({
   timeout: 60_000,
   use: {
     baseURL: 'http://localhost:5173',
+    storageState: declaredAdult('http://localhost:5173'),
     screenshot: 'only-on-failure',
     trace: 'on-first-retry',
   },

@@ -57,7 +57,6 @@ import { zValidator } from '../lib/validate.js';
 import {
   type AuthEnv,
   authMiddleware,
-  requireAdult,
   requireAuth,
   requireVerifiedAccount,
 } from '../middleware/auth.js';
@@ -614,7 +613,6 @@ export function createTreasuryGovernanceRoutes() {
         '/rooms/:roomId/treasury',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         // Bot-prevention layer 3: provisioning the room treasury is governance power.
         requireGovernanceEligibility(),
         roomParam,
@@ -669,7 +667,6 @@ export function createTreasuryGovernanceRoutes() {
         '/rooms/:roomId/treasury/payment-intents',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         roomParam,
         zValidator('json', paymentIntentCreateRequestSchema),
         async (c) => {
@@ -797,7 +794,6 @@ export function createTreasuryGovernanceRoutes() {
         '/rooms/:roomId/treasury/payment-intents/:paymentIntentId/advance',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         zValidator('param', z.object({ roomId: uuidSchema, paymentIntentId: uuidSchema })),
         zValidator(
           'json',
@@ -926,7 +922,6 @@ export function createTreasuryGovernanceRoutes() {
         '/rooms/:roomId/governance/actions/draft',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         // Bot-prevention layer 3: every action drafted here is governance power.
         requireGovernanceEligibility(),
         roomParam,
@@ -967,7 +962,6 @@ export function createTreasuryGovernanceRoutes() {
         '/rooms/:roomId/governance/voter',
         authMiddleware(),
         requireVerifiedAccount(),
-        requireAdult(),
         // Bot-prevention layer 3: a place on the voter list is governance power.
         requireGovernanceEligibility(),
         roomParam,
@@ -1044,11 +1038,10 @@ export function createTreasuryGovernanceRoutes() {
         '/rooms/:roomId/governance/challenges/:challengeId/resolve',
         authMiddleware(),
         // Resolution CLEARS the execution blocker on a real-asset proposal —
-        // the same verified+adult bar as voting applies
-        // (a teen or unverified steward must not dismiss the last blocker and
+        // the same verified bar as voting applies
+        // (an unverified steward must not dismiss the last blocker and
         // hand another steward a clear execute) (W14).
         requireVerifiedAccount(),
-        requireAdult(),
         zValidator('param', z.object({ roomId: uuidSchema, challengeId: uuidSchema })),
         zValidator('json', challengeResolveRequestSchema),
         async (c) => {

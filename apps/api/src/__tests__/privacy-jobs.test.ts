@@ -7,7 +7,7 @@
 // the requesting user's own data, never an address hash, reporter identity, IP,
 // or location (§19.1/§19.5).
 
-import type { AgeBand, SecurityActivityEntry } from '@licio/shared';
+import type { SecurityActivityEntry } from '@licio/shared';
 import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type AuditEntryInput, type AuditStore, InMemoryAuditStore } from '../identity/audit.js';
@@ -77,14 +77,13 @@ afterEach(async () => {
   await services.store.clear();
 });
 
-async function seedFullUser(ageBand: AgeBand = 'adult') {
+async function seedFullUser() {
   const user = await services.store.createUser({
     handle: 'exporter',
     displayName: 'Export User',
     email: 'export@example.com',
     accountState: 'active',
     locale: 'en-US',
-    ageBand,
     privacySettings: defaultPrivacySettings(),
     personalizationSettings: defaultPersonalizationSettings(),
     roles: ['user'],
@@ -135,7 +134,7 @@ describe('assembleExport', () => {
     const account = archive['account'] as Record<string, unknown>;
     expect(account['user_id']).toBe(user.userId);
     expect(account['email']).toBe('export@example.com');
-    expect(account['age_band']).toBe('adult');
+    expect(account).not.toHaveProperty('age_band');
 
     const methods = archive['authentication_methods'] as Record<string, unknown>;
     expect((methods['passkeys'] as unknown[]).length).toBe(1);
@@ -168,7 +167,6 @@ describe('assembleExport', () => {
       email: null,
       accountState: 'active',
       locale: null,
-      ageBand: 'adult',
       privacySettings: defaultPrivacySettings(),
       personalizationSettings: defaultPersonalizationSettings(),
       roles: ['user'],
@@ -318,7 +316,6 @@ describe('reconcileDeletionRevocations', () => {
       email: null,
       accountState: 'deactivated',
       locale: null,
-      ageBand: 'adult',
       privacySettings: defaultPrivacySettings(),
       personalizationSettings: defaultPersonalizationSettings(),
       roles: ['user'],

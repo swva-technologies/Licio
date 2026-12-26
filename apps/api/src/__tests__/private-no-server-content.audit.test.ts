@@ -196,7 +196,6 @@ describe.skipIf(!DB_URL)(
           handle: `wss11_${randomUUID().slice(0, 8)}`,
           displayName: 'WS-S.11 audit',
           email: null,
-          ageBandIfKnown: 'adult',
           privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
         })

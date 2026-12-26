@@ -50,7 +50,7 @@ async function signup(handle: string) {
     body: JSON.stringify({
       handle,
       display_name: handle,
-      date_of_birth: '1990-01-01',
+      adult_declared: true,
       captcha: await signupCaptcha(app),
     }),
   });

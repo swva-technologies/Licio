@@ -142,7 +142,6 @@ describe('WS-I.2.3f deterministic profile selection', () => {
     surface: 'front_page' as const,
     freshness: 'breaking' as const,
     topicSensitivity: 'standard' as const,
-    ageGroup: 'adult' as const,
     riskState: 'normal' as const,
   };
 
@@ -164,13 +163,15 @@ describe('WS-I.2.3f deterministic profile selection', () => {
     }
   });
 
-  it('reads a stored profile from when a selector could name jurisdictions, and refuses one that does', () => {
-    const stored = (jurisdictions: string[]) => ({
+  it('reads a stored profile from when a selector could name jurisdictions or age groups, and refuses one that does', () => {
+    const stored = (withdrawn: { jurisdictions?: string[]; age_groups?: string[] }) => ({
       ...EVERGREEN_PROFILE,
-      selector: { ...EVERGREEN_PROFILE.selector, jurisdictions },
+      selector: { ...EVERGREEN_PROFILE.selector, ...withdrawn },
     });
-    expect(loadRankingProfiles([stored([])])).toHaveLength(1);
-    expect(() => loadRankingProfiles([stored(['US'])])).toThrow(RankingProfileLoadError);
+    expect(loadRankingProfiles([stored({ jurisdictions: [], age_groups: [] })])).toHaveLength(1);
+    for (const named of [{ jurisdictions: ['US'] }, { age_groups: ['teen_16_17'] }]) {
+      expect(() => loadRankingProfiles([stored(named)])).toThrow(RankingProfileLoadError);
+    }
   });
 
   it('priority breaks multi-match; id breaks priority ties', () => {

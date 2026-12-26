@@ -174,7 +174,6 @@ describe.skipIf(!DB_URL)('Drizzle notification + settings stores (live Postgres)
           handle: `notif_${Date.now().toString(36)}`,
           displayName: 'Notif Integration',
           email: null,
-          ageBandIfKnown: 'adult',
           privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
         })
@@ -202,7 +201,6 @@ describe.skipIf(!DB_URL)('Drizzle notification + settings stores (live Postgres)
           handle: `actor_${Date.now().toString(36)}`,
           displayName: 'Actor Integration',
           email: null,
-          ageBandIfKnown: 'adult',
           privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
         })

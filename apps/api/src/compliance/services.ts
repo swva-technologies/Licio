@@ -14,7 +14,6 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  type AgeBand,
   EVENT_SCHEMA_VERSION,
   type FeatureDisableReason,
   type KycVerificationLevel,
@@ -123,8 +122,6 @@ export interface ComplianceServices {
   // Closures over sibling services (fail-closed defaults; boot swaps real ones).
   /** The shipped locale-subtag resolver (RegionResolverPort semantics). */
   localeRegion: (userId: string) => Promise<string | null>;
-  /** WS-D age band (null = unknown; fails closed to not-adult). */
-  ageBand: (userId: string) => Promise<AgeBand | null>;
   /**
    * The user's established KYC level (WS-N.1.1f).  The DEFAULT reads the
    * container's own `kyc` verification store — a reviewer-verified standing
@@ -268,7 +265,6 @@ export function createInMemoryComplianceServices(
     provider: null,
 
     localeRegion: async () => null,
-    ageBand: async () => null,
     // Reads THROUGH the container so the production boot's Drizzle store swap
     // (Object.assign with createDrizzleComplianceStores) is honoured; assigned
     // after construction below because it closes over `services`.
@@ -399,12 +395,6 @@ async function assembleAvailabilityInput(
   userId: string,
 ): Promise<AvailabilityInput> {
   const resolution = await resolveRegionForUser(services, userId);
-  let ageBand: AgeBand | null = null;
-  try {
-    ageBand = await services.ageBand(userId);
-  } catch {
-    ageBand = null; // fail-closed: unknown age is never adult
-  }
   let complianceHold = false;
   try {
     // ANTI-TIPPING-OFF (WS-N.2.3d), the same suppression the DSAR export
@@ -436,7 +426,6 @@ async function assembleAvailabilityInput(
     kycLevel = 'none'; // fail-closed: an unreadable level is no level
   }
   return {
-    ageBand,
     complianceHold,
     region: resolution.region,
     basis: resolution.basis,

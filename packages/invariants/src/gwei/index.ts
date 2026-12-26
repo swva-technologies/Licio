@@ -18,7 +18,7 @@ export interface CohortGateInput {
   cohortKey: string;
   /** GW distance between the cohort's old- and new-algorithm experiences. */
   distance: number;
-  /** Per-cohort threshold (stricter for minors/language minorities). */
+  /** Per-cohort threshold (stricter for language minorities). */
   threshold: number;
   protectedCohort: boolean;
 }

@@ -213,7 +213,8 @@ The novel layers sit on a complete, hardened platform:
 
 - **Hardened identity.** WebAuthn-first passwordless auth with email OTP and
   SIWE, server-side sessions (`__Host-` cookies), RBAC, steward TOTP step-up
-  MFA, append-only audit logs, age gates, and granular privacy controls.
+  MFA, append-only audit logs, a self-declared adults-only check on first
+  entry, and granular privacy controls.
 - **Comment-first conversation.** Stories own inline comment sections;
   sourcing is comment-centric — inline citations on comments plus typed
   `correction` enrichments; interpretation **lenses**

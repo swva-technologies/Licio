@@ -233,22 +233,19 @@ describe('auth-api wire schemas', () => {
     expect(() => auth.totpConfirmRequestSchema.parse({ code: 'abcdef' })).toThrow();
   });
 
-  it('requires a YYYY-MM-DD date of birth on email registration', () => {
-    expect(() =>
-      auth.emailRegisterRequestSchema.parse({
-        handle: 'newuser',
-        display_name: 'New User',
-        email: 'user@example.com',
-        date_of_birth: '2000-01-01',
-      }),
-    ).not.toThrow();
-    expect(() =>
-      auth.emailRegisterRequestSchema.parse({
-        handle: 'newuser',
-        display_name: 'New User',
-        email: 'user@example.com',
-        date_of_birth: '01/01/2000',
-      }),
-    ).toThrow();
+  it('requires the 18+ declaration, and nothing but true, on email registration', () => {
+    const request = {
+      handle: 'newuser',
+      display_name: 'New User',
+      email: 'user@example.com',
+    };
+    const parse = (extra: object) =>
+      auth.emailRegisterRequestSchema.safeParse({ ...request, ...extra }).success;
+    expect(parse({ adult_declared: true })).toBe(true);
+    for (const refused of [{}, { adult_declared: false }, { adult_declared: 'true' }]) {
+      expect(parse(refused)).toBe(false);
+    }
+    // A date of birth is not something Licio asks for, so a request may not carry one.
+    expect(parse({ adult_declared: true, date_of_birth: '1990-01-01' })).toBe(false);
   });
 });

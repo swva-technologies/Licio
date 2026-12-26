@@ -85,7 +85,6 @@ describe.skipIf(!ENABLED)('WS-F performance + recall (gated: DATABASE_URL + RUN_
         handle: `perf_${randomUUID().slice(0, 8)}`,
         displayName: 'Perf',
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

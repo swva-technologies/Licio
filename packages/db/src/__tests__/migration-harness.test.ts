@@ -36,6 +36,8 @@ const WSQ_BOUNDARY = 14;
 const HALT_RETIRED_IN = '0131_ledger_treasury_and_actions';
 /** The migration that retires `settled`: accepted, yet not final. */
 const SETTLED_RETIRED_IN = '0133_ledger_actions_in_real_time';
+/** The migration that drops the recorded age. */
+const ADULTS_ONLY_IN = '0134_adults_only';
 
 interface JournalEntry {
   idx: number;
@@ -100,6 +102,11 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
   const otherDeployment = randomUUID();
   const haltedAction = randomUUID();
   const takenBackEvent = randomUUID();
+  const adult = randomUUID();
+  const teen = randomUUID();
+  const ageUnknown = randomUUID();
+  const teenDeleted = randomUUID();
+  const teenSanctioned = randomUUID();
 
   beforeAll(async () => {
     root = postgres(DB_URL as string, { max: 1 });
@@ -169,6 +176,7 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     for (const tag of tags.slice(WSQ_BOUNDARY)) {
       applying = tag;
       if (tag === HALT_RETIRED_IN) await seedRetiredHalts(userId);
+      if (tag === ADULTS_ONLY_IN) await seedAgeBands();
       if (tag === SETTLED_RETIRED_IN) {
         await client.unsafe(
           `INSERT INTO knomosis.on_chain_event (event_id, deployment_id, chain_id, event_type, decoded_payload, event_source, gateway_seq, gateway_index)
@@ -192,6 +200,43 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     }
     applying = '';
   }, 120_000);
+
+  const storedProfile = (id: string, ageGroups?: string[]) => ({
+    profile_id: id,
+    weights: { wP: 40 },
+    selector: { surfaces: ['topic'], ...(ageGroups && { age_groups: ageGroups }) },
+  });
+
+  /** One account per age band, and configuration that still tells readers apart by age. */
+  async function seedAgeBands(): Promise<void> {
+    const account = (id: string, band: string | null, state: string) =>
+      `('${id}', 'age_${id.slice(0, 8)}', 'Age', '${state}', ${band === null ? 'NULL' : `'${band}'`}, '{}'::jsonb, '{}'::jsonb)`;
+    await client.unsafe(
+      `INSERT INTO users (user_id, handle, display_name, account_state, age_band_if_known, privacy_settings, personalization_settings) VALUES
+        ${account(adult, 'adult', 'active')},
+        ${account(teen, 'teen_16_17', 'active')},
+        ${account(ageUnknown, null, 'active')},
+        ${account(teenDeleted, 'teen_13_15', 'deleted')},
+        ${account(teenSanctioned, 'teen_16_17', 'suspended')}`,
+    );
+    await client.unsafe(
+      `INSERT INTO moderation_actions (action, target_type, target_id, subject_user_id, duration, prior_state, next_state)
+       VALUES ('suspend', 'account', '${teenSanctioned}', '${teenSanctioned}', '7d', 'active', 'suspended')`,
+    );
+    await client.unsafe(
+      `INSERT INTO pwatt_config (config_key, value)
+       VALUES ('invariants.phiThresholds', '{"minorFactor":0.5,"kept":1}'::jsonb),
+              ('ranking.profiles', '${JSON.stringify({
+                profiles: [
+                  storedProfile('no_groups'),
+                  storedProfile('everyone', []),
+                  storedProfile('teens', ['teen_13_15', 'teen_16_17']),
+                  storedProfile('adults', ['adult', 'unknown']),
+                  storedProfile('signed_out', ['unknown']),
+                ],
+              })}'::jsonb)`,
+    );
+  }
 
   /** An action and two recorded halts in the state that migration retires. */
   async function seedRetiredHalts(userId: string): Promise<void> {
@@ -243,6 +288,62 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     );
     // Both halts stay on record; the match after them leaves nothing open.
     expect(results.map((r) => r['outcome'])).toEqual(['mismatch', 'mismatch', 'match']);
+  });
+
+  it('suspends every account that is not known to be an adult', async () => {
+    const rows = await client.unsafe(
+      `SELECT user_id, account_state FROM users WHERE user_id IN ('${adult}', '${teen}', '${ageUnknown}', '${teenDeleted}')`,
+    );
+    expect(Object.fromEntries(rows.map((r) => [r['user_id'], r['account_state']]))).toEqual({
+      [adult]: 'active',
+      [teen]: 'suspended',
+      [ageUnknown]: 'suspended',
+      [teenDeleted]: 'deleted',
+    });
+    // Each suspension has the record that keeps it closed, and that a steward can revert.
+    const holds = await client.unsafe(
+      `SELECT subject_user_id, action, duration, reverted, prior_state, audit_pending FROM moderation_actions
+       WHERE subject_user_id IN ('${adult}', '${teen}', '${ageUnknown}', '${teenDeleted}')`,
+    );
+    expect(new Set(holds.map((row) => row['subject_user_id']))).toEqual(
+      new Set([teen, ageUnknown]),
+    );
+    for (const hold of holds) {
+      expect(hold).toMatchObject({
+        action: 'suspend',
+        duration: null,
+        reverted: false,
+        prior_state: 'active',
+        audit_pending: true,
+      });
+    }
+  });
+
+  it('records the state from before a standing sanction, so the hold can be reverted', async () => {
+    const [hold] = await client.unsafe(
+      `SELECT prior_state FROM moderation_actions WHERE subject_user_id = '${teenSanctioned}' AND duration IS NULL`,
+    );
+    expect(hold?.['prior_state']).toBe('active');
+  });
+
+  it('drops the recorded age and the threshold factor that depended on it', async () => {
+    const columns = await client.unsafe(
+      `SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'age_band_if_known'`,
+    );
+    expect(columns).toHaveLength(0);
+    const [config] = await client.unsafe(
+      `SELECT value FROM pwatt_config WHERE config_key = 'invariants.phiThresholds'`,
+    );
+    expect(config?.['value']).toEqual({ kept: 1 });
+  });
+
+  it('keeps the ranking profiles that served adults, without their age groups', async () => {
+    const [config] = await client.unsafe(
+      `SELECT value FROM pwatt_config WHERE config_key = 'ranking.profiles'`,
+    );
+    expect(config?.['value']).toEqual({
+      profiles: ['no_groups', 'everyone', 'adults'].map((id) => storedProfile(id)),
+    });
   });
 
   it('sends again an action that had settled without becoming final', async () => {

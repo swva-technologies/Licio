@@ -72,7 +72,6 @@ describe.skipIf(!DB_URL)('WS-F Postgres integration', () => {
             handle: `wsf_${randomUUID().slice(0, 8)}`,
             displayName: 'WS-F Integration',
             email: null,
-            ageBandIfKnown: 'adult',
             privacySettings: defaultPrivacySettings(),
             personalizationSettings: defaultPersonalizationSettings(),
           })

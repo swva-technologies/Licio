@@ -84,7 +84,7 @@ const IDENTITY_ID = 'identity';
  * A group element acting on representations across ONE OR MORE attributes.  A
  * single-attribute generator lifts to a one-key `mappings`; composition of two
  * different-attribute swaps produces a two-key element (e.g. gL∘gA swaps BOTH
- * locale AND age_band).  This is what makes `generateGroup` produce a genuine
+ * locale AND tenure).  This is what makes `generateGroup` produce a genuine
  * CLOSED group for a multi-attribute generator set — without it the returned set
  * omits every cross-attribute composite, so CID is blind to intersectional bias.
  */

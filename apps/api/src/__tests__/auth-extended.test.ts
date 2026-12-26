@@ -46,7 +46,7 @@ function cookie(res: Response, name: string): string {
 }
 
 /** Sign up a passkey-first account; returns { app, authenticator, sid }. */
-async function passkeySignup(handle: string, dob = '1990-01-01') {
+async function passkeySignup(handle: string) {
   const app = createApp();
   const authenticator = new SoftwareAuthenticator();
   const opt = await app.request('/v1/auth/webauthn/signup/options', {
@@ -55,7 +55,7 @@ async function passkeySignup(handle: string, dob = '1990-01-01') {
     body: JSON.stringify({
       handle,
       display_name: handle,
-      date_of_birth: dob,
+      adult_declared: true,
       captcha: await signupCaptcha(app),
     }),
   });
@@ -100,21 +100,24 @@ describe('passkey-first signup', () => {
     expect(sid.startsWith('__Host-sid=')).toBe(true);
   });
 
-  it('blocks an under-13 passkey signup before issuing options', async () => {
-    const app = createApp();
-    const dob = `${new Date().getUTCFullYear() - 9}-01-01`;
-    const res = await app.request('/v1/auth/webauthn/signup/options', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({
-        handle: 'kid',
-        display_name: 'Kid',
-        date_of_birth: dob,
-        captcha: await signupCaptcha(app),
-      }),
-    });
-    expect(res.status).toBe(403);
-  });
+  it.each([undefined, false])(
+    'refuses a passkey signup without the 18+ declaration (%s)',
+    async (declared) => {
+      const app = createApp();
+      const res = await app.request('/v1/auth/webauthn/signup/options', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          handle: 'undeclared',
+          display_name: 'Undeclared',
+          adult_declared: declared,
+          captcha: await signupCaptcha(app),
+        }),
+      });
+      expect(res.status).toBe(400);
+      expect(cookie(res, '__Host-pksignup')).toBe('');
+    },
+  );
 
   it('rejects a duplicate handle', async () => {
     await passkeySignup('taken');
@@ -125,7 +128,7 @@ describe('passkey-first signup', () => {
       body: JSON.stringify({
         handle: 'taken',
         display_name: 'Dup',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
@@ -141,7 +144,7 @@ describe('passkey-first signup', () => {
       body: JSON.stringify({
         handle: 'forged',
         display_name: 'Forged',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
@@ -170,7 +173,7 @@ describe('email factor verify/resend gating', () => {
         handle,
         display_name: handle,
         email,
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
@@ -415,7 +418,6 @@ describe('account-state login gate (fail closed at the session mint)', () => {
       email: 'sus@example.com',
       accountState: 'suspended',
       locale: null,
-      ageBand: 'adult',
       privacySettings: (await import('@licio/shared')).defaultPrivacySettings(),
       personalizationSettings: (await import('@licio/shared')).defaultPersonalizationSettings(),
       roles: ['user'],
@@ -453,7 +455,6 @@ describe('account-state login gate (fail closed at the session mint)', () => {
       email: 'restrict@example.com',
       accountState: 'restricted',
       locale: null,
-      ageBand: 'adult',
       privacySettings: (await import('@licio/shared')).defaultPrivacySettings(),
       personalizationSettings: (await import('@licio/shared')).defaultPersonalizationSettings(),
       roles: ['user'],
@@ -504,7 +505,6 @@ describe('email issuance cooldown (anti-mail-bombing, §19.1-aligned)', () => {
       email: 'bomb@example.com',
       accountState: 'active',
       locale: null,
-      ageBand: 'adult',
       privacySettings: (await import('@licio/shared')).defaultPrivacySettings(),
       personalizationSettings: (await import('@licio/shared')).defaultPersonalizationSettings(),
       roles: ['user'],
@@ -535,7 +535,6 @@ describe('email issuance cooldown (anti-mail-bombing, §19.1-aligned)', () => {
       email: 'dup@example.com',
       accountState: 'active',
       locale: null,
-      ageBand: 'adult',
       privacySettings: (await import('@licio/shared')).defaultPrivacySettings(),
       personalizationSettings: (await import('@licio/shared')).defaultPersonalizationSettings(),
       roles: ['user'],
@@ -549,7 +548,7 @@ describe('email issuance cooldown (anti-mail-bombing, §19.1-aligned)', () => {
           handle: `duptry${i}`,
           display_name: 'Dup',
           email: 'dup@example.com',
-          date_of_birth: '1990-01-01',
+          adult_declared: true,
           captcha: await signupCaptcha(app),
         }),
       });
@@ -573,7 +572,6 @@ describe('step-up email send cooldown', () => {
       email: 'su@example.com',
       accountState: 'active',
       locale: null,
-      ageBand: 'adult',
       privacySettings: shared.defaultPrivacySettings(),
       personalizationSettings: shared.defaultPersonalizationSettings(),
       roles: ['user'],
@@ -615,7 +613,7 @@ describe('email account recovery + pending email change', () => {
         handle: 'stranded',
         display_name: 'S',
         email: 'stranded@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
@@ -653,7 +651,7 @@ describe('email account recovery + pending email change', () => {
         handle: 'changer',
         display_name: 'C',
         email: 'old@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
@@ -707,7 +705,7 @@ describe('email account recovery + pending email change', () => {
         handle: 'victim',
         display_name: 'V',
         email: 'a@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
@@ -789,7 +787,7 @@ describe('mail delivery is best-effort, never a 500 on the response path', () =>
         handle: 'sesdown',
         display_name: 'S',
         email: 'sesdown@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });
@@ -812,7 +810,7 @@ describe('mail delivery is best-effort, never a 500 on the response path', () =>
         handle: 'resenddown',
         display_name: 'R',
         email: 'resenddown@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
         captcha: await signupCaptcha(app),
       }),
     });

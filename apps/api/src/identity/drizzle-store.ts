@@ -89,7 +89,6 @@ function rowToUser(r: typeof users.$inferSelect): StoredUser {
     email: r.email,
     accountState: r.accountState,
     locale: r.locale,
-    ageBand: r.ageBandIfKnown,
     // Forward-migrate at the read boundary: a JSONB blob written under an
     // older settings schema (e.g. before `attention_privacy_level` existed)
     // upgrades to the current shape with privacy-protective defaults, so no
@@ -183,7 +182,6 @@ export class DrizzleIdentityStore implements IdentityStore {
           email: input.email,
           accountState: input.accountState,
           locale: input.locale,
-          ageBandIfKnown: input.ageBand,
           roles: input.roles,
           stewardRoles: input.stewardRoles ?? [],
           privacySettings: input.privacySettings,
@@ -249,6 +247,41 @@ export class DrizzleIdentityStore implements IdentityStore {
     return rows.map((row) => rowToUser(row));
   }
 
+  async reactivateIfDeactivated(userId: string): Promise<boolean> {
+    if (!isUuid(userId)) return false;
+    const rows = await this.#db
+      .update(users)
+      .set({ accountState: 'active' })
+      .where(and(eq(users.userId, userId), eq(users.accountState, 'deactivated')))
+      .returning({ userId: users.userId });
+    return rows.length > 0;
+  }
+
+  async liftSanction(userId: string): Promise<boolean> {
+    if (!isUuid(userId)) return false;
+    // `FOR SHARE` waits for a cancellation that is committing and then sees its result;
+    // without it, the account could be left `deactivated` with no deletion pending.  A
+    // deletion request that commits first moves the account out of the two states below.
+    const pending = this.#db.$with('pending_deletion').as(
+      this.#db
+        .select({ userId: deletionRequests.userId })
+        .from(deletionRequests)
+        .where(and(eq(deletionRequests.userId, userId), eq(deletionRequests.state, 'grace_period')))
+        .for('share'),
+    );
+    const rows = await this.#db
+      .with(pending)
+      .update(users)
+      .set({
+        accountState: sql`(CASE WHEN EXISTS (SELECT 1 FROM ${pending}) THEN 'deactivated' ELSE 'active' END)::account_state`,
+      })
+      .where(
+        and(eq(users.userId, userId), inArray(users.accountState, ['restricted', 'suspended'])),
+      )
+      .returning({ userId: users.userId });
+    return rows.length > 0;
+  }
+
   async updateUser(
     userId: string,
     patch: Partial<StoredUser>,
@@ -261,7 +294,6 @@ export class DrizzleIdentityStore implements IdentityStore {
     if (patch.email !== undefined) set.email = patch.email;
     if (patch.accountState !== undefined) set.accountState = patch.accountState;
     if (patch.locale !== undefined) set.locale = patch.locale;
-    if (patch.ageBand !== undefined) set.ageBandIfKnown = patch.ageBand;
     if (patch.roles !== undefined) set.roles = patch.roles;
     if (patch.stewardRoles !== undefined) set.stewardRoles = patch.stewardRoles;
     if (patch.privacySettings !== undefined) set.privacySettings = patch.privacySettings;
@@ -662,7 +694,6 @@ export class DrizzleIdentityStore implements IdentityStore {
           email: null,
           accountState: 'deleted',
           locale: null,
-          ageBandIfKnown: null,
           // Settings are PERSONAL data: reset to pristine
           // defaults — nothing user-derived survives (WS-D.2.4c).
           privacySettings: defaultPrivacySettings(),

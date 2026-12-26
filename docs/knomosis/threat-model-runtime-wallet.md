@@ -157,7 +157,7 @@ Mitigations:
   session.
 - Wallet linkage itself requires a verified SIWE signature over a single-use,
   session-bound nonce (`wallet.ts` `linkWallet` → `verifySiwe`), behind
-  session auth, the adult gate, and `requireStepUp()`
+  session auth, a verified account, and `requireStepUp()`
   (`apps/api/src/routes/wallet.ts`).
 
 ### 2.4 Nonce reuse

@@ -12,7 +12,6 @@
 import { randomUUID } from 'node:crypto';
 import type { StewardRoleId } from '@licio/shared';
 import {
-  type AgeBand,
   defaultPersonalizationSettings,
   defaultPrivacySettings,
   type ExportJobState,
@@ -31,7 +30,6 @@ export interface StoredUser {
   email: string | null;
   accountState: UserAccountState;
   locale: string | null;
-  ageBand: AgeBand | null;
   privacySettings: PrivacySettings;
   personalizationSettings: PersonalizationSettings;
   roles: Role[];
@@ -125,6 +123,21 @@ export interface IdentityStore {
   /** Batch read (WS-E retention sweeps); unknown ids are simply absent. */
   getUsersByIds(userIds: readonly string[]): Promise<StoredUser[]>;
   updateUser(userId: string, patch: Partial<StoredUser>, now?: number): Promise<StoredUser | null>;
+  /**
+   * COMPARE-AND-SET: reopen an account that its own deletion request closed.
+   *
+   * `false` ⇒ the account is not `deactivated`: something else (a sanction) closed it
+   * since, and cancelling the deletion must not undo that.
+   */
+  reactivateIfDeactivated(userId: string): Promise<boolean>;
+  /**
+   * COMPARE-AND-SET: end a moderation sanction (`restricted` or `suspended`).
+   *
+   * The account becomes `active`, or `deactivated` when its own deletion request is
+   * still in the grace period: lifting a sanction must not reopen an account that is
+   * going to be erased.  `false` ⇒ no sanction holds the account; nothing changed.
+   */
+  liftSanction(userId: string): Promise<boolean>;
   // --- User auth ---
   getAuth(userId: string): Promise<StoredUserAuth | null>;
   setAuth(userId: string, patch: Partial<StoredUserAuth>): Promise<StoredUserAuth | null>;
@@ -322,6 +335,29 @@ export class InMemoryIdentityStore implements IdentityStore, InMemoryRollback {
     return updated;
   }
 
+  async reactivateIfDeactivated(userId: string): Promise<boolean> {
+    const user = this.#users.get(userId);
+    if (user?.accountState !== 'deactivated') return false;
+    this.#users.set(userId, {
+      ...user,
+      accountState: 'active',
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  }
+
+  async liftSanction(userId: string): Promise<boolean> {
+    const user = this.#users.get(userId);
+    if (user?.accountState !== 'restricted' && user?.accountState !== 'suspended') return false;
+    const deletionPending = this.#deletions.get(userId)?.state === 'grace_period';
+    this.#users.set(userId, {
+      ...user,
+      accountState: deletionPending ? 'deactivated' : 'active',
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  }
+
   // --- User auth -----------------------------------------------------------
   async getAuth(userId: string): Promise<StoredUserAuth | null> {
     return this.#auth.get(userId) ?? null;
@@ -505,7 +541,6 @@ export class InMemoryIdentityStore implements IdentityStore, InMemoryRollback {
         email: null,
         accountState: 'deleted',
         locale: null,
-        ageBand: null,
         // Settings are PERSONAL data (topic preferences):
         // reset to pristine defaults — nothing user-derived survives (WS-D.2.4c).
         privacySettings: defaultPrivacySettings(),

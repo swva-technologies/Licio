@@ -61,7 +61,6 @@ describe.skipIf(!DB_URL)('WS-J moderation Drizzle adapters (live Postgres)', () 
         handle: `wsj_${label}_${randomUUID().slice(0, 8)}`,
         displayName: `WS-J ${label}`,
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })
@@ -250,6 +249,34 @@ describe.skipIf(!DB_URL)('WS-J moderation Drizzle adapters (live Postgres)', () 
     await actions.update(a.actionId, { reverted: true });
     expect((await actions.listActiveByTarget('content', target)).length).toBe(0);
     expect((await actions.listBySubject(subject))[0]?.actionId).toBe(a.actionId);
+  });
+
+  it('actions: the audit record a migration owes is claimed once', async () => {
+    const subject = await insertUser('held');
+    const held = await actions.insert({
+      actorUserId: null,
+      actorRole: null,
+      action: 'suspend',
+      targetType: 'account',
+      targetId: subject,
+      subjectUserId: subject,
+      reasonCode: null,
+      duration: null,
+      reviewerNote: 'held',
+      priorState: 'active',
+      nextState: 'suspended',
+      reversible: true,
+      reverted: false,
+      linkedActionId: null,
+      caseId: null,
+      coApproverUserId: null,
+      reportIds: [],
+      auditPending: true,
+    });
+    expect((await actions.listAuditPending()).map((a) => a.actionId)).toEqual([held.actionId]);
+    expect(await actions.claimAuditPending(held.actionId)).toBe(true);
+    expect(await actions.claimAuditPending(held.actionId)).toBe(false);
+    expect(await actions.listAuditPending()).toEqual([]);
   });
 
   it('actions: listActiveShadowedSubjects (active shadow vs reverted vs non-shadow)', async () => {

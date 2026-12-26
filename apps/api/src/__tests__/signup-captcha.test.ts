@@ -3,7 +3,12 @@
 // Route-level sign-up proof-of-work gating (WS-D bot-prevention layer 1):
 // every account-minting entry point demands a solved, single-use challenge
 // BEFORE any store work, and the challenge endpoint issues verifiable puzzles.
-import { powCaptchaDisabledSchema, powChallengeSchema } from '@licio/shared';
+import {
+  defaultPersonalizationSettings,
+  defaultPrivacySettings,
+  powCaptchaDisabledSchema,
+  powChallengeSchema,
+} from '@licio/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { solvePowChallengeSync } from '../identity/pow-captcha.js';
@@ -38,7 +43,7 @@ const registerBody = (handle: string, extra: Record<string, unknown> = {}) =>
     handle,
     display_name: handle,
     email: `${handle}@example.com`,
-    date_of_birth: '1990-01-01',
+    adult_declared: true,
     ...extra,
   });
 
@@ -131,18 +136,28 @@ describe('one client cannot use up sign-up with requests that cost it nothing', 
     const app = createApp();
     const solutions = await Promise.all(Array.from({ length: 125 }, () => signupCaptcha(app)));
     const late = await signupCaptcha(app);
-    // An age-refused sign-up costs the budget too, without 125 accounts to make.
+    // A sign-up refused for its handle costs the budget too, without 125 accounts to make.
+    await services.store.createUser({
+      handle: 'taken',
+      displayName: 'Taken',
+      email: null,
+      accountState: 'active',
+      locale: null,
+      privacySettings: defaultPrivacySettings(),
+      personalizationSettings: defaultPersonalizationSettings(),
+      roles: ['user'],
+    });
     const statuses = await Promise.all(
       solutions.map(async (captcha, i) => {
         const res = await app.request('/v1/auth/register', {
           method: 'POST',
           headers,
-          body: registerBody(`child${i}`, { captcha, date_of_birth: '2025-01-01' }),
+          body: registerBody('taken', { captcha, email: `taken${i}@example.com` }),
         });
         return res.status;
       }),
     );
-    expect(statuses.filter((status) => status === 403)).toHaveLength(120);
+    expect(statuses.filter((status) => status === 409)).toHaveLength(120);
     expect(statuses.filter((status) => status === 429)).toHaveLength(5);
 
     const refused = await register(app, 'late', late);
@@ -208,7 +223,7 @@ describe('sign-up endpoints demand the proof-of-work', () => {
     const res = await app.request('/v1/auth/webauthn/signup/options', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ handle: 'pkuser', display_name: 'P', date_of_birth: '1990-01-01' }),
+      body: JSON.stringify({ handle: 'pkuser', display_name: 'P', adult_declared: true }),
     });
     expect(res.status).toBe(403);
     expect(await readError(res)).toBe('captcha_required');
@@ -232,7 +247,7 @@ describe('sign-up endpoints demand the proof-of-work', () => {
         handle: 'prober',
         display_name: 'X',
         email: 'owner@example.com',
-        date_of_birth: '1990-01-01',
+        adult_declared: true,
       }),
     });
     expect(probe.status).toBe(403);

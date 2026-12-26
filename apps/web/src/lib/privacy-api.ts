@@ -26,8 +26,7 @@ import { parseWithStepUp } from './auth-api.js';
  * Patch the DURABLE privacy settings (`/v1/privacy/settings`) — the
  * server-enforced blob behind the §19.2/§19.3 guarantees (the identification
  * floor, retention preference, sharing toggles).  Server-side the patch is
- * teen-floor clamped, audited, and propagated; the response is the effective
- * post-clamp state.
+ * audited and propagated; the response is the stored state.
  */
 export async function fetchPrivacySettings(): Promise<PrivacySettingsResponse> {
   const res = await client.v1.privacy.settings.$get();

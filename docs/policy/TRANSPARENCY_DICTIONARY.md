@@ -117,7 +117,7 @@ targets. They encode the engagement-trap and speculation-drift patterns Licio re
   (`TM-GWEI`), **SCOI** (`TM-SCOI`), and **PHI** (`TM-PHI`).
 - Experiments optimizing attention must also monitor **wellbeing and participation
   quality**.
-- Experiments on **minors or sensitive topics** require stricter review.
+- Experiments on **sensitive topics** require stricter review.
 - All experiments have **rollback switches**.
 - Major user-facing changes require **user notice**.
 - Experiment logs **include invariant versions**.

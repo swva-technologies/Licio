@@ -820,7 +820,7 @@ entries:
     evidence:
       - path: apps/api/src/routes/auth-register.ts
         contains: |-
-          return c.json(registeredAgeBandSchema.parse({ age_band: gate.band }));
+          return c.json(registrationAcceptedSchema.parse({ status: 'accepted' }));
                   }
                   if (await services.store.getUserByHandle(body.handle))
     note: The body and the timing match. Only a new account receives a session cookie, so the two answers still differ.
@@ -1690,13 +1690,13 @@ entries:
   - id: CLM-008
     source: TB.2, 2026-12-24
     severity: medium
-    status: open
+    status: closed
     owner: LR.5
     title: SPEC §5.5 varies the ranking weights by age group, and the shipped profiles do not
     evidence:
-      - path: packages/ranking/src/schemas/profile.ts
-        contains: room feeds, and minors.
-    note: The comment on the evergreen profile says minors always get it. They get the breaking-news profile on breaking stories, because its age-group list is empty and an empty list matches everyone. Weights by jurisdiction were withdrawn on 2026-12-25.
+      - path: docs/planning/23-remediation-plan.md
+        contains: "| 19 | Minors | Licio is for adults only."
+    note: Closed by withdrawing the promise, on the owner's decision of 2026-12-26. Every reader past the first-entry gate is treated as an adult, so there are no age groups to weigh differently.
 
   - id: CLM-009
     source: TB.2, 2026-12-24

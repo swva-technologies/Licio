@@ -763,9 +763,13 @@ note below).
 ### Seeded role accounts
 
 Licio is **passwordless by design**. There is no password field. Real users
-sign in with a passkey (WebAuthn), a one-time email code, or, for adults,
-Sign-In with Ethereum. Passkeys are bound to a physical device and cannot be
+sign in with a passkey (WebAuthn), a one-time email code, or Sign-In with
+Ethereum. Passkeys are bound to a physical device and cannot be
 pre-seeded, so these development accounts use the email one-time-code path.
+
+A browser that has not answered it yet first shows the 18+ question (SPEC §19.4),
+in development too. Answer once; the answer is the `licio:adult` key in
+`localStorage`, so clear that key to see the question again.
 
 Two bot-prevention behaviors worth knowing during manual testing:
 

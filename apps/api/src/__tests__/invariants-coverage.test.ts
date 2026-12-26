@@ -134,7 +134,6 @@ describe('GWEI cohort comparison end-to-end (WS-H.5)', () => {
             email: null,
             accountState: 'active',
             locale,
-            ageBand: 'adult',
             privacySettings: defaultPrivacySettings(),
             personalizationSettings: defaultPersonalizationSettings(),
             roles: ['user'],
@@ -179,13 +178,13 @@ describe('GWEI cohort comparison end-to-end (WS-H.5)', () => {
     expect(suppressed.every((o) => o.reason_codes.includes('SUPPRESSED_K_ANONYMITY'))).toBe(true);
   });
 
-  it('assembles REAL experience features: depth, lenses, evidence, familiarity, age bands', async () => {
+  it('assembles REAL experience features: depth, lenses, evidence, familiarity', async () => {
     const fixture = freshInvariantServices();
     const { assembleCohorts } = await import('../invariants/data.js');
     const { defaultPersonalizationSettings, defaultPrivacySettings } = await import(
       '@licio/shared'
     );
-    const mkUser = async (ageBand: 'adult' | 'teen_16_17' | null): Promise<string> => {
+    const mkUser = async (): Promise<string> => {
       const user = await fixture.identity.store.createUser(
         {
           handle: `gwei-${randomUUID().slice(0, 10)}`,
@@ -193,7 +192,6 @@ describe('GWEI cohort comparison end-to-end (WS-H.5)', () => {
           email: null,
           accountState: 'active',
           locale: 'en-US',
-          ageBand,
           privacySettings: defaultPrivacySettings(),
           personalizationSettings: defaultPersonalizationSettings(),
           roles: ['user'],
@@ -202,8 +200,8 @@ describe('GWEI cohort comparison end-to-end (WS-H.5)', () => {
       );
       return user.userId;
     };
-    const teen = await mkUser('teen_16_17');
-    const noBand = await mkUser(null);
+    const repeat = await mkUser();
+    const single = await mkUser();
 
     // Story S1: thread with a depth-2 reply chain, a lens-tagged
     // contribution, and a SOURCED reply (comment-centric citations).
@@ -255,13 +253,13 @@ describe('GWEI cohort comparison end-to-end (WS-H.5)', () => {
       privacy_level: 'standard',
       created_at: new Date().toISOString(),
     });
-    // Teen engages TWO water stories (repeat exposure ⇒ familiar) at
-    // extended dwell; the band-less user touches S1 once at lighter dwell.
+    // One user engages TWO water stories (repeat exposure ⇒ familiar) at
+    // extended dwell; the other touches S1 once at lighter dwell.
     await fixture.events.attentionStore.insertMany([
-      aggregate(teen, s1.storyId, 'extended'),
-      aggregate(teen, s2.storyId, 'extended'),
-      aggregate(teen, s3.storyId, 'extended'),
-      aggregate(noBand, s1.storyId, 'long'),
+      aggregate(repeat, s1.storyId, 'extended'),
+      aggregate(repeat, s2.storyId, 'extended'),
+      aggregate(repeat, s3.storyId, 'extended'),
+      aggregate(single, s1.storyId, 'long'),
     ]);
 
     const cohorts = await assembleCohorts(
@@ -272,11 +270,8 @@ describe('GWEI cohort comparison end-to-end (WS-H.5)', () => {
       Date.now(),
     );
     const keys = cohorts.map((c) => c.cohortKey);
-    // Age-band cohorts only when KNOWN — never inferred, never null-keyed.
-    expect(keys).toContain('age:teen_16_17');
-    expect(keys.some((k) => k.startsWith('age:') && k.includes('null'))).toBe(false);
-    const teenCohort = cohorts.find((c) => c.cohortKey === 'age:teen_16_17');
-    expect(teenCohort?.size).toBe(1);
+    // Every reader is an adult (SPEC §19.4), so age is not a cohort.
+    expect(keys.some((k) => k.startsWith('age:'))).toBe(false);
 
     const enUs = cohorts.find((c) => c.cohortKey === 'locale:en-US');
     expect(enUs?.size).toBe(2);
@@ -287,8 +282,8 @@ describe('GWEI cohort comparison end-to-end (WS-H.5)', () => {
     expect(item1?.discussionDepth).toBe(1);
     expect(item1?.lensKeys).toEqual(['lens-expert']);
     expect(item1?.hasPrimaryEvidence).toBe(true);
-    // Familiarity is weight-majority repeat exposure: the teen's extended
-    // (1.0) familiar weight outweighs the band-less user's long (0.75)
+    // Familiarity is weight-majority repeat exposure: one user's extended
+    // (1.0) familiar weight outweighs the other's long (0.75)
     // single touch on S1; the lone transit story stays unfamiliar.
     expect(item1?.familiarTopic).toBe(true);
     expect(item3?.familiarTopic).toBe(false);

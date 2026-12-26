@@ -65,10 +65,11 @@ export const ALL_DISABLED_CELLS: FeatureCellStates = {
 };
 
 // ---------------------------------------------------------------------------
-// Age gates — BAND-based (§19.4: no DOB exists to evaluate an age against).
-// `adult` is the only band a crypto cell may require (a literal, so no other
-// band — and no integer — is expressible).  `assurance: 'kyc_partner'` marks a
-// jurisdiction that additionally requires VERIFIED age above the band.
+// Age gates.  Every account has declared 18+ (§19.4), so `adult` is the only
+// band a policy may name (a literal, so no other band — and no integer — is
+// expressible) and it is always met.  `assurance: 'kyc_partner'` marks a
+// jurisdiction that additionally requires VERIFIED age; the availability engine
+// enforces that part.
 // ---------------------------------------------------------------------------
 
 export const AGE_GATE_ASSURANCES = ['kyc_partner'] as const;
@@ -314,7 +315,6 @@ export const regionResolutionBasisSchema = z.enum(REGION_RESOLUTION_BASES);
 export const FEATURE_DISABLE_REASONS = [
   'region_unsupported',
   'policy_missing',
-  'age_restricted',
   'compliance_hold',
   'policy_not_yet_effective',
   'unknown_region',

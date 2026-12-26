@@ -178,7 +178,6 @@ describe.skipIf(!DB_URL)('WS-N compliance Drizzle adapters (live Postgres)', () 
         handle: `wsn_it_${randomUUID().slice(0, 8)}`,
         displayName: 'WS-N Integration',
         email: null,
-        ageBandIfKnown: 'adult',
         privacySettings: defaultPrivacySettings(),
         personalizationSettings: defaultPersonalizationSettings(),
       })

@@ -219,7 +219,7 @@ describe('registerWithEmail (anti-enumeration outcome)', () => {
   it('solves the sign-up proof-of-work, attaches it, and returns the user when a session minted', async () => {
     mockRoutes({
       'POST /v1/auth/captcha/challenge': () => jsonResponse(captchaChallenge),
-      'POST /v1/auth/register': () => jsonResponse({ age_band: 'adult' }),
+      'POST /v1/auth/register': () => jsonResponse({ status: 'accepted' }),
       'GET /v1/auth/status': () =>
         jsonResponse({
           authenticated: true,
@@ -235,7 +235,7 @@ describe('registerWithEmail (anti-enumeration outcome)', () => {
     const outcome = await registerWithEmail({
       handle: 'ada',
       display_name: 'Ada',
-      date_of_birth: '1990-01-01',
+      adult_declared: true,
       email: 'a@example.com',
     });
     expect(outcome.user?.handle).toBe('ada');
@@ -248,13 +248,13 @@ describe('registerWithEmail (anti-enumeration outcome)', () => {
   it('returns null (neutral guidance) when no session appears', async () => {
     mockRoutes({
       'POST /v1/auth/captcha/challenge': () => jsonResponse(captchaChallenge),
-      'POST /v1/auth/register': () => jsonResponse({ age_band: 'adult' }),
+      'POST /v1/auth/register': () => jsonResponse({ status: 'accepted' }),
       'GET /v1/auth/status': () => jsonResponse({ authenticated: false }),
     });
     const outcome = await registerWithEmail({
       handle: 'ada',
       display_name: 'Ada',
-      date_of_birth: '1990-01-01',
+      adult_declared: true,
       email: 'taken@example.com',
     });
     expect(outcome.user).toBeNull();
@@ -271,14 +271,14 @@ describe('registerWithEmail (anti-enumeration outcome)', () => {
               { error: { code: 'captcha_invalid', message: 'Sign-up verification required.' } },
               403,
             )
-          : jsonResponse({ age_band: 'adult' });
+          : jsonResponse({ status: 'accepted' });
       },
       'GET /v1/auth/status': () => jsonResponse({ authenticated: false }),
     });
     const outcome = await registerWithEmail({
       handle: 'ada',
       display_name: 'Ada',
-      date_of_birth: '1990-01-01',
+      adult_declared: true,
       email: 'a@example.com',
     });
     expect(registerAttempts).toBe(2);

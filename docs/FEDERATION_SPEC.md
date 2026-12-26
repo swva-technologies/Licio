@@ -1957,10 +1957,10 @@ Deliberate exclusions, each load-bearing:
 - **No topic classifications, sensitivity labels, claims, MinHash, embeddings,
   freshness.** All derived; all recomputed by the mirror (§3.8, §15.1). A
   mirror's safety filter runs on *its own* sensitivity classification of the
-  mirrored text/media — it never takes the origin's word for age-gating.
+  mirrored text/media — it never takes the origin's word for it.
 - **No local numeric ids, no `submitted_by` uuid leakage beyond
   `origin_author_id`** (which is the deliberate public attribution key), no
-  email, no age band, no roles.
+  email, no roles.
 - **URL stories carry the origin's canonical URL and excerpt but not the
   origin's fetched page text.** The mirror MAY run its own WS-F
   extraction/robots pipeline against the URL later; v0.1 mirrors serve
@@ -2599,8 +2599,7 @@ inputs:
   is extended with the federation vocabulary, and the ML feature audit fails
   on an injected provenance field exactly as it does on a wallet field.
 - **Safety filter.** Runs on the mirror's own derived sensitivity labels
-  (§15.1.6); an unlabeled item fails closed (`UNKNOWN_ITEM_STATE`), and the
-  age gate applies to mirrored content identically.
+  (§15.1.6); an unlabeled item fails closed (`UNKNOWN_ITEM_STATE`).
 - **Diversification.** The publisher identity of a mirrored URL story is its
   **original source domain**, never the relaying node — so a peer node can
   never become a mega-publisher that captures the source-share cap. One new
@@ -3240,7 +3239,7 @@ content, never counts, never identifiers beyond the scope hash (§8.7).
 **Never on the wire** (and statically gated, §22.2): attention aggregates or
 anything derived from them; PWAtt, invariant outputs, rankings, decision
 logs; session, credential, KYC, wallet, treasury, or election data; emails,
-locales, age bands, roles, account states; client network addresses or
+locales, roles, account states; client network addresses or
 geolocation of anyone; reporter/actor identities in moderation flows —
 relayed reports and appeals carry the *filing member's* attribution triple
 to the content home because due process needs a party, and nothing more

@@ -10,13 +10,13 @@
 // exactly (preflight 7b, submit re-check, intent preflight, the
 // `jurisdiction_supported` readiness item, kill switches):
 //
-//   `blocked`  — affirmative prohibition: a confirmed minor (§19.4), a
+//   `blocked`  — affirmative prohibition: a
 //                user-level compliance hold (open high/critical case), a
 //                region whose EVERY crypto cell is `blocked` (the matrix
 //                "explicitly prohibited" value), or — when the caller names
 //                the cell it is about to exercise — a region that prohibits
 //                THAT cell.  Rejects everywhere.
-//   `allowed`  — affirmative production eligibility: adult ∧ no hold ∧ a
+//   `allowed`  — affirmative production eligibility: no hold ∧ a
 //                valid policy whose relevant cells are `enabled` (which
 //                validatePolicy ties to recorded legal approval) ∧ the
 //                VERIFIED declaration basis ∧ the global crypto flag on.
@@ -46,11 +46,9 @@
 // WS-N.1.1f verification IS the anti-circumvention control, and a config
 // key that could waive it would be a fail-open lever (WS-N.1.1b).
 import {
-  type AgeBand,
   CRYPTO_FEATURE_CELLS,
   type CryptoFeatureCell,
   type FeatureDisableReason,
-  isMinorBand,
   type JurisdictionCellState,
   type JurisdictionFeaturePolicy,
   type KycVerificationLevel,
@@ -61,7 +59,6 @@ import type { ActivePolicyOutcome } from './policy.js';
 
 /** The pure evaluation input — assembled by the service layer. */
 export interface AvailabilityInput {
-  ageBand: AgeBand | null;
   /** An open high/critical-risk case targets the user (WS-N.2.1a). */
   complianceHold: boolean;
   region: string | null;
@@ -154,7 +151,7 @@ function kycUnmet(
   return required && level !== 'kyc_partner';
 }
 
-/** Per-cell availability (pure; deterministic).  Reason precedence: age →
+/** Per-cell availability (pure; deterministic).  Reason precedence:
  *  hold → unknown region → policy absence → cell state → basis. */
 export function evaluateCell(
   input: AvailabilityInput,
@@ -171,9 +168,6 @@ export function evaluateCell(
   // is reported because no jurisdiction decision was reached.
   if (!input.cryptoEnabled) return disabled(null);
   if (cell === 'governance' && !input.governanceEnabled) return disabled(null);
-  // §19.4 band gate: every crypto cell requires the confirmed adult band
-  // (unknown age fails closed to the same reason).
-  if (input.ageBand !== 'adult') return disabled('age_restricted');
   if (input.complianceHold) return disabled('compliance_hold');
   if (input.region === null) return disabled('unknown_region');
   if (policy === null) return disabled(policyMissingReason(input.policy));
@@ -233,7 +227,6 @@ export function coarseVerdict(
   cell: CryptoFeatureCell | null = null,
   asset: string | null = null,
 ): JurisdictionVerdict {
-  if (input.ageBand !== null && isMinorBand(input.ageBand)) return 'blocked';
   if (input.complianceHold) return 'blocked';
   // A FAILED region resolution (declaration-store outage) fails CLOSED for every
   // cell — including `wallet_connection`, which otherwise passes an ordinary
@@ -275,13 +268,12 @@ export function coarseVerdict(
     const assetVerdict = assetGate(policy, asset);
     if (assetVerdict !== null) return assetVerdict;
     // `enabled` is the only production-eligible state, and (like the
-    // region-wide reading) it still requires the verified basis + the adult
-    // band + the global flag; `simulated`/`testnet` reach no real-funds
+    // region-wide reading) it still requires the verified basis + the
+    // global flag; `simulated`/`testnet` reach no real-funds
     // decision, so they stay `unknown` and real funds keep rejecting.
     if (
       state === 'enabled' &&
       input.cryptoEnabled &&
-      input.ageBand === 'adult' &&
       policy.legal_approval_ref !== null &&
       input.basis === 'verified_declaration' &&
       !kycUnmet(policy, cell, input.kycLevel) &&
@@ -299,7 +291,6 @@ export function coarseVerdict(
   }
   if (
     input.cryptoEnabled &&
-    input.ageBand === 'adult' &&
     !input.complianceHold &&
     policy !== null &&
     policy.legal_approval_ref !== null &&
