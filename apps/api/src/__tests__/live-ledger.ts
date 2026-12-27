@@ -13,7 +13,12 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { type LedgerUnsignedAction, ledgerTypedData } from '@licio/shared';
+import {
+  hexAddressSchema,
+  hexBytes32Schema,
+  type LedgerUnsignedAction,
+  ledgerTypedData,
+} from '@licio/shared';
 import {
   type Abi,
   bytesToHex,
@@ -26,6 +31,7 @@ import {
   parseEther,
 } from 'viem';
 import { generatePrivateKey, type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts';
+import { z } from 'zod';
 import { HttpKnomosisGateway } from '../knomosis/gateway.js';
 import { KNOMOSIS_PIN } from '../knomosis/pin.js';
 import { ledgerSignatureBytes } from '../knomosis/signatures.js';
@@ -50,10 +56,21 @@ const ABI = parseAbi([
   'function depositETHWithFee(uint256 amount, uint16 feeBps)',
 ]);
 
-interface Manifest {
-  readonly deploymentId: Hex;
-  readonly contracts: Readonly<Record<string, Hex>>;
-}
+const address = hexAddressSchema.transform((text) => text as Hex);
+
+/** What a deployment writes down, checked before any of it is sent to a node.  The
+ *  test makes its own money and blocks, so it takes a local chain only. */
+const manifestSchema = z.object({
+  chainId: z.literal(31337),
+  deploymentId: hexBytes32Schema,
+  contracts: z.object({
+    KnomosisBridge: address,
+    KnomosisClaimChain: address,
+    KnomosisInbox: address,
+    KnomosisSequencerBond: address,
+  }),
+});
+type Contracts = z.infer<typeof manifestSchema>['contracts'];
 
 async function rpc<T>(method: string, ...params: unknown[]): Promise<T> {
   const answer = await fetch(NODE, {
@@ -149,7 +166,7 @@ export class LiveLedger {
 
   private constructor(
     readonly gateway: SettledGateway,
-    private readonly contracts: Manifest['contracts'],
+    private readonly contracts: Contracts,
     /** The daemons' output and state. */
     private readonly run: string,
     private readonly stop: () => Promise<void>,
@@ -158,7 +175,9 @@ export class LiveLedger {
   /** Start the daemons, with a sequencer that has every turn. */
   static async start(): Promise<LiveLedger> {
     const path = process.env['KNOMOSIS_L1_MANIFEST'] ?? '';
-    const { deploymentId, contracts } = JSON.parse(readFileSync(path, 'utf8')) as Manifest;
+    const { deploymentId, contracts } = manifestSchema.parse(
+      JSON.parse(readFileSync(path, 'utf8')),
+    );
     const dir = mkdtempSync(join(tmpdir(), 'licio-ledger-'));
     // The node keeps blobs but knows no beacon blocks.
     const beacon = createServer(async (request, response) => {
@@ -339,7 +358,7 @@ export class LiveLedger {
     await jumpTo(block);
     const settled = Math.max(0, Math.floor(block / PERIOD_BLOCKS) - 1);
     const word = (value: number) => numberToHex(value, { size: 32 });
-    const chain = this.contracts['KnomosisClaimChain'];
+    const chain = this.contracts.KnomosisClaimChain;
     await rpc('anvil_setStorageAt', chain, word(MARKER_SLOT), word(settled));
   }
 
@@ -360,14 +379,14 @@ export class LiveLedger {
     await mine(2);
   }
 
-  async #view(contract: string, functionName: string, ...args: bigint[]): Promise<bigint> {
+  async #view(contract: keyof Contracts, functionName: string, ...args: bigint[]): Promise<bigint> {
     const data = encodeFunctionData({ abi: ABI as Abi, functionName, args });
     return BigInt(await rpc<Hex>('eth_call', { to: this.contracts[contract], data }, 'latest'));
   }
 
   async #send(
     from: Hex,
-    contract: string,
+    contract: keyof Contracts,
     functionName: string,
     args: readonly unknown[],
     ether: string,
