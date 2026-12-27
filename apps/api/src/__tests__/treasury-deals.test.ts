@@ -215,7 +215,10 @@ describe('a held grant', () => {
     expect(second).toHaveLength(4);
     const done = await view(PAYEE);
     expect(done).toMatchObject({ stage: 'final', appeal: { winner: 'payee' } });
-    await step(PAYEE, 'deal_close');
+    // The steward gets the rest of the bond back, so their wallet is checked too.
+    const close = await step(PAYEE, 'deal_close');
+    expect(close).toMatchObject({ toAppellant: '15000000' });
+    expect(close['appellantAddress']?.toLowerCase()).toBe(STEWARD.address.toLowerCase());
     // The first jury's two ballots come out of the room's deposit, and the
     // appeal's four out of the bond.
     expect((await view(null)).result).toEqual({
@@ -288,6 +291,28 @@ describe('a held grant', () => {
     expect((await view(drawn)).steps).not.toContain('deal_ballot');
     expect(await jurorStatus(room.treasury, drawn.userId)).toMatchObject({
       status: { cases: [] },
+    });
+  });
+
+  it('leaves out a deal in a token that it does not know', async () => {
+    const deals = async () => (await dealsOf(room.treasury, PAYEE.userId)).length;
+    await open();
+    expect(await deals()).toBe(1);
+    const { proposals } = room.treasury;
+    const getById = proposals.getById.bind(proposals);
+    const listOpenDeals = proposals.listOpenDeals.bind(proposals);
+    proposals.getById = async (id) => {
+      const row = await getById(id);
+      return row === null ? null : { ...row, asset: null };
+    };
+    proposals.listOpenDeals = async () =>
+      (await listOpenDeals()).map((row) => ({ ...row, asset: null }));
+    expect(await deals()).toBe(0);
+    expect(await dealView(room.treasury, proposalId, PAYEE.userId, async () => true)).toMatchObject(
+      { code: 'not_found' },
+    );
+    expect(await draft(room, PAYEE, 'deal_accept', { proposalId })).toMatchObject({
+      code: 'PAYLOAD_MISMATCH',
     });
   });
 

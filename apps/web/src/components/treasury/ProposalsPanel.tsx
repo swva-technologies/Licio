@@ -279,13 +279,16 @@ function ProductionProposalCard({
       {proposal.held ? (
         <p className="text-sm">
           {t('room.proposals.held', 'The ledger holds the money until the work is delivered.')}{' '}
-          <Link
-            to="/deals/$proposalId"
-            params={{ proposalId: proposal.proposal_id }}
-            className="underline"
-          >
-            {t('room.proposals.held.link', 'Terms and progress')}
-          </Link>
+          {/* A deal in a token that Licio does not know has no page. */}
+          {proposal.asset !== null ? (
+            <Link
+              to="/deals/$proposalId"
+              params={{ proposalId: proposal.proposal_id }}
+              className="underline"
+            >
+              {t('room.proposals.held.link', 'Terms and progress')}
+            </Link>
+          ) : null}
         </p>
       ) : null}
       {proposal.opened_elsewhere ? (

@@ -130,7 +130,7 @@ export async function jurorStatus(
     cases.push({
       proposal_id: proposal.proposalId,
       title: proposal.title,
-      asset: proposal.asset ?? '',
+      asset: held.asset,
       pay: `${jury.pay}`,
       decide_before: isoAt(deps, deal.turn, round.start + JURY_TURNS),
     });

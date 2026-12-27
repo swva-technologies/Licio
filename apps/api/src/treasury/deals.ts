@@ -73,6 +73,7 @@ const OTHER = { payer: 'payee', payee: 'payer' } as const;
 interface Held {
   proposal: GovernanceProposalRecord;
   terms: GatewayDealTerms;
+  asset: string;
   deploymentId: string;
   /** Null when the ledger has none that is open: it never did, or it is closed. */
   deal: GatewayDeal | null;
@@ -87,28 +88,39 @@ export function heldTerms(proposal: GovernanceProposalRecord): GatewayDealTerms 
   return effect.success && effect.data.kind === 'deal' ? effect.data.terms : null;
 }
 
+/** The terms and the asset they are in, or null when Licio has nothing to show or to
+ *  sign: anybody can open a deal in a token that this deployment does not name. */
+function namedTerms(
+  proposal: GovernanceProposalRecord | null,
+): { proposal: GovernanceProposalRecord; terms: GatewayDealTerms; asset: string } | null {
+  const terms = proposal === null ? null : heldTerms(proposal);
+  if (proposal === null || terms === null || proposal.asset === null) return null;
+  return { proposal, terms, asset: proposal.asset };
+}
+
 /** Read a held grant; null when there is none, `unavailable` without the ledger. */
 export async function readHeld(
   deps: DealReads,
   proposal: GovernanceProposalRecord | null,
 ): Promise<Held | 'unavailable' | null> {
-  const terms = proposal === null ? null : heldTerms(proposal);
-  if (proposal === null || terms === null) return null;
-  const treasury = await deps.treasuries.getByRoom(proposal.roomId);
+  const named = namedTerms(proposal);
+  if (named === null) return null;
+  const { terms } = named;
+  const treasury = await deps.treasuries.getByRoom(named.proposal.roomId);
   const gateway = deps.gateway();
   if (treasury === null || gateway === null) return 'unavailable';
   const { deploymentId } = treasury;
-  const number = proposal.ledgerNumber ?? '';
+  const number = named.proposal.ledgerNumber ?? '';
   const read = await gateway.getDeal(terms.payer, number);
   if (read.kind === 'unavailable') return 'unavailable';
   const deal = read.kind === 'ok' ? read.value : null;
   // Somebody else's deal took the number.  The proposal gets another as soon as
   // the event of theirs is read (`room-ledger.ts`).
   if (deal !== null && canonicalText(deal.terms) !== canonicalText(terms)) return 'unavailable';
-  if (deal?.jury == null) return { proposal, terms, deploymentId, deal, jury: null };
+  if (deal?.jury == null) return { ...named, deploymentId, deal, jury: null };
   const jury = await gateway.getJury(terms.payer, number);
   if (jury.kind === 'unavailable') return 'unavailable';
-  return { proposal, terms, deploymentId, deal, jury: jury.kind === 'ok' ? jury.value : null };
+  return { ...named, deploymentId, deal, jury: jury.kind === 'ok' ? jury.value : null };
 }
 
 interface Standing {
@@ -193,7 +205,7 @@ export async function draftDealStep(
   if (held === null || held.deploymentId !== input.deploymentId) {
     return refuse('PAYLOAD_MISMATCH', 'There is no such held grant in this room.');
   }
-  const { deal, jury, terms } = held;
+  const { asset, deal, jury, terms } = held;
   if (deal === null) return NOT_NOW;
   const side = LEDGER_SIDES.find((one) => accountOf(terms, one) === account);
   const fields: Fields = {
@@ -201,7 +213,6 @@ export async function draftDealStep(
     ledgerProposal: held.proposal.ledgerNumber ?? '',
     pool: terms.pool,
   };
-  const asset = held.proposal.asset ?? '';
   const paying = async (amount: bigint, more: Fields): Promise<Built> => {
     const read = await deps.gateway()?.getBalances(account);
     if (read === undefined || read.kind === 'unavailable') return LEDGER_AWAY;
@@ -275,6 +286,11 @@ export async function draftDealStep(
     case 'deal_close': {
       const closing = deal.closing ?? (side === undefined ? null : givesUp(deal, side));
       if (closing === null) return side === undefined ? NOT_YOURS : NOT_NOW;
+      const appellant = await addressOf(deps, closing.appellant);
+      if (appellant === 'unavailable') return LEDGER_AWAY;
+      if (appellant === null) {
+        return refuse('POLICY_CONFLICT', 'An account that is paid has no wallet to be checked.');
+      }
       return {
         ok: true,
         fields: {
@@ -283,6 +299,7 @@ export async function draftDealStep(
           recipient: held.proposal.recipientRef ?? '',
           recipientAccount: terms.payee,
           appellant: closing.appellant,
+          appellantAddress: appellant,
           toPayer: `${closing.toPayer}`,
           toPayee: `${closing.toPayee}`,
           toAppellant: `${closing.toAppellant}`,
@@ -296,10 +313,19 @@ export async function draftDealStep(
 // The deal's page
 // ---------------------------------------------------------------------------
 
-async function ownsAccount(deps: DealDeps, userId: string, account: string): Promise<boolean> {
+/** The address that signs for an account, or null when none does. */
+async function addressOf(
+  deps: Pick<DealDeps, 'gateway'>,
+  account: string,
+): Promise<string | 'unavailable' | null> {
   const read = await deps.gateway()?.getAccount(account);
-  const address = read?.kind === 'ok' ? read.value.signerAddress : null;
-  return address != null && (await ownsWallet(deps, userId, address));
+  if (read === undefined || read.kind === 'unavailable') return 'unavailable';
+  return read.kind === 'ok' ? read.value.signerAddress : null;
+}
+
+async function ownsAccount(deps: DealDeps, userId: string, account: string): Promise<boolean> {
+  const address = await addressOf(deps, account);
+  return address !== null && address !== 'unavailable' && (await ownsWallet(deps, userId, address));
 }
 
 export async function sideOfUser(
@@ -365,9 +391,9 @@ export async function dealView(
   mayRead: (roomId: string) => Promise<boolean>,
 ): Promise<TreasuryGovernanceError | { ok: true; deal: DealView }> {
   const missing = tgErr(404, 'not_found', 'There is no such held grant.');
-  const proposal = await deps.proposals.getById(proposalId);
-  const terms = proposal === null ? null : heldTerms(proposal);
-  if (proposal === null || terms === null) return missing;
+  const named = namedTerms(await deps.proposals.getById(proposalId));
+  if (named === null) return missing;
+  const { proposal, terms, asset } = named;
   const held = await readHeld(deps, proposal);
   const deploymentId =
     held === null || held === 'unavailable'
@@ -422,7 +448,7 @@ export async function dealView(
       title: proposal.title,
       plain_language_summary: proposal.plainLanguageSummary,
       expected_deliverable: proposal.expectedDeliverable,
-      asset: proposal.asset ?? '',
+      asset,
       amount: `${terms.amount}`,
       fallback_share: `${terms.fallbackShare}`,
       contest_before: deal === null ? null : isoAt(deps, deal.turn, terms.contestBefore),
@@ -522,12 +548,13 @@ export async function dealsOf(
     return owns;
   };
   for (const proposal of await deps.proposals.listOpenDeals()) {
+    const terms = namedTerms(proposal)?.terms;
+    if (terms === undefined) continue;
     if (proposal.recipientRef !== null && (await ownsWallet(deps, userId, proposal.recipientRef))) {
       mine.push({ proposal, side: 'payee' });
       continue;
     }
-    const terms = heldTerms(proposal);
-    if (terms !== null && (await isAgent(terms.agent))) mine.push({ proposal, side: 'payer' });
+    if (await isAgent(terms.agent)) mine.push({ proposal, side: 'payer' });
   }
   return mine;
 }
@@ -600,9 +627,8 @@ export async function applyDealEvent(
 export async function notifySides(deps: DealDeps, terms: GatewayDealTerms): Promise<void> {
   for (const side of LEDGER_SIDES) {
     try {
-      const read = await deps.gateway()?.getAccount(accountOf(terms, side));
-      const address = read?.kind === 'ok' ? read.value.signerAddress : null;
-      if (address == null) continue;
+      const address = await addressOf(deps, accountOf(terms, side));
+      if (address === null || address === 'unavailable') continue;
       const owner = await walletOwner(deps, address);
       if (owner !== null) await deps.notifyUser(owner);
     } catch (error) {

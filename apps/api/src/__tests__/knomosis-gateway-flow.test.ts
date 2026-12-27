@@ -180,6 +180,7 @@ async function dealClosing(h: Harness): Promise<Signed> {
     recipient: testAccount2.address,
     recipientAccount: '4',
     appellant: '4',
+    appellantAddress: testAccount2.address,
     toPayer: '0',
     toPayee: '5000',
     toAppellant: '0',

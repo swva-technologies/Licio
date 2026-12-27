@@ -90,7 +90,8 @@ export function featureCellForAction(
 
 /**
  * EVERY address a fund transfer touches, for sanctions screening — the payer
- * who authorizes it and the payee who receives it, deduplicated.
+ * who authorizes it, the payee who receives it and who gets a bond back,
+ * deduplicated.
  *
  * Both legs used to screen `recipient ?? actor`, which quietly means: a deposit
  * (no recipient) screens its actor at every action, while a payout screens only
@@ -103,7 +104,9 @@ export function featureCellForAction(
  * Returned lowercase and deduped: a self-transfer screens one address once.
  */
 export function screeningTargetsFor(message: Record<string, unknown>): string[] {
-  const parties = [message['actor'], message['recipient']];
+  // A closing that gives nothing back to who appealed does not pay them.
+  const refunded = message['toAppellant'] === '0' ? null : message['appellantAddress'];
+  const parties = [message['actor'], message['recipient'], refunded];
   const seen = new Set<string>();
   for (const party of parties) {
     if (typeof party === 'string' && party.length > 0) seen.add(party.toLowerCase());

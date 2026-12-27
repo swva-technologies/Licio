@@ -269,7 +269,9 @@ export const KNOMOSIS_SIGNED_ACTIONS: Readonly<
       ...deal,
       ...payee,
       asset: assetCodeSchema,
+      /** Who gets what is left of an appeal's bond: the account and its wallet. */
       appellant: uint64StringSchema,
+      appellantAddress: hexAddressSchema,
       toPayer: uint256StringSchema,
       toPayee: uint256StringSchema,
       toAppellant: uint256StringSchema,

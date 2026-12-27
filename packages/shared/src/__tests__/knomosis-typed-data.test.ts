@@ -82,7 +82,12 @@ const termsOnLedger = {
 const paid = { ...onLedger, resource: '2', recipient: '5', amount: '5' };
 
 const BALLOT = { seat: '2', place: '8', period: '3', random: '77', choice: 'payee', pay: '1' };
-const PAID = { appellant: '5', toPayer: '3', toPayee: '4', toAppellant: '0' };
+const PAID = {
+  appellant: '5',
+  toPayer: '3',
+  toPayee: '4',
+  toAppellant: '0',
+};
 
 /** Each action's message, and the fields its ledger action must then have. */
 const ACTIONS: Record<
@@ -154,7 +159,14 @@ const ACTIONS: Record<
     signed: { ...dealOnLedger, resource: '2', bond: '7' },
   },
   deal_close: {
-    message: { ...deal, recipient: ADDR, recipientAccount: '5', asset: 'USDC', ...PAID },
+    message: {
+      ...deal,
+      recipient: ADDR,
+      recipientAccount: '5',
+      appellantAddress: ADDR,
+      asset: 'USDC',
+      ...PAID,
+    },
     signed: { ...dealOnLedger, resource: '2', payee: '5', ...PAID },
   },
 };
