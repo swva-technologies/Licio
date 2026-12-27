@@ -35,9 +35,8 @@ export interface PayoutRequest {
   proposalId: string;
   category: TreasuryCategory;
   asset: string;
-  amount: string;
   /** What leaves the treasury: a held grant also takes the deposit for a jury. */
-  taken: string;
+  amount: string;
   /** The first moment it could be paid. */
   payableAt: number;
 }
@@ -118,7 +117,7 @@ export async function payoutObjection(
   if (balances === undefined || balances.kind === 'unavailable') return ledgerAway();
   const resource = pinnedDeployment(treasury.deploymentId)?.resources[payout.asset] ?? '';
   const held = balances.kind === 'ok' ? (balances.value.balances[resource] ?? '0') : '0';
-  if (decCompare(decSum([payout.taken, ...promised]), held) > 0) {
+  if (decCompare(decSum([payout.amount, ...promised]), held) > 0) {
     return tgErr(409, 'insufficient_funds', 'The treasury cannot cover this proposal.');
   }
   return null;

@@ -260,8 +260,7 @@ export async function createProductionProposal(
       proposalId,
       category,
       asset,
-      amount,
-      taken: takenBy(effect.effect),
+      amount: takenBy(effect.effect),
       payableAt: payableAt(room.value.charter.payoutRule, deliberationEnds),
     });
     if (objection !== null) return objection;

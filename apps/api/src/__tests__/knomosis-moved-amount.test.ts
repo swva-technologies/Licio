@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { KnomosisSignedActionType } from '@licio/shared';
 import { describe, expect, it } from 'vitest';
 import { movedAmount } from '../knomosis/moved-amount.js';
+import { reviewRefFor } from '../knomosis/preflight.js';
 
 describe('movedAmount', () => {
   it('finds what each action moves', () => {
@@ -23,5 +25,24 @@ describe('movedAmount', () => {
   it('leaves what it cannot read to the schema of the message', () => {
     expect(movedAmount('deal_offer', { deposit: 'x' })).toBeNull();
     expect(movedAmount('deal_close', { toPayer: '1', toPayee: '2' })).toBeNull();
+  });
+});
+
+describe('reviewRefFor', () => {
+  it('gives a payout one review, and each payment of a held grant its own', () => {
+    const of = (type: KnomosisSignedActionType, more = {}) =>
+      reviewRefFor(type, { proposalId: 'p', ...more }, 'intent');
+    expect(of('treasury_deposit')).toBe('intent');
+    expect(of('deal_proposal')).toBe('p');
+    expect(of('deal_opening')).toBe('p');
+    const payments = [
+      of('deal_offer'),
+      of('deal_appeal'),
+      of('deal_close'),
+      of('deal_ballot', { onAppeal: 'false', seat: '0' }),
+      of('deal_ballot', { onAppeal: 'false', seat: '1' }),
+      of('deal_ballot', { onAppeal: 'true', seat: '0' }),
+    ];
+    expect(new Set([...payments, 'p']).size).toBe(7);
   });
 });

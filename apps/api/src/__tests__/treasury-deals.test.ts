@@ -316,6 +316,41 @@ describe('a held grant', () => {
     });
   });
 
+  it('names whoever signs for the payee now when it closes', async () => {
+    await open();
+    await step(PAYEE, 'deal_accept');
+    const { getAccount } = room.gateway;
+    const account = await accountOf(room, PAYEE);
+    const signerAddress = STRANGER.address.toLowerCase();
+    room.gateway.getAccount = async (id) => {
+      const read = await getAccount.call(room.gateway, id);
+      return read.kind === 'ok' && id === account
+        ? { ...read, value: { ...read.value, signerAddress } }
+        : read;
+    };
+    expect(await draft(room, STEWARD, 'deal_close', { proposalId })).toMatchObject({
+      message: { recipient: signerAddress, recipientAccount: account },
+    });
+  });
+
+  it('counts the deposit for a jury against the caps of the room', async () => {
+    const propose = (amount: bigint) =>
+      createProductionProposal(room.treasury, {
+        roomId: ROOM,
+        userId: PROPOSER.userId,
+        create: grantDraft({ ...held(), requested_amount: `${amount}` }),
+      });
+    // The room's cap is this grant, and the deposit is a tenth of it.
+    room = await roomForGrantsOf(GRANT / 10n);
+    await linkWallet(room.treasury, PAYEE);
+    await accountOf(room, PAYEE);
+    await sweep();
+    const treasury = ledgerTreasuryAccount(room.record.ledgerRoom);
+    room.gateway.setBalance(treasury, USDC, `${GRANT * 10n}`);
+    expect(await propose(GRANT)).toMatchObject({ code: 'per_action_cap_exceeded' });
+    expect(await propose((GRANT * 9n) / 10n)).toMatchObject({ ok: true });
+  });
+
   it('does not take a deal with other terms for the one that was agreed', async () => {
     await open();
     const { getDeal } = room.gateway;

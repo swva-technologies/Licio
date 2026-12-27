@@ -390,8 +390,7 @@ async function openingObjection(
     proposalId: proposal.proposalId,
     category,
     asset: proposal.asset ?? '',
-    amount: proposal.requestedAmount ?? '',
-    taken: takenBy(now.effect),
+    amount: takenBy(now.effect),
     payableAt: payableAt(room.value.charter.payoutRule, deps.now()),
   });
   return objection && refusalOf(objection);

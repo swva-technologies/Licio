@@ -286,9 +286,11 @@ export async function draftDealStep(
     case 'deal_close': {
       const closing = deal.closing ?? (side === undefined ? null : givesUp(deal, side));
       if (closing === null) return side === undefined ? NOT_YOURS : NOT_NOW;
+      // Whoever signs for an account now gets its money, so they are screened.
+      const recipient = await addressOf(deps, terms.payee);
       const appellant = await addressOf(deps, closing.appellant);
-      if (appellant === 'unavailable') return LEDGER_AWAY;
-      if (appellant === null) {
+      if (recipient === 'unavailable' || appellant === 'unavailable') return LEDGER_AWAY;
+      if (recipient === null || appellant === null) {
         return refuse('POLICY_CONFLICT', 'An account that is paid has no wallet to be checked.');
       }
       return {
@@ -296,7 +298,7 @@ export async function draftDealStep(
         fields: {
           ...fields,
           asset,
-          recipient: held.proposal.recipientRef ?? '',
+          recipient,
           recipientAccount: terms.payee,
           appellant: closing.appellant,
           appellantAddress: appellant,

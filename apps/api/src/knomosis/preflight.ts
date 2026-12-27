@@ -202,13 +202,19 @@ export const CAP_CATEGORY: Readonly<Partial<Record<KnomosisSignedActionType, str
 };
 
 /** The one attempt a compliance review of this action is about: the proposal that
- *  a payout is, or the payment intent a deposit settles. */
+ *  a payout is, or the payment intent a deposit settles.  The steps of a held
+ *  grant are payments of their own, and so is each juror's vote. */
 export const reviewRefFor = (
   actionType: KnomosisSignedActionType,
   message: Readonly<Record<string, string>>,
   paymentIntentId: string | undefined,
-): string | null =>
-  isRoomActionType(actionType) ? (message['proposalId'] ?? null) : (paymentIntentId ?? null);
+): string | null => {
+  if (!isRoomActionType(actionType)) return paymentIntentId ?? null;
+  const proposalId = message['proposalId'] ?? null;
+  if (proposalId === null || !isDealStep(actionType)) return proposalId;
+  const vote = actionType === 'deal_ballot' ? [message['onAppeal'], message['seat']] : [];
+  return [proposalId, actionType, ...vote].join('/');
+};
 
 /** Who acts where, for {@link roomActionObjection}. */
 export const roomScope = (input: { roomId: string; userId: string; deploymentId: string }) => ({
