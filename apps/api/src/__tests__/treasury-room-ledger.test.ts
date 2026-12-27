@@ -827,6 +827,20 @@ describe('the list of voters', () => {
     expect(await voters(room)).toBe(2n);
   });
 
+  it('drops a voter whose account somebody else signs for', async () => {
+    const room = await openedRoom();
+    const { getAccount } = room.gateway;
+    const { actorId } = (await room.treasury.voters.getByUser(ROOM, VOTER.userId)) ?? {};
+    room.gateway.getAccount = async (id) => {
+      const read = await getAccount.call(room.gateway, id);
+      return read.kind === 'ok' && id === actorId
+        ? { ...read, value: { ...read.value, signerAddress: PAYEE.address } }
+        : read;
+    };
+    await sync(room);
+    expect(await voters(room)).toBe(2n);
+  });
+
   it('drops a voter below the platform’s own bar, and none while that is unknown', async () => {
     const room = await openedRoom();
     const deny = (code: 'compliance_hold' | 'eligibility_unavailable') => {

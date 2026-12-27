@@ -51,7 +51,7 @@ import type {
 import { type AuditChainDeps, appendChainedAudit } from './audit-chain.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { DealFileStore, JurorStore, TreasuryStore, TreasuryTransact } from './stores.js';
-import { ownsWallet, type WalletDeps, walletOwner } from './wallets.js';
+import { addressOf, ownsAccount, type WalletDeps, walletOwner } from './wallets.js';
 
 export interface DealDeps extends AuditChainDeps, WalletDeps {
   transact: TreasuryTransact;
@@ -319,27 +319,6 @@ export async function draftDealStep(
 // ---------------------------------------------------------------------------
 // The deal's page
 // ---------------------------------------------------------------------------
-
-/** The address that signs for an account, or null when none does. */
-async function addressOf(
-  deps: Pick<DealDeps, 'gateway'>,
-  account: string,
-): Promise<string | 'unavailable' | null> {
-  const read = await deps.gateway()?.getAccount(account);
-  if (read === undefined || read.kind === 'unavailable') return 'unavailable';
-  return read.kind === 'ok' ? read.value.signerAddress : null;
-}
-
-/** Whether this person signs for an account now: its key can go to another wallet. */
-export async function ownsAccount(
-  deps: DealDeps,
-  userId: string,
-  account: string,
-): Promise<boolean | 'unavailable'> {
-  const address = await addressOf(deps, account);
-  if (address === 'unavailable') return address;
-  return address !== null && (await ownsWallet(deps, userId, address));
-}
 
 export async function sideOfUser(
   deps: DealDeps,

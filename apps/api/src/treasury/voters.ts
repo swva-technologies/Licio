@@ -22,7 +22,7 @@ import { ledgerAccountOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { Registrar } from './registrar.js';
 import type { RoomVoterRecord, RoomVoterStore } from './stores.js';
-import { activeWallet, type WalletDeps, walletFor } from './wallets.js';
+import { activeWallet, keepsAccount, type WalletDeps, walletFor } from './wallets.js';
 
 /** What the law pack's rules ask about a member.  Null facts are unknown. */
 export interface MemberFacts {
@@ -203,7 +203,7 @@ async function admitted(deps: VoterDeps, row: RoomVoterRecord): Promise<boolean>
   // has lost its vote on everything that was open.
   if (denial?.code === 'eligibility_unavailable') throw new Error(denial.message);
   if (denial !== null) return false;
-  const wallet = await activeWallet(deps, row.walletAccountId, row.userId);
+  const wallet = await keepsAccount(deps, row, row.userId);
   return wallet !== null && (await roomObjection(deps, row.roomId, row.userId, wallet)) === null;
 }
 
