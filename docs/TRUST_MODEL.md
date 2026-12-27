@@ -94,7 +94,7 @@ The rest is trust:
 
 Knomosis is the ledger under room treasuries. Licio is pinned to its version
 0.14.67, and this section describes that version. Its
-[own trust model](https://github.com/swva-technologies/knomosis/blob/ee68c46a73cd241cc61502e1dee57b02b52038bd/docs/TRUST_MODEL.md)
+[own trust model](https://github.com/swva-technologies/knomosis/blob/b790b6f4d9c94fd34275d21e7d795ecf7e314539/docs/TRUST_MODEL.md)
 has the full list. Licio has used it only as a local ledger (EXT-001), and the
 features that touch it are off by default.
 
