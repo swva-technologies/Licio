@@ -49,7 +49,11 @@ import type {
   TreasuryRecord,
 } from '../treasury/stores.js';
 import { storedAction } from './knomosis-test-helpers.js';
-import { voterStoreContract } from './treasury-test-helpers.js';
+import {
+  dealFileStoreContract,
+  jurorStoreContract,
+  voterStoreContract,
+} from './treasury-test-helpers.js';
 
 const DB_URL = process.env['DATABASE_URL'];
 type Db = ReturnType<typeof createDbClient>;
@@ -1019,6 +1023,12 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     });
   });
 
+  it('keeps case files and jurors by the same rules as the in-memory stores', async () => {
+    const users: [string, string] = [userId, otherUserId];
+    await dealFileStoreContract(stores.dealFiles, { proposalId: await makeProposal(), users });
+    await jurorStoreContract(stores.jurors, { users });
+  });
+
   it('follows a payout on the ledger: its number once, its enactment once', async () => {
     const payoutOf = async (ledgerNumber: string) => {
       const record = await proposals.insert({
@@ -1056,6 +1066,37 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
 
     expect(await proposals.setChallengeState(payout.proposalId, 'open')).toBe(true);
     expect((await proposals.getById(payout.proposalId))?.challengeState).toBe('open');
+  });
+
+  it('follows a held grant until its deal is closed', async () => {
+    const { proposalId } = await proposals.insert({
+      ...proposalOf(roomId, userId),
+      simulationMode: false,
+      ledgerNumber: '77',
+      ledgerEffect: { kind: 'deal', terms: { amount: '1000' } },
+    });
+    proposalIds.push(proposalId);
+    const isOpen = async () =>
+      (await proposals.listOpenDeals()).some((row) => row.proposalId === proposalId);
+    const counted = async () =>
+      (await proposals.listLedgerPayouts(roomId, null)).some((r) => r.proposalId === proposalId);
+    expect(await isOpen()).toBe(false);
+    expect(await counted()).toBe(true);
+    await proposals.markEnacted(proposalId, NOW());
+    expect(await isOpen()).toBe(true);
+    const closedAt = new Date(Date.now() + 60_000).toISOString();
+    expect(await proposals.setLedgerResult(proposalId, { toPayer: '30' }, closedAt)).toBe(true);
+    expect(await proposals.setLedgerResult(proposalId, { toPayer: '31' }, NOW())).toBe(false);
+    expect(await proposals.getById(proposalId)).toMatchObject({
+      ledgerResult: { toPayer: '30' },
+      ledgerResultAt: closedAt,
+    });
+    // It counts in the period it was closed in, too.
+    const since = async (at: string) =>
+      (await proposals.listLedgerPayouts(roomId, at)).some((r) => r.proposalId === proposalId);
+    expect(await since(closedAt)).toBe(true);
+    expect(await since(new Date(Date.parse(closedAt) + 1).toISOString())).toBe(false);
+    expect(await isOpen()).toBe(false);
   });
 
   it('claims, finalizes, and lists executable proposals atomically (Drizzle CAS)', async () => {

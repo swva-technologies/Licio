@@ -34,6 +34,7 @@ const PIN_PATH = resolve(ROOT, 'apps/api/src/knomosis/pin.config.json');
 // tested directly (`collectPinProblems`).
 const lowercaseAddress = z.string().regex(/^0x[0-9a-f]{40}$/);
 const hash32 = z.string().regex(/^0x[0-9a-f]{64}$/);
+const minorUnits = z.string().regex(/^[1-9]\d{0,18}$/);
 const commitHash = z.string().regex(/^[0-9a-f]{40}$/);
 
 const deploymentSchema = z
@@ -47,6 +48,14 @@ const deploymentSchema = z
       z.string().regex(/^[A-Z0-9-]{1,32}$/),
       z.string().regex(/^(0|[1-9]\d{0,19})$/),
     ),
+    jury_pool: z
+      .object({
+        number: z.string().regex(/^[1-9]\d{0,18}$/),
+        largest_deal: minorUnits,
+        most_open: minorUnits,
+        min_juror_pay: minorUnits,
+      })
+      .strict(),
     l1_bridge_address: lowercaseAddress,
     runtime_endpoint_ref: z.string().min(1).max(128),
     contract_manifest_hash: hash32,

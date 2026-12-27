@@ -4,12 +4,36 @@
 // payout that passed, with Licio or without it, so the proposals say what left
 // the account and not Licio's own actions or receipts.
 
-import { decCompare, decSum } from '@licio/governance';
+import { dealDeposit, decCompare, decSum } from '@licio/governance';
+import { gatewayProposalSchema } from '../knomosis/gateway-schemas.js';
+import type { LedgerEffect } from '../knomosis/room-events.js';
 import type { GovernanceProposalRecord, GovernanceProposalStore } from '../knomosis/stores.js';
 import { proposalStanding, type StandingDeps } from './proposal-standing.js';
 
-const total = (rows: readonly GovernanceProposalRecord[]): string =>
-  decSum(rows.map((row) => row.requestedAmount ?? '0'));
+const total = (rows: readonly GovernanceProposalRecord[]): string => decSum(rows.map(paidBy));
+
+/** What an effect takes out of the treasury: a held grant also takes the deposit
+ *  that pays a jury. */
+export function takenBy(effect: LedgerEffect): string {
+  if (effect.kind === 'payout') return `${effect.amount}`;
+  if (effect.kind !== 'deal') return '0';
+  const { amount, minJurorPay } = effect.terms;
+  return `${amount + dealDeposit(amount, minJurorPay)}`;
+}
+
+export const effectOf = (row: GovernanceProposalRecord): LedgerEffect =>
+  gatewayProposalSchema.shape.effect.parse(row.ledgerEffect);
+
+/** What a held grant that is closed has given back: what the payee and the jurors
+ *  did not get. */
+export function givenBack(row: GovernanceProposalRecord): string {
+  const back = row.ledgerResult?.['toPayer'];
+  return typeof back === 'string' ? back : '0';
+}
+
+/** What a payout has cost the treasury, or would. */
+export const paidBy = (row: GovernanceProposalRecord): string =>
+  `${BigInt(takenBy(effectOf(row))) - BigInt(givenBack(row))}`;
 
 /**
  * The sum of an asset's payouts.  While the ones Licio has read the events of

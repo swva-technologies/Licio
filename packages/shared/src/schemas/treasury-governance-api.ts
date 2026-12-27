@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { LEDGER_VOTE_CHOICES } from '../knomosis/ledger-action.js';
 import { LEDGER_TREASURY_BASE } from '../knomosis/ledger-binding.js';
 import {
+  dealStepSchema,
   hexAddressSchema,
   roomActionTypeSchema,
   uint64StringSchema,
@@ -486,6 +487,8 @@ export const productionProposalSchema = z
     expected_deliverable: z.string().min(1).max(1_000),
     /** The law-pack version PINNED at publication (WS-M.1.3d). */
     law_pack_version_id: uuidSchema.nullable(),
+    /** Whether the money is held until the work is delivered. */
+    held: z.boolean(),
     /** Opened on the ledger by someone who did not go through Licio, so none of
      *  Licio's checks were made and no text came with it. */
     opened_elsewhere: z.boolean(),
@@ -536,7 +539,9 @@ export const productionProposalListResponseSchema = z
  */
 export const roomActionDraftRequestSchema = z
   .object({
-    action_type: roomActionTypeSchema,
+    /** The steps of a deal have a route of their own: its sides need not be
+     *  members. */
+    action_type: roomActionTypeSchema.exclude(dealStepSchema.options),
     deployment_id: uuidSchema,
     /** The wallet that will sign. */
     actor: hexAddressSchema,
@@ -676,7 +681,7 @@ export type TreasuryReconciliationSnapshot = z.infer<typeof treasuryReconciliati
 
 export const accountingExportRowSchema = z
   .object({
-    event_kind: z.enum(['deposit', 'disbursement', 'fee']),
+    event_kind: z.enum(['deposit', 'disbursement', 'return', 'fee']),
     receipt_id: uuidSchema.nullable(),
     tx_hash: z.string().max(66).nullable(),
     asset: z.string().min(1).max(32),

@@ -2428,7 +2428,7 @@ substrate:
   `KNOMOSIS_GATEWAY_TOKEN_FILE` + `KNOMOSIS_REGISTRAR_KEY_FILE` (the bearer
   token and the registrar's key are file-loaded — never inline env, never
   logged). The registrar's ledger account must exist and have action budget: it
-  signs one action for each voter added or removed, and a room opened on the
+  signs one action for each voter or juror added or removed, and a room opened on the
   ledger names it. A new key is a new registrar, which each room's members
   have to vote in, so keep the old one until they have. The pin file must declare exactly one **active**
   deployment for the gateway to route to, or the server refuses to boot.

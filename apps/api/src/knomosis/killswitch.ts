@@ -63,6 +63,15 @@ export const ACTION_KILL_SWITCH: Readonly<Record<KnomosisSignedActionType, KillS
   proposal_cancel: null,
   charter_update: 'governance_voting',
   steward_rotation: 'governance_voting',
+  deal_proposal: 'governance_voting',
+  deal_opening: 'treasury_execution',
+  deal_accept: 'treasury_execution',
+  // A side or a juror that is kept from acting loses by default: the ledger's
+  // own time runs on.
+  deal_offer: null,
+  deal_ballot: null,
+  deal_appeal: null,
+  deal_close: 'treasury_execution',
 };
 
 const switchEntrySchema = z

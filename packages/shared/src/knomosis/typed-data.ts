@@ -16,7 +16,7 @@
 // preflight and submission reject it (`ACTION_TYPE_UNKNOWN`).
 
 import { z } from 'zod';
-import { LEDGER_VOTE_CHOICES, type LedgerActionKind } from './ledger-action.js';
+import { LEDGER_SIDES, LEDGER_VOTE_CHOICES, type LedgerActionKind } from './ledger-action.js';
 import {
   KNOMOSIS_SIGNED_ACTION_TYPES,
   type KnomosisSignedActionType,
@@ -36,6 +36,20 @@ export const roomActionTypeSchema = knomosisSignedActionTypeSchema.exclude([
 ]);
 export type RoomActionType = z.infer<typeof roomActionTypeSchema>;
 
+/** The steps of a deal that a room has opened.  They belong to its sides and its
+ *  jurors, who need not be members of the room. */
+export const dealStepSchema = knomosisSignedActionTypeSchema.extract([
+  'deal_accept',
+  'deal_offer',
+  'deal_ballot',
+  'deal_appeal',
+  'deal_close',
+]);
+export type DealStep = z.infer<typeof dealStepSchema>;
+
+export const isDealStep = (value: string): value is DealStep =>
+  dealStepSchema.safeParse(value).success;
+
 /** A 0x-prefixed 20-byte hex address (case-insensitive; checksum is verified server-side). */
 export const hexAddressSchema = z
   .string()
@@ -46,11 +60,16 @@ export const hexBytes32Schema = z
   .string()
   .regex(/^0x[0-9a-fA-F]{64}$/, { message: 'must be a 0x-prefixed 32-byte hex value' });
 
-/** uint256 as a non-negative decimal integer string (fits any minor-unit amount). */
+/** uint256 as a non-negative decimal integer string (fits any minor-unit amount).
+ *  A pattern that fails ends the checks, because BigInt throws on what is not a
+ *  number. */
 const UINT256_MAX = (1n << 256n) - 1n;
 export const uint256StringSchema = z
   .string()
-  .regex(/^(0|[1-9]\d{0,77})$/, { message: 'must be a canonical uint256 decimal string' })
+  .regex(/^(0|[1-9]\d{0,77})$/, {
+    message: 'must be a canonical uint256 decimal string',
+    abort: true,
+  })
   // 78 digits can EXCEED 2^256-1 (max uint256 is itself 78 digits), which a
   // digit-count regex cannot reject — enforce the exact ceiling with BigInt.
   .refine((s) => BigInt(s) <= UINT256_MAX, { message: 'exceeds the uint256 ceiling (2^256-1)' });
@@ -58,7 +77,10 @@ export const uint256StringSchema = z
 /** An unsigned 64-bit ledger number (account, nonce, proposal) in decimal. */
 export const uint64StringSchema = z
   .string()
-  .regex(/^(0|[1-9]\d{0,19})$/, { message: 'must be a canonical uint64 decimal string' })
+  .regex(/^(0|[1-9]\d{0,19})$/, {
+    message: 'must be a canonical uint64 decimal string',
+    abort: true,
+  })
   .refine((s) => BigInt(s) < 1n << 64n, { message: 'exceeds the uint64 ceiling (2^64-1)' });
 
 const uuidStringSchema = z.string().uuid();
@@ -106,6 +128,23 @@ const charter = {
   payoutDelay: uint64StringSchema,
   payoutGrace: uint64StringSchema,
 } as const;
+
+/** The terms a room's treasury opens a deal with.  The treasury is the payer, and
+ *  the proposal's number is the deal's. */
+const terms = {
+  ...proposal,
+  ...payee,
+  ...money,
+  /** The hash of what was agreed. */
+  agreement: hexBytes32Schema,
+  /** The account that acts for the room. */
+  agent: uint64StringSchema,
+  pool: uint64StringSchema,
+  fallbackShare: uint256StringSchema,
+  contestBefore: uint64StringSchema,
+  minJurorPay: uint256StringSchema,
+} as const;
+const deal = { ...proposal, pool: uint64StringSchema } as const;
 
 const officers = { registrar: uint64StringSchema, steward: uint64StringSchema } as const;
 
@@ -177,6 +216,67 @@ export const KNOMOSIS_SIGNED_ACTIONS: Readonly<
     kind: 'enactOfficers',
     messageSchema: message({ ...proposal, ...officers }),
     actionName: 'Put the new officers in place',
+  },
+  deal_proposal: {
+    kind: 'proposeDeal',
+    messageSchema: message(terms),
+    actionName: 'Open the vote on a held grant',
+  },
+  deal_opening: {
+    kind: 'enactDeal',
+    messageSchema: message(terms),
+    actionName: 'Set the grant aside until it is delivered',
+  },
+  deal_accept: {
+    kind: 'acceptDeal',
+    messageSchema: message(deal),
+    actionName: 'Accept the grant and its terms',
+  },
+  deal_offer: {
+    kind: 'offerSplit',
+    messageSchema: message({
+      ...deal,
+      payeeShare: uint256StringSchema,
+      file: hexBytes32Schema,
+      asset: assetCodeSchema,
+      deposit: uint256StringSchema,
+    }),
+    actionName: 'File your offer',
+  },
+  deal_ballot: {
+    kind: 'castBallot',
+    messageSchema: message({
+      ...deal,
+      onAppeal: z.enum(['true', 'false']),
+      seat: uint64StringSchema,
+      place: uint64StringSchema,
+      period: uint64StringSchema,
+      random: uint64StringSchema,
+      choice: z.enum(LEDGER_SIDES),
+      asset: assetCodeSchema,
+      pay: uint256StringSchema,
+    }),
+    actionName: 'Vote as a juror',
+  },
+  deal_appeal: {
+    kind: 'appealRuling',
+    messageSchema: message({ ...deal, asset: assetCodeSchema, bond: uint256StringSchema }),
+    actionName: 'Appeal the ruling',
+  },
+  deal_close: {
+    kind: 'closeDeal',
+    messageSchema: message({
+      ...deal,
+      ...payee,
+      asset: assetCodeSchema,
+      /** Who gets what is left of an appeal's bond: the account and its wallet. */
+      appellant: uint64StringSchema,
+      appellantAddress: hexAddressSchema,
+      toPayer: uint256StringSchema,
+      toPayee: uint256StringSchema,
+      toAppellant: uint256StringSchema,
+    }),
+    actionName: 'Close the deal and pay it out',
   },
 };
 

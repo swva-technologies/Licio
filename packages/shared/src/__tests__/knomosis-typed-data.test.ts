@@ -20,6 +20,8 @@ import {
   PUBLIC_VISIBILITY_DISCLOSURE,
   primaryButtonLabel,
   truncateForDisplay,
+  uint64StringSchema,
+  uint256StringSchema,
 } from '../knomosis/index.js';
 import { knomosisSubmitRequestSchema } from '../schemas/knomosis-api.js';
 import { walletLinkRequestSchema, walletSummarySchema } from '../schemas/wallet-api.js';
@@ -58,12 +60,39 @@ const charter = {
   payoutGrace: '240',
 };
 const onLedger = { room: '7', proposal: '9' };
+const terms = {
+  agreement: `0x${'ef'.repeat(32)}`,
+  agent: '4',
+  pool: '1',
+  fallbackShare: '5',
+  contestBefore: '900',
+  minJurorPay: '1',
+};
+const deal = { ...proposal, pool: '1' };
+const dealOnLedger = { payer: LEDGER.treasuryAccount, deal: '9', pool: '1' };
+const { recipientAccount: payeeAccount } = payout;
+const termsOnLedger = {
+  ...onLedger,
+  ...terms,
+  resource: '2',
+  payer: LEDGER.treasuryAccount,
+  payee: payeeAccount,
+  amount: '5',
+};
 const paid = { ...onLedger, resource: '2', recipient: '5', amount: '5' };
+
+const BALLOT = { seat: '2', place: '8', period: '3', random: '77', choice: 'payee', pay: '1' };
+const PAID = {
+  appellant: '5',
+  toPayer: '3',
+  toPayee: '4',
+  toAppellant: '0',
+};
 
 /** Each action's message, and the fields its ledger action must then have. */
 const ACTIONS: Record<
   KnomosisSignedActionType,
-  { message: Record<string, string>; signed: Record<string, string> }
+  { message: Record<string, string>; signed: Record<string, string | boolean> }
 > = {
   treasury_deposit: {
     message: { treasuryId: UUID2, asset: 'USDC', amount: '10000000' },
@@ -101,6 +130,44 @@ const ACTIONS: Record<
   steward_rotation: {
     message: { ...proposal, ...officers },
     signed: { ...onLedger, ...officers },
+  },
+  deal_proposal: { message: { ...proposal, ...payout, ...terms }, signed: termsOnLedger },
+  deal_opening: { message: { ...proposal, ...payout, ...terms }, signed: termsOnLedger },
+  deal_accept: { message: deal, signed: dealOnLedger },
+  deal_offer: {
+    message: {
+      ...deal,
+      payeeShare: '3',
+      file: `0x${'aa'.repeat(32)}`,
+      asset: 'USDC',
+      deposit: '3',
+    },
+    signed: {
+      ...dealOnLedger,
+      payeeShare: '3',
+      file: `0x${'aa'.repeat(32)}`,
+      resource: '2',
+      deposit: '3',
+    },
+  },
+  deal_ballot: {
+    message: { ...deal, ...BALLOT, onAppeal: 'true', asset: 'USDC' },
+    signed: { ...dealOnLedger, ...BALLOT, onAppeal: true, resource: '2' },
+  },
+  deal_appeal: {
+    message: { ...deal, asset: 'USDC', bond: '7' },
+    signed: { ...dealOnLedger, resource: '2', bond: '7' },
+  },
+  deal_close: {
+    message: {
+      ...deal,
+      recipient: ADDR,
+      recipientAccount: '5',
+      appellantAddress: ADDR,
+      asset: 'USDC',
+      ...PAID,
+    },
+    signed: { ...dealOnLedger, resource: '2', payee: '5', ...PAID },
   },
 };
 
@@ -201,10 +268,11 @@ describe('transaction preview derivation (WS-L.2.6a/b/c)', () => {
       wallet_address_truncated: truncateForDisplay(ADDR),
       public_visibility_disclosure: PUBLIC_VISIBILITY_DISCLOSURE,
     });
-    expect(Object.fromEntries(preview.signed_fields.map((f) => [f.name, f.value]))).toEqual({
-      ...signable(actionType).message,
-      relayOnly: 'false',
-    });
+    expect(Object.fromEntries(preview.signed_fields.map((f) => [f.name, f.value]))).toEqual(
+      Object.fromEntries(
+        Object.entries(signable(actionType).message).map(([name, value]) => [name, String(value)]),
+      ),
+    );
     for (const { label, name } of preview.signed_fields) expect(label, name).not.toBe(name);
   });
 
@@ -274,6 +342,17 @@ describe('no-custody sweep (WS-L DoD #13)', () => {
           Object.keys(shape).some((k) => /seed|private[_-]?key|mnemonic|passphrase/i.test(k)),
         ).toBe(false);
       }
+    }
+  });
+});
+
+describe('the number schemas', () => {
+  it('refuse what is not a number instead of throwing', () => {
+    for (const schema of [uint256StringSchema, uint64StringSchema]) {
+      for (const value of ['x', '', '-1', '1.5', '9'.repeat(78)]) {
+        expect(schema.safeParse(value).success).toBe(false);
+      }
+      expect(schema.safeParse('7').success).toBe(true);
     }
   });
 });

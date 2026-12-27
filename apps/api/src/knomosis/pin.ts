@@ -22,6 +22,7 @@ import rawPinConfig from './pin.config.json' with { type: 'json' };
 const lowercaseAddress = z.string().regex(/^0x[0-9a-f]{40}$/);
 const hash32 = z.string().regex(/^0x[0-9a-f]{64}$/);
 const ledgerDeploymentId = z.string().regex(/^([0-9a-f]{2}){1,64}$/);
+const minorUnits = z.string().regex(/^[1-9]\d{0,37}$/);
 const commitHash = z.string().regex(/^[0-9a-f]{40}$/);
 
 const SENTINEL_COMMIT = '0'.repeat(40);
@@ -43,6 +44,17 @@ export const pinnedDeploymentSchema = z
       z.string().regex(/^[A-Z0-9-]{1,32}$/),
       z.string().regex(/^(0|[1-9]\d{0,19})$/),
     ),
+    /** The pool whose jurors decide the disputes of this deployment's rooms.
+     *  Licio's registrar opens and keeps it; the amounts are in minor units. */
+    jury_pool: z
+      .object({
+        number: z.string().regex(/^[1-9]\d{0,18}$/),
+        largest_deal: minorUnits,
+        most_open: minorUnits,
+        /** The least a juror is paid for a vote. */
+        min_juror_pay: minorUnits,
+      })
+      .strict(),
     l1_bridge_address: lowercaseAddress,
     runtime_endpoint_ref: z.string().min(1).max(128),
     contract_manifest_hash: hash32,

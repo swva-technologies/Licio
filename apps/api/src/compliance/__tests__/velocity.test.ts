@@ -6,7 +6,7 @@
 // rejection, and the fraudRisk composition (region overrides, velocity case,
 // the high-value `elevated` trigger, counter-outage `unavailable`).
 
-import { featureCellForAction, reviewSubjectForAction } from '@licio/shared';
+import { featureCellForAction, isFundTransfer, reviewSubjectForAction } from '@licio/shared';
 import { describe, expect, it } from 'vitest';
 import { InMemoryPwattConfigStore } from '../../events/stores.js';
 import { transitionCase } from '../cases.js';
@@ -55,12 +55,22 @@ describe('the compliance mapping SSOT (WS-N.1.1c)', () => {
     expect(featureCellForAction('proposal_vote', 'testnet')).toBe('governance');
   });
 
+  it('screens every step of a held grant that moves money', () => {
+    for (const step of ['deal_offer', 'deal_appeal', 'deal_ballot'] as const) {
+      expect(isFundTransfer(step)).toBe(true);
+      expect(featureCellForAction(step, 'capped_production')).toBe('treasury_operations');
+      expect(reviewSubjectForAction(step, actor)).toEqual({ kind: 'user', ref: USER });
+    }
+    expect(isFundTransfer('deal_accept')).toBe(false);
+  });
+
   it('real-funds deployments split pay-in from treasury operations', () => {
     for (const environment of ['capped_production', 'mature_production'] as const) {
       expect(featureCellForAction('treasury_deposit', environment)).toBe('production_payments');
       expect(featureCellForAction('bounty_contribution', environment)).toBe('production_payments');
       expect(featureCellForAction('grant_payout', environment)).toBe('treasury_operations');
       expect(featureCellForAction('charter_update', environment)).toBe('governance');
+      expect(featureCellForAction('deal_accept', environment)).toBe('governance');
       expect(featureCellForAction('payout_proposal', environment)).toBe('governance');
     }
   });

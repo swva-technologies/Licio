@@ -74,6 +74,7 @@ const PRODUCTION_PROPOSAL = {
   expected_deliverable: 'Report.',
   law_pack_version_id: null,
   opened_elsewhere: false,
+  held: false,
   state: 'voting',
   vote: {
     approve: '3',

@@ -21,10 +21,12 @@ import { Route as RoomsRouteImport } from './routes/rooms'
 import { Route as StyleguideRouteImport } from './routes/styleguide'
 import { Route as SubmitRouteImport } from './routes/submit'
 import { Route as SupportRouteImport } from './routes/support'
+import { Route as DealsProposalIdRouteImport } from './routes/deals.$proposalId'
 import { Route as DevSimulatorRouteImport } from './routes/dev.simulator'
 import { Route as PrivateIndexRouteImport } from './routes/private.index'
 import { Route as PrivateMigrateRouteImport } from './routes/private.migrate'
 import { Route as PrivateRoomIdRouteImport } from './routes/private_.$roomId'
+import { Route as ProfileJuryRouteImport } from './routes/profile_.jury'
 import { Route as ProfileModeRouteImport } from './routes/profile_.mode'
 import { Route as ProfileNoticesRouteImport } from './routes/profile_.notices'
 import { Route as ProfileOfflineRouteImport } from './routes/profile_.offline'
@@ -92,6 +94,11 @@ const SupportRoute = SupportRouteImport.update({
   path: '/support',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DealsProposalIdRoute = DealsProposalIdRouteImport.update({
+  id: '/deals/$proposalId',
+  path: '/deals/$proposalId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DevSimulatorRoute = DevSimulatorRouteImport.update({
   id: '/dev/simulator',
   path: '/dev/simulator',
@@ -110,6 +117,11 @@ const PrivateMigrateRoute = PrivateMigrateRouteImport.update({
 const PrivateRoomIdRoute = PrivateRoomIdRouteImport.update({
   id: '/private_/$roomId',
   path: '/private/$roomId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProfileJuryRoute = ProfileJuryRouteImport.update({
+  id: '/profile_/jury',
+  path: '/profile/jury',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProfileModeRoute = ProfileModeRouteImport.update({
@@ -205,9 +217,11 @@ export interface FileRoutesByFullPath {
   '/styleguide': typeof StyleguideRoute
   '/submit': typeof SubmitRoute
   '/support': typeof SupportRoute
+  '/deals/$proposalId': typeof DealsProposalIdRoute
   '/dev/simulator': typeof DevSimulatorRoute
   '/private/migrate': typeof PrivateMigrateRoute
   '/private/$roomId': typeof PrivateRoomIdRoute
+  '/profile/jury': typeof ProfileJuryRoute
   '/profile/mode': typeof ProfileModeRoute
   '/profile/notices': typeof ProfileNoticesRoute
   '/profile/offline': typeof ProfileOfflineRoute
@@ -236,9 +250,11 @@ export interface FileRoutesByTo {
   '/styleguide': typeof StyleguideRoute
   '/submit': typeof SubmitRoute
   '/support': typeof SupportRoute
+  '/deals/$proposalId': typeof DealsProposalIdRoute
   '/dev/simulator': typeof DevSimulatorRoute
   '/private/migrate': typeof PrivateMigrateRoute
   '/private/$roomId': typeof PrivateRoomIdRoute
+  '/profile/jury': typeof ProfileJuryRoute
   '/profile/mode': typeof ProfileModeRoute
   '/profile/notices': typeof ProfileNoticesRoute
   '/profile/offline': typeof ProfileOfflineRoute
@@ -269,9 +285,11 @@ export interface FileRoutesById {
   '/styleguide': typeof StyleguideRoute
   '/submit': typeof SubmitRoute
   '/support': typeof SupportRoute
+  '/deals/$proposalId': typeof DealsProposalIdRoute
   '/dev/simulator': typeof DevSimulatorRoute
   '/private/migrate': typeof PrivateMigrateRoute
   '/private_/$roomId': typeof PrivateRoomIdRoute
+  '/profile_/jury': typeof ProfileJuryRoute
   '/profile_/mode': typeof ProfileModeRoute
   '/profile_/notices': typeof ProfileNoticesRoute
   '/profile_/offline': typeof ProfileOfflineRoute
@@ -303,9 +321,11 @@ export interface FileRouteTypes {
     | '/styleguide'
     | '/submit'
     | '/support'
+    | '/deals/$proposalId'
     | '/dev/simulator'
     | '/private/migrate'
     | '/private/$roomId'
+    | '/profile/jury'
     | '/profile/mode'
     | '/profile/notices'
     | '/profile/offline'
@@ -334,9 +354,11 @@ export interface FileRouteTypes {
     | '/styleguide'
     | '/submit'
     | '/support'
+    | '/deals/$proposalId'
     | '/dev/simulator'
     | '/private/migrate'
     | '/private/$roomId'
+    | '/profile/jury'
     | '/profile/mode'
     | '/profile/notices'
     | '/profile/offline'
@@ -366,9 +388,11 @@ export interface FileRouteTypes {
     | '/styleguide'
     | '/submit'
     | '/support'
+    | '/deals/$proposalId'
     | '/dev/simulator'
     | '/private/migrate'
     | '/private_/$roomId'
+    | '/profile_/jury'
     | '/profile_/mode'
     | '/profile_/notices'
     | '/profile_/offline'
@@ -399,8 +423,10 @@ export interface RootRouteChildren {
   StyleguideRoute: typeof StyleguideRoute
   SubmitRoute: typeof SubmitRoute
   SupportRoute: typeof SupportRoute
+  DealsProposalIdRoute: typeof DealsProposalIdRoute
   DevSimulatorRoute: typeof DevSimulatorRoute
   PrivateRoomIdRoute: typeof PrivateRoomIdRoute
+  ProfileJuryRoute: typeof ProfileJuryRoute
   ProfileModeRoute: typeof ProfileModeRoute
   ProfileNoticesRoute: typeof ProfileNoticesRoute
   ProfileOfflineRoute: typeof ProfileOfflineRoute
@@ -490,6 +516,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SupportRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/deals/$proposalId': {
+      id: '/deals/$proposalId'
+      path: '/deals/$proposalId'
+      fullPath: '/deals/$proposalId'
+      preLoaderRoute: typeof DealsProposalIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dev/simulator': {
       id: '/dev/simulator'
       path: '/dev/simulator'
@@ -516,6 +549,13 @@ declare module '@tanstack/react-router' {
       path: '/private/$roomId'
       fullPath: '/private/$roomId'
       preLoaderRoute: typeof PrivateRoomIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/profile_/jury': {
+      id: '/profile_/jury'
+      path: '/profile/jury'
+      fullPath: '/profile/jury'
+      preLoaderRoute: typeof ProfileJuryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/profile_/mode': {
@@ -669,8 +709,10 @@ const rootRouteChildren: RootRouteChildren = {
   StyleguideRoute: StyleguideRoute,
   SubmitRoute: SubmitRoute,
   SupportRoute: SupportRoute,
+  DealsProposalIdRoute: DealsProposalIdRoute,
   DevSimulatorRoute: DevSimulatorRoute,
   PrivateRoomIdRoute: PrivateRoomIdRoute,
+  ProfileJuryRoute: ProfileJuryRoute,
   ProfileModeRoute: ProfileModeRoute,
   ProfileNoticesRoute: ProfileNoticesRoute,
   ProfileOfflineRoute: ProfileOfflineRoute,

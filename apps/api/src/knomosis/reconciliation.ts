@@ -14,6 +14,7 @@
 
 import { decCompare } from '@licio/governance';
 import type { KnomosisGateway } from './gateway.js';
+import { movedAmount } from './moved-amount.js';
 import { pinnedDeployment } from './pin.js';
 import type { RoomTreasuryPort } from './ports.js';
 import type {
@@ -135,7 +136,7 @@ export async function reconcileDeployment(
       severity:
         decision.outcome === 'mismatch'
           ? classifyDivergence(
-              record.signedAction.message['amount'] ?? '0',
+              movedAmount(record.actionType, record.signedAction.message) ?? '0',
               deps.config().divergenceCriticalThresholdMinorUnits,
             )
           : null,

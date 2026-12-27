@@ -265,10 +265,12 @@ import { assertProductionParity } from './lib/parity-guard.js';
 import { isTierUniqueViolation, TIER_COLLISION_RETRIES } from './lib/pg-errors.js';
 import { pgNoticeLogLevel } from './lib/pg-notices.js';
 import {
+  getPreferences,
   getVapidConfig,
   sendBodylessWakeToUser,
   setPushStateStore,
   subscriptionsForUser,
+  wakeUnlessSuppressed,
 } from './lib/push-service.js';
 import { setReplyNotificationStore } from './lib/reply-notifications.js';
 import { setUserSettingsStore } from './lib/user-settings.js';
@@ -333,6 +335,7 @@ import {
 } from './telemetry/drizzle-telemetry-stores.js';
 import { startTelemetryScheduler, TELEMETRY_SCHEDULER_INTERVAL_MS } from './telemetry/scheduler.js';
 import { createInMemoryTelemetryServices, setTelemetryServices } from './telemetry/service.js';
+import { eraseTreasuryData, exportTreasuryData } from './treasury/data-rights.js';
 import { createDrizzleTreasuryStores } from './treasury/drizzle-treasury-stores.js';
 import { buildWsmReadinessChecklistPort } from './treasury/readiness.js';
 import { loadRegistrar } from './treasury/registrar.js';
@@ -341,6 +344,7 @@ import {
   buildRoomTreasuryPort,
   buildTreasuryObligationsPort,
   createInMemoryTreasuryServices,
+  getTreasuryServices,
   setTreasuryServices,
 } from './treasury/services.js';
 import { buildMembershipFactsPort } from './treasury/voters.js';
@@ -1550,22 +1554,14 @@ if (env.REDIS_URL !== undefined && sharedRedis) {
 // WS-L data-rights: fold the financial wallet footprint into the WS-D DSAR
 // export + hard-deletion lifecycle (truncated address only on export; wallets +
 // actions + signatures + private receipts purged on account deletion).
-identityServices.exportFinancialWallets = (userId) =>
-  exportFinancialWalletData(knomosisServices, userId);
+identityServices.exportFinancialWallets = async (userId) => ({
+  ...(await exportFinancialWalletData(knomosisServices, userId)),
+  ...(await exportTreasuryData(getTreasuryServices(), userId)),
+});
 identityServices.purgeFinancialWallets = async (userId) => {
   await purgeFinancialWalletData(knomosisServices, userId);
-  // WS-M: the tombstoned users row never fires payment_intent's SET NULL —
-  // scrub the intent owner explicitly (room financial history survives the
-  // erasure ownerless, exactly like the FK intended) (W12).  Lazy lookup:
-  // the treasury container is wired later in this boot.
-  const { getTreasuryServices, treasuryServicesConfigured } = await import(
-    './treasury/services.js'
-  );
-  if (treasuryServicesConfigured()) {
-    await getTreasuryServices().intents.anonymizeUser(userId);
-    // The registrar takes the account off the rooms' voter lists.
-    await getTreasuryServices().voters.withdrawUser(userId);
-  }
+  // The container is wired later in this boot, and before it serves anything.
+  await eraseTreasuryData(getTreasuryServices(), userId);
 };
 // The WS-U governance stores are SHARED with the law-pack port below.
 const governanceStores = db ? createDrizzleGovernanceStores(db) : createInMemoryGovernanceStores();
@@ -2218,6 +2214,12 @@ const treasuryServices = createInMemoryTreasuryServices({
 if (db) {
   Object.assign(treasuryServices, createDrizzleTreasuryStores(db));
 }
+if (alertVapidConfig !== null) {
+  treasuryServices.notifyUser = async (userId) => {
+    await wakeUnlessSuppressed(userId, alertVapidConfig, await getPreferences(userId));
+  };
+}
+treasuryServices.shortenCaseFile = (input) => getGovernanceService().shortenCaseFile(input);
 setTreasuryServices(treasuryServices);
 // The WS-L.4.1g checklist port now consumes the REAL WS-M.1.2 evaluators
 // (charter + elected seat/appeals + treasury policy + safety attestation),

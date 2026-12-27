@@ -18,6 +18,7 @@ import {
   type ProposalBudget,
   type RoomActionType,
 } from '@licio/shared';
+import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useT } from '../../i18n/index.js';
 import { ApiClientError } from '../../lib/api.js';
@@ -31,6 +32,7 @@ import {
 import { isProductionProposal, isSimTreasury } from '../../lib/treasury-api.js';
 import { Badge } from '../ui/Badge/index.js';
 import { Button } from '../ui/Button/index.js';
+import { Checkbox } from '../ui/Checkbox/index.js';
 import { EmptyState } from '../ui/EmptyState/index.js';
 import { ErrorState } from '../ui/ErrorState/index.js';
 import { Input } from '../ui/Input/index.js';
@@ -88,7 +90,11 @@ const STATE_LABEL: Readonly<Record<ProductionProposalState, string>> = {
 };
 
 /** Each type's two actions on the ledger: open its vote, and enact it. */
-function ledgerActions(type: string): { open: RoomActionType; enact: RoomActionType } {
+function ledgerActions(
+  type: string,
+  held: boolean,
+): { open: RoomActionType; enact: RoomActionType } {
+  if (held) return { open: 'deal_proposal', enact: 'deal_opening' };
   if (SPEND_TYPES.has(type)) return { open: 'payout_proposal', enact: 'grant_payout' };
   if (type === 'steward_rotation') {
     return { open: 'officers_proposal', enact: 'steward_rotation' };
@@ -176,7 +182,7 @@ function LedgerActions({
   const t = useT();
   const action = useRoomAction(room);
   const { state } = proposal;
-  const { open, enact } = ledgerActions(proposal.proposal_type);
+  const { open, enact } = ledgerActions(proposal.proposal_type, proposal.held);
   const start = (type: RoomActionType, choice?: (typeof LEDGER_VOTE_CHOICES)[number]) =>
     action.start(type, {
       proposalId: proposal.proposal_id,
@@ -268,6 +274,21 @@ function ProductionProposalCard({
             amount: proposal.requested_amount,
             asset: proposal.asset,
           })}
+        </p>
+      ) : null}
+      {proposal.held ? (
+        <p className="text-sm">
+          {t('room.proposals.held', 'The ledger holds the money until the work is delivered.')}{' '}
+          {/* A deal in a token that Licio does not know has no page. */}
+          {proposal.asset !== null ? (
+            <Link
+              to="/deals/$proposalId"
+              params={{ proposalId: proposal.proposal_id }}
+              className="underline"
+            >
+              {t('room.proposals.held.link', 'Terms and progress')}
+            </Link>
+          ) : null}
         </p>
       ) : null}
       {proposal.opened_elsewhere ? (
@@ -403,6 +424,9 @@ function CreateProposalForm({
   const [asset, setAsset] = useState('');
   const [recipient, setRecipient] = useState('');
   const [coi, setCoi] = useState('');
+  const [held, setHeld] = useState(false);
+  const [deliverBy, setDeliverBy] = useState('');
+  const [fallbackShare, setFallbackShare] = useState('');
   const [lawPackId, setLawPackId] = useState('');
   const [steward, setSteward] = useState('');
   const [charterSections, setCharterSections] = useState<Record<string, string>>({});
@@ -410,6 +434,8 @@ function CreateProposalForm({
   const spend = SPEND_TYPES.has(proposalType);
   const needsLawPack = LAW_PACK_TYPES.has(proposalType);
   const isCharter = proposalType === 'charter_update';
+  /** Only a real room has a ledger that can hold the money. */
+  const holds = !simulated && spend && held;
   /** Only a real room has an officer on the ledger to name. */
   const needsSteward = !simulated && proposalType === 'steward_rotation';
 
@@ -422,6 +448,12 @@ function CreateProposalForm({
     };
     if (needsLawPack) action['law_pack_id'] = lawPackId.trim();
     if (isCharter) action['sections'] = charterSections;
+    if (holds) {
+      action['held'] = {
+        deliver_by: new Date(deliverBy).toISOString(),
+        fallback_share: fallbackShare.trim(),
+      };
+    }
     if (needsSteward) action['steward'] = steward.trim();
     return action;
   }
@@ -466,6 +498,9 @@ function CreateProposalForm({
       setAsset('');
       setRecipient('');
       setCoi('');
+      setHeld(false);
+      setDeliverBy('');
+      setFallbackShare('');
       setLawPackId('');
       setSteward('');
       setCharterSections({});
@@ -485,6 +520,7 @@ function CreateProposalForm({
     risk.trim() !== '' &&
     deliverable.trim() !== '' &&
     (!needsLawPack || lawPackId.trim() !== '') &&
+    (!holds || (deliverBy !== '' && /^\d+$/.test(fallbackShare.trim()))) &&
     (!needsSteward || steward.trim() !== '') &&
     (!isCharter ||
       CHARTER_SECTIONS.every((section) => (charterSections[section] ?? '').trim().length >= 20));
@@ -582,6 +618,41 @@ function CreateProposalForm({
             maxLength={2000}
             required
           />
+          {simulated ? null : (
+            <Checkbox
+              label={t(
+                'room.proposals.create.held',
+                'Hold the money until the work is delivered. If the room and the payee then disagree, three drawn jurors decide.',
+              )}
+              checked={held}
+              onCheckedChange={setHeld}
+            />
+          )}
+          {holds ? (
+            <>
+              <Input
+                label={t('room.proposals.create.deliverBy', 'Delivered and checked by')}
+                type="datetime-local"
+                value={deliverBy}
+                onChange={(event) => setDeliverBy(event.target.value)}
+                required
+              />
+              <Input
+                label={t(
+                  'room.proposals.create.fallback',
+                  'What the payee gets if nobody objects or decides by then (minor units)',
+                )}
+                value={fallbackShare}
+                onChange={(event) => setFallbackShare(event.target.value)}
+                inputMode="numeric"
+                helperText={t(
+                  'room.proposals.create.fallback.help',
+                  'It also holds if a jury does not meet. The treasury sets aside about a tenth more as a deposit for a jury, and gets it back if there is none or the room wins.',
+                )}
+                required
+              />
+            </>
+          ) : null}
         </>
       ) : null}
       {needsSteward ? (

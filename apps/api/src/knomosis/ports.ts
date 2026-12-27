@@ -20,7 +20,9 @@
 import {
   type CryptoFeatureCell,
   type KnomosisReasonCode,
+  LEDGER_SIDES,
   LEDGER_VOTE_CHOICES,
+  type LedgerSide,
   type LedgerVoteChoice,
   type ReviewSubject,
   type RoomActionType,
@@ -216,7 +218,10 @@ export interface RoomLedgerPort {
     /** The wallet that signs. */
     actor: string;
     proposalId: string | null;
-    choice: LedgerVoteChoice | null;
+    /** A voter's ballot, or a juror's. */
+    choice: LedgerVoteChoice | LedgerSide | null;
+    /** For an offer: what the payee would get. */
+    payeeShare: string | null;
     exitAddress: string | null;
   }): Promise<RoomActionDraft>;
   /** Take in an event of the ledger's log; taking one in twice changes nothing. */
@@ -250,7 +255,8 @@ export async function roomActionObjection(
     actionType,
     actor: signed['actor'] ?? '',
     proposalId: signed['proposalId'] ?? null,
-    choice: LEDGER_VOTE_CHOICES.find((known) => known === choice) ?? null,
+    choice: [...LEDGER_VOTE_CHOICES, ...LEDGER_SIDES].find((known) => known === choice) ?? null,
+    payeeShare: signed['payeeShare'] ?? null,
     exitAddress: signed['exitAddress'] ?? null,
   });
   if (!draft.ok) return draft;

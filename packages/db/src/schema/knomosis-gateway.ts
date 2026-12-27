@@ -138,6 +138,13 @@ export const knomosisActionTypeEnum = knomosisSchema.enum('knomosis_action_type'
   'grant_payout',
   'charter_update',
   'steward_rotation',
+  'deal_proposal',
+  'deal_opening',
+  'deal_accept',
+  'deal_offer',
+  'deal_ballot',
+  'deal_appeal',
+  'deal_close',
 ]);
 
 export const submissionStateEnum = knomosisSchema.enum('knomosis_submission_state', [
@@ -350,6 +357,9 @@ export const governanceProposals = knomosisSchema.table(
     ledgerNumber: numeric('ledger_number', { precision: 20, scale: 0 }),
     /** What it does if it passes, in the ledger's own form (`room-events.ts`). */
     ledgerEffect: jsonb('ledger_effect'),
+    /** What closing a held grant paid; null until then. */
+    ledgerResult: jsonb('ledger_result'),
+    ledgerResultAt: instant('ledger_result_at'),
   },
   (t) => [
     index('governance_proposal_room_idx').on(t.roomId, t.createdAt),

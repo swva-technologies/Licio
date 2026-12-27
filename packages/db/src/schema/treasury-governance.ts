@@ -310,6 +310,67 @@ export const roomVoters = knomosisSchema.table(
 export type RoomVoterRow = typeof roomVoters.$inferSelect;
 
 // ---------------------------------------------------------------------------
+// Deals and juries: what the ledger does not hold.
+// ---------------------------------------------------------------------------
+
+/** What each side of a held grant writes for the jurors.  Until its offer names
+ *  one, a side can have several versions. */
+export const dealFiles = knomosisSchema.table(
+  'deal_file',
+  {
+    proposalId: uuid('proposal_id')
+      .notNull()
+      .references(() => governanceProposals.proposalId, { onDelete: 'cascade' }),
+    side: text('side').$type<'payer' | 'payee'>().notNull(),
+    /** Null once the account is erased, and the text with it. */
+    authorUserId: uuid('author_user_id').references(() => users.userId, { onDelete: 'set null' }),
+    body: text('body').notNull(),
+    /** What the side's offer on the ledger names. */
+    fileHash: text('file_hash').notNull(),
+    /** Shortened by a machine for the jurors. */
+    summary: text('summary'),
+    /** Has the offer been made?  The file is fixed from then on. */
+    filed: boolean('filed').notNull().default(false),
+    updatedAt: instant('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'deal_file_pk', columns: [t.proposalId, t.side, t.fileHash] }),
+    uniqueIndex('deal_file_filed_uq').on(t.proposalId, t.side).where(sql`${t.filed}`),
+    check('deal_file_side_check', sql`${t.side} IN ('payer', 'payee')`),
+  ],
+);
+export type DealFileRow = typeof dealFiles.$inferSelect;
+
+/** The people Licio's registrar keeps in a deployment's pool of jurors. */
+export const jurors = knomosisSchema.table(
+  'juror',
+  {
+    jurorId: uuid('juror_id').primaryKey().defaultRandom(),
+    deploymentId: uuid('deployment_id').notNull(),
+    /** Null once the account is erased: the registrar still ends the place. */
+    userId: uuid('user_id').references(() => users.userId, { onDelete: 'set null' }),
+    walletAccountId: uuid('wallet_account_id').references(() => walletAccounts.walletAccountId, {
+      onDelete: 'set null',
+    }),
+    /** The wallet's account on the ledger. */
+    actorId: text('actor_id').notNull(),
+    /** Does the person ask to be a juror? */
+    wanted: boolean('wanted').notNull(),
+    /** The place in the pool the registrar asked for; the ledger knows whose it is. */
+    place: text('place'),
+    /** The open cases this juror was told of. */
+    toldOf: jsonb('told_of').$type<string[]>().notNull().default([]),
+    updatedAt: instant('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('juror_actor_uq').on(t.deploymentId, t.actorId),
+    // One person, one place.
+    uniqueIndex('juror_user_uq').on(t.deploymentId, t.userId).where(sql`${t.wanted}`),
+  ],
+);
+export type JurorRow = typeof jurors.$inferSelect;
+
+// ---------------------------------------------------------------------------
 // GovernanceChallenge (WS-M.4.3a).
 // ---------------------------------------------------------------------------
 

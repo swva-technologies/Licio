@@ -183,7 +183,8 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
 });
 
 describe('HttpKnomosisGateway', () => {
-  const INFO = { contractVersion: '0.14.64', deploymentId: 'aa' };
+  // The stack names its ledger with the `0x` of the deployment's manifest.
+  const INFO = { contractVersion: '0.14.64', deploymentId: '0xAA' };
   type Call = { path: string; init: RequestInit | undefined };
 
   /** A client of a gateway that answers `/v1/info` with `info` and the rest with `answer`. */
@@ -273,7 +274,7 @@ describe('HttpKnomosisGateway', () => {
     const limits = client(json({ turn: '80', maxCharge: '115220', lastTurn: '90' }));
     expect(await limits.gw.getLimits()).toEqual({
       kind: 'ok',
-      value: { maxCharge: '115220', lastTurn: '90' },
+      value: { turn: '80', maxCharge: '115220', lastTurn: '90' },
     });
     const unknown = client(json({ title: 'Limits Unavailable' }, 503));
     expect(await unknown.gw.getLimits()).toMatchObject({ kind: 'unavailable' });

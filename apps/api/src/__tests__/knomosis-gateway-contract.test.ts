@@ -101,6 +101,24 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
     expect(await client().getRoom('9')).toEqual({ kind: 'missing' });
   });
 
+  it('reads a deal, its jury and the pool that the jurors come from', async () => {
+    expect(await client().getDeal('2', '0')).toMatchObject({
+      value: {
+        terms: { payee: '4', amount: 60n, fallbackShare: 60n, pool: '1' },
+        accepted: false,
+        payeeOffer: null,
+        closing: null,
+        payeeGivesUp: { toPayer: 66n },
+      },
+    });
+    expect(await client().getJury('2', '0')).toEqual({ kind: 'missing' });
+    expect(await client().getDeal('2', '9')).toEqual({ kind: 'missing' });
+    expect(await client().getJuryPool('1')).toMatchObject({ value: { keeper: '2', places: 1n } });
+    expect(await client().getJuryPlace('1', '0')).toMatchObject({
+      value: { juror: '4', left: null },
+    });
+  });
+
   it('pages through the events, whose payloads the ingest can read', async () => {
     const events: GatewayEvent[] = [];
     let cursor: string | null = null;

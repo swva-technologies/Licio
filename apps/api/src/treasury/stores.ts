@@ -15,12 +15,14 @@
 // EMULATE the database's unique indexes so tests exercise identical semantics):
 //  - one payment intent per (user, room, idempotency key);
 //  - one asked-for voter per (room, member), one row per (room, account);
+//  - one asked-for juror per (deployment, person), one row per account there;
 //  - one treasury per room; globally unique treasury addresses;
 //  - one charter version number per room.
 
 import { PAYMENT_INTENT_TIMED_STATES } from '@licio/governance';
 import type {
   CharterSections,
+  LedgerSide,
   PauseFlags,
   PaymentIntentState,
   PaymentTargetType,
@@ -28,7 +30,7 @@ import type {
   ProposalChallengeType,
   ReconciliationSnapshotResult,
 } from '@licio/shared';
-import { PAYMENT_INTENT_RESTING_STATES } from '@licio/shared';
+import { LEDGER_SIDES, PAYMENT_INTENT_RESTING_STATES } from '@licio/shared';
 import type { GovernanceAuditStore, GovernanceProposalStore } from '../knomosis/stores.js';
 import { type InMemoryRollback, mapRollback } from '../lib/in-memory-rollback.js';
 
@@ -374,6 +376,82 @@ export interface ActionBudgetStore {
     record: ActionBudgetRecord,
     expectedUpdatedAt: string | null,
   ): Promise<ActionBudgetRecord | null>;
+  clear(): Promise<void>;
+}
+
+/** What one side of a held grant writes for the jurors. */
+export interface DealFileRecord {
+  proposalId: string;
+  side: LedgerSide;
+  /** Null once the account is erased, and the text empty. */
+  authorUserId: string | null;
+  body: string;
+  /** What the side's offer on the ledger names. */
+  fileHash: string;
+  /** Shortened by a machine for the jurors. */
+  summary: string | null;
+  /** Has the offer been made?  The file is fixed from then on. */
+  filed: boolean;
+  updatedAt: string;
+}
+
+/** The versions of a side's file that are kept until its offer names one. */
+export const DEAL_FILE_VERSIONS = 8;
+
+/** An offer may be on its way to the ledger while its side writes on, so a new
+ *  text does not replace the one before it: the offer decides which one stays. */
+export interface DealFileStore {
+  /** Write a side's file; null once the offer is made. */
+  save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null>;
+  /** One file for each side: the one its offer named, else the newest. */
+  list(proposalId: string): Promise<DealFileRecord[]>;
+  /** The ledger has the offer that names this file, so the side's others go;
+   *  false if there is no such file. */
+  markFiled(proposalId: string, side: LedgerSide, fileHash: string): Promise<boolean>;
+  /** Shorten the file that a side's offer named. */
+  setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void>;
+  listByAuthor(userId: string): Promise<DealFileRecord[]>;
+  /** Erase the text of everything this account wrote. */
+  eraseAuthor(userId: string): Promise<number>;
+  clear(): Promise<void>;
+}
+
+/** Somebody who asked to be a juror. */
+export interface JurorRecord {
+  jurorId: string;
+  deploymentId: string;
+  /** Null once the account is erased. */
+  userId: string | null;
+  walletAccountId: string | null;
+  /** The wallet's account on the ledger. */
+  actorId: string;
+  /** Does the person ask to be a juror? */
+  wanted: boolean;
+  /** The place in the pool the registrar asked for; the ledger knows whose it is. */
+  place: string | null;
+  /** The open cases this juror was told of. */
+  toldOf: string[];
+  updatedAt: string;
+}
+
+export interface JurorStore {
+  /** Ask for a place.  Null when the account is asked for by somebody else, or
+   *  this person is a juror with another wallet. */
+  request(record: JurorRecord): Promise<JurorRecord | null>;
+  /** The person's rows: the one that is asked for first, then those that are
+   *  ending, whose accounts may still have cases to decide. */
+  listByUser(deploymentId: string, userId: string): Promise<JurorRecord[]>;
+  listAll(deploymentId: string): Promise<JurorRecord[]>;
+  /** Take the person's wish back. */
+  withdraw(deploymentId: string, userId: string, updatedAt: string): Promise<void>;
+  /** The same everywhere, and forget whose the accounts are (erasure). */
+  withdrawUser(userId: string, updatedAt: string): Promise<number>;
+  /** Take a place for a row that is still wanted and has the place `from`; false
+   *  when somebody left, or another sweep was first. */
+  claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean>;
+  setToldOf(jurorId: string, cases: string[]): Promise<void>;
+  /** Remove a row that nobody asks for any more. */
+  delete(jurorId: string): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -885,6 +963,136 @@ export class InMemoryActionBudgetStore implements ActionBudgetStore, InMemoryRol
     }
     this.#rows.set(key, clone(record));
     return clone(record);
+  }
+
+  async clear(): Promise<void> {
+    this.#rows.clear();
+  }
+}
+
+export class InMemoryDealFileStore implements DealFileStore {
+  #rows: DealFileRecord[] = [];
+
+  /** A side's versions: the filed one first, then the newest. */
+  #of(proposalId: string, side: LedgerSide): DealFileRecord[] {
+    return this.#rows
+      .filter((r) => r.proposalId === proposalId && r.side === side)
+      .sort((a, b) => Number(b.filed) - Number(a.filed) || b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null> {
+    const versions = this.#of(record.proposalId, record.side);
+    if (versions[0]?.filed === true) return null;
+    const row = { ...record, summary: null, filed: false };
+    const others = versions.filter((r) => r.fileHash !== record.fileHash);
+    const gone = new Set([
+      ...versions.filter((r) => r.fileHash === record.fileHash),
+      ...others.slice(DEAL_FILE_VERSIONS - 1),
+    ]);
+    this.#rows = [...this.#rows.filter((r) => !gone.has(r)), row];
+    return clone(row);
+  }
+
+  async list(proposalId: string): Promise<DealFileRecord[]> {
+    return LEDGER_SIDES.flatMap((side) => this.#of(proposalId, side).slice(0, 1)).map(clone);
+  }
+
+  async markFiled(proposalId: string, side: LedgerSide, fileHash: string): Promise<boolean> {
+    const versions = this.#of(proposalId, side);
+    const row = versions.find((r) => r.fileHash === fileHash);
+    if (row === undefined) return false;
+    row.filed = true;
+    this.#rows = this.#rows.filter((r) => r === row || !versions.includes(r));
+    return true;
+  }
+
+  async setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void> {
+    const row = this.#of(proposalId, side).find((r) => r.filed);
+    // An erased text stays erased.
+    if (row !== undefined && row.authorUserId !== null) row.summary = summary;
+  }
+
+  async listByAuthor(userId: string): Promise<DealFileRecord[]> {
+    return this.#rows.filter((r) => r.authorUserId === userId).map(clone);
+  }
+
+  async eraseAuthor(userId: string): Promise<number> {
+    const rows = this.#rows.filter((r) => r.authorUserId === userId);
+    for (const row of rows) {
+      row.authorUserId = null;
+      row.body = '';
+      row.summary = null;
+    }
+    return rows.length;
+  }
+
+  async clear(): Promise<void> {
+    this.#rows = [];
+  }
+}
+
+export class InMemoryJurorStore implements JurorStore {
+  readonly #rows = new Map<string, JurorRecord>();
+
+  #in(deploymentId: string): JurorRecord[] {
+    return [...this.#rows.values()].filter((r) => r.deploymentId === deploymentId);
+  }
+
+  async request(record: JurorRecord): Promise<JurorRecord | null> {
+    const rows = this.#in(record.deploymentId);
+    const same = rows.find((r) => r.actorId === record.actorId);
+    if (same?.wanted && same.userId !== record.userId) return null;
+    if (rows.some((r) => r !== same && r.wanted && r.userId === record.userId)) return null;
+    const { jurorId, place, toldOf } = same ?? record;
+    const row = { ...record, jurorId, place, toldOf, wanted: true };
+    this.#rows.set(jurorId, row);
+    return clone(row);
+  }
+
+  async listByUser(deploymentId: string, userId: string): Promise<JurorRecord[]> {
+    return this.#in(deploymentId)
+      .filter((r) => r.userId === userId)
+      .sort((a, b) => Number(b.wanted) - Number(a.wanted))
+      .map(clone);
+  }
+
+  async listAll(deploymentId: string): Promise<JurorRecord[]> {
+    return this.#in(deploymentId).map(clone);
+  }
+
+  async withdraw(deploymentId: string, userId: string, updatedAt: string): Promise<void> {
+    for (const row of this.#in(deploymentId)) {
+      if (row.userId !== userId || !row.wanted) continue;
+      row.wanted = false;
+      row.updatedAt = updatedAt;
+    }
+  }
+
+  async withdrawUser(userId: string, updatedAt: string): Promise<number> {
+    const rows = [...this.#rows.values()].filter((r) => r.userId === userId);
+    for (const row of rows) {
+      row.userId = null;
+      row.walletAccountId = null;
+      row.wanted = false;
+      row.updatedAt = updatedAt;
+    }
+    return rows.length;
+  }
+
+  async claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean> {
+    const row = this.#rows.get(jurorId);
+    if (row === undefined || !row.wanted || row.place !== from) return false;
+    row.place = place;
+    return true;
+  }
+
+  async setToldOf(jurorId: string, cases: string[]): Promise<void> {
+    const row = this.#rows.get(jurorId);
+    if (row !== undefined) row.toldOf = [...cases];
+  }
+
+  async delete(jurorId: string): Promise<void> {
+    if (this.#rows.get(jurorId)?.wanted === false) this.#rows.delete(jurorId);
   }
 
   async clear(): Promise<void> {

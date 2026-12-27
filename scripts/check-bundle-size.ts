@@ -61,6 +61,11 @@ const DIST_DIR = resolve(import.meta.dirname, '..', 'apps', 'web', 'dist');
 // who reaches it again should read this block, see what spent the room, and make
 // the same judgement rather than nudge the constant.
 //
+// 504 KiB, +24 KiB again, for held grants and juries (JL.5, 2026-12-27): the main
+// branch stood at 479 KiB, and the page of a held grant, the juror's page and the
+// texts of seven new wallet actions brought it to 487.6.  Both pages are chunks of
+// their own, so nobody loads them who does not open them.
+//
 // THE INITIAL-PAYLOAD BUDGET IS DELIBERATELY UNTOUCHED at 216 KiB.  That is the
 // one that governs first paint, it is the SPEC §6.10 figure, and it sits at
 // 214.5 KiB — the total budget bounds what a session downloads across
@@ -80,7 +85,7 @@ const DIST_DIR = resolve(import.meta.dirname, '..', 'apps', 'web', 'dist');
 // TRACKED DEBT, not a new baseline: recover the bytes and restore 216 KiB under
 // docs/planning/04-pwa-client.md WS-C.5.1 "Tracked debt".
 const INITIAL_JS_BUDGET_BYTES = 224 * 1024;
-const TOTAL_JS_BUDGET_BYTES = 480 * 1024;
+const TOTAL_JS_BUDGET_BYTES = 504 * 1024;
 const CSS_BUDGET_BYTES = 50 * 1024;
 
 // WS-S.2.1 / WS-R — the optional DECENTRALIZATION planes are large and lazily

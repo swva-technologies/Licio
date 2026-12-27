@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// What a proposal does on the ledger if it passes (GL.7): a payout, a new
-// charter or new officers.  Worked out from Licio's own record when the proposal
+// What a proposal does on the ledger if it passes (GL.7): a payout, a payout that
+// is held until the work is delivered, a new charter or new officers.  Worked out from Licio's own record when the proposal
 // is made and again when its vote is opened, so that nobody is asked to vote on
 // an effect the text no longer describes.
 
-import { type LawPack, lawPackSchema, PAYOUT_CATEGORY } from '@licio/governance';
-import { charterSectionsSchema, hexAddressSchema } from '@licio/shared';
+import { createHash } from 'node:crypto';
+import {
+  type LawPack,
+  LEDGER_TURN_SECONDS,
+  lawPackSchema,
+  PAYOUT_CATEGORY,
+} from '@licio/governance';
+import {
+  charterSectionsSchema,
+  heldGrantSchema,
+  hexAddressSchema,
+  ledgerTreasuryAccount,
+} from '@licio/shared';
 import type { GatewayAccount, KnomosisGateway } from '../knomosis/gateway.js';
+import type { GatewayDealTerms } from '../knomosis/gateway-schemas.js';
 import { pinnedDeployment } from '../knomosis/pin.js';
-import type { LedgerEffect } from '../knomosis/room-events.js';
+import { canonicalText, type LedgerEffect } from '../knomosis/room-events.js';
 import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import { charterContentHash } from './charter.js';
 import { type LedgerCharterDeps, ledgerCharterOf } from './ledger-charter.js';
-import { ledgerAway } from './payout-limits.js';
+import { ledgerAway, payableAt } from './payout-limits.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { Registrar } from './registrar.js';
 import type { TreasuryRecord } from './stores.js';
@@ -21,6 +33,7 @@ import type { TreasuryRecord } from './stores.js';
 export interface LedgerEffectDeps extends LedgerCharterDeps {
   registrar: Registrar;
   gateway: () => KnomosisGateway | null;
+  now: () => number;
 }
 
 /** The ledger account a wallet signs for, or why there is none. */
@@ -43,8 +56,22 @@ export async function ledgerAccountOf(
 
 type EffectSource = Pick<
   GovernanceProposalRecord,
-  'roomId' | 'proposalType' | 'requestedAmount' | 'asset' | 'recipientRef' | 'requestedAction'
+  | 'roomId'
+  | 'proposalType'
+  | 'title'
+  | 'plainLanguageSummary'
+  | 'expectedDeliverable'
+  | 'requestedAmount'
+  | 'asset'
+  | 'recipientRef'
+  | 'requestedAction'
+  | 'ledgerEffect'
+  | 'deliberationEndsAt'
 >;
+
+/** Whether a payout proposal asks for its money to be held first. */
+export const isHeld = (proposal: Pick<EffectSource, 'requestedAction'>): boolean =>
+  proposal.requestedAction['held'] !== undefined;
 
 export async function ledgerEffectOf(
   deps: LedgerEffectDeps,
@@ -62,6 +89,13 @@ export async function ledgerEffectOf(
     const payee = await ledgerAccountOf(gateway, recipientRef);
     if (!payee.ok) return payee;
     const recipient = payee.account.actorId;
+    if (isHeld(proposal)) {
+      return heldEffect(deps, treasury, proposal, {
+        resource,
+        payee: recipient,
+        amount: BigInt(requestedAmount),
+      });
+    }
     return {
       ok: true,
       effect: { kind: 'payout', resource, recipient, amount: BigInt(requestedAmount) },
@@ -100,6 +134,85 @@ export async function ledgerEffectOf(
     );
   }
   return { ok: true, effect: { kind: 'charter', charter } };
+}
+
+/** The hash of what was agreed, which the deal carries on the ledger. */
+export const agreementHash = (
+  proposal: Pick<EffectSource, 'title' | 'plainLanguageSummary' | 'expectedDeliverable'>,
+): string => {
+  const { title, plainLanguageSummary: summary, expectedDeliverable: deliverable } = proposal;
+  const text = canonicalText({ title, summary, deliverable });
+  return `0x${createHash('sha256').update(text, 'utf8').digest('hex')}`;
+};
+
+/** The time the payee needs at least, between the money being set aside and the
+ *  time for objections ending: to accept the grant, and for the room to look. */
+const LEAST_RUNNING_MS = 86_400_000;
+
+async function heldEffect(
+  deps: LedgerEffectDeps,
+  treasury: TreasuryRecord,
+  proposal: EffectSource,
+  paid: Pick<GatewayDealTerms, 'resource' | 'payee' | 'amount'>,
+): Promise<TreasuryGovernanceError | { ok: true; effect: LedgerEffect }> {
+  const held = heldGrantSchema.safeParse(proposal.requestedAction['held']);
+  const fixed = pinnedDeployment(treasury.deploymentId)?.jury_pool;
+  if (!held.success || fixed === undefined) {
+    return tgErr(400, 'held_terms_invalid', 'Say when it is delivered and what is paid by then.');
+  }
+  const { amount, payee } = paid;
+  const fallbackShare = BigInt(held.data.fallback_share);
+  if (fallbackShare > amount) {
+    return tgErr(400, 'held_terms_invalid', 'The payee cannot get more than the grant.');
+  }
+  const minJurorPay = BigInt(fixed.min_juror_pay);
+  if (3n * minJurorPay > amount) {
+    return tgErr(409, 'held_too_small', 'The grant is too small to pay jurors from.');
+  }
+  const gateway = deps.gateway();
+  const [room, pool, limits, keeper] = await Promise.all([
+    gateway?.getRoom(treasury.ledgerRoom),
+    gateway?.getJuryPool(fixed.number),
+    gateway?.getLimits(),
+    deps.registrar.account(),
+  ]);
+  if (room?.kind !== 'ok' || limits?.kind !== 'ok' || !pool || pool.kind === 'unavailable') {
+    return ledgerAway();
+  }
+  if (pool.kind === 'missing' || pool.value.keeper !== keeper) {
+    return tgErr(409, 'no_jury_pool', 'There is no pool of jurors on this ledger yet.');
+  }
+  if (amount > pool.value.largestDeal) {
+    return tgErr(409, 'held_too_large', 'The pool of jurors takes no grant of this size.');
+  }
+  const { steward, charter } = room.value;
+  if (steward === payee) {
+    return tgErr(409, 'held_with_steward', 'The steward acts for the room, so cannot be paid.');
+  }
+  // The turn is worked out once: the ledger's own clock may not agree with ours
+  // to the turn when the vote is opened.
+  const before = proposal.ledgerEffect?.['terms'] as { contestBefore?: string } | undefined;
+  const { turn } = limits.value;
+  const wait = (Date.parse(held.data.deliver_by) - deps.now()) / 1000 / LEDGER_TURN_SECONDS;
+  const contestBefore =
+    before?.contestBefore === undefined
+      ? BigInt(turn) + BigInt(Math.ceil(wait))
+      : BigInt(before.contestBefore);
+  const opened = Math.max(deps.now(), Date.parse(proposal.deliberationEndsAt ?? '') || 0);
+  if (Date.parse(held.data.deliver_by) < payableAt(charter.payoutRule, opened) + LEAST_RUNNING_MS) {
+    return tgErr(409, 'held_too_soon', 'The vote would not be over a day before that date.');
+  }
+  const terms: GatewayDealTerms = {
+    agreement: agreementHash(proposal),
+    ...paid,
+    payer: ledgerTreasuryAccount(treasury.ledgerRoom),
+    agent: steward,
+    pool: fixed.number,
+    fallbackShare,
+    contestBefore,
+    minJurorPay,
+  };
+  return { ok: true, effect: { kind: 'deal', terms } };
 }
 
 /** The new text, or the new pack, of a charter proposal. */

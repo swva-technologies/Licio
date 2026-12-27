@@ -13,7 +13,7 @@
 //               one asks the steward to cancel the proposal on the ledger.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { LEDGER_TURN_SECONDS, type LedgerVoteRule, PAYOUT_CATEGORY } from '@licio/governance';
+import { PAYOUT_CATEGORY } from '@licio/governance';
 import {
   charterSectionsSchema,
   type GovernanceMode,
@@ -33,11 +33,13 @@ import { chargeRoomActionBudget, NO_BUDGET_RULES, PROPOSAL_SUBMISSION } from './
 import { readabilityProblems } from './charter.js';
 import { activeLawPack, lawPackRealAssetFailure } from './law-packs.js';
 import { type LedgerEffectDeps, ledgerEffectOf } from './ledger-effect.js';
-import { ledgerAway, type PayoutLimitDeps, payoutObjection } from './payout-limits.js';
+import { ledgerAway, type PayoutLimitDeps, payableAt, payoutObjection } from './payout-limits.js';
+import { takenBy } from './payouts-made.js';
 import { assertGovernanceWritable, type TreasuryGovernanceError, tgErr } from './profile.js';
 import { classifyProposalTarget } from './prohibited-targets.js';
-import { ownsWallet, proposalStanding } from './proposal-standing.js';
+import { proposalStanding } from './proposal-standing.js';
 import type { ActionBudgetStore, ChallengeRecord, ChallengeStore, TreasuryUnit } from './stores.js';
+import { ownsWallet } from './wallets.js';
 
 export interface ProposalDeps extends LedgerEffectDeps, PayoutLimitDeps {
   challenges: ChallengeStore;
@@ -98,14 +100,6 @@ export function deterministicProposalId(roomId: string, userId: string, key: str
 /** A number for a proposal in its ledger room.  Drawn at random: the ledger
  *  gives a number to whoever uses it first. */
 export const newLedgerNumber = (): string => (randomBytes(8).readBigUInt64BE() >> 1n).toString();
-
-/** The earliest a payout could be paid whose vote opens at `opensAt` under this
- *  rule, which is the one the ledger holds for the room.  The ledger counts
- *  whole turns and the one the vote opens in as the first of them, however late
- *  in it that is, so up to a turn less may pass. */
-export function payableAt({ window, delay }: LedgerVoteRule, opensAt: number): number {
-  return opensAt + Number(window + delay - 1n) * LEDGER_TURN_SECONDS * 1000;
-}
 
 // ---------------------------------------------------------------------------
 // Create + publish (WS-M.4.1a/b/c + 4.2a)
@@ -244,6 +238,20 @@ export async function createProductionProposal(
 
   const nowMs = deps.now();
   const deliberationEnds = nowMs + deps.wsmProposalConfig().wsmDeliberationSeconds * 1000;
+  const draft = {
+    roomId: input.roomId,
+    proposalType,
+    title: input.create.title,
+    plainLanguageSummary: input.create.plain_language_summary,
+    requestedAmount: amount,
+    asset,
+    recipientRef: recipient,
+    requestedAction: input.create.requested_action,
+    expectedDeliverable: input.create.expected_deliverable,
+    deliberationEndsAt: new Date(deliberationEnds).toISOString(),
+  };
+  const effect = await ledgerEffectOf(deps, treasury, draft);
+  if (!effect.ok) return effect;
   // Spend preflight (WS-M.4.1c): the caps, the balance and the recipient.
   if (category !== null && amount !== null && asset !== null && recipient !== null) {
     const room = await deps.gateway()?.getRoom(treasury.ledgerRoom);
@@ -252,7 +260,7 @@ export async function createProductionProposal(
       proposalId,
       category,
       asset,
-      amount,
+      amount: takenBy(effect.effect),
       payableAt: payableAt(room.value.charter.payoutRule, deliberationEnds),
     });
     if (objection !== null) return objection;
@@ -269,30 +277,12 @@ export async function createProductionProposal(
       return tgErr(503, 'screening_unavailable', 'Recipient screening is unavailable.');
     }
   }
-  const effect = await ledgerEffectOf(deps, treasury, {
-    roomId: input.roomId,
-    proposalType,
-    requestedAmount: amount,
-    asset,
-    recipientRef: recipient,
-    requestedAction: input.create.requested_action,
-  });
-  if (!effect.ok) return effect;
-
   const record: GovernanceProposalRecord = {
+    ...draft,
     proposalId,
-    roomId: input.roomId,
     proposerUserId: input.userId,
-    proposalType,
-    title: input.create.title,
-    plainLanguageSummary: input.create.plain_language_summary,
-    requestedAmount: amount,
-    asset,
-    recipientRef: recipient,
     conflictDisclosures: input.create.conflict_disclosures,
     riskAssessment: input.create.risk_assessment,
-    requestedAction: input.create.requested_action,
-    expectedDeliverable: input.create.expected_deliverable,
     preflightState: 'passed',
     votingState: 'deliberation',
     challengeState: 'none',
@@ -303,7 +293,6 @@ export async function createProductionProposal(
     executedAt: null,
     executionClaimedAt: null,
     lawPackVersionId: active.record.lawPackId,
-    deliberationEndsAt: new Date(deliberationEnds).toISOString(),
     ledgerNumber: newLedgerNumber(),
     ledgerEffect: plain(effect.effect),
   };

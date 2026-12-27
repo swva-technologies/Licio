@@ -115,12 +115,7 @@ import { readSessionToken, validateSession } from '../identity/sessions.js';
 import { getIngestionServices } from '../ingestion/services.js';
 import type { ThreadShellRecord } from '../ingestion/stores.js';
 import { makeMediaUrlMinter, verifyMediaToken } from '../lib/media-urls.js';
-import {
-  getPreferences,
-  getVapidConfig,
-  sendBodylessWakeToUser,
-  suppressionReason,
-} from '../lib/push-service.js';
+import { getPreferences, getVapidConfig, wakeUnlessSuppressed } from '../lib/push-service.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { replyNotifications } from '../lib/reply-notifications.js';
 import { zValidator } from '../lib/validate.js';
@@ -808,17 +803,13 @@ export function createForumRoutes() {
                     });
                     const prefs = await getPreferences(recipientUserId);
                     const vapid = getVapidConfig();
-                    const minuteOfDay = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
-                    if (
-                      notification &&
-                      prefs.reply_notifications &&
-                      suppressionReason(prefs, {
-                        topic: story.roomId ?? undefined,
-                        minuteOfDay,
-                      }) === null &&
-                      vapid
-                    ) {
-                      await sendBodylessWakeToUser(recipientUserId, vapid);
+                    if (notification && prefs.reply_notifications && vapid) {
+                      await wakeUnlessSuppressed(
+                        recipientUserId,
+                        vapid,
+                        prefs,
+                        story.roomId ?? undefined,
+                      );
                     }
                   })(),
                 );

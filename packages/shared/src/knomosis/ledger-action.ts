@@ -28,19 +28,26 @@ const SIGNATURE_BYTES = 65;
  * How a field is written: `u64` a tagged 8-byte integer, `amount` a tagged
  * 32-byte integer, `bytes` a tagged, length-prefixed string, `address` such a
  * string of 20 bytes, and `cbe` a value that is already encoded and is copied
- * as it stands.  A `bool` and a `choice` are small `u64`s that a wallet shows
- * as true or false and as a word.
+ * as it stands.  A `bool`, a `choice` and a `side` are small `u64`s that a
+ * wallet shows as true or false and as a word.
  */
-type LedgerFieldType = 'u64' | 'amount' | 'bytes' | 'address' | 'cbe' | 'bool' | 'choice';
+type LedgerFieldType = 'u64' | 'amount' | 'bytes' | 'address' | 'cbe' | 'bool' | 'choice' | 'side';
 
 /** What a ballot says, in the order the ledger numbers it. */
 export const LEDGER_VOTE_CHOICES = ['approve', 'reject', 'abstain'] as const;
 export type LedgerVoteChoice = (typeof LEDGER_VOTE_CHOICES)[number];
 
+/** The two sides of a deal, in the order the ledger numbers them. */
+export const LEDGER_SIDES = ['payer', 'payee'] as const;
+export type LedgerSide = (typeof LEDGER_SIDES)[number];
+
+/** The words of the two types that are one. */
+const WORDS = { choice: LEDGER_VOTE_CHOICES, side: LEDGER_SIDES } as const;
+
 interface LedgerActionLayout {
   readonly tag: number;
   readonly fields: readonly (readonly [name: string, type: LedgerFieldType])[];
-  /** A room proposal carries one of three effects.  Each is its own kind here,
+  /** A room proposal carries one of four effects.  Each is its own kind here,
    *  as each is its own form in the wallet; on the wire they share a tag, and
    *  the effect's number stands after the room and the proposal. */
   readonly effect?: number;
@@ -77,6 +84,22 @@ const officers = [
   ['steward', 'u64'],
 ] as const;
 const payout = [resource, recipient, amount] as const;
+const payer = ['payer', 'u64'] as const;
+const pool = ['pool', 'u64'] as const;
+const terms = [
+  ['agreement', 'bytes'],
+  resource,
+  payer,
+  ['agent', 'u64'],
+  ['payee', 'u64'],
+  pool,
+  amount,
+  ['fallbackShare', 'amount'],
+  ['contestBefore', 'u64'],
+  ['minJurorPay', 'amount'],
+] as const;
+/** A deal's name, which its payer is half of, and its jury pool. */
+const deal = [payer, ['deal', 'u64'], pool] as const;
 
 /** Every kind the ledger defines.  Missing tags are permanent holes: the ledger
  *  never reuses one. */
@@ -113,15 +136,52 @@ export const LEDGER_ACTION_LAYOUTS = {
   proposeCharter: { tag: 28, effect: 0, fields: [room, proposal, ...charter] },
   proposeOfficers: { tag: 28, effect: 1, fields: [room, proposal, ...officers] },
   proposePayout: { tag: 28, effect: 2, fields: [room, proposal, ...payout] },
+  proposeDeal: { tag: 28, effect: 3, fields: [room, proposal, ...terms] },
   castVote: { tag: 29, fields: [room, proposal, ['choice', 'choice']] },
   cancelProposal: { tag: 30, fields: [room, proposal] },
   enactCharter: { tag: 31, effect: 0, fields: [room, proposal, ...charter] },
   enactOfficers: { tag: 31, effect: 1, fields: [room, proposal, ...officers] },
   enactPayout: { tag: 31, effect: 2, fields: [room, proposal, ...payout] },
+  enactDeal: { tag: 31, effect: 3, fields: [room, proposal, ...terms] },
   swapOrder: { tag: 33, fields: [round, fromResource, amount, ['minAmountOut', 'amount']] },
   swapSettle: {
     tag: 34,
     fields: [round, fromResource, ['account', 'u64'], ['amountOut', 'amount']],
+  },
+  openPool: { tag: 35, fields: [pool, ['largestDeal', 'amount'], ['mostOpen', 'amount']] },
+  setPlace: { tag: 36, fields: [pool, ['place', 'u64'], ['juror', 'u64']] },
+  openDeal: { tag: 37, fields: [['deal', 'u64'], ...terms] },
+  acceptDeal: { tag: 38, fields: deal },
+  offerSplit: {
+    tag: 39,
+    fields: [...deal, ['payeeShare', 'amount'], ['file', 'bytes'], resource, ['deposit', 'amount']],
+  },
+  castBallot: {
+    tag: 40,
+    fields: [
+      ...deal,
+      ['onAppeal', 'bool'],
+      ['seat', 'u64'],
+      ['place', 'u64'],
+      ['period', 'u64'],
+      ['random', 'u64'],
+      ['choice', 'side'],
+      resource,
+      ['pay', 'amount'],
+    ],
+  },
+  appealRuling: { tag: 41, fields: [...deal, resource, ['bond', 'amount']] },
+  closeDeal: {
+    tag: 42,
+    fields: [
+      ...deal,
+      resource,
+      ['payee', 'u64'],
+      ['appellant', 'u64'],
+      ['toPayer', 'amount'],
+      ['toPayee', 'amount'],
+      ['toAppellant', 'amount'],
+    ],
   },
 } as const satisfies Record<string, LedgerActionLayout>;
 
@@ -132,8 +192,8 @@ type FieldValue<T extends LedgerFieldType> = T extends 'u64' | 'amount'
   ? bigint
   : T extends 'bool'
     ? boolean
-    : T extends 'choice'
-      ? LedgerVoteChoice
+    : T extends keyof typeof WORDS
+      ? (typeof WORDS)[T][number]
       : Uint8Array;
 
 /** One ledger action: its kind, and exactly the fields that kind has. */
@@ -187,7 +247,9 @@ function pushField(out: number[], type: LedgerFieldType, value: FieldValue<Ledge
   } else if (typeof value === 'boolean') {
     pushInteger(out, CBE_TAG_UINT, value ? 1n : 0n, 8);
   } else if (typeof value === 'string') {
-    pushInteger(out, CBE_TAG_UINT, BigInt(LEDGER_VOTE_CHOICES.indexOf(value)), 8);
+    // A word of the other type is -1, which no integer field takes.
+    const words: readonly string[] = type === 'side' ? WORDS.side : WORDS.choice;
+    pushInteger(out, CBE_TAG_UINT, BigInt(words.indexOf(value)), 8);
   } else if (type === 'cbe') {
     out.push(...value);
   } else if (type === 'address' && value.length !== 20) {
@@ -236,6 +298,7 @@ const EIP712_TYPES = {
   cbe: 'bytes',
   bool: 'bool',
   choice: 'string',
+  side: 'string',
 } as const satisfies Record<LedgerFieldType, string>;
 
 /** The members every type ends with. */
@@ -312,10 +375,11 @@ function parseField(type: LedgerFieldType, value: string | boolean): FieldValue<
     return value;
   }
   if (typeof value !== 'string') throw new TypeError('a ledger field is a string');
-  if (type === 'choice') {
-    const choice = LEDGER_VOTE_CHOICES.find((word) => word === value);
-    if (choice === undefined) throw new RangeError(`"${value}" is not a vote`);
-    return choice;
+  if (type === 'choice' || type === 'side') {
+    const words: readonly (LedgerVoteChoice | LedgerSide)[] = WORDS[type];
+    const known = words.find((word) => word === value);
+    if (known === undefined) throw new RangeError(`"${value}" is not a ${type}`);
+    return known;
   }
   if (type === 'u64' || type === 'amount') {
     if (!/^(0|[1-9]\d*)$/.test(value)) throw new RangeError(`"${value}" is not an integer`);

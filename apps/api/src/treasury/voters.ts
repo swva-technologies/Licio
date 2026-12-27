@@ -13,15 +13,16 @@ import type { VoterRegistration } from '@licio/shared';
 import type { ForumServices } from '../forum/services.js';
 import type { GovernanceEligibilityDenial } from '../governance/eligibility.js';
 import type { IdentityServices } from '../identity/services.js';
-import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
 import type { RoomGovernancePort } from '../knomosis/preflight.js';
 import type { KnomosisServices } from '../knomosis/services.js';
-import type { FinancialWalletRecord, FinancialWalletStore } from '../knomosis/stores.js';
+import type { FinancialWalletRecord } from '../knomosis/stores.js';
 import { activeLawPack, type LawPackDeps } from './law-packs.js';
+import { ledgerAccountOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { Registrar } from './registrar.js';
 import type { RoomVoterRecord, RoomVoterStore } from './stores.js';
+import { activeWallet, keepsAccount, type WalletDeps, walletFor } from './wallets.js';
 
 /** What the law pack's rules ask about a member.  Null facts are unknown. */
 export interface MemberFacts {
@@ -62,16 +63,14 @@ export function buildMembershipFactsPort(
 const daysSince = (now: number, then: number): number =>
   Math.max(0, Math.floor((now - then) / 86_400_000));
 
-export interface VoterDeps extends LawPackDeps {
+export interface VoterDeps extends LawPackDeps, WalletDeps {
   voters: RoomVoterStore;
-  wallets: FinancialWalletStore;
   rooms: RoomGovernancePort;
   membership: MembershipFactsPort;
   registrar: Registrar;
   /** The platform's own bar for taking part in governance; null when met. */
   governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
   gateway: () => KnomosisGateway | null;
-  masterSecret: string;
   alert: (event: string, meta: Record<string, unknown>) => void;
 }
 
@@ -109,11 +108,6 @@ async function roomObjection(
   return decision.eligible ? null : decision.reason;
 }
 
-const activeWallet = async (deps: VoterDeps, id: string | null, userId: string) => {
-  const wallet = id === null ? null : await deps.wallets.getById(id);
-  return wallet?.userId === userId && wallet.unlinkState === 'active' ? wallet : null;
-};
-
 function stateOf(row: RoomVoterRecord | null): VoterRegistration['state'] {
   if (row?.wanted) return row.member ? 'registered' : 'registering';
   return row?.member ? 'leaving' : 'none';
@@ -142,25 +136,15 @@ export async function registerVoter(
   if ((await deps.treasuries.getByRoom(roomId)) === null) {
     return tgErr(409, 'no_treasury', 'The room is not open on the ledger yet.');
   }
-  const wallet = await activeWallet(deps, input.walletAccountId, userId);
-  const address = hashFinancialWalletAddress(deps.masterSecret, input.actor.toLowerCase());
-  if (wallet === null || wallet.addressHashHex !== address) {
+  const wallet = await walletFor(deps, input);
+  if (wallet === null) {
     return tgErr(403, 'wallet_not_active', 'The selected wallet is not active.');
   }
   const objection = await voterObjection(deps, roomId, userId, wallet);
   if (objection !== null) return tgErr(403, 'voter_ineligible', objection);
-  const account = await deps.gateway()?.getAccountByAddress(input.actor);
-  if (account === undefined || account.kind === 'unavailable') {
-    return tgErr(503, 'gateway_unavailable', 'The Knomosis ledger is not available.');
-  }
-  // An account can have replaced its key: this wallet could then not vote.
-  if (
-    account.kind === 'missing' ||
-    account.value.signerAddress?.toLowerCase() !== input.actor.toLowerCase()
-  ) {
-    return tgErr(409, 'ledger_account_missing', 'This wallet has no account on the ledger yet.');
-  }
-  const { actorId } = account.value;
+  const account = await ledgerAccountOf(deps.gateway(), input.actor);
+  if (!account.ok) return account;
+  const { actorId } = account.account;
   const current = await deps.voters.getByUser(roomId, userId);
   const switching = current !== null && current.actorId !== actorId;
   const row = switching
@@ -219,7 +203,7 @@ async function admitted(deps: VoterDeps, row: RoomVoterRecord): Promise<boolean>
   // has lost its vote on everything that was open.
   if (denial?.code === 'eligibility_unavailable') throw new Error(denial.message);
   if (denial !== null) return false;
-  const wallet = await activeWallet(deps, row.walletAccountId, row.userId);
+  const wallet = await keepsAccount(deps, row, row.userId);
   return wallet !== null && (await roomObjection(deps, row.roomId, row.userId, wallet)) === null;
 }
 

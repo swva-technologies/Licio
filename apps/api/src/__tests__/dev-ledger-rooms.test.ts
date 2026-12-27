@@ -3,8 +3,9 @@
 // The in-memory ledger's rooms refuse what Knomosis's `RoomAction.apply`
 // refuses (`LegalKernel/Governance/Action.lean`), one guard at a time.
 
-import type { LedgerAction } from '@licio/shared';
+import { type LedgerAction, ledgerTreasuryAccount } from '@licio/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { DevLedgerDeals } from '../knomosis/dev-ledger-deals.js';
 import { DevLedgerRooms, runningClock } from '../knomosis/dev-ledger-rooms.js';
 
 const REGISTRAR = '1';
@@ -59,7 +60,7 @@ const act = (signer: string, action: RoomAction, canPay = true) =>
   rooms.apply(signer, action, () => canPay);
 
 beforeEach(() => {
-  rooms = new DevLedgerRooms();
+  rooms = new DevLedgerRooms(new DevLedgerDeals());
   expect(act(ALICE, open)).toBeNull();
   expect(act(REGISTRAR, admit(ALICE))).toBeNull();
   expect(act(REGISTRAR, admit(BOB))).toBeNull();
@@ -69,7 +70,10 @@ beforeEach(() => {
 describe('DevLedgerRooms', () => {
   it('runs on the clock when it is given one', () => {
     let now = 1_000;
-    const ledger = new DevLedgerRooms(runningClock(() => now));
+    const ledger = new DevLedgerRooms(
+      new DevLedgerDeals(),
+      runningClock(() => now),
+    );
     expect(ledger.turn).toBe(1n);
     now += 359_999;
     expect(ledger.turn).toBe(1n);
@@ -119,10 +123,9 @@ describe('DevLedgerRooms', () => {
     expect(act('99', { ...enact, amount: 6n })).toBe('another effect than was voted');
     expect(act('99', enact, false)).toBe('insufficient balance');
     expect(act('99', enact)).toEqual({
-      kind: 'payout',
+      from: ledgerTreasuryAccount(`${room}`),
       resource: '2',
-      recipient: '11',
-      amount: 5n,
+      credits: [{ recipient: '11', amount: 5n }],
     });
     expect(act('99', enact)).toBe('not enactable');
     expect(act('99', { ...enact, proposal: 1n })).toBe('no such proposal');

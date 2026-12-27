@@ -36,7 +36,7 @@ import {
   voterRegisterRequestSchema,
   voterRegistrationResponseSchema,
 } from '@licio/shared';
-import { type Context, Hono } from 'hono';
+import { Hono } from 'hono';
 import { z } from 'zod';
 import { createCase } from '../compliance/cases.js';
 import { disclosureGate } from '../compliance/disclosures.js';
@@ -85,7 +85,6 @@ import {
   ensureProfile,
   setGovernanceFreeze,
   setGovernancePause,
-  type TreasuryGovernanceError,
 } from '../treasury/profile.js';
 import { fileChallenge, resolveChallenge } from '../treasury/proposals.js';
 import { recordReadinessAttestation } from '../treasury/readiness.js';
@@ -93,40 +92,10 @@ import { draftRoomAction } from '../treasury/room-ledger.js';
 import { getTreasuryServices } from '../treasury/services.js';
 import { createTreasury, treasuryDashboard } from '../treasury/treasury.js';
 import { registerVoter, voterRegistration, withdrawVoter } from '../treasury/voters.js';
+import { deny, flagGate, notFound, tgError } from './treasury-responses.js';
 
 const log = createLogger();
-const deny = (code: string, message: string) => ({ error: { code, message } });
-const notFound = { error: { code: 'not_found', message: 'Resource not found' } };
-
 const roomParam = zValidator('param', z.object({ roomId: uuidSchema }));
-
-/**
- * Answer a `TreasuryGovernanceError` on the wire.
- *
- * `c` is a real Hono `Context` and the status is passed through unchanged.  It
- * used to be typed `{ json: (body: unknown, status: never) => Response }` with
- * `error.status as never`, which type-checked by making the status parameter
- * uninhabited — so for the ~21 error branches that route through here, the RPC
- * client learned nothing about the body OR the status, and `deny`'s shape was
- * unchecked at every one.  `TreasuryGovernanceError['status']` is already the
- * narrow union `400 | 403 | 404 | 409 | 422 | 503`; every member is a
- * `ContentfulStatusCode`, so nothing needed asserting.
- */
-function tgError(c: Context<AuthEnv>, error: TreasuryGovernanceError) {
-  return c.json(deny(error.code, error.message), error.status);
-}
-
-/** Governance surfaces need the governance flag; fund movement needs crypto. */
-function flagGate(kind: 'governance' | 'crypto'): { code: string; message: string } | null {
-  const config = getKnomosisServices().config();
-  if (!config.governanceEnabled) {
-    return { code: 'governance_disabled', message: 'Governance is not enabled.' };
-  }
-  if (kind === 'crypto' && !config.cryptoEnabled) {
-    return { code: 'crypto_disabled', message: 'Crypto features are disabled.' };
-  }
-  return null;
-}
 
 export function createTreasuryGovernanceRoutes() {
   return (
@@ -939,6 +908,7 @@ export function createTreasuryGovernanceRoutes() {
             actor: body.actor,
             proposalId: body.proposal_id,
             choice: body.choice,
+            payeeShare: null,
             exitAddress: body.exit_address,
           });
           if (!draft.ok) return c.json(deny(draft.code, draft.message), 409);

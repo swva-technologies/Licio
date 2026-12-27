@@ -34,6 +34,9 @@ vi.mock('../../lib/queries.js', () => ({
   useCreateSimProposalMutation: () => ({ mutateAsync: mockCreateSim, isPending: false }),
   useFileChallengeMutation: () => ({ mutateAsync: mockChallenge, isPending: false }),
 }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children: React.ReactNode }) => <a href="/deals/p1">{children}</a>,
+}));
 vi.mock('./VoterRegistration.js', () => ({ VoterRegistrationCard: () => null }));
 
 const mockDraft = vi.fn();
@@ -77,6 +80,7 @@ const PRODUCTION_PROPOSAL = {
   expected_deliverable: 'A survey report.',
   law_pack_version_id: null,
   opened_elsewhere: false,
+  held: false,
   state: 'voting' as const,
   vote: {
     approve: '3',
@@ -295,6 +299,55 @@ describe('ProposalsPanel (WS-M.4)', () => {
           requested_action: { kind: 'grant' },
           idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
         }),
+      ),
+    );
+  });
+
+  it('proposes a grant whose money is held until the work is delivered', async () => {
+    mockProposals.mockReturnValue({ isLoading: false, data: { proposals: [], budget: null } });
+    mockCreate.mockResolvedValue(PRODUCTION_PROPOSAL);
+    const { container } = render(<ProposalsPanel roomId="r1" joined isRoomSteward={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /open a proposal/i }));
+    const fill = (label: RegExp, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fill(/^title/i, 'Fund the river survey');
+    fill(/plain-language summary/i, 'Pay a hydrologist.');
+    fill(/risk assessment/i, 'Low.');
+    fill(/expected deliverable/i, 'A report.');
+    fill(/amount \(minor units\)/i, '1000000');
+    fill(/^asset/i, 'USDC');
+    fill(/recipient’s wallet address/i, PRODUCTION_PROPOSAL.recipient_ref);
+    fill(/conflict-of-interest/i, 'None.');
+    fireEvent.click(screen.getByRole('checkbox', { name: /hold the money/i }));
+    const open = screen.getByRole('button', { name: /^open proposal$/i });
+    expect(open).toHaveAttribute('aria-disabled', 'true');
+    fill(/delivered and checked by/i, '2026-09-01T12:00');
+    fill(/what the payee gets/i, '900000');
+    expect(await checkA11y(container)).toHaveNoViolations();
+    fireEvent.click(open);
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requested_action: {
+            kind: 'grant',
+            held: {
+              deliver_by: new Date('2026-09-01T12:00').toISOString(),
+              fallback_share: '900000',
+            },
+          },
+        }),
+      ),
+    );
+  });
+
+  it('opens a held grant as a deal, and links to it', async () => {
+    show({ held: true, state: 'ready', vote: null });
+    expect(screen.getByRole('link', { name: 'Terms and progress' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /open the vote/i }));
+    await waitFor(() =>
+      expect(mockDraft).toHaveBeenCalledExactlyOnceWith(
+        PRODUCTION_PROPOSAL.room_id,
+        expect.objectContaining({ action_type: 'deal_proposal' }),
       ),
     );
   });

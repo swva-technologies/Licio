@@ -47,6 +47,7 @@ import * as api from './api.js';
 import { emitContentSaved } from './attention-egress.js';
 import { fetchCredentials, fetchSecurityActivity, fetchSessions } from './auth-api.js';
 import { fetchFeatureAvailability } from './compliance-api.js';
+import * as dealsApi from './deals-api.js';
 import * as governanceApi from './governance-api.js';
 import {
   fetchDeletionStatus,
@@ -1058,6 +1059,55 @@ export function useVoterMutation(roomId: string) {
       input === null ? treasuryApi.withdrawVoter(roomId) : treasuryApi.registerVoter(roomId, input),
     onSuccess: (registration) =>
       queryClient.setQueryData(queryKeys.voterRegistration(roomId), registration),
+  });
+}
+
+// --- Held grants and juries -----------------------------------------------------
+
+/** One held grant.  It moves when others act on it, so it is read again. */
+export function useDealQuery(proposalId: string) {
+  return useQuery({
+    queryKey: queryKeys.deal(proposalId),
+    queryFn: () => dealsApi.fetchDeal(proposalId),
+    ...cachePolicy.room,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useDealFileMutation(proposalId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) => dealsApi.saveDealFile(proposalId, body),
+    onSuccess: (deal) => queryClient.setQueryData(queryKeys.deal(proposalId), deal),
+  });
+}
+
+/** Read the held grants again, after a step was sent to the ledger. */
+export function useRefreshDeals(): () => void {
+  const queryClient = useQueryClient();
+  return () => void queryClient.invalidateQueries({ queryKey: queryKeys.deals });
+}
+
+export function useJurorQuery() {
+  return useQuery({
+    queryKey: queryKeys.juror,
+    queryFn: dealsApi.fetchJurorStatus,
+    ...cachePolicy.room,
+    // Until the ledger has the change.
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      return state === 'joining' || state === 'leaving' ? 15_000 : false;
+    },
+  });
+}
+
+/** Become a juror with a wallet, or stop being one (null). */
+export function useJurorMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof dealsApi.registerJuror>[0] | null) =>
+      input === null ? dealsApi.withdrawJuror() : dealsApi.registerJuror(input),
+    onSuccess: (juror) => queryClient.setQueryData(queryKeys.juror, juror),
   });
 }
 

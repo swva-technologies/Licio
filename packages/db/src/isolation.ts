@@ -94,6 +94,8 @@ export const WALLET_CONTEXT_TABLES: ReadonlySet<Relation> = new Set([
   'knomosis.payment_intent',
   'knomosis.action_budget',
   'knomosis.room_voter',
+  'knomosis.deal_file',
+  'knomosis.juror',
   'knomosis.governance_challenge',
   'knomosis.treasury_reconciliation_snapshot',
   'knomosis.room_readiness_attestation',

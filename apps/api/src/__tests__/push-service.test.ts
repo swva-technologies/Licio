@@ -5,14 +5,21 @@ import {
   defaultPrivacySettings,
   type PushSubscriptionJson,
 } from '@licio/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getSubscriptions,
   registerSubscription,
   removeSubscription,
   resetPushState,
   suppressionReason,
+  wakeUnlessSuppressed,
 } from '../lib/push-service.js';
+
+const { sendWebPush } = vi.hoisted(() => ({ sendWebPush: vi.fn() }));
+vi.mock('../lib/vapid.js', async (original) => ({
+  ...(await original<typeof import('../lib/vapid.js')>()),
+  sendWebPush,
+}));
 
 beforeEach(() => resetPushState());
 afterEach(() => resetPushState());
@@ -40,6 +47,26 @@ describe('suppressionReason', () => {
 
   it('allows an unmuted topic outside quiet hours', () => {
     expect(suppressionReason(prefs, { topic: 'room-2', minuteOfDay: 600 })).toBeNull(); // 10:00
+  });
+});
+
+describe('wakeUnlessSuppressed', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('leaves somebody alone in their quiet hours', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-27T01:00:00Z') });
+    sendWebPush.mockResolvedValue({ ok: true, gone: false });
+    await registerSubscription(sub('https://push.example/a'), 'session-a', 'user-a');
+    const vapid = { publicKey: 'p', privateKey: 'k', subject: 'mailto:a@b.example' };
+    const prefs = {
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      quiet_hours: { enabled: true, start_minute: 0, end_minute: 480 },
+    };
+    await wakeUnlessSuppressed('user-a', vapid, prefs);
+    expect(sendWebPush).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2026-12-27T09:00:00Z'));
+    await wakeUnlessSuppressed('user-a', vapid, prefs);
+    expect(sendWebPush).toHaveBeenCalledTimes(1);
   });
 });
 

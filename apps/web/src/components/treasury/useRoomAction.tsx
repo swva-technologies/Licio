@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// GL.7 — one of a member's actions in their room on the ledger.  The server
-// writes the message, this checks that it is the action the member asked for,
-// and the preview shows every field the wallet will sign.
+// GL.7 — one of a member's actions in their room on the ledger, or a step of one
+// of its held grants.  The server writes the message, this checks that it is the
+// action the member asked for, and the preview shows every field the wallet will
+// sign.
 
 import {
   assembleTransactionPreview,
   formatMinorUnits,
+  isDealStep,
   KNOMOSIS_ASSET_DECIMALS,
+  LEDGER_SIDES,
+  LEDGER_VOTE_CHOICES,
+  type LedgerSide,
   type LedgerVoteChoice,
   ledgerTreasuryAccount,
   ledgerTypedDataFor,
@@ -15,6 +20,7 @@ import {
 } from '@licio/shared';
 import { useState } from 'react';
 import { useT } from '../../i18n/index.js';
+import { draftDealStep } from '../../lib/deals-api.js';
 import {
   useKnomosisManifestQuery,
   useRefreshRoomGovernance,
@@ -35,7 +41,8 @@ export interface LedgerRoomContext {
 
 export interface RoomActionChoice {
   proposalId?: string;
-  choice?: LedgerVoteChoice;
+  choice?: LedgerVoteChoice | LedgerSide;
+  payeeShare?: string;
   exitAddress?: string;
 }
 
@@ -47,6 +54,31 @@ export function useLedgerWallets(deploymentId: string | null) {
     (item) => item.unlink_state === 'active' && item.chain_id === manifest?.chain_id,
   );
   return { manifest, linked };
+}
+
+/** Have the server write the message for an action. */
+function draft(
+  room: LedgerRoomContext,
+  action: RoomActionType,
+  actor: string,
+  { proposalId, choice, payeeShare, exitAddress }: RoomActionChoice,
+): Promise<Record<string, string>> {
+  if (isDealStep(action)) {
+    return draftDealStep(proposalId ?? '', {
+      action_type: action,
+      actor,
+      payee_share: payeeShare ?? null,
+      choice: LEDGER_SIDES.find((side) => side === choice) ?? null,
+    });
+  }
+  return draftRoomAction(room.roomId, {
+    action_type: action,
+    deployment_id: room.deploymentId,
+    actor,
+    proposal_id: proposalId ?? null,
+    choice: LEDGER_VOTE_CHOICES.find((one) => one === choice) ?? null,
+    exit_address: exitAddress ?? null,
+  });
 }
 
 export function useRoomAction(
@@ -78,9 +110,22 @@ export function useRoomAction(
   const reversibility = (action: RoomActionType): string => {
     switch (action) {
       case 'proposal_vote':
+      case 'deal_ballot':
         return t('room.ledger.final.vote', 'A vote cannot be changed once it is cast.');
       case 'proposal_cancel':
         return t('room.ledger.final.cancel', 'A cancelled proposal cannot be opened again.');
+      case 'deal_accept':
+        return t('deal.final.accept', 'Once accepted, the grant is settled by its terms alone.');
+      case 'deal_offer':
+        return t('deal.final.offer', 'An offer cannot be changed once it is made.');
+      case 'deal_appeal':
+        return t('deal.final.appeal', 'An appeal cannot be taken back.');
+      case 'deal_opening':
+        return t(
+          'deal.final.opening',
+          'The money then stays set aside until the grant is settled by its terms.',
+        );
+      case 'deal_close':
       case 'grant_payout':
         return t('room.ledger.final.payout', 'A payout cannot be taken back.');
       default:
@@ -96,14 +141,7 @@ export function useRoomAction(
       async () => {
         if (manifest === undefined) throw new Error('the ledger is not known yet');
         const { address, walletId } = await signing.account(linked);
-        const drafted = await draftRoomAction(room.roomId, {
-          action_type: action,
-          deployment_id: room.deploymentId,
-          actor: address,
-          proposal_id: chosen.proposalId ?? null,
-          choice: chosen.choice ?? null,
-          exit_address: chosen.exitAddress ?? null,
-        });
+        const drafted = await draft(room, action, address, chosen);
         const asked = { ...chosen, roomId: room.roomId, actor: address };
         for (const [name, value] of Object.entries(asked)) {
           if (drafted[name]?.toLowerCase() !== value.toLowerCase()) {

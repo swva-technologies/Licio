@@ -22,6 +22,8 @@ import {
   featureCellForAction,
   formatMinorUnits,
   type GovernanceMode,
+  isDealStep,
+  isFundTransfer,
   isKnomosisSignedActionType,
   isRoomActionType,
   KNOMOSIS_ASSET_DECIMALS,
@@ -42,6 +44,7 @@ import type { EphemeralStore } from '../identity/ephemeral-store.js';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisRuntimeConfig } from './config.js';
 import type { KnomosisGateway } from './gateway.js';
+import { movedAmount } from './moved-amount.js';
 import { ledgerBinding, type PinnedDeployment, pinnedDeployment } from './pin.js';
 import {
   type CompliancePort,
@@ -176,26 +179,21 @@ export const MODE_ENVIRONMENTS: Readonly<
   mature_production: ['mature_production'],
 };
 
-/** May a room in this mode send this action to that ledger?  A frozen room may
- *  still cancel: only that stops a payout its members have passed. */
+/** What a frozen room does not stop.  Cancelling is what stops a payout its members
+ *  have passed.  A deal's money has left the room, and its times run on: a side or
+ *  a juror kept from acting would lose by it. */
+export const worksWhenFrozen = (actionType: KnomosisSignedActionType): boolean =>
+  actionType === 'proposal_cancel' || isDealStep(actionType);
+
+/** May a room in this mode send this action to that ledger? */
 export const modePermits = (
   mode: GovernanceMode,
   actionType: KnomosisSignedActionType,
   environment: KnomosisEnvironment,
 ): boolean =>
   mode === 'frozen'
-    ? actionType === 'proposal_cancel'
+    ? worksWhenFrozen(actionType)
     : (MODE_ENVIRONMENTS[mode]?.includes(environment) ?? false);
-
-/** Action types that move funds, or decide that they will move: the parties are
- *  screened (WS-L.3.1b), and at the vote as well as the payout, because a passed
- *  payout is no longer Licio's to stop. */
-export const FUND_TRANSFER_ACTIONS: ReadonlySet<KnomosisSignedActionType> = new Set([
-  'treasury_deposit',
-  'bounty_contribution',
-  'payout_proposal',
-  'grant_payout',
-]);
 
 /** The law-pack cap a payment comes under.  A payout's caps are checked when its
  *  vote is opened (`treasury/room-ledger.ts`). */
@@ -204,13 +202,19 @@ export const CAP_CATEGORY: Readonly<Partial<Record<KnomosisSignedActionType, str
 };
 
 /** The one attempt a compliance review of this action is about: the proposal that
- *  a payout is, or the payment intent a deposit settles. */
+ *  a payout is, or the payment intent a deposit settles.  The steps of a held
+ *  grant are payments of their own, and so is each juror's vote. */
 export const reviewRefFor = (
   actionType: KnomosisSignedActionType,
   message: Readonly<Record<string, string>>,
   paymentIntentId: string | undefined,
-): string | null =>
-  isRoomActionType(actionType) ? (message['proposalId'] ?? null) : (paymentIntentId ?? null);
+): string | null => {
+  if (!isRoomActionType(actionType)) return paymentIntentId ?? null;
+  const proposalId = message['proposalId'] ?? null;
+  if (proposalId === null || !isDealStep(actionType)) return proposalId;
+  const vote = actionType === 'deal_ballot' ? [message['onAppeal'], message['seat']] : [];
+  return [proposalId, actionType, ...vote].join('/');
+};
 
 /** Who acts where, for {@link roomActionObjection}. */
 export const roomScope = (input: { roomId: string; userId: string; deploymentId: string }) => ({
@@ -386,7 +390,7 @@ export async function runPreflight(
       fail('governance_mode', 'GOVERNANCE_MODE_INVALID', 'Unknown room.', input, nowIso),
     );
   }
-  if (room.mode === 'frozen' && actionType !== 'proposal_cancel') {
+  if (room.mode === 'frozen' && !worksWhenFrozen(actionType)) {
     return audited(
       fail(
         'governance_mode',
@@ -454,7 +458,7 @@ export async function runPreflight(
   // engine leaves the stored state in place (fail closed); a resolved assessment
   // persists the concrete state (WS-L.2.5c-1/3.1b).
   let riskState = wallet.riskState;
-  if (riskState === 'pending' || FUND_TRANSFER_ACTIONS.has(actionType)) {
+  if (riskState === 'pending' || isFundTransfer(actionType)) {
     // The shared read-through (thread-Y): escalations apply, but an absence-of-
     // signal `normal` never lifts a still-unscreened `pending` wallet — that is
     // recorded only by a link-time `clear` — and an `unavailable` engine leaves
@@ -480,7 +484,7 @@ export async function runPreflight(
   // it) may not move funds: fund-transfer actions REJECT until an assessment
   // resolves the risk to a concrete state (non-fund governance signatures are
   // unaffected).
-  if (riskState === 'pending' && FUND_TRANSFER_ACTIONS.has(actionType)) {
+  if (riskState === 'pending' && isFundTransfer(actionType)) {
     return audited(
       fail(
         'signature',
@@ -524,8 +528,9 @@ export async function runPreflight(
   }
 
   // 4. role_permission — a member, and for the room's own actions whatever the
-  //    room, the proposal and the member's place in it allow now.
-  if (!(await deps.rooms.isMember(input.roomId, input.userId))) {
+  //    room, the proposal and the member's place in it allow now.  The sides and
+  //    the jurors of a deal need not be members: the ledger says who they are.
+  if (!isDealStep(actionType) && !(await deps.rooms.isMember(input.roomId, input.userId))) {
     return audited(
       fail(
         'role_permission',
@@ -577,7 +582,7 @@ export async function runPreflight(
   // 6. sanctions + jurisdiction (WS-L.3.1b) — for fund transfers.  Real-funds
   //    environments fail closed on unavailable screening/unknown jurisdiction.
   const realFunds = REAL_FUNDS_ENVIRONMENTS.has(deployment.environment);
-  if (FUND_TRANSFER_ACTIONS.has(actionType)) {
+  if (isFundTransfer(actionType)) {
     // BOTH counterparties: the payer who authorizes the movement and the payee
     // who receives it.  Screening `recipient ?? actor` left a payout's actor
     // unscreened at every action — its only screen was at link, so an outage
@@ -661,7 +666,7 @@ export async function runPreflight(
   const fraud = await deps.compliance.fraudRisk({
     userId: input.userId,
     actionType,
-    amountMinorUnits: message['amount'] ?? null,
+    amountMinorUnits: movedAmount(actionType, message),
     // ONLY an intent-backed transfer or a proposal names a review attempt (its
     // id — a genuine per-attempt id, single-use and reviewable).  A DIRECT transfer
     // passes NO ref: `fraudRisk` day-buckets a null-ref high-value case and
@@ -691,7 +696,7 @@ export async function runPreflight(
   // transfer has no clearable per-attempt review (its null ref is never cleared),
   // so it is refused with guidance to use a payment intent — never held on a
   // review it can never satisfy.
-  if (fraud === 'elevated' && FUND_TRANSFER_ACTIONS.has(actionType)) {
+  if (fraud === 'elevated' && isFundTransfer(actionType)) {
     return audited(
       fail(
         'fraud_risk',
@@ -738,9 +743,9 @@ export async function runPreflight(
   // Exact-decimal comparison (amounts are up to 78-digit minor-unit strings, so a
   // JS numeric/lexicographic compare would be wrong); non-amount actions are never
   // high-value.  The submit endpoint enforces the fresh assertion server-side.
-  const preflightAmount = message['amount'];
+  const preflightAmount = movedAmount(actionType, message);
   const highValueStepUpRequired =
-    typeof preflightAmount === 'string' &&
+    preflightAmount !== null &&
     isValidDecimal(preflightAmount) &&
     decCompare(preflightAmount, config.highValueThresholdMinorUnits) >= 0;
   const response: KnomosisPreflightResponse = {

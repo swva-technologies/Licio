@@ -10,6 +10,7 @@
 export const ROUTE_PATTERNS = [
   '/',
   '/compliance-console',
+  '/deals/$proposalId',
   '/debate/$debateId',
   '/dev/simulator',
   '/login',
@@ -20,6 +21,7 @@ export const ROUTE_PATTERNS = [
   '/private_/$roomId',
   '/private/migrate',
   '/profile',
+  '/profile_/jury',
   '/profile_/mode',
   '/profile_/notices',
   '/profile_/offline',

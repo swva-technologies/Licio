@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Licio's registrar on the ledger (GL.7): the one key the server holds there.
-// It signs `setRole` and nothing else, which puts an account on a room's list of
-// voters or takes it off.  Everything it signs is public.
+// It signs what puts an account on a room's list of voters or takes it off, and
+// what opens and keeps the pool of jurors; nothing else.  Everything it signs is public.
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -18,17 +18,24 @@ export interface Registrar {
   /** Its account's number, or null while the ledger has none for it or is away. */
   account(): Promise<string | null>;
   /** `declined` also when the account already has, or lacks, the role. */
-  setRole(role: {
-    room: string;
-    actor: string;
-    member: boolean;
-  }): Promise<'accepted' | 'declined' | 'unavailable'>;
+  setRole(role: { room: string; actor: string; member: boolean }): Promise<RegistrarVerdict>;
+  openPool(pool: {
+    pool: string;
+    largestDeal: string;
+    mostOpen: string;
+  }): Promise<RegistrarVerdict>;
+  /** Give a place in the pool to an account, or end it with juror 0. */
+  setPlace(place: { pool: string; place: string; juror: string }): Promise<RegistrarVerdict>;
 }
+
+export type RegistrarVerdict = 'accepted' | 'declined' | 'unavailable';
 
 /** No ledger, so no registrar: rooms cannot be opened, nor voters registered. */
 const noRegistrar: Registrar = {
   account: async () => null,
   setRole: async () => 'unavailable',
+  openPool: async () => 'unavailable',
+  setPlace: async () => 'unavailable',
 };
 
 /**
@@ -75,25 +82,41 @@ export class KeyRegistrar implements Registrar {
     return read?.kind === 'ok' ? read.value : null;
   }
 
-  setRole(role: { room: string; actor: string; member: boolean }) {
-    const result = this.#queue.then(() => this.#setRole(role));
+  setRole({ room, actor, member }: Parameters<Registrar['setRole']>[0]) {
+    return this.#sign({ kind: 'setRole', room: BigInt(room), actor: BigInt(actor), member });
+  }
+
+  openPool({ pool, largestDeal, mostOpen }: Parameters<Registrar['openPool']>[0]) {
+    return this.#sign({
+      kind: 'openPool',
+      pool: BigInt(pool),
+      largestDeal: BigInt(largestDeal),
+      mostOpen: BigInt(mostOpen),
+    });
+  }
+
+  setPlace({ pool, place, juror }: Parameters<Registrar['setPlace']>[0]) {
+    return this.#sign({
+      kind: 'setPlace',
+      pool: BigInt(pool),
+      place: BigInt(place),
+      juror: BigInt(juror),
+    });
+  }
+
+  #sign(action: LedgerAction): Promise<RegistrarVerdict> {
+    const result = this.#queue.then(() => this.#submit(action));
     this.#queue = result.catch(() => {});
     return result;
   }
 
-  async #setRole(role: { room: string; actor: string; member: boolean }) {
+  async #submit(action: LedgerAction): Promise<RegistrarVerdict> {
     const gateway = this.gateway();
     const account = await this.#account();
     const proposed = await gateway?.getLimits();
     if (gateway === null || account === null || proposed?.kind !== 'ok') return 'unavailable';
     const nextNonce = BigInt(account.nextNonce);
     const nonce = nextNonce > this.#next ? nextNonce : this.#next;
-    const action: LedgerAction = {
-      kind: 'setRole',
-      room: BigInt(role.room),
-      actor: BigInt(role.actor),
-      member: role.member,
-    };
     const unsigned: LedgerUnsignedAction = {
       action,
       signer: BigInt(account.actorId),

@@ -34,6 +34,34 @@ export const REAL_FUNDS_ENVIRONMENTS: ReadonlySet<KnomosisEnvironment> = new Set
 const isPayIn = (actionType: KnomosisSignedActionType): boolean =>
   Object.hasOwn(TARGET_ID_FIELD_FOR_ACTION, actionType);
 
+/** The steps by which a room pays out: the members' decision to, and the payment.
+ *  A grant that is held first leaves the treasury when it is set aside, and
+ *  reaches the payee when its deal closes. */
+const PAY_OUT_DECISIONS: ReadonlySet<KnomosisSignedActionType> = new Set([
+  'payout_proposal',
+  'deal_proposal',
+]);
+const PAY_OUTS: ReadonlySet<KnomosisSignedActionType> = new Set([
+  'grant_payout',
+  'deal_opening',
+  'deal_close',
+]);
+/** The steps of a held grant that move a person's own money: the payee's deposit
+ *  comes with its offer, a loser's bond with the appeal, and a ballot is paid. */
+const DEAL_PAYMENTS: ReadonlySet<KnomosisSignedActionType> = new Set([
+  'deal_offer',
+  'deal_appeal',
+  'deal_ballot',
+]);
+const isRoomPayout = (actionType: KnomosisSignedActionType): boolean =>
+  PAY_OUT_DECISIONS.has(actionType) || PAY_OUTS.has(actionType);
+
+/** Whether an action moves money between a room, the sides of a held grant and its
+ *  jurors, or decides that it will: its parties are screened (WS-L.3.1b), and at the vote as well as the
+ *  payment, because a passed payout is no longer Licio's to stop. */
+export const isFundTransfer = (actionType: KnomosisSignedActionType): boolean =>
+  isPayIn(actionType) || isRoomPayout(actionType) || DEAL_PAYMENTS.has(actionType);
+
 /**
  * The §22.2 policy cell an action exercises ON a given deployment.
  *
@@ -53,14 +81,17 @@ export function featureCellForAction(
   actionType: KnomosisSignedActionType,
   environment: KnomosisEnvironment,
 ): CryptoFeatureCell {
-  if (!isPayIn(actionType) && actionType !== 'grant_payout') return 'governance';
+  if (!isPayIn(actionType) && !PAY_OUTS.has(actionType) && !DEAL_PAYMENTS.has(actionType)) {
+    return 'governance';
+  }
   if (!REAL_FUNDS_ENVIRONMENTS.has(environment)) return 'testnet_transactions';
   return isPayIn(actionType) ? 'production_payments' : 'treasury_operations';
 }
 
 /**
  * EVERY address a fund transfer touches, for sanctions screening — the payer
- * who authorizes it and the payee who receives it, deduplicated.
+ * who authorizes it, the payee who receives it and who gets a bond back,
+ * deduplicated.
  *
  * Both legs used to screen `recipient ?? actor`, which quietly means: a deposit
  * (no recipient) screens its actor at every action, while a payout screens only
@@ -73,7 +104,9 @@ export function featureCellForAction(
  * Returned lowercase and deduped: a self-transfer screens one address once.
  */
 export function screeningTargetsFor(message: Record<string, unknown>): string[] {
-  const parties = [message['actor'], message['recipient']];
+  // A closing that gives nothing back to who appealed does not pay them.
+  const refunded = message['toAppellant'] === '0' ? null : message['appellantAddress'];
+  const parties = [message['actor'], message['recipient'], refunded];
   const seen = new Set<string>();
   for (const party of parties) {
     if (typeof party === 'string' && party.length > 0) seen.add(party.toLowerCase());
@@ -104,7 +137,7 @@ export function reviewSubjectForAction(
   actionType: KnomosisSignedActionType,
   actor: { userId: string; roomId: string },
 ): ReviewSubject {
-  return actionType === 'payout_proposal' || actionType === 'grant_payout'
+  return isRoomPayout(actionType)
     ? { kind: 'room', ref: actor.roomId }
     : { kind: 'user', ref: actor.userId };
 }

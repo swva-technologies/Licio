@@ -130,6 +130,10 @@ describe('a fund transfer screens EVERY counterparty (WS-N.2.2a)', () => {
     expect(screeningTargetsFor({ actor: PAYER, recipient: PAYEE })).toEqual([PAYER, PAYEE]);
     // A deposit names no recipient: the payer alone.
     expect(screeningTargetsFor({ actor: PAYER })).toEqual([PAYER]);
+    // A closing screens who gets a bond back, and only when there is one.
+    const closing = { actor: PAYER, recipient: PAYER, appellantAddress: PAYEE };
+    expect(screeningTargetsFor({ ...closing, toAppellant: '5' })).toEqual([PAYER, PAYEE]);
+    expect(screeningTargetsFor({ ...closing, toAppellant: '0' })).toEqual([PAYER]);
     // A self-transfer is one address, screened once.
     expect(screeningTargetsFor({ actor: PAYER, recipient: PAYER.toUpperCase() })).toEqual([PAYER]);
   });
