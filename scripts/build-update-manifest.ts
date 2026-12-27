@@ -34,7 +34,15 @@
 // instead of mutating a repo file.  The manifest SHAPE the client verifies is
 // identical either way — only the leaf-append + proof-fetch transport differs.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,6 +61,7 @@ const KEYS_OUT = join(ROOT, 'apps', 'web', 'dist', 'update-channel-keys.json');
 const DEV_KEY_DIR = join(ROOT, '.licio-update-keys');
 const DEV_KEY_FILE = join(DEV_KEY_DIR, 'dev-keys.json');
 const LOG_DIR = join(ROOT, '.licio-update-log');
+const LOCK_FILE = join(LOG_DIR, '.lock');
 const ARTIFACT_ID = 'private-p2p';
 const LOG_ID = 'licio-code-transparency';
 
@@ -61,6 +70,34 @@ function toBase64Url(bytes: Uint8Array): string {
 }
 function fromBase64Url(value: string): Uint8Array {
   return new Uint8Array(Buffer.from(value, 'base64url'));
+}
+
+/**
+ * Let one build at a time use the keys and the log.  Two at once could each make
+ * keys, and sign with ones the other had just replaced; or both append to the
+ * same log, which would lose a leaf that is already signed.  `wx` creates the
+ * file or fails, in one step.
+ */
+function takeLock(): void {
+  mkdirSync(LOG_DIR, { recursive: true });
+  try {
+    writeFileSync(LOCK_FILE, `${process.pid}\n`, { flag: 'wx' });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    throw new Error(`another build is signing; if none is, a stopped one left ${LOCK_FILE}`);
+  }
+  process.once('exit', () => rmSync(LOCK_FILE, { force: true }));
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(1));
+}
+
+/** The text of a file, or `undefined` if there is none. */
+function readIfPresent(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
 }
 
 /** A maintainer/log Ed25519 keypair (PKCS#8 private + raw public, both base64url). */
@@ -121,21 +158,20 @@ async function resolveKeys(): Promise<DevKeys & { readonly source: 'env' | 'dev'
     };
   }
   // Dev/CI fixture: reuse a persisted keypair so the manifest is stable.
-  if (existsSync(DEV_KEY_FILE)) {
-    const parsed = JSON.parse(readFileSync(DEV_KEY_FILE, 'utf-8')) as DevKeys;
-    return { source: 'dev', ...parsed };
-  }
+  const persisted = readIfPresent(DEV_KEY_FILE);
+  if (persisted !== undefined) return { source: 'dev', ...(JSON.parse(persisted) as DevKeys) };
   const keys: DevKeys = { signer: await generateKeyPair(), log: await generateKeyPair() };
   mkdirSync(DEV_KEY_DIR, { recursive: true });
-  writeFileSync(DEV_KEY_FILE, `${JSON.stringify(keys, null, 2)}\n`, { mode: 0o600 });
+  // `wx`: never over a file, or through a link, that somebody else put there.
+  writeFileSync(DEV_KEY_FILE, `${JSON.stringify(keys, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   return { source: 'dev', ...keys };
 }
 
 /** Load (or start) the append-only transparency log file for `LOG_ID`. */
 function loadLog(): TransparencyLogState {
-  const file = join(LOG_DIR, `${LOG_ID}.json`);
-  if (!existsSync(file)) return emptyLog(LOG_ID);
-  const parsed = JSON.parse(readFileSync(file, 'utf-8')) as {
+  const persisted = readIfPresent(join(LOG_DIR, `${LOG_ID}.json`));
+  if (persisted === undefined) return emptyLog(LOG_ID);
+  const parsed = JSON.parse(persisted) as {
     logId: string;
     leafHashes: string[];
   };
@@ -147,12 +183,15 @@ function loadLog(): TransparencyLogState {
 
 /** Persist the GROWN append-only log (write-only growth; never truncates). */
 function saveLog(state: TransparencyLogState): void {
-  mkdirSync(LOG_DIR, { recursive: true });
   const serialized = {
     logId: state.logId,
     leafHashes: state.leafHashes.map((h) => toBase64Url(h)),
   };
-  writeFileSync(join(LOG_DIR, `${LOG_ID}.json`), `${JSON.stringify(serialized, null, 2)}\n`);
+  // Written beside the log and moved over it, so a build that stops halfway
+  // leaves the old log and not half of the new one.
+  const next = join(LOG_DIR, `${LOG_ID}.next`);
+  writeFileSync(next, `${JSON.stringify(serialized, null, 2)}\n`);
+  renameSync(next, join(LOG_DIR, `${LOG_ID}.json`));
 }
 
 /** Find the built private-mode chunk bytes in `apps/web/dist/assets`. */
@@ -199,6 +238,7 @@ function releaseSequence(log: TransparencyLogState): number {
 
 async function main(): Promise<void> {
   const bundleBytes = readBundleBytes();
+  takeLock();
   const keys = await resolveKeys();
   const log = loadLog();
 

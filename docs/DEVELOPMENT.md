@@ -2503,6 +2503,7 @@ After a deploy, verify in order:
 | `pnpm test` "skips" the integration suites | `DATABASE_URL`/`REDIS_URL` not set/reachable | Expected — set them (Section 13) to run the gated suites |
 | Production boot exits with `… is required in production` | `NODE_ENV=production` demands the full required set | Set all of `DATABASE_URL`, `REDIS_URL`, `SESSION_SECRET`, `CORS_ORIGIN` (Section 17.4); in production the SES group (or `ALLOW_INSECURE_NULL_MAILER=true`) is also required |
 | `pnpm check:update-channel` fails with `no produced manifest` | The web build exists but was never signed | Run `pnpm gen:update-manifest` after `pnpm --filter web build` (Section 17.2) |
+| `pnpm gen:update-manifest` says `another build is signing` | Another run holds the lock, because two at once would lose an entry of the transparency log | Wait for it. If none is running, a killed one left `.licio-update-log/.lock`: delete it |
 
 ---
 
