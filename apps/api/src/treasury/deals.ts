@@ -540,23 +540,18 @@ export async function dealsOf(
   userId: string,
 ): Promise<{ proposal: GovernanceProposalRecord; side: LedgerSide }[]> {
   const mine: { proposal: GovernanceProposalRecord; side: LedgerSide }[] = [];
-  // The room's side is the account that the terms name, whoever is steward now.
-  const agents = new Map<string, boolean>();
-  const isAgent = async (account: string): Promise<boolean> => {
-    const known = agents.get(account);
-    if (known !== undefined) return known;
-    const owns = await ownsAccount(deps, userId, account);
-    agents.set(account, owns);
-    return owns;
+  // A side is the account that the terms name, whoever signs for it now.
+  const accounts = new Map<string, boolean>();
+  const isMine = async (account: string): Promise<boolean> => {
+    const known = accounts.get(account) ?? (await ownsAccount(deps, userId, account));
+    accounts.set(account, known);
+    return known;
   };
   for (const proposal of await deps.proposals.listOpenDeals()) {
     const terms = namedTerms(proposal)?.terms;
     if (terms === undefined) continue;
-    if (proposal.recipientRef !== null && (await ownsWallet(deps, userId, proposal.recipientRef))) {
-      mine.push({ proposal, side: 'payee' });
-      continue;
-    }
-    if (await isAgent(terms.agent)) mine.push({ proposal, side: 'payer' });
+    if (await isMine(terms.payee)) mine.push({ proposal, side: 'payee' });
+    else if (await isMine(terms.agent)) mine.push({ proposal, side: 'payer' });
   }
   return mine;
 }

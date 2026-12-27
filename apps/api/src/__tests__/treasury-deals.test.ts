@@ -316,7 +316,7 @@ describe('a held grant', () => {
     });
   });
 
-  it('names whoever signs for the payee now when it closes', async () => {
+  it('belongs to whoever signs for the payee now', async () => {
     await open();
     await step(PAYEE, 'deal_accept');
     const { getAccount } = room.gateway;
@@ -328,6 +328,10 @@ describe('a held grant', () => {
         ? { ...read, value: { ...read.value, signerAddress } }
         : read;
     };
+    // The grant is theirs, and no longer the one before's.
+    await linkWallet(room.treasury, STRANGER);
+    expect(await dealsOf(room.treasury, STRANGER.userId)).toMatchObject([{ side: 'payee' }]);
+    expect(await dealsOf(room.treasury, PAYEE.userId)).toEqual([]);
     expect(await draft(room, STEWARD, 'deal_close', { proposalId })).toMatchObject({
       message: { recipient: signerAddress, recipientAccount: account },
     });
