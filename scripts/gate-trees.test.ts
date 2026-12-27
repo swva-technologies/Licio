@@ -268,7 +268,7 @@ describe('check-bundle-size', () => {
 
   it('rejects each budget that is exceeded', () => {
     html('index.js');
-    write('assets/index.js', incompressible(480));
+    write('assets/index.js', incompressible(504));
     write('assets/index.css', incompressible(50));
     expect(measureBundle(root)).toEqual([
       expect.stringContaining('Initial JS budget exceeded'),
