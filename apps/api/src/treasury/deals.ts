@@ -42,6 +42,7 @@ import {
   offerFiledSchema,
 } from '../knomosis/gateway-schemas.js';
 import type { RoomActionDraft, RoomLedgerPort } from '../knomosis/ports.js';
+import { canonicalText } from '../knomosis/room-events.js';
 import type {
   GovernanceProposalRecord,
   GovernanceProposalStore,
@@ -101,6 +102,9 @@ export async function readHeld(
   const read = await gateway.getDeal(terms.payer, number);
   if (read.kind === 'unavailable') return 'unavailable';
   const deal = read.kind === 'ok' ? read.value : null;
+  // Somebody else's deal took the number.  The proposal gets another as soon as
+  // the event of theirs is read (`room-ledger.ts`).
+  if (deal !== null && canonicalText(deal.terms) !== canonicalText(terms)) return 'unavailable';
   if (deal?.jury == null) return { proposal, terms, deploymentId, deal, jury: null };
   const jury = await gateway.getJury(terms.payer, number);
   if (jury.kind === 'unavailable') return 'unavailable';
@@ -240,6 +244,11 @@ export async function draftDealStep(
       if (deal.closing !== null) return NOT_NOW;
       const choice = LEDGER_SIDES.find((one) => one === input.choice);
       if (choice === undefined) return refuse('PAYLOAD_MISMATCH', 'Choose one of the two offers.');
+      // The ledger keeps out the accounts of the two sides; the people behind them
+      // may have others, and only Licio knows.
+      if ((await sideOfUser(deps, terms, input.userId)) !== null) {
+        return refuse('ROLE_INSUFFICIENT', 'A side of the dispute cannot decide it.');
+      }
       // One person, one place: the bar is asked again when it counts.
       const denial = await deps.governanceEligibility(input.userId);
       if (denial !== null) return refuse('ROLE_INSUFFICIENT', denial.message);
@@ -287,15 +296,19 @@ export async function draftDealStep(
 // The deal's page
 // ---------------------------------------------------------------------------
 
-async function sideOfUser(
+async function ownsAccount(deps: DealDeps, userId: string, account: string): Promise<boolean> {
+  const read = await deps.gateway()?.getAccount(account);
+  const address = read?.kind === 'ok' ? read.value.signerAddress : null;
+  return address != null && (await ownsWallet(deps, userId, address));
+}
+
+export async function sideOfUser(
   deps: DealDeps,
   terms: GatewayDealTerms,
   userId: string,
 ): Promise<LedgerSide | null> {
   for (const side of LEDGER_SIDES) {
-    const read = await deps.gateway()?.getAccount(accountOf(terms, side));
-    const address = read?.kind === 'ok' ? read.value.signerAddress : null;
-    if (address != null && (await ownsWallet(deps, userId, address))) return side;
+    if (await ownsAccount(deps, userId, accountOf(terms, side))) return side;
   }
   return null;
 }
@@ -382,7 +395,11 @@ export async function dealView(
     if (deal.closing !== null || (side !== null && givesUp(deal, side) !== null)) {
       steps.push('deal_close');
     }
-    if (deal.closing === null && accounts.some((account) => seatOf(read?.jury ?? null, account))) {
+    if (
+      deal.closing === null &&
+      side === null &&
+      accounts.some((account) => seatOf(read?.jury ?? null, account))
+    ) {
       steps.push('deal_ballot');
     }
   }
@@ -491,16 +508,26 @@ export async function saveDealFile(
 
 /** The open held grants this person is a side of. */
 export async function dealsOf(
-  deps: DealDeps & { rooms: { isSteward(roomId: string, userId: string): Promise<boolean> } },
+  deps: DealDeps,
   userId: string,
 ): Promise<{ proposal: GovernanceProposalRecord; side: LedgerSide }[]> {
   const mine: { proposal: GovernanceProposalRecord; side: LedgerSide }[] = [];
+  // The room's side is the account that the terms name, whoever is steward now.
+  const agents = new Map<string, boolean>();
+  const isAgent = async (account: string): Promise<boolean> => {
+    const known = agents.get(account);
+    if (known !== undefined) return known;
+    const owns = await ownsAccount(deps, userId, account);
+    agents.set(account, owns);
+    return owns;
+  };
   for (const proposal of await deps.proposals.listOpenDeals()) {
     if (proposal.recipientRef !== null && (await ownsWallet(deps, userId, proposal.recipientRef))) {
       mine.push({ proposal, side: 'payee' });
-    } else if (await deps.rooms.isSteward(proposal.roomId, userId)) {
-      mine.push({ proposal, side: 'payer' });
+      continue;
     }
+    const terms = heldTerms(proposal);
+    if (terms !== null && (await isAgent(terms.agent))) mine.push({ proposal, side: 'payer' });
   }
   return mine;
 }

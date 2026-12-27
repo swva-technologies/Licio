@@ -258,6 +258,54 @@ describe('a held grant', () => {
     expect((await view(drawn)).steps).toEqual([]);
   });
 
+  it('keeps a side with a second wallet off its own jury', async () => {
+    await open();
+    await step(PAYEE, 'deal_accept');
+    await offer(STEWARD, 100_000_000n);
+    await offer(PAYEE, 240_000_000n);
+    const seated = async () => {
+      for (const who of POOL) if ((await view(who)).steps.includes('deal_ballot')) return who;
+      await room.pass(DAY);
+      return null;
+    };
+    let drawn = await seated();
+    for (let day = 0; day < 6 && drawn === null; day += 1) drawn = await seated();
+    if (drawn === null) throw new Error('no juror was drawn');
+    await sweep();
+    const ballot = { proposalId, choice: 'payee' as const };
+    expect(await draft(room, drawn, 'deal_ballot', ballot)).toMatchObject({ ok: true });
+    // The payee's wallet turns out to be the same person's.
+    const { wallets } = room.treasury;
+    const listByUser = wallets.listByUser.bind(wallets);
+    const { userId } = drawn;
+    wallets.listByUser = async (id, all) => [
+      ...(await listByUser(id, all)),
+      ...(id === userId ? await listByUser(PAYEE.userId, all) : []),
+    ];
+    expect(await draft(room, drawn, 'deal_ballot', ballot)).toMatchObject({
+      message: 'A side of the dispute cannot decide it.',
+    });
+    expect((await view(drawn)).steps).not.toContain('deal_ballot');
+    expect(await jurorStatus(room.treasury, drawn.userId)).toMatchObject({
+      status: { cases: [] },
+    });
+  });
+
+  it('does not take a deal with other terms for the one that was agreed', async () => {
+    await open();
+    const { getDeal } = room.gateway;
+    room.gateway.getDeal = async (payer, deal) => {
+      const read = await getDeal.call(room.gateway, payer, deal);
+      if (read.kind !== 'ok') return read;
+      const terms = { ...read.value.terms, fallbackShare: 0n };
+      return { ...read, value: { ...read.value, terms } };
+    };
+    expect(await view(PAYEE)).toMatchObject({ stage: 'unavailable', steps: [] });
+    expect(await draft(room, PAYEE, 'deal_accept', { proposalId })).toMatchObject({
+      code: 'GATEWAY_UNAVAILABLE',
+    });
+  });
+
   it('reports what comes back when it does, not in the period it left in', async () => {
     const treasuryId = room.record.treasuryId;
     const books = async (from: number, to: number) => {
@@ -348,6 +396,10 @@ describe('a held grant', () => {
     expect(await ask(PAYEE, 'deal_appeal')).toMatchObject({ code: 'POLICY_CONFLICT' });
     expect(await write(STRANGER, 'Me too.')).toMatchObject({ code: 'not_found' });
     expect(await dealsOf(room.treasury, PAYEE.userId)).toMatchObject([{ side: 'payee' }]);
+    expect(await dealsOf(room.treasury, STEWARD.userId)).toMatchObject([{ side: 'payer' }]);
+    expect(await dealsOf(room.treasury, STRANGER.userId)).toEqual([]);
+    // A new steward does not take over a deal that names the one before.
+    room.treasury.rooms.isSteward = async (_, userId) => userId === STRANGER.userId;
     expect(await dealsOf(room.treasury, STEWARD.userId)).toMatchObject([{ side: 'payer' }]);
     expect(await dealsOf(room.treasury, STRANGER.userId)).toEqual([]);
     const hidden = await dealView(room.treasury, proposalId, STRANGER.userId, async () => false);

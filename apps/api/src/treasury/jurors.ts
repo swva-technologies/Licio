@@ -15,7 +15,7 @@ import type { GatewayJuryPlace } from '../knomosis/gateway-schemas.js';
 import { KNOMOSIS_PIN, type PinnedDeployment } from '../knomosis/pin.js';
 import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import { gatewayDeployment } from '../knomosis/wiring.js';
-import { type DealDeps, isoAt, readHeld } from './deals.js';
+import { type DealDeps, isoAt, readHeld, sideOfUser } from './deals.js';
 import { ledgerAccountOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { Registrar } from './registrar.js';
@@ -122,6 +122,7 @@ export async function jurorStatus(
       ({ juror, vote }) => vote === null && rows.some((one) => one.actorId === juror),
     );
     if (jury === null || round === null || seat === undefined || deal.closing !== null) continue;
+    if ((await sideOfUser(deps, held.terms, userId)) !== null) continue;
     cases.push({
       proposal_id: proposal.proposalId,
       title: proposal.title,

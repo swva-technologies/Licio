@@ -46,14 +46,21 @@ const PAY_OUTS: ReadonlySet<KnomosisSignedActionType> = new Set([
   'deal_opening',
   'deal_close',
 ]);
+/** The steps of a held grant that move a person's own money: the payee's deposit
+ *  comes with its offer, a loser's bond with the appeal, and a ballot is paid. */
+const DEAL_PAYMENTS: ReadonlySet<KnomosisSignedActionType> = new Set([
+  'deal_offer',
+  'deal_appeal',
+  'deal_ballot',
+]);
 const isRoomPayout = (actionType: KnomosisSignedActionType): boolean =>
   PAY_OUT_DECISIONS.has(actionType) || PAY_OUTS.has(actionType);
 
-/** Whether an action moves money between a room and somebody, or decides that it
- *  will: its parties are screened (WS-L.3.1b), and at the vote as well as the
+/** Whether an action moves money between a room, the sides of a held grant and its
+ *  jurors, or decides that it will: its parties are screened (WS-L.3.1b), and at the vote as well as the
  *  payment, because a passed payout is no longer Licio's to stop. */
 export const isFundTransfer = (actionType: KnomosisSignedActionType): boolean =>
-  isPayIn(actionType) || isRoomPayout(actionType);
+  isPayIn(actionType) || isRoomPayout(actionType) || DEAL_PAYMENTS.has(actionType);
 
 /**
  * The §22.2 policy cell an action exercises ON a given deployment.
@@ -74,7 +81,9 @@ export function featureCellForAction(
   actionType: KnomosisSignedActionType,
   environment: KnomosisEnvironment,
 ): CryptoFeatureCell {
-  if (!isPayIn(actionType) && !PAY_OUTS.has(actionType)) return 'governance';
+  if (!isPayIn(actionType) && !PAY_OUTS.has(actionType) && !DEAL_PAYMENTS.has(actionType)) {
+    return 'governance';
+  }
   if (!REAL_FUNDS_ENVIRONMENTS.has(environment)) return 'testnet_transactions';
   return isPayIn(actionType) ? 'production_payments' : 'treasury_operations';
 }
