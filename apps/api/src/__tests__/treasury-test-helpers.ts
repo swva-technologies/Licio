@@ -35,11 +35,12 @@ import {
   setTreasuryServices,
   type TreasuryServices,
 } from '../treasury/services.js';
-import type {
-  DealFileStore,
-  JurorStore,
-  RoomVoterStore,
-  TreasuryRecord,
+import {
+  DEAL_FILE_VERSIONS,
+  type DealFileStore,
+  type JurorStore,
+  type RoomVoterStore,
+  type TreasuryRecord,
 } from '../treasury/stores.js';
 import { createTreasury } from '../treasury/treasury.js';
 import { type MembershipFactsPort, registerVoter, syncVoters } from '../treasury/voters.js';
@@ -649,28 +650,39 @@ export async function dealFileStoreContract(
   of: { proposalId: string; users: [string, string] },
 ): Promise<void> {
   const { proposalId } = of;
-  const save = (side: LedgerSide, body: string, author: 0 | 1 = 0) =>
-    store.save({
+  let clock = Date.now();
+  const save = (side: LedgerSide, body: string, author: 0 | 1 = 0) => {
+    clock += 1_000;
+    return store.save({
       proposalId,
       side,
       authorUserId: of.users[author],
       body,
-      fileHash: `0x${body.padEnd(64, '0')}`,
-      updatedAt: new Date().toISOString(),
+      fileHash: hashOf(body),
+      updatedAt: new Date(clock).toISOString(),
     });
+  };
+  const hashOf = (body: string) => `0x${body.padEnd(64, '0')}`;
   const list = async () =>
     (await store.list(proposalId)).sort((a, b) => a.side.localeCompare(b.side));
 
   expect(await save('payee', 'a')).toMatchObject({ body: 'a', filed: false, summary: null });
+  // Only a file that is filed is shortened.
   await store.setSummary(proposalId, 'payee', 'short');
-  // A new text has no shortened form yet.
   expect(await save('payee', 'b')).toMatchObject({ body: 'b', summary: null });
+  // Writing an earlier text again makes it the newest.
+  expect(await save('payee', 'a')).toMatchObject({ body: 'a', summary: null });
+  expect(await save('payee', 'e')).toMatchObject({ body: 'e' });
   expect(await save('payer', 'c', 1)).toMatchObject({ body: 'c' });
-  expect(await store.markFiled(proposalId, 'payee', `0x${'a'.padEnd(64, '0')}`)).toBe(false);
-  expect(await store.markFiled(proposalId, 'payee', `0x${'b'.padEnd(64, '0')}`)).toBe(true);
-  expect(await store.markFiled(proposalId, 'payee', `0x${'b'.padEnd(64, '0')}`)).toBe(true);
+  expect(await list()).toMatchObject([{ body: 'e' }, { body: 'c' }]);
+  expect(await store.markFiled(proposalId, 'payee', hashOf('d'))).toBe(false);
+  // The offer that was on its way named the text before the newest.
+  expect(await store.markFiled(proposalId, 'payee', hashOf('b'))).toBe(true);
+  expect(await store.markFiled(proposalId, 'payee', hashOf('b'))).toBe(true);
+  expect(await store.markFiled(proposalId, 'payee', hashOf('e'))).toBe(false);
   // The offer fixes the text.
   expect(await save('payee', 'd')).toBeNull();
+  expect(await save('payee', 'b')).toBeNull();
   await store.setSummary(proposalId, 'payee', 'short');
   expect(await list()).toMatchObject([
     { side: 'payee', body: 'b', summary: 'short', filed: true },
@@ -681,6 +693,12 @@ export async function dealFileStoreContract(
   expect(await store.listByAuthor(of.users[0])).toEqual([]);
   await store.setSummary(proposalId, 'payee', 'short');
   expect((await list())[0]).toMatchObject({ body: '', summary: null, authorUserId: null });
+
+  // The oldest versions go.
+  for (let n = 0; n < DEAL_FILE_VERSIONS; n += 1) await save('payer', `f${n}`, 1);
+  expect(await store.listByAuthor(of.users[1])).toHaveLength(DEAL_FILE_VERSIONS);
+  expect(await store.markFiled(proposalId, 'payer', hashOf('c'))).toBe(false);
+  expect(await store.markFiled(proposalId, 'payer', hashOf('f0'))).toBe(true);
 }
 
 /** What both stores of jurors promise. */
@@ -719,9 +737,12 @@ export async function jurorStoreContract(
 
   // Who leaves can come back with another wallet; the first row stays to be ended.
   await store.withdraw(deploymentId, of.users[0], at);
-  expect(await store.getByUser(deploymentId, of.users[0])).toMatchObject({ wanted: false });
+  expect(await store.listByUser(deploymentId, of.users[0])).toMatchObject([{ wanted: false }]);
   expect(await ask(0, '8')).toMatchObject({ place: null });
-  expect(await store.getByUser(deploymentId, of.users[0])).toMatchObject({ actorId: '8' });
+  expect(await store.listByUser(deploymentId, of.users[0])).toMatchObject([
+    { actorId: '8', wanted: true },
+    { actorId: '7', wanted: false },
+  ]);
   expect(await list()).toMatchObject([
     { actorId: '7', wanted: false, place: '3' },
     { actorId: '8', wanted: true },

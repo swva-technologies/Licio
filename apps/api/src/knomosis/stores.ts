@@ -177,6 +177,8 @@ export interface GovernanceProposalRecord {
   ledgerEffect?: Record<string, unknown> | null;
   /** What closing a held grant paid; null until then. */
   ledgerResult?: Record<string, unknown> | null;
+  /** When that was. */
+  ledgerResultAt?: string | null;
 }
 
 export type ProposalVoteChoice = 'approve' | 'reject' | 'abstain';
@@ -531,8 +533,8 @@ export interface GovernanceProposalStore {
   /** The row of a ledger proposal. */
   getByLedgerNumber(roomId: string, ledgerNumber: string): Promise<GovernanceProposalRecord | null>;
   /** The room's payouts through the ledger, held grants included, except those
-   *  that were made before `enactedSince`: what its spending caps and its books
-   *  count. */
+   *  that were over before `enactedSince`: what its spending caps and its books
+   *  count.  A held grant is over when it is closed. */
   listLedgerPayouts(
     roomId: string,
     enactedSince: string | null,
@@ -542,7 +544,11 @@ export interface GovernanceProposalStore {
   /** Record that the ledger enacted it; false when that was known. */
   markEnacted(proposalId: string, executedAt: string): Promise<boolean>;
   /** Record what closing its deal paid; false when that was known. */
-  setLedgerResult(proposalId: string, result: Record<string, unknown>): Promise<boolean>;
+  setLedgerResult(
+    proposalId: string,
+    result: Record<string, unknown>,
+    closedAt: string,
+  ): Promise<boolean>;
   /** The held grants of every room that are open on the ledger. */
   listOpenDeals(): Promise<GovernanceProposalRecord[]>;
   update(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord>;
@@ -1413,7 +1419,9 @@ export class InMemoryGovernanceProposalStore implements GovernanceProposalStore,
         (r) =>
           r.roomId === roomId &&
           ['payout', 'deal'].includes(String(r.ledgerEffect?.['kind'])) &&
-          (enactedSince === null || r.executedAt === null || r.executedAt >= enactedSince),
+          (enactedSince === null ||
+            r.executedAt === null ||
+            (r.ledgerResultAt ?? r.executedAt) >= enactedSince),
       )
       .map((r) => structuredClone(r));
   }
@@ -1436,10 +1444,15 @@ export class InMemoryGovernanceProposalStore implements GovernanceProposalStore,
     return true;
   }
 
-  async setLedgerResult(proposalId: string, result: Record<string, unknown>): Promise<boolean> {
+  async setLedgerResult(
+    proposalId: string,
+    result: Record<string, unknown>,
+    closedAt: string,
+  ): Promise<boolean> {
     const row = this.#rows.get(proposalId);
     if (row === undefined || row.ledgerResult != null) return false;
     row.ledgerResult = structuredClone(result);
+    row.ledgerResultAt = closedAt;
     return true;
   }
 

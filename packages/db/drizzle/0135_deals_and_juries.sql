@@ -9,10 +9,10 @@ ALTER TABLE "knomosis"."knomosis_action_record" ALTER COLUMN "action_type" TYPE 
 DROP TYPE "knomosis"."knomosis_action_type_old";--> statement-breakpoint
 
 -- 2. What closing a held grant paid.  The ledger forgets a deal that is closed.
-ALTER TABLE "knomosis"."governance_proposal" ADD COLUMN "ledger_result" jsonb;--> statement-breakpoint
+ALTER TABLE "knomosis"."governance_proposal" ADD COLUMN "ledger_result" jsonb, ADD COLUMN "ledger_result_at" timestamptz(3);--> statement-breakpoint
 
 -- 3. What each side writes for the jurors.  Its offer on the ledger names the
---    hash, so a file is fixed from then on.
+--    hash, so a file is fixed from then on; until then the versions before it stay.
 CREATE TABLE "knomosis"."deal_file" (
 	"proposal_id" uuid NOT NULL REFERENCES "knomosis"."governance_proposal"("proposal_id") ON DELETE CASCADE,
 	"side" text NOT NULL,
@@ -22,9 +22,10 @@ CREATE TABLE "knomosis"."deal_file" (
 	"summary" text,
 	"filed" boolean DEFAULT false NOT NULL,
 	"updated_at" timestamptz(3) DEFAULT now() NOT NULL,
-	CONSTRAINT "deal_file_pk" PRIMARY KEY("proposal_id","side"),
+	CONSTRAINT "deal_file_pk" PRIMARY KEY("proposal_id","side","file_hash"),
 	CONSTRAINT "deal_file_side_check" CHECK ("side" IN ('payer', 'payee'))
 );--> statement-breakpoint
+CREATE UNIQUE INDEX "deal_file_filed_uq" ON "knomosis"."deal_file" ("proposal_id","side") WHERE "filed";--> statement-breakpoint
 
 -- 4. The people Licio's registrar puts in the pool of jurors and takes out of it.
 CREATE TABLE "knomosis"."juror" (

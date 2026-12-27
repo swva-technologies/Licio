@@ -681,7 +681,7 @@ export type TreasuryReconciliationSnapshot = z.infer<typeof treasuryReconciliati
 
 export const accountingExportRowSchema = z
   .object({
-    event_kind: z.enum(['deposit', 'disbursement', 'fee']),
+    event_kind: z.enum(['deposit', 'disbursement', 'return', 'fee']),
     receipt_id: uuidSchema.nullable(),
     tx_hash: z.string().max(66).nullable(),
     asset: z.string().min(1).max(32),

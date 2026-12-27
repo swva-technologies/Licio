@@ -13,7 +13,7 @@ export async function exportTreasuryData(
 ): Promise<{ deal_files: unknown[]; juror_places: unknown[] }> {
   const files = await dealFiles.listByAuthor(userId);
   const places = await Promise.all(
-    KNOMOSIS_PIN.deployments.map((one) => jurors.getByUser(one.deployment_id, userId)),
+    KNOMOSIS_PIN.deployments.map((one) => jurors.listByUser(one.deployment_id, userId)),
   );
   return {
     deal_files: files.map((file) => ({
@@ -24,16 +24,14 @@ export async function exportTreasuryData(
       filed: file.filed,
       updated_at: file.updatedAt,
     })),
-    juror_places: places
-      .filter((juror) => juror !== null)
-      .map((juror) => ({
-        deployment_id: juror.deploymentId,
-        wallet_account_id: juror.walletAccountId,
-        ledger_account: juror.actorId,
-        wanted: juror.wanted,
-        place: juror.place,
-        updated_at: juror.updatedAt,
-      })),
+    juror_places: places.flat().map((juror) => ({
+      deployment_id: juror.deploymentId,
+      wallet_account_id: juror.walletAccountId,
+      ledger_account: juror.actorId,
+      wanted: juror.wanted,
+      place: juror.place,
+      updated_at: juror.updatedAt,
+    })),
   };
 }
 

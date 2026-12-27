@@ -359,6 +359,7 @@ export const governanceProposals = knomosisSchema.table(
     ledgerEffect: jsonb('ledger_effect'),
     /** What closing a held grant paid; null until then. */
     ledgerResult: jsonb('ledger_result'),
+    ledgerResultAt: instant('ledger_result_at'),
   },
   (t) => [
     index('governance_proposal_room_idx').on(t.roomId, t.createdAt),

@@ -1084,9 +1084,18 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect(await counted()).toBe(true);
     await proposals.markEnacted(proposalId, NOW());
     expect(await isOpen()).toBe(true);
-    expect(await proposals.setLedgerResult(proposalId, { toPayer: '30' })).toBe(true);
-    expect(await proposals.setLedgerResult(proposalId, { toPayer: '31' })).toBe(false);
-    expect((await proposals.getById(proposalId))?.ledgerResult).toEqual({ toPayer: '30' });
+    const closedAt = new Date(Date.now() + 60_000).toISOString();
+    expect(await proposals.setLedgerResult(proposalId, { toPayer: '30' }, closedAt)).toBe(true);
+    expect(await proposals.setLedgerResult(proposalId, { toPayer: '31' }, NOW())).toBe(false);
+    expect(await proposals.getById(proposalId)).toMatchObject({
+      ledgerResult: { toPayer: '30' },
+      ledgerResultAt: closedAt,
+    });
+    // It counts in the period it was closed in, too.
+    const since = async (at: string) =>
+      (await proposals.listLedgerPayouts(roomId, at)).some((r) => r.proposalId === proposalId);
+    expect(await since(closedAt)).toBe(true);
+    expect(await since(new Date(Date.parse(closedAt) + 1).toISOString())).toBe(false);
     expect(await isOpen()).toBe(false);
   });
 

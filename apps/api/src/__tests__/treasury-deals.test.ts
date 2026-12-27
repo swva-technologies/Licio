@@ -8,6 +8,7 @@ import { type DealStep, type DealView, ledgerTreasuryAccount } from '@licio/shar
 import { beforeEach, describe, expect, it } from 'vitest';
 import { eraseTreasuryData, exportTreasuryData } from '../treasury/data-rights.js';
 import { dealsOf, dealView, saveDealFile } from '../treasury/deals.js';
+import { buildAccountingExport } from '../treasury/export.js';
 import { jurorStatus, registerJuror, syncJurors, withdrawJuror } from '../treasury/jurors.js';
 import { createProductionProposal } from '../treasury/proposals.js';
 import { LOCAL_DEPLOYMENT, USDC } from './knomosis-test-helpers.js';
@@ -228,6 +229,73 @@ describe('a held grant', () => {
     expect(await jurorStatus(room.treasury, juror.userId)).toMatchObject({ status: { cases: [] } });
   });
 
+  it('lets a juror who changed wallets decide the cases of the one before', async () => {
+    await open();
+    await step(PAYEE, 'deal_accept');
+    await offer(STEWARD, 100_000_000n);
+    await offer(PAYEE, 240_000_000n);
+    let drawn: Person | undefined;
+    for (let day = 0; day < 6 && drawn === undefined; day += 1) {
+      await room.pass(DAY);
+      for (const who of POOL) {
+        if ((await view(who)).steps.includes('deal_ballot')) drawn ??= who;
+      }
+    }
+    if (drawn === undefined) throw new Error('no juror was drawn');
+    await sweep();
+    const other = { ...extra(9), userId: drawn.userId };
+    await linkWallet(room.treasury, other);
+    await withdrawJuror(room.treasury, drawn.userId);
+    expect(await join(other)).toEqual({ ok: true });
+    await sweep();
+    expect(await jurorStatus(room.treasury, drawn.userId)).toMatchObject({
+      status: { state: 'juror', cases: [{ proposal_id: proposalId }] },
+    });
+    // Also when they may not read the room.
+    const read = await dealView(room.treasury, proposalId, drawn.userId, async () => false);
+    expect(read).toMatchObject({ deal: { viewer: 'juror', steps: ['deal_ballot'] } });
+    await step(drawn, 'deal_ballot', { choice: 'payee' });
+    expect((await view(drawn)).steps).toEqual([]);
+  });
+
+  it('reports what comes back when it does, not in the period it left in', async () => {
+    const treasuryId = room.record.treasuryId;
+    const books = async (from: number, to: number) => {
+      const built = await buildAccountingExport(room.treasury, {
+        roomId: ROOM,
+        periodStartIso: new Date(from).toISOString(),
+        periodEndIso: new Date(to).toISOString(),
+      });
+      if (!built.ok) throw new Error(built.message);
+      return built.export.rows.map((row) => [row.event_kind, row.amount]);
+    };
+    const start = room.knomosis.now();
+    await open();
+    await step(PAYEE, 'deal_accept');
+    await room.treasury.snapshots.append({
+      snapshotId: '99999999-9999-4999-8999-999999999999',
+      treasuryId,
+      asset: 'USDC',
+      productLedgerBalance: '0',
+      receiptsBalance: '0',
+      onchainObservedBalance: '0',
+      gap: '0',
+      explanation: null,
+      result: 'synced',
+      observedAt: new Date(start).toISOString(),
+    });
+    const between = room.knomosis.now() + DAY;
+    const left = ['disbursement', `${GRANT + DEPOSIT}`];
+    expect(await books(start, between)).toEqual([left]);
+    await room.pass(31 * DAY);
+    await step(PAYEE, 'deal_close');
+    const end = room.knomosis.now() + 1;
+    const back = ['return', `${GRANT + DEPOSIT - FALLBACK}`];
+    expect(await books(start, between)).toEqual([left]);
+    expect(await books(between, end)).toEqual([back]);
+    expect(await books(start, end)).toEqual([left, back]);
+  });
+
   it('settles in the middle when the offers are close', async () => {
     await open();
     await step(PAYEE, 'deal_accept');
@@ -334,7 +402,7 @@ describe('a held grant', () => {
 
 describe('the pool of jurors', () => {
   const placeOf = async (who: Person) =>
-    (await room.treasury.jurors.getByUser(LOCAL_DEPLOYMENT.deployment_id, who.userId))?.place;
+    (await room.treasury.jurors.listByUser(LOCAL_DEPLOYMENT.deployment_id, who.userId))[0]?.place;
   const status = async (who: Person) => {
     const read = await jurorStatus(room.treasury, who.userId);
     return 'code' in read ? read.code : read.status.state;
@@ -369,6 +437,23 @@ describe('the pool of jurors', () => {
     expect(await status(PAYEE)).toBe('juror');
     expect(await pool()).toBe(BigInt(POOL.length + 1));
     expect(await placeOf(leaver)).toBeUndefined();
+  });
+
+  it('gives a free place on, however long nobody asked for one', async () => {
+    const [first, second] = POOL as [Person, Person];
+    const places = [await placeOf(first), await placeOf(second)];
+    for (const who of [first, second]) await withdrawJuror(room.treasury, who.userId);
+    await sweep();
+    await room.pass(Number(8n * DEAL_DAY_TURNS) * TURN_MS);
+    await sweep();
+    expect(await placeOf(first)).toBeUndefined();
+    await linkWallet(room.treasury, STRANGER);
+    for (const who of [STRANGER, PAYEE]) {
+      expect(await join(who)).toEqual({ ok: true });
+      await sweep();
+    }
+    expect([await placeOf(STRANGER), await placeOf(PAYEE)].sort()).toEqual(places.sort());
+    expect(await pool()).toBe(BigInt(POOL.length));
   });
 
   it('asks who somebody is, and ends the place of who no longer qualifies', async () => {

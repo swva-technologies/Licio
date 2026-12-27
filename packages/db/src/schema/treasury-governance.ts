@@ -313,7 +313,8 @@ export type RoomVoterRow = typeof roomVoters.$inferSelect;
 // Deals and juries: what the ledger does not hold.
 // ---------------------------------------------------------------------------
 
-/** What each side of a held grant writes for the jurors. */
+/** What each side of a held grant writes for the jurors.  Until its offer names
+ *  one, a side can have several versions. */
 export const dealFiles = knomosisSchema.table(
   'deal_file',
   {
@@ -333,7 +334,8 @@ export const dealFiles = knomosisSchema.table(
     updatedAt: instant('updated_at').notNull().defaultNow(),
   },
   (t) => [
-    primaryKey({ name: 'deal_file_pk', columns: [t.proposalId, t.side] }),
+    primaryKey({ name: 'deal_file_pk', columns: [t.proposalId, t.side, t.fileHash] }),
+    uniqueIndex('deal_file_filed_uq').on(t.proposalId, t.side).where(sql`${t.filed}`),
     check('deal_file_side_check', sql`${t.side} IN ('payer', 'payee')`),
   ],
 );

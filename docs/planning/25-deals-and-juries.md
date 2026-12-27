@@ -26,7 +26,7 @@ need to know: the text of the terms, what each side wrote, and who the jurors ar
 | Who acts for the room | The elected steward's account, named in the terms | A treasury is an account without a key |
 | Who is a juror | Anybody who asks and passes the platform's own bar for governance (verified identity, no compliance hold, no high-risk wallet).  One person has one place | The draw is only fair if one person cannot hold many places |
 | Which pool | One pool for each deployment.  Licio's registrar opens it and keeps its places | A pool per room would be too small, and its jurors would know the two sides |
-| The files | Licio stores each side's file, at most 20,000 characters.  The offer names its hash, so the file cannot be changed after the offer | A jury must decide on what was filed |
+| The files | Licio stores each side's file, at most 20,000 characters.  The offer names its hash, so the file cannot be changed after the offer.  Until the ledger has the offer, Licio keeps the versions before the newest too, because an offer on its way may name one | A jury must decide on what was filed |
 | Who sees a file | Each side sees only its own until both have offered.  Then everybody who may read the room sees both, and so do the jurors | An answer written after reading the other side's reasons would favour whoever goes second |
 | The first offer | It is public on the ledger, and Licio cannot hide it.  The page covers it, says why, and lets the reader open it | Hiding it would claim a secrecy that does not exist |
 | The machine's part | The room's AI may shorten a file for the jurors.  The page says so and shows the whole file beside it.  It has no vote and gives no opinion | A juror who sees a machine's opinion tends to follow it |

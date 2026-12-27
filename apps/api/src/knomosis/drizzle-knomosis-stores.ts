@@ -1076,6 +1076,7 @@ function mapProposal(row: typeof governanceProposals.$inferSelect): GovernancePr
     ledgerNumber: row.ledgerNumber,
     ledgerEffect: row.ledgerEffect as Record<string, unknown> | null,
     ledgerResult: row.ledgerResult as Record<string, unknown> | null,
+    ledgerResultAt: isoOrNull(row.ledgerResultAt),
   };
 }
 
@@ -1111,6 +1112,7 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
       ledgerNumber: record.ledgerNumber ?? null,
       ledgerEffect: record.ledgerEffect ?? null,
       ledgerResult: record.ledgerResult ?? null,
+      ledgerResultAt: dateOrNull(record.ledgerResultAt ?? null),
     });
     return record;
   }
@@ -1166,6 +1168,7 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
             : or(
                 isNull(governanceProposals.executedAt),
                 gte(governanceProposals.executedAt, new Date(enactedSince)),
+                gte(governanceProposals.ledgerResultAt, new Date(enactedSince)),
               ),
         ),
       );
@@ -1205,10 +1208,14 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
     return rows.length > 0;
   }
 
-  async setLedgerResult(proposalId: string, result: Record<string, unknown>): Promise<boolean> {
+  async setLedgerResult(
+    proposalId: string,
+    result: Record<string, unknown>,
+    closedAt: string,
+  ): Promise<boolean> {
     const rows = await this.db
       .update(governanceProposals)
-      .set({ ledgerResult: result })
+      .set({ ledgerResult: result, ledgerResultAt: new Date(closedAt) })
       .where(
         and(
           eq(governanceProposals.proposalId, proposalId),

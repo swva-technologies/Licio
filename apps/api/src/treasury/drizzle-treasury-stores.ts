@@ -69,7 +69,7 @@ import type {
   TreasuryStore,
   TreasuryTransact,
 } from './stores.js';
-import { TERMINAL_INTENT_STATES } from './stores.js';
+import { DEAL_FILE_VERSIONS, TERMINAL_INTENT_STATES } from './stores.js';
 
 type Db = ReturnType<typeof createDbClient>;
 
@@ -869,38 +869,57 @@ export class DrizzleDealFileStore implements DealFileStore {
   constructor(private readonly db: Db) {}
 
   async save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null> {
+    const { proposalId, side, authorUserId, body, fileHash } = record;
     const updatedAt = new Date(record.updatedAt);
-    const { authorUserId, body, fileHash } = record;
-    const rows = await this.db
-      .insert(dealFiles)
-      .values({ ...record, updatedAt })
-      .onConflictDoUpdate({
-        target: [dealFiles.proposalId, dealFiles.side],
-        set: { authorUserId, body, fileHash, updatedAt, summary: null },
-        setWhere: eq(dealFiles.filed, false),
-      })
-      .returning();
-    return rows[0] ? mapDealFile(rows[0]) : null;
+    const ofSide = and(eq(dealFiles.proposalId, proposalId), eq(dealFiles.side, side));
+    return this.db.transaction(async (tx) => {
+      const filed = tx.select({ one: sql`1` }).from(dealFiles).where(and(ofSide, dealFiles.filed));
+      const rows = await tx
+        .insert(dealFiles)
+        .select(
+          sql`SELECT ${proposalId}::uuid, ${side}, ${authorUserId}::uuid, ${body}, ${fileHash}, NULL, false, ${updatedAt.toISOString()}::timestamptz WHERE NOT EXISTS ${filed}`,
+        )
+        .onConflictDoUpdate({
+          target: [dealFiles.proposalId, dealFiles.side, dealFiles.fileHash],
+          set: { authorUserId, body, updatedAt },
+          setWhere: not(dealFiles.filed),
+        })
+        .returning();
+      if (rows[0] === undefined) return null;
+      const kept = tx
+        .select({ fileHash: dealFiles.fileHash })
+        .from(dealFiles)
+        .where(ofSide)
+        .orderBy(desc(dealFiles.updatedAt))
+        .limit(DEAL_FILE_VERSIONS);
+      await tx
+        .delete(dealFiles)
+        .where(and(ofSide, not(dealFiles.filed), notInArray(dealFiles.fileHash, kept)));
+      return mapDealFile(rows[0]);
+    });
   }
 
   async list(proposalId: string): Promise<DealFileRecord[]> {
-    const rows = await this.db.select().from(dealFiles).where(eq(dealFiles.proposalId, proposalId));
+    const rows = await this.db
+      .selectDistinctOn([dealFiles.side])
+      .from(dealFiles)
+      .where(eq(dealFiles.proposalId, proposalId))
+      .orderBy(dealFiles.side, desc(dealFiles.filed), desc(dealFiles.updatedAt));
     return rows.map(mapDealFile);
   }
 
   async markFiled(proposalId: string, side: LedgerSide, fileHash: string): Promise<boolean> {
-    const rows = await this.db
-      .update(dealFiles)
-      .set({ filed: true })
-      .where(
-        and(
-          eq(dealFiles.proposalId, proposalId),
-          eq(dealFiles.side, side),
-          eq(dealFiles.fileHash, fileHash),
-        ),
-      )
-      .returning({ side: dealFiles.side });
-    return rows.length > 0;
+    const ofSide = and(eq(dealFiles.proposalId, proposalId), eq(dealFiles.side, side));
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .update(dealFiles)
+        .set({ filed: true })
+        .where(and(ofSide, eq(dealFiles.fileHash, fileHash)))
+        .returning({ side: dealFiles.side });
+      if (rows.length === 0) return false;
+      await tx.delete(dealFiles).where(and(ofSide, not(dealFiles.filed)));
+      return true;
+    });
   }
 
   async setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void> {
@@ -911,6 +930,7 @@ export class DrizzleDealFileStore implements DealFileStore {
         and(
           eq(dealFiles.proposalId, proposalId),
           eq(dealFiles.side, side),
+          dealFiles.filed,
           // An erased text stays erased.
           isNotNull(dealFiles.authorUserId),
         ),
@@ -965,14 +985,13 @@ export class DrizzleJurorStore implements JurorStore {
     }
   }
 
-  async getByUser(deploymentId: string, userId: string): Promise<JurorRecord | null> {
+  async listByUser(deploymentId: string, userId: string): Promise<JurorRecord[]> {
     const rows = await this.db
       .select()
       .from(jurors)
       .where(and(eq(jurors.deploymentId, deploymentId), eq(jurors.userId, userId)))
-      .orderBy(desc(jurors.wanted))
-      .limit(1);
-    return rows[0] ? mapJuror(rows[0]) : null;
+      .orderBy(desc(jurors.wanted));
+    return rows.map(mapJuror);
   }
 
   async listAll(deploymentId: string): Promise<JurorRecord[]> {

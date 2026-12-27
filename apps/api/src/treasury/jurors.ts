@@ -97,7 +97,10 @@ export async function jurorStatus(
 ): Promise<TreasuryGovernanceError | { ok: true; status: Omit<JurorStatus, 'sides'> }> {
   const deployment = juryDeployment();
   if (deployment === null) return noPool();
-  const row = await deps.jurors.getByUser(deployment.deployment_id, userId);
+  // The first row is the wish; the others are of wallets used before, which can
+  // still have cases.
+  const rows = await deps.jurors.listByUser(deployment.deployment_id, userId);
+  const row = rows[0] ?? null;
   const gateway = deps.gateway();
   const limits = await gateway?.getLimits();
   if (gateway === null || limits?.kind !== 'ok') {
@@ -109,13 +112,15 @@ export async function jurorStatus(
   const seated = row !== null && has(place, row);
   const state = row?.wanted ? (seated ? 'juror' : 'joining') : seated ? 'leaving' : 'none';
   const cases: JurorStatus['cases'] = [];
-  const ids = new Set((row?.toldOf ?? []).map((key) => key.split('/')[0] ?? ''));
+  const ids = new Set(rows.flatMap((one) => one.toldOf).map((key) => key.split('/')[0] ?? ''));
   for (const id of ids) {
     const held = await readHeld(deps, await deps.proposals.getById(id));
     if (held === null || held === 'unavailable' || held.deal === null) continue;
     const { deal, jury, proposal } = held;
     const round = deal.appeal ?? deal.jury;
-    const seat = jury?.seats.find((one) => one.juror === row?.actorId && one.vote === null);
+    const seat = jury?.seats.find(
+      ({ juror, vote }) => vote === null && rows.some((one) => one.actorId === juror),
+    );
     if (jury === null || round === null || seat === undefined || deal.closing !== null) continue;
     cases.push({
       proposal_id: proposal.proposalId,
@@ -181,10 +186,22 @@ async function syncPlaces(
     if (answer?.kind === 'unavailable') throw new Error('the pool of jurors could not be read');
     return answer?.kind === 'ok' ? answer.value : null;
   };
-  /** Places that nobody has any more, and the end of the list. */
-  const free: string[] = [];
   let next = pool.value.places;
+  const isFree = (place: GatewayJuryPlace): boolean =>
+    place.left !== null && place.left + PLACE_FREE_TURNS <= turn;
   const joining: JurorRecord[] = [];
+  /** The places that somebody else can have, as the ledger says: a row that
+   *  remembers one may be long gone.  One that was asked for already is not free. */
+  const freePlaces = async (): Promise<string[]> => {
+    const asked = new Set(joining.map((row) => row.place));
+    const found: string[] = [];
+    for (let at = 0n; at < next && found.length < joining.length; at += 1n) {
+      if (asked.has(`${at}`)) continue;
+      const place = await read(`${at}`);
+      if (place !== null && isFree(place)) found.push(`${at}`);
+    }
+    return found;
+  };
   for (const row of await deps.jurors.listAll(deployment.deployment_id)) {
     try {
       const place = await read(row.place);
@@ -194,27 +211,22 @@ async function syncPlaces(
         await deps.registrar.setPlace({ pool: number, place: row.place ?? '', juror: '0' });
       }
       if (row.wanted || has(place, row)) continue;
-      if (place?.juror === row.actorId && row.place !== null) {
-        // The row keeps the number until somebody else can have it.
-        if (place.left === null || place.left + PLACE_FREE_TURNS > turn) continue;
-        free.push(row.place);
-      }
+      // Until somebody else can have the place, its juror may have open cases.
+      if (place?.juror === row.actorId && !isFree(place)) continue;
       // A place that was asked for may still be on its way to the ledger.
       if (row.place === null || place !== null) await deps.jurors.delete(row.jurorId);
     } catch (error) {
       onError(error);
     }
   }
+  const free = joining.length === 0 ? [] : await freePlaces();
   for (const row of joining) {
     try {
       // The number asked for last time, while it can still be the row's: were the
       // first request only slow, a second number would be a second place.
       const asked = await read(row.place);
       const again =
-        row.place !== null &&
-        (asked === null
-          ? BigInt(row.place) >= next
-          : asked.left !== null && asked.left + PLACE_FREE_TURNS <= turn);
+        row.place !== null && (asked === null ? BigInt(row.place) >= next : isFree(asked));
       const place = again && row.place !== null ? row.place : (free.shift() ?? `${next}`);
       if (place !== row.place) await deps.jurors.setPlace(row.jurorId, place);
       const verdict = await deps.registrar.setPlace({ pool: number, place, juror: row.actorId });

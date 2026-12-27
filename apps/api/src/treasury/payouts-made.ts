@@ -21,13 +21,19 @@ export function takenBy(effect: LedgerEffect): string {
   return `${amount + dealDeposit(amount, minJurorPay)}`;
 }
 
-/** What a payout has cost the treasury, or would: a held grant that is closed has
- *  given back what the payee and the jurors did not get. */
-export function paidBy(row: GovernanceProposalRecord): string {
-  const effect = gatewayProposalSchema.shape.effect.parse(row.ledgerEffect);
+export const effectOf = (row: GovernanceProposalRecord): LedgerEffect =>
+  gatewayProposalSchema.shape.effect.parse(row.ledgerEffect);
+
+/** What a held grant that is closed has given back: what the payee and the jurors
+ *  did not get. */
+export function givenBack(row: GovernanceProposalRecord): string {
   const back = row.ledgerResult?.['toPayer'];
-  return `${BigInt(takenBy(effect)) - BigInt(typeof back === 'string' ? back : 0)}`;
+  return typeof back === 'string' ? back : '0';
 }
+
+/** What a payout has cost the treasury, or would. */
+export const paidBy = (row: GovernanceProposalRecord): string =>
+  `${BigInt(takenBy(effectOf(row))) - BigInt(givenBack(row))}`;
 
 /**
  * The sum of an asset's payouts.  While the ones Licio has read the events of

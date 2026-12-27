@@ -10,7 +10,7 @@
 
 import type { AccountingExportResponse, AccountingExportRow } from '@licio/shared';
 import type { GovernanceProposalStore } from '../knomosis/stores.js';
-import { paidBy } from './payouts-made.js';
+import { effectOf, givenBack, takenBy } from './payouts-made.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { PaymentIntentStore, SnapshotStore, TreasuryStore } from './stores.js';
 import { allIntentsForTreasury } from './treasury-reconciliation.js';
@@ -75,17 +75,26 @@ export async function buildAccountingExport(
     });
   }
   for (const payout of payouts) {
-    add({
-      event_kind: 'disbursement',
-      receipt_id: null,
-      tx_hash: null,
-      // An asset Licio has no name for was never reconciled, so it is excluded.
-      asset: payout.asset ?? '',
-      amount: paidBy(payout),
-      usd_equivalent_at_event: null,
-      category: payout.proposalType,
-      occurred_at: payout.executedAt ?? '',
-    });
+    // A held grant leaves the treasury whole, and what its closing gives back
+    // returns at that time: a period that is over stays as it was reported.
+    const movements = [
+      ['disbursement', takenBy(effectOf(payout)), payout.executedAt],
+      ['return', givenBack(payout), payout.ledgerResultAt],
+    ] as const;
+    for (const [event_kind, amount, occurred_at] of movements) {
+      if (occurred_at == null || amount === '0') continue;
+      add({
+        event_kind,
+        receipt_id: null,
+        tx_hash: null,
+        // An asset Licio has no name for was never reconciled, so it is excluded.
+        asset: payout.asset ?? '',
+        amount,
+        usd_equivalent_at_event: null,
+        category: payout.proposalType,
+        occurred_at,
+      });
+    }
   }
   rows.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
   return {

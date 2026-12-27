@@ -364,8 +364,12 @@ export async function dealView(
   const read = held === 'unavailable' ? null : held;
   const deal = read?.deal ?? null;
   const side = userId === null ? null : await sideOfUser(deps, terms, userId);
-  const juror = userId === null ? null : await deps.jurors.getByUser(deploymentId, userId);
-  const seated = juror !== null && read?.jury?.seats.some((seat) => seat.juror === juror.actorId);
+  // Somebody who changed wallets still decides the cases of the one before.
+  const accounts =
+    userId === null
+      ? []
+      : (await deps.jurors.listByUser(deploymentId, userId)).map((juror) => juror.actorId);
+  const seated = read?.jury?.seats.some(({ juror }) => juror !== null && accounts.includes(juror));
   const viewer = side ?? (seated ? ('juror' as const) : null);
   if (viewer === null && !(await mayRead(proposal.roomId))) return missing;
 
@@ -378,7 +382,7 @@ export async function dealView(
     if (deal.closing !== null || (side !== null && givesUp(deal, side) !== null)) {
       steps.push('deal_close');
     }
-    if (deal.closing === null && juror !== null && seatOf(read?.jury ?? null, juror.actorId)) {
+    if (deal.closing === null && accounts.some((account) => seatOf(read?.jury ?? null, account))) {
       steps.push('deal_ballot');
     }
   }
@@ -465,7 +469,8 @@ export async function saveDealFile(
   }
   const fixed = tgErr(409, 'file_fixed', 'The file cannot be changed at this step.');
   if (held.deal === null || !canOffer(held.deal, side)) return fixed;
-  // An offer on its way to the ledger names the file as it is.
+  // An offer on its way to the ledger names the file as it is.  One that is sent
+  // right after this read still finds its text: the store keeps the one before.
   const offers = await deps.actions.listUnsettledByRoom(held.proposal.roomId, 'deal_offer');
   const signer = accountOf(held.terms, side);
   const sent = offers.some(
@@ -539,8 +544,9 @@ export async function applyDealEvent(
   }
   if (event.type === 'dealClosed') {
     const result = dealClosedSchema.parse(event.payload);
+    const closedAt = new Date(deps.now()).toISOString();
     await deps.transact(async ({ proposals, governanceAudit }) => {
-      if (!(await proposals.setLedgerResult(proposalId, result))) return;
+      if (!(await proposals.setLedgerResult(proposalId, result, closedAt))) return;
       await appendChainedAudit(
         { ...deps, governanceAudit },
         {
