@@ -6,6 +6,7 @@
 // answers through them, so a field that is renamed or retyped there fails in CI
 // before it fails in production.  A member that Licio does not read is ignored.
 
+import { LEDGER_SIDES } from '@licio/shared';
 import { z } from 'zod';
 
 /** A non-negative integer of any width, in decimal. */
@@ -47,8 +48,15 @@ export const gatewayBudgetSchema = z.object({
   seq: integer,
 });
 
+const hash = z.string().regex(/^0x[0-9a-f]{64}$/);
+
 /** The limits to propose to whoever signs an action now. */
-export const gatewayLimitsSchema = z.object({ maxCharge: integer, lastTurn: integer });
+export const gatewayLimitsSchema = z.object({
+  /** The turn the ledger is in. */
+  turn: integer,
+  maxCharge: integer,
+  lastTurn: integer,
+});
 
 const voteRule = z.object({
   quorumBps: count,
@@ -60,7 +68,7 @@ const voteRule = z.object({
 });
 
 const charter = z.object({
-  charterHash: z.string().regex(/^0x[0-9a-f]{64}$/),
+  charterHash: hash,
   exitAddress: address,
   charterRule: voteRule,
   payoutRule: voteRule,
@@ -76,6 +84,20 @@ export const gatewayRoomSchema = z.object({
 });
 export type GatewayRoom = z.infer<typeof gatewayRoomSchema>;
 
+const dealTerms = z.object({
+  agreement: hash,
+  resource: integer,
+  payer: integer,
+  agent: integer,
+  payee: integer,
+  pool: integer,
+  amount: count,
+  fallbackShare: count,
+  contestBefore: count,
+  minJurorPay: count,
+});
+export type GatewayDealTerms = z.infer<typeof dealTerms>;
+
 export const gatewayProposalSchema = z.object({
   room: integer,
   proposal: integer,
@@ -83,6 +105,7 @@ export const gatewayProposalSchema = z.object({
     z.object({ kind: z.literal('charter'), charter }),
     z.object({ kind: z.literal('officers'), registrar: integer, steward: integer }),
     z.object({ kind: z.literal('payout'), resource: integer, recipient: integer, amount: count }),
+    z.object({ kind: z.literal('deal'), terms: dealTerms }),
   ]),
   rule: voteRule,
   opened: count,
@@ -96,6 +119,102 @@ export const gatewayProposalSchema = z.object({
   confirming: z.boolean(),
 });
 export type GatewayProposal = z.infer<typeof gatewayProposalSchema>;
+
+const side = z.enum(LEDGER_SIDES);
+
+const juryRound = z.object({
+  /** The turn the case was complete in. */
+  start: count,
+  places: count,
+  forPayer: count,
+  forPayee: count,
+  decided: z.object({ turn: count, winner: side }).nullable(),
+});
+export type GatewayJuryRound = z.infer<typeof juryRound>;
+
+const dealClosing = z.object({
+  payeeShare: count,
+  /** The side whose offer a jury rejected. */
+  loser: side.nullable(),
+  toPayer: count,
+  toPayee: count,
+  toAppellant: count,
+  appellant: integer,
+});
+export type GatewayDealClosing = z.infer<typeof dealClosing>;
+
+/** A deal that is not closed. */
+export const gatewayDealSchema = z.object({
+  payer: integer,
+  deal: integer,
+  terms: dealTerms,
+  accepted: z.boolean(),
+  payerOffer: count.nullable(),
+  payeeOffer: count.nullable(),
+  /** The turn of the first offer. */
+  offered: count.nullable(),
+  jury: juryRound.nullable(),
+  appeal: juryRound.extend({ appellant: integer }).nullable(),
+  /** What the payee pays with its offer, and the payer with the deal. */
+  deposit: count,
+  jurorPay: count,
+  bond: count,
+  /** What closing it pays: once its result is final, or before that if a side
+   *  gives up. */
+  closing: dealClosing.nullable(),
+  payerGivesUp: dealClosing.nullable(),
+  payeeGivesUp: dealClosing.nullable(),
+  turn: count,
+  confirming: z.boolean(),
+});
+export type GatewayDeal = z.infer<typeof gatewayDealSchema>;
+
+/** The jury that decides a deal now. */
+export const gatewayJurySchema = z.object({
+  onAppeal: z.boolean(),
+  period: count,
+  /** What L1 drew for the period, once it has. */
+  random: integer.nullable(),
+  pay: count,
+  seats: z.array(
+    z.object({ seat: integer, place: integer, juror: integer.nullable(), vote: side.nullable() }),
+  ),
+});
+export type GatewayJury = z.infer<typeof gatewayJurySchema>;
+
+export const gatewayJuryPoolSchema = z.object({
+  pool: integer,
+  keeper: integer,
+  places: count,
+  largestDeal: count,
+  mostOpen: count,
+  open: count,
+});
+export type GatewayJuryPool = z.infer<typeof gatewayJuryPoolSchema>;
+
+export const gatewayJuryPlaceSchema = z.object({
+  juror: integer,
+  since: count,
+  left: count.nullable(),
+  confirming: z.boolean(),
+});
+export type GatewayJuryPlace = z.infer<typeof gatewayJuryPlaceSchema>;
+
+/** The payloads of the events of a deal that Licio reads. */
+export const offerFiledSchema = z.object({
+  payer: integer,
+  deal: integer,
+  signer: integer,
+  deposit: integer,
+  file: hash,
+});
+export const dealClosedSchema = z.object({
+  payer: integer,
+  deal: integer,
+  toPayer: integer,
+  toPayee: integer,
+  toAppellant: integer,
+});
 
 export const gatewayEventSchema = z.object({
   seq: integer,
@@ -121,5 +240,7 @@ export const balanceChangedSchema = z.object({
 
 export const gatewayInfoSchema = z.object({
   contractVersion: z.string().min(1).max(32),
-  deploymentId: z.string(),
+  /** Hex, with `0x` in front when the gateway was given it so, as the stack does
+   *  from the deployment's manifest.  The pin has the digits alone. */
+  deploymentId: z.string().transform((id) => id.replace(/^0x/, '').toLowerCase()),
 });

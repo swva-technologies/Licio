@@ -34,6 +34,27 @@ export const REAL_FUNDS_ENVIRONMENTS: ReadonlySet<KnomosisEnvironment> = new Set
 const isPayIn = (actionType: KnomosisSignedActionType): boolean =>
   Object.hasOwn(TARGET_ID_FIELD_FOR_ACTION, actionType);
 
+/** The steps by which a room pays out: the members' decision to, and the payment.
+ *  A grant that is held first leaves the treasury when it is set aside, and
+ *  reaches the payee when its deal closes. */
+const PAY_OUT_DECISIONS: ReadonlySet<KnomosisSignedActionType> = new Set([
+  'payout_proposal',
+  'deal_proposal',
+]);
+const PAY_OUTS: ReadonlySet<KnomosisSignedActionType> = new Set([
+  'grant_payout',
+  'deal_opening',
+  'deal_close',
+]);
+const isRoomPayout = (actionType: KnomosisSignedActionType): boolean =>
+  PAY_OUT_DECISIONS.has(actionType) || PAY_OUTS.has(actionType);
+
+/** Whether an action moves money between a room and somebody, or decides that it
+ *  will: its parties are screened (WS-L.3.1b), and at the vote as well as the
+ *  payment, because a passed payout is no longer Licio's to stop. */
+export const isFundTransfer = (actionType: KnomosisSignedActionType): boolean =>
+  isPayIn(actionType) || isRoomPayout(actionType);
+
 /**
  * The §22.2 policy cell an action exercises ON a given deployment.
  *
@@ -53,7 +74,7 @@ export function featureCellForAction(
   actionType: KnomosisSignedActionType,
   environment: KnomosisEnvironment,
 ): CryptoFeatureCell {
-  if (!isPayIn(actionType) && actionType !== 'grant_payout') return 'governance';
+  if (!isPayIn(actionType) && !PAY_OUTS.has(actionType)) return 'governance';
   if (!REAL_FUNDS_ENVIRONMENTS.has(environment)) return 'testnet_transactions';
   return isPayIn(actionType) ? 'production_payments' : 'treasury_operations';
 }
@@ -104,7 +125,7 @@ export function reviewSubjectForAction(
   actionType: KnomosisSignedActionType,
   actor: { userId: string; roomId: string },
 ): ReviewSubject {
-  return actionType === 'payout_proposal' || actionType === 'grant_payout'
+  return isRoomPayout(actionType)
     ? { kind: 'room', ref: actor.roomId }
     : { kind: 'user', ref: actor.userId };
 }

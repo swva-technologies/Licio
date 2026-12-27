@@ -48,6 +48,7 @@ export function ledgerActionFor(
   const fields: Record<string, string> = {
     ...parsed,
     room,
+    payer: binding.treasuryAccount,
     recipient: binding.treasuryAccount,
     sender: parsed['signer'] ?? '',
   };
@@ -55,12 +56,14 @@ export function ledgerActionFor(
   // not read, and one it lacks throws.
   for (const [from, to] of [
     ['ledgerProposal', 'proposal'],
+    ['ledgerProposal', 'deal'],
     ['recipientAccount', 'recipient'],
+    ['recipientAccount', 'payee'],
   ] as const) {
     const value = parsed[from];
     if (value !== undefined) fields[to] = value;
   }
-  for (const bytes of ['charterHash', 'exitAddress']) {
+  for (const bytes of ['charterHash', 'exitAddress', 'agreement', 'file']) {
     const value = parsed[bytes];
     if (value !== undefined) fields[bytes] = value.toLowerCase();
   }
@@ -71,7 +74,8 @@ export function ledgerActionFor(
     fields['resource'] = resource;
   }
   // Licio's sequencers post its members' actions like any others.
-  return parseLedgerAction({ kind, message: { ...fields, relayOnly: false } });
+  const onAppeal = parsed['onAppeal'] === 'true';
+  return parseLedgerAction({ kind, message: { ...fields, onAppeal, relayOnly: false } });
 }
 
 /** What the wallet signs for one of Licio's actions. */

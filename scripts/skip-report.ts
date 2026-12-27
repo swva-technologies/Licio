@@ -38,6 +38,10 @@ export const EXPECTED_SKIPS: readonly ExpectedSkip[] = [
     file: 'apps/api/src/__tests__/knomosis-gateway-contract.test.ts',
     reason: 'needs the gateway binary, which the Knomosis Contract job builds and tests',
   },
+  {
+    file: 'apps/api/src/__tests__/jury-live.test.ts',
+    reason: 'needs the whole Knomosis system, and is run by hand when the pin moves',
+  },
 ];
 
 export interface SkippedTest {

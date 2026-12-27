@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import {
   encodeLedgerSignedAction,
   LEDGER_ACTION_LAYOUTS,
+  LEDGER_SIDES,
   LEDGER_VOTE_CHOICES,
   type LedgerAction,
   type LedgerActionKind,
@@ -60,14 +61,14 @@ const hexOf = (bytes: Uint8Array) =>
 
 const kinds = Object.keys(LEDGER_ACTION_LAYOUTS) as LedgerActionKind[];
 
-/** The room kinds, whose rows carry their fields as the ledger encodes them.
+/** The kinds of rooms and of deals, whose rows carry their fields as the ledger encodes them.
  *  Every other row packs its fields big-endian, with no tags. */
-const isEncoded = (tag: number) => tag >= 26 && tag <= 31;
+const isEncoded = (tag: number) => (tag >= 26 && tag <= 31) || tag >= 35;
 
 type Corpus = z.infer<typeof corpusSchema>['entries'][number];
 
-/** The kind a row is, by the EIP-712 type Lean gives it: a proposal's three
- *  effects share one tag and are three kinds. */
+/** The kind a row is, by the EIP-712 type Lean gives it: a proposal's four
+ *  effects share one tag and are four kinds. */
 function kindOf(row: Corpus): LedgerActionKind {
   const primaryType = row.typeString.slice(0, row.typeString.indexOf('('));
   const kind = kinds.find((k) => k.toLowerCase() === primaryType.toLowerCase());
@@ -111,6 +112,7 @@ function actionOf(row: Corpus): LedgerAction {
     if (type === 'u64') action[name] = integer(8);
     else if (type === 'amount') action[name] = integer(32);
     else if (type === 'bool') action[name] = integer(8) === 1n;
+    else if (type === 'side') action[name] = LEDGER_SIDES[Number(integer(8))];
     else if (type === 'choice') action[name] = LEDGER_VOTE_CHOICES[Number(integer(8))];
     else if (encoded) action[name] = take(Number(integer(8)));
     else action[name] = take(type === 'address' ? 20 : fields.length - at);

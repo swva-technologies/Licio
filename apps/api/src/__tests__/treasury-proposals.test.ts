@@ -142,7 +142,7 @@ describe('proposing (WS-M.4.1)', () => {
       'charter_sections_invalid',
     ],
     ['an amount above the cap', { requested_amount: '5001' }, 'per_action_cap_exceeded'],
-    ['an asset the ledger does not carry', { asset: 'DOGE' }, 'insufficient_funds'],
+    ['an asset the ledger does not carry', { asset: 'DOGE' }, 'asset_unsupported'],
   ])('refuses %s', async (_what, overrides, code) => {
     const room = await openedRoom();
     expect(await create(room, overrides)).toMatchObject({ ok: false, code });
@@ -280,7 +280,7 @@ describe('what a room may pay out', () => {
       await propose(room),
       await propose(room, { requested_amount: '3000' }),
     ];
-    endDiscussion(room);
+    await endDiscussion(room);
     // Until a vote is opened a proposal promises nothing.
     for (const { proposalId } of [first, second]) {
       await act(room, STEWARD, 'payout_proposal', { proposalId });
@@ -375,7 +375,7 @@ describe('a proposal as its reader sees it', () => {
     const room = await openedRoom();
     const proposal = await propose(room);
     const of = { proposalId: proposal.proposalId };
-    endDiscussion(room);
+    await endDiscussion(room);
     await act(room, STEWARD, 'payout_proposal', of);
     await act(room, VOTER, 'proposal_vote', { ...of, choice: 'approve' });
     const view = await productionProposalView(room.treasury, proposal, VOTER.userId);
@@ -415,7 +415,7 @@ describe('a proposal as its reader sees it', () => {
     room.gateway.offline = true;
     expect(await standingOf(room, row)).toEqual({ state: 'unavailable', vote: null });
     room.gateway.offline = false;
-    endDiscussion(room);
+    await endDiscussion(room);
     expect((await standingOf(room, row)).state).toBe('ready');
     room.gateway.rooms.apply(
       await accountOf(room, VOTER),

@@ -47,6 +47,7 @@ export const GOVERNANCE_ROUTE_FILES = [
   'apps/api/src/routes/governance.ts',
   'apps/api/src/routes/room-governance.ts',
   'apps/api/src/routes/treasury-governance.ts',
+  'apps/api/src/routes/deals.ts',
   'apps/api/src/routes/rooms.ts',
 ] as const;
 
@@ -125,6 +126,27 @@ export const ALLOWLIST: ReadonlyArray<{
     reason:
       'GIVING UP a place on the voter list — a member whose KYC lapsed must still be able to ' +
       'leave it',
+  },
+  {
+    file: 'apps/api/src/routes/deals.ts',
+    path: '/deals/:proposalId/file',
+    reason:
+      'a side of a held grant states its own case about its own money — not governance; the ' +
+      'payee need not be a member, and must not lose by default for want of KYC',
+  },
+  {
+    file: 'apps/api/src/routes/deals.ts',
+    path: '/deals/:proposalId/draft',
+    reason:
+      'the steps of a held grant are its sides’ own (accept, offer, appeal, close) and settle ' +
+      'money already granted; a BALLOT is refused in `draftDealStep` without governance ' +
+      'eligibility, at the draft and again at preflight and submission',
+  },
+  {
+    file: 'apps/api/src/routes/deals.ts',
+    method: 'delete',
+    path: '/juror',
+    reason: 'GIVING UP a place as a juror — somebody whose KYC lapsed must be able to leave',
   },
   // --- rooms.ts: membership + content + lifecycle (NOT governance rule-making) --
   {

@@ -8,11 +8,13 @@
 //  - intent reconciliation (WS-M.3.1b/d): action-record states → intent states,
 //    receipts attached at finality;
 //  - the voter lists (GL.7): the registrar writes every role that is due;
+//  - the pool of jurors: places that are due, and the cases jurors are drawn for;
 //  - treasury reconciliation (WS-M.5.2a): the zero-or-explained three-source
 //    snapshot per treasury (divergence alerts + the §28.3 expansion block).
 
 import { mapBounded } from '../lib/concurrency.js';
 import { expireIntents, reconcileIntents } from './intents.js';
+import { syncJurors } from './jurors.js';
 import type { TreasuryServices } from './services.js';
 import { reconcileTreasury } from './treasury-reconciliation.js';
 import { syncVoters } from './voters.js';
@@ -25,7 +27,11 @@ import { syncVoters } from './voters.js';
 const WSM_SWEEP_CONCURRENCY = 4;
 
 export type WsmSchedulerTask =
-  'wsm_intent_expiry' | 'wsm_intent_reconcile' | 'wsm_voter_sync' | 'wsm_treasury_reconcile';
+  | 'wsm_intent_expiry'
+  | 'wsm_intent_reconcile'
+  | 'wsm_voter_sync'
+  | 'wsm_juror_sync'
+  | 'wsm_treasury_reconcile';
 
 export async function runWsmTick(
   services: TreasuryServices,
@@ -51,6 +57,11 @@ export async function runWsmTick(
     await syncVoters(services, (error) => onError(error, 'wsm_voter_sync'));
   } catch (error) {
     onError(error, 'wsm_voter_sync');
+  }
+  try {
+    await syncJurors(services, (error) => onError(error, 'wsm_juror_sync'));
+  } catch (error) {
+    onError(error, 'wsm_juror_sync');
   }
   try {
     const treasuries = await services.treasuries.listAll();

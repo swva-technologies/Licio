@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import type { LawPack } from '@licio/governance';
 import {
   type GovernanceMode,
+  type LedgerSide,
+  type LedgerUnsignedAction,
   type LedgerVoteChoice,
   ledgerActionFor,
   ledgerTreasuryAccount,
@@ -25,7 +27,7 @@ import { createCharterVersion } from '../treasury/charter.js';
 import { adoptLawPack, registerLawPack } from '../treasury/law-packs.js';
 import { type ProposalStanding, proposalStanding } from '../treasury/proposal-standing.js';
 import { createProductionProposal } from '../treasury/proposals.js';
-import { loadRegistrar } from '../treasury/registrar.js';
+import { loadRegistrar, type Registrar } from '../treasury/registrar.js';
 import {
   buildRoomLedgerPort,
   buildRoomTreasuryPort,
@@ -33,7 +35,12 @@ import {
   setTreasuryServices,
   type TreasuryServices,
 } from '../treasury/services.js';
-import type { RoomVoterStore, TreasuryRecord } from '../treasury/stores.js';
+import type {
+  DealFileStore,
+  JurorStore,
+  RoomVoterStore,
+  TreasuryRecord,
+} from '../treasury/stores.js';
 import { createTreasury } from '../treasury/treasury.js';
 import { type MembershipFactsPort, registerVoter, syncVoters } from '../treasury/voters.js';
 import {
@@ -187,12 +194,21 @@ export interface RoomFixture extends KnomosisFixture {
   members: Set<string>;
   stewards: Set<string>;
   /** Moves the ledger's turns and the clock together. */
-  pass: (ms: number) => void;
+  pass: (ms: number) => Promise<void>;
+  /** Signs for an address, where the ledger looks at signatures. */
+  sign: (address: string, action: LedgerUnsignedAction) => Promise<Uint8Array>;
+}
+
+/** A ledger that is not in memory, in place of ours. */
+export interface LiveRoom extends Pick<RoomFixture, 'gateway' | 'sign'> {
+  registrar: Registrar;
+  /** Returns how much time passed, which can be more than was asked for. */
+  pass: (ms: number) => Promise<number>;
 }
 
 /** The container over an in-memory ledger; nothing is in the room yet. */
 export async function freshRoomServices(
-  options: { mode?: GovernanceMode; membership?: MembershipFactsPort } = {},
+  options: { mode?: GovernanceMode; membership?: MembershipFactsPort; live?: LiveRoom } = {},
 ): Promise<RoomFixture> {
   let clock = Date.now();
   const now = (): number => {
@@ -203,7 +219,12 @@ export async function freshRoomServices(
   const members = new Set([STEWARD, PROPOSER, VOTER].map((p) => p.userId));
   const stewards = new Set([STEWARD.userId]);
   const fixture = await freshKnomosisServices({ now });
-  const { knomosis, gateway } = fixture;
+  const { knomosis } = fixture;
+  const { live } = options;
+  if (live !== undefined) {
+    fixture.gateway = live.gateway;
+    knomosis.gateway = () => live.gateway;
+  }
   knomosis.rooms = {
     roomGovernance: async () => ({ mode: mode.value, name: 'Governed Room' }),
     isMember: async (_room, userId) => members.has(userId),
@@ -233,7 +254,7 @@ export async function freshRoomServices(
         verifiedIdentity: true,
       }),
     },
-    registrar: loadRegistrar({ NODE_ENV: 'test' }, knomosis.gateway),
+    registrar: live?.registrar ?? loadRegistrar({ NODE_ENV: 'test' }, knomosis.gateway),
   });
   treasury.governanceEligibility = async () => null;
   knomosis.roomTreasuries = buildRoomTreasuryPort(treasury);
@@ -245,9 +266,14 @@ export async function freshRoomServices(
     mode,
     members,
     stewards,
-    pass: (ms: number) => {
+    sign: live?.sign ?? (async () => new Uint8Array(65)),
+    pass: async (ms: number) => {
+      if (live !== undefined) {
+        clock += await live.pass(ms);
+        return;
+      }
       clock += ms;
-      gateway.rooms.skip(BigInt(Math.ceil(ms / 360_000)));
+      fixture.gateway.rooms.skip(BigInt(Math.ceil(ms / 360_000)));
     },
   });
 }
@@ -287,7 +313,12 @@ export function draft(
   room: RoomFixture,
   who: Person,
   actionType: RoomActionType,
-  of: { proposalId?: string; choice?: LedgerVoteChoice; exitAddress?: string } = {},
+  of: {
+    proposalId?: string;
+    choice?: LedgerVoteChoice | LedgerSide;
+    payeeShare?: string;
+    exitAddress?: string;
+  } = {},
 ): Promise<RoomActionDraft> {
   return room.knomosis.roomLedger.draft({
     actionType,
@@ -297,6 +328,7 @@ export function draft(
     actor: who.address,
     proposalId: of.proposalId ?? null,
     choice: of.choice ?? null,
+    payeeShare: of.payeeShare ?? null,
     exitAddress: of.exitAddress ?? null,
   });
 }
@@ -318,11 +350,11 @@ export async function take(
 ): Promise<void> {
   const treasury = await room.treasury.treasuries.getByRoom(ROOM);
   const account = ledgerTreasuryAccount(treasury?.ledgerRoom ?? message['ledgerRoom'] ?? '');
+  const binding = ledgerBinding(LOCAL_DEPLOYMENT, account);
+  const unsigned = ledgerActionFor(actionType, message, binding);
+  const signature = await room.sign(message['actor'] ?? '', unsigned);
   const verdict = await room.gateway.submitAction({
-    signedAction: {
-      ...ledgerActionFor(actionType, message, ledgerBinding(LOCAL_DEPLOYMENT, account)),
-      signature: new Uint8Array(65),
-    },
+    signedAction: { ...unsigned, signature },
     idempotencyKey: crypto.randomUUID(),
   });
   if (verdict.kind !== 'accepted') {
@@ -422,7 +454,7 @@ export async function registerVoters(room: RoomFixture, ...people: Person[]): Pr
   await syncVoters(room.treasury, (error) => {
     throw error;
   });
-  room.pass(360_000);
+  await room.pass(360_000);
 }
 
 type RoomOptions = Parameters<typeof freshRoomServices>[0] & { pack?: Partial<LawPack> };
@@ -456,6 +488,28 @@ export async function openedRoom(options: RoomOptions = {}): Promise<OpenedRoom>
   await registerVoters(room, STEWARD, PROPOSER, VOTER);
   room.gateway.setBalance(ledgerTreasuryAccount(record.ledgerRoom), USDC, '100000');
   return Object.assign(room, { record });
+}
+
+/** What a pack says so that its room can pay ten such grants. */
+export function packForGrantsOf(grant: bigint): Partial<LawPack> {
+  const cap = `${grant * 10n}`;
+  return {
+    treasury: {
+      caps: [{ category: 'grant', perActionMax: cap, perWindowMax: cap, windowSeconds: 86_400 }],
+      minIntervalSeconds: 0,
+      timelockSeconds: 0,
+      materialThreshold: '100000000000',
+      requireCoiFor: ['grant'],
+      investment: null,
+    },
+  };
+}
+
+/** An open room that can pay ten such grants, each large enough to be held. */
+export async function roomForGrantsOf(grant: bigint): Promise<OpenedRoom> {
+  const room = await openedRoom({ pack: packForGrantsOf(grant) });
+  room.gateway.setBalance(ledgerTreasuryAccount(room.record.ledgerRoom), USDC, `${grant * 10n}`);
+  return room;
 }
 
 export const grantDraft = (
@@ -502,7 +556,7 @@ export async function propose(
 }
 
 /** Let the discussion end. */
-export const endDiscussion = (room: RoomFixture): void =>
+export const endDiscussion = (room: RoomFixture): Promise<void> =>
   room.pass(room.knomosis.config().wsmDeliberationSeconds * 1_000);
 
 export async function standingOf(
@@ -528,14 +582,15 @@ export async function passedProposal(
 ): Promise<GovernanceProposalRecord> {
   const proposal = await propose(room, overrides, who);
   const of = { proposalId: proposal.proposalId };
-  endDiscussion(room);
-  await act(room, STEWARD, OPENING[proposal.proposalType] ?? 'payout_proposal', of);
+  await endDiscussion(room);
+  const paying = proposal.ledgerEffect?.['kind'] === 'deal' ? 'deal_proposal' : 'payout_proposal';
+  await act(room, STEWARD, OPENING[proposal.proposalType] ?? paying, of);
   for (const voter of [STEWARD, VOTER]) {
     await act(room, voter, 'proposal_vote', { ...of, choice: 'approve' });
   }
   const vote = (await standingOf(room, proposal)).vote;
   if (vote === null) throw new Error('no vote');
-  room.pass(Date.parse(vote.enactable_from) - room.knomosis.now());
+  await room.pass(Date.parse(vote.enactable_from) - room.knomosis.now());
   return proposal;
 }
 
@@ -586,4 +641,99 @@ export async function voterStoreContract(
   expect(await listed()).toMatchObject([{ userId: null, walletAccountId: null, wanted: false }]);
   await store.deleteSettled(first?.voterId ?? '');
   expect(await listed()).toHaveLength(0);
+}
+
+/** What both stores of case files promise, for a held grant in the database. */
+export async function dealFileStoreContract(
+  store: DealFileStore,
+  of: { proposalId: string; users: [string, string] },
+): Promise<void> {
+  const { proposalId } = of;
+  const save = (side: LedgerSide, body: string, author: 0 | 1 = 0) =>
+    store.save({
+      proposalId,
+      side,
+      authorUserId: of.users[author],
+      body,
+      fileHash: `0x${body.padEnd(64, '0')}`,
+      updatedAt: new Date().toISOString(),
+    });
+  const list = async () =>
+    (await store.list(proposalId)).sort((a, b) => a.side.localeCompare(b.side));
+
+  expect(await save('payee', 'a')).toMatchObject({ body: 'a', filed: false, summary: null });
+  await store.setSummary(proposalId, 'payee', 'short');
+  // A new text has no shortened form yet.
+  expect(await save('payee', 'b')).toMatchObject({ body: 'b', summary: null });
+  expect(await save('payer', 'c', 1)).toMatchObject({ body: 'c' });
+  expect(await store.markFiled(proposalId, 'payee', `0x${'a'.padEnd(64, '0')}`)).toBe(false);
+  expect(await store.markFiled(proposalId, 'payee', `0x${'b'.padEnd(64, '0')}`)).toBe(true);
+  expect(await store.markFiled(proposalId, 'payee', `0x${'b'.padEnd(64, '0')}`)).toBe(true);
+  // The offer fixes the text.
+  expect(await save('payee', 'd')).toBeNull();
+  await store.setSummary(proposalId, 'payee', 'short');
+  expect(await list()).toMatchObject([
+    { side: 'payee', body: 'b', summary: 'short', filed: true },
+    { side: 'payer', body: 'c', summary: null, filed: false },
+  ]);
+  expect(await store.listByAuthor(of.users[0])).toMatchObject([{ side: 'payee' }]);
+  expect(await store.eraseAuthor(of.users[0])).toBe(1);
+  expect(await store.listByAuthor(of.users[0])).toEqual([]);
+  await store.setSummary(proposalId, 'payee', 'short');
+  expect((await list())[0]).toMatchObject({ body: '', summary: null, authorUserId: null });
+}
+
+/** What both stores of jurors promise. */
+export async function jurorStoreContract(
+  store: JurorStore,
+  of: { users: [string, string] },
+): Promise<void> {
+  const deploymentId = randomUUID();
+  const at = new Date().toISOString();
+  const ask = (user: 0 | 1, actorId: string) =>
+    store.request({
+      jurorId: randomUUID(),
+      deploymentId,
+      userId: of.users[user],
+      walletAccountId: null,
+      actorId,
+      wanted: true,
+      place: null,
+      toldOf: [],
+      updatedAt: at,
+    });
+  const list = async () =>
+    (await store.listAll(deploymentId)).sort((a, b) => a.actorId.localeCompare(b.actorId));
+
+  const first = await ask(0, '7');
+  expect(first).toMatchObject({ wanted: true, place: null, toldOf: [] });
+  const id = first?.jurorId ?? '';
+  await store.setPlace(id, '3');
+  await store.setToldOf(id, ['one']);
+  // Asking again keeps the place; another wallet, or somebody else's, is refused.
+  expect(await ask(0, '7')).toMatchObject({ jurorId: id, place: '3', toldOf: ['one'] });
+  expect(await ask(0, '8')).toBeNull();
+  expect(await ask(1, '7')).toBeNull();
+  await store.delete(id);
+  expect(await list()).toHaveLength(1);
+
+  // Who leaves can come back with another wallet; the first row stays to be ended.
+  await store.withdraw(deploymentId, of.users[0], at);
+  expect(await store.getByUser(deploymentId, of.users[0])).toMatchObject({ wanted: false });
+  expect(await ask(0, '8')).toMatchObject({ place: null });
+  expect(await store.getByUser(deploymentId, of.users[0])).toMatchObject({ actorId: '8' });
+  expect(await list()).toMatchObject([
+    { actorId: '7', wanted: false, place: '3' },
+    { actorId: '8', wanted: true },
+  ]);
+  expect(await store.withdrawUser(of.users[0])).toBe(2);
+  expect(await list()).toMatchObject([
+    { userId: null, wanted: false },
+    { userId: null, wanted: false },
+  ]);
+  // The account is free for its next owner.
+  expect(await ask(1, '7')).toMatchObject({ jurorId: id, userId: of.users[1], place: '3' });
+  await store.withdraw(deploymentId, of.users[1], at);
+  for (const row of await list()) await store.delete(row.jurorId);
+  expect(await list()).toEqual([]);
 }

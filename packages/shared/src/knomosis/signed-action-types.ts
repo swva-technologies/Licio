@@ -18,6 +18,13 @@ export const KNOMOSIS_SIGNED_ACTION_TYPES = [
   'grant_payout',
   'charter_update',
   'steward_rotation',
+  'deal_proposal',
+  'deal_opening',
+  'deal_accept',
+  'deal_offer',
+  'deal_ballot',
+  'deal_appeal',
+  'deal_close',
 ] as const;
 
 export type KnomosisSignedActionType = (typeof KNOMOSIS_SIGNED_ACTION_TYPES)[number];

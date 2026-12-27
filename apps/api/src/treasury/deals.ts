@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Held grants (docs/planning/25-deals-and-juries.md): a room's payout that the
+// Knomosis ledger holds until the work is delivered, and the dispute about one.
+//
+// The ledger has the money, the offers and the ballots, and it draws the jurors.
+// Licio's rows add the text of what was agreed and each side's file, so this
+// module reads the ledger every time and writes what a side or a juror may sign.
+
+import { createHash } from 'node:crypto';
+import {
+  ANSWER_TURNS,
+  APPEAL_TURNS,
+  dealDeposit,
+  drawTurn,
+  JURY_TURNS,
+  jurorPay,
+  jurySize,
+  LEDGER_TURN_SECONDS,
+  STANDING_TURNS,
+} from '@licio/governance';
+import {
+  type DealStage,
+  type DealStep,
+  type DealView,
+  type KnomosisReasonCode,
+  LEDGER_SIDES,
+  LEDGER_TREASURY_BASE,
+  type LedgerSide,
+} from '@licio/shared';
+import type { GovernanceEligibilityDenial } from '../governance/eligibility.js';
+import type { KnomosisGateway } from '../knomosis/gateway.js';
+import {
+  dealClosedSchema,
+  type GatewayDeal,
+  type GatewayDealClosing,
+  type GatewayDealTerms,
+  type GatewayJury,
+  type GatewayJuryPool,
+  type GatewayJuryRound,
+  gatewayProposalSchema,
+  offerFiledSchema,
+} from '../knomosis/gateway-schemas.js';
+import type { RoomActionDraft, RoomLedgerPort } from '../knomosis/ports.js';
+import type {
+  GovernanceProposalRecord,
+  GovernanceProposalStore,
+  KnomosisActionStore,
+} from '../knomosis/stores.js';
+import { type AuditChainDeps, appendChainedAudit } from './audit-chain.js';
+import { type TreasuryGovernanceError, tgErr } from './profile.js';
+import type { DealFileStore, JurorStore, TreasuryStore, TreasuryTransact } from './stores.js';
+import { ownsWallet, type WalletDeps, walletOwner } from './wallets.js';
+
+export interface DealDeps extends AuditChainDeps, WalletDeps {
+  transact: TreasuryTransact;
+  treasuries: TreasuryStore;
+  proposals: GovernanceProposalStore;
+  actions: KnomosisActionStore;
+  dealFiles: DealFileStore;
+  jurors: JurorStore;
+  gateway: () => KnomosisGateway | null;
+  governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
+  /** Tell somebody that a deal of theirs has moved, as far as they allow it. */
+  notifyUser: (userId: string) => Promise<void>;
+  alert: (event: string, meta: Record<string, unknown>) => void;
+}
+
+const OTHER = { payer: 'payee', payee: 'payer' } as const;
+
+/** One held grant, in Licio's rows and on the ledger. */
+interface Held {
+  proposal: GovernanceProposalRecord;
+  terms: GatewayDealTerms;
+  deploymentId: string;
+  /** Null when the ledger has none that is open: it never did, or it is closed. */
+  deal: GatewayDeal | null;
+  jury: GatewayJury | null;
+}
+
+export type DealReads = Pick<DealDeps, 'proposals' | 'treasuries' | 'gateway'>;
+
+/** The terms a proposal opens a deal with, or null when it does something else. */
+export function heldTerms(proposal: GovernanceProposalRecord): GatewayDealTerms | null {
+  const effect = gatewayProposalSchema.shape.effect.safeParse(proposal.ledgerEffect);
+  return effect.success && effect.data.kind === 'deal' ? effect.data.terms : null;
+}
+
+/** Read a held grant; null when there is none, `unavailable` without the ledger. */
+export async function readHeld(
+  deps: DealReads,
+  proposal: GovernanceProposalRecord | null,
+): Promise<Held | 'unavailable' | null> {
+  const terms = proposal === null ? null : heldTerms(proposal);
+  if (proposal === null || terms === null) return null;
+  const treasury = await deps.treasuries.getByRoom(proposal.roomId);
+  const gateway = deps.gateway();
+  if (treasury === null || gateway === null) return 'unavailable';
+  const { deploymentId } = treasury;
+  const number = proposal.ledgerNumber ?? '';
+  const read = await gateway.getDeal(terms.payer, number);
+  if (read.kind === 'unavailable') return 'unavailable';
+  const deal = read.kind === 'ok' ? read.value : null;
+  if (deal?.jury == null) return { proposal, terms, deploymentId, deal, jury: null };
+  const jury = await gateway.getJury(terms.payer, number);
+  if (jury.kind === 'unavailable') return 'unavailable';
+  return { proposal, terms, deploymentId, deal, jury: jury.kind === 'ok' ? jury.value : null };
+}
+
+interface Standing {
+  stage: DealStage;
+  onAppeal: boolean;
+  /** The turn the stage ends in. */
+  ends: bigint | null;
+}
+
+function standingOf({ proposal, deal, jury }: Held): Standing {
+  const at = (stage: DealStage, ends: bigint | null = null, onAppeal = false): Standing => ({
+    stage,
+    onAppeal,
+    ends,
+  });
+  if (deal === null) return at(proposal.executedAt === null ? 'unopened' : 'closed');
+  if (deal.closing !== null) return at('final', null, deal.appeal !== null);
+  if (!deal.accepted) return at('open', deal.terms.contestBefore);
+  if (deal.offered === null) return at('running', deal.terms.contestBefore);
+  if (deal.jury === null) return at('answering', deal.offered + ANSWER_TURNS);
+  if (deal.appeal === null && deal.jury.decided !== null) {
+    return at('ruled', deal.jury.decided.turn + APPEAL_TURNS);
+  }
+  const { start } = deal.appeal ?? deal.jury;
+  return jury === null || jury.random === null
+    ? at('drawing', drawTurn(start), deal.appeal !== null)
+    : at('voting', start + JURY_TURNS, deal.appeal !== null);
+}
+
+/** The side whose offer the first jury rejected, while that can be appealed. */
+const canAppeal = (deal: GatewayDeal): LedgerSide | null => {
+  const winner = deal.appeal === null && deal.closing === null ? deal.jury?.decided?.winner : null;
+  return winner == null ? null : OTHER[winner];
+};
+
+const offerOf = (deal: GatewayDeal, side: LedgerSide): bigint | null =>
+  side === 'payer' ? deal.payerOffer : deal.payeeOffer;
+const givesUp = (deal: GatewayDeal, side: LedgerSide): GatewayDealClosing | null =>
+  side === 'payer' ? deal.payerGivesUp : deal.payeeGivesUp;
+const bothOffered = (deal: GatewayDeal | null): boolean =>
+  deal !== null && deal.payerOffer !== null && deal.payeeOffer !== null;
+const canOffer = (deal: GatewayDeal, side: LedgerSide): boolean =>
+  deal.accepted && deal.closing === null && offerOf(deal, side) === null;
+const accountOf = (terms: GatewayDealTerms, side: LedgerSide): string =>
+  side === 'payer' ? terms.agent : terms.payee;
+const seatOf = (jury: GatewayJury | null, account: string) =>
+  jury?.random == null
+    ? undefined
+    : jury.seats.find((seat) => seat.juror === account && seat.vote === null);
+
+// ---------------------------------------------------------------------------
+// What a side, a juror or anybody signs
+// ---------------------------------------------------------------------------
+
+type Fields = Record<string, string>;
+type Refusal = Extract<RoomActionDraft, { ok: false }>;
+type Built = Refusal | { ok: true; fields: Fields };
+
+const refuse = (code: KnomosisReasonCode, message: string): Refusal => ({
+  ok: false,
+  code,
+  message,
+});
+const LEDGER_AWAY = refuse('GATEWAY_UNAVAILABLE', 'The Knomosis ledger is not available.');
+const NOT_NOW = refuse('POLICY_CONFLICT', 'The deal is not at that step.');
+const NOT_YOURS = refuse('ROLE_INSUFFICIENT', 'This wallet is not the one that can do that.');
+
+/** The fields of one step of a held grant, for the account that will sign it. */
+export async function draftDealStep(
+  deps: DealDeps,
+  step: DealStep,
+  input: Pick<
+    Parameters<RoomLedgerPort['draft']>[0],
+    'roomId' | 'userId' | 'deploymentId' | 'proposalId' | 'choice' | 'payeeShare'
+  >,
+  account: string,
+): Promise<Built> {
+  const proposal =
+    input.proposalId === null ? null : await deps.proposals.getById(input.proposalId);
+  const held = await readHeld(deps, proposal?.roomId === input.roomId ? proposal : null);
+  if (held === 'unavailable') return LEDGER_AWAY;
+  if (held === null || held.deploymentId !== input.deploymentId) {
+    return refuse('PAYLOAD_MISMATCH', 'There is no such held grant in this room.');
+  }
+  const { deal, jury, terms } = held;
+  if (deal === null) return NOT_NOW;
+  const side = LEDGER_SIDES.find((one) => accountOf(terms, one) === account);
+  const fields: Fields = {
+    proposalId: held.proposal.proposalId,
+    ledgerProposal: held.proposal.ledgerNumber ?? '',
+    pool: terms.pool,
+  };
+  const asset = held.proposal.asset ?? '';
+  const paying = async (amount: bigint, more: Fields): Promise<Built> => {
+    const read = await deps.gateway()?.getBalances(account);
+    if (read === undefined || read.kind === 'unavailable') return LEDGER_AWAY;
+    const has = read.kind === 'ok' ? BigInt(read.value.balances[terms.resource] ?? 0) : 0n;
+    return has < amount
+      ? refuse('CAP_EXCEEDED', 'The account does not have what has to be paid in.')
+      : { ok: true, fields: { ...fields, asset, ...more } };
+  };
+  switch (step) {
+    case 'deal_accept': {
+      if (side !== 'payee') return NOT_YOURS;
+      if (deal.accepted || deal.closing !== null) return NOT_NOW;
+      const pool = await deps.gateway()?.getJuryPool(terms.pool);
+      if (pool?.kind !== 'ok') return LEDGER_AWAY;
+      return pool.value.open + terms.amount > pool.value.mostOpen
+        ? refuse('CAP_EXCEEDED', 'The pool of jurors has as many open grants as it takes.')
+        : { ok: true, fields };
+    }
+    case 'deal_offer': {
+      if (side === undefined) return NOT_YOURS;
+      if (!canOffer(deal, side)) return NOT_NOW;
+      if (input.payeeShare === null || BigInt(input.payeeShare) > terms.amount) {
+        return refuse('PAYLOAD_MISMATCH', 'Offer an amount up to the whole grant.');
+      }
+      const files = await deps.dealFiles.list(held.proposal.proposalId);
+      const file = files.find((one) => one.side === side);
+      if (file === undefined || file.authorUserId === null) {
+        return refuse('PAYLOAD_MISMATCH', 'Write what the jurors should know first.');
+      }
+      const deposit = side === 'payee' ? deal.deposit : 0n;
+      return paying(deposit, {
+        payeeShare: input.payeeShare,
+        file: file.fileHash,
+        deposit: `${deposit}`,
+      });
+    }
+    case 'deal_ballot': {
+      const seat = seatOf(jury, account);
+      if (jury?.random == null || seat === undefined) return NOT_YOURS;
+      if (deal.closing !== null) return NOT_NOW;
+      const choice = LEDGER_SIDES.find((one) => one === input.choice);
+      if (choice === undefined) return refuse('PAYLOAD_MISMATCH', 'Choose one of the two offers.');
+      // One person, one place: the bar is asked again when it counts.
+      const denial = await deps.governanceEligibility(input.userId);
+      if (denial !== null) return refuse('ROLE_INSUFFICIENT', denial.message);
+      return {
+        ok: true,
+        fields: {
+          ...fields,
+          onAppeal: `${jury.onAppeal}`,
+          seat: seat.seat,
+          place: seat.place,
+          period: `${jury.period}`,
+          random: jury.random,
+          choice,
+          asset,
+          pay: `${jury.pay}`,
+        },
+      };
+    }
+    case 'deal_appeal': {
+      const loser = canAppeal(deal);
+      if (loser === null) return NOT_NOW;
+      return side === loser ? paying(deal.bond, { bond: `${deal.bond}` }) : NOT_YOURS;
+    }
+    case 'deal_close': {
+      const closing = deal.closing ?? (side === undefined ? null : givesUp(deal, side));
+      if (closing === null) return side === undefined ? NOT_YOURS : NOT_NOW;
+      return {
+        ok: true,
+        fields: {
+          ...fields,
+          asset,
+          recipient: held.proposal.recipientRef ?? '',
+          recipientAccount: terms.payee,
+          appellant: closing.appellant,
+          toPayer: `${closing.toPayer}`,
+          toPayee: `${closing.toPayee}`,
+          toAppellant: `${closing.toAppellant}`,
+        },
+      };
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The deal's page
+// ---------------------------------------------------------------------------
+
+async function sideOfUser(
+  deps: DealDeps,
+  terms: GatewayDealTerms,
+  userId: string,
+): Promise<LedgerSide | null> {
+  for (const side of LEDGER_SIDES) {
+    const read = await deps.gateway()?.getAccount(accountOf(terms, side));
+    const address = read?.kind === 'ok' ? read.value.signerAddress : null;
+    if (address != null && (await ownsWallet(deps, userId, address))) return side;
+  }
+  return null;
+}
+
+/** When the ledger will be in a turn. */
+export const isoAt = (deps: Pick<DealDeps, 'now'>, now: bigint, turn: bigint): string =>
+  new Date(deps.now() + Number(turn - now) * LEDGER_TURN_SECONDS * 1000).toISOString();
+
+const paymentOf = ({ toPayer, toPayee, toAppellant }: GatewayDealClosing) => ({
+  to_payer: `${toPayer}`,
+  to_payee: `${toPayee}`,
+  to_appellant: `${toAppellant}`,
+});
+
+/** A jury's count, once it has decided: until then its jurors are not to see it. */
+const rulingOf = (round: GatewayJuryRound | null | undefined) =>
+  round?.decided == null
+    ? null
+    : {
+        winner: round.decided.winner,
+        for_payer: Number(round.forPayer),
+        for_payee: Number(round.forPayee),
+      };
+
+/** Pools with fewer people than this are called small: three jurors out of twenty
+ *  who know each other are easily one group. */
+const SMALL_POOL = 21n;
+
+async function poolWarnings(
+  deps: DealDeps,
+  deploymentId: string,
+  pool: GatewayJuryPool | null,
+): Promise<DealView['pool_warnings']> {
+  const ripe = deps.now() - Number(STANDING_TURNS) * LEDGER_TURN_SECONDS * 1000;
+  const standing = (await deps.jurors.listAll(deploymentId)).filter(
+    (juror) => juror.wanted && juror.place !== null && Date.parse(juror.updatedAt) <= ripe,
+  );
+  return [
+    ...(pool === null || pool.places < SMALL_POOL ? (['small'] as const) : []),
+    ...(standing.length < Number(jurySize(true)) ? (['young'] as const) : []),
+    // Only Licio knows who its jurors are.
+    'private',
+  ];
+}
+
+/**
+ * A held grant as this reader sees it, or null when they may not.  `mayRead` is
+ * whether they can read the room; the sides and the jurors can read it anyway.
+ */
+export async function dealView(
+  deps: DealDeps,
+  proposalId: string,
+  userId: string | null,
+  mayRead: (roomId: string) => Promise<boolean>,
+): Promise<TreasuryGovernanceError | { ok: true; deal: DealView }> {
+  const missing = tgErr(404, 'not_found', 'There is no such held grant.');
+  const proposal = await deps.proposals.getById(proposalId);
+  const terms = proposal === null ? null : heldTerms(proposal);
+  if (proposal === null || terms === null) return missing;
+  const held = await readHeld(deps, proposal);
+  const deploymentId =
+    held === null || held === 'unavailable'
+      ? (await deps.treasuries.getByRoom(proposal.roomId))?.deploymentId
+      : held.deploymentId;
+  if (deploymentId === undefined) return missing;
+  const read = held === 'unavailable' ? null : held;
+  const deal = read?.deal ?? null;
+  const side = userId === null ? null : await sideOfUser(deps, terms, userId);
+  const juror = userId === null ? null : await deps.jurors.getByUser(deploymentId, userId);
+  const seated = juror !== null && read?.jury?.seats.some((seat) => seat.juror === juror.actorId);
+  const viewer = side ?? (seated ? ('juror' as const) : null);
+  if (viewer === null && !(await mayRead(proposal.roomId))) return missing;
+
+  const at = read === null ? null : standingOf(read);
+  const steps: DealStep[] = [];
+  if (deal !== null && userId !== null) {
+    if (side === 'payee' && !deal.accepted && deal.closing === null) steps.push('deal_accept');
+    if (side !== null && canOffer(deal, side)) steps.push('deal_offer');
+    if (side !== null && canAppeal(deal) === side) steps.push('deal_appeal');
+    if (deal.closing !== null || (side !== null && givesUp(deal, side) !== null)) {
+      steps.push('deal_close');
+    }
+    if (deal.closing === null && juror !== null && seatOf(read?.jury ?? null, juror.actorId)) {
+      steps.push('deal_ballot');
+    }
+  }
+  const pool = await deps.gateway()?.getJuryPool(terms.pool);
+  // Neither side sees the other's file before it has made its own offer.
+  const open = deal === null ? at?.stage === 'closed' : bothOffered(deal);
+  const files = (await deps.dealFiles.list(proposalId)).filter(
+    (file) => file.authorUserId !== null && (file.side === side || (open && file.filed)),
+  );
+  const result = dealResult(proposal);
+  const largest = jurorPay(terms.amount, terms.minJurorPay);
+  const given = deal === null || side === null ? null : givesUp(deal, side);
+  return {
+    ok: true,
+    deal: {
+      proposal_id: proposalId,
+      room_id: proposal.roomId,
+      deployment_id: deploymentId,
+      treasury_account: terms.payer,
+      title: proposal.title,
+      plain_language_summary: proposal.plainLanguageSummary,
+      expected_deliverable: proposal.expectedDeliverable,
+      asset: proposal.asset ?? '',
+      amount: `${terms.amount}`,
+      fallback_share: `${terms.fallbackShare}`,
+      contest_before: deal === null ? null : isoAt(deps, deal.turn, terms.contestBefore),
+      stage: at?.stage ?? 'unavailable',
+      on_appeal: at?.onAppeal ?? false,
+      stage_ends_at: at?.ends == null || deal === null ? null : isoAt(deps, deal.turn, at.ends),
+      confirming: deal?.confirming ?? false,
+      viewer,
+      steps,
+      offers: {
+        payer: deal?.payerOffer == null ? null : `${deal.payerOffer}`,
+        payee: deal?.payeeOffer == null ? null : `${deal.payeeOffer}`,
+      },
+      ruling: rulingOf(deal?.jury),
+      appeal: rulingOf(deal?.appeal),
+      deposit: `${dealDeposit(terms.amount, terms.minJurorPay)}`,
+      juror_pay: `${bothOffered(deal) ? deal?.jurorPay : largest}`,
+      bond: `${bothOffered(deal) ? deal?.bond : jurySize(true) * largest}`,
+      closing: deal?.closing == null ? null : paymentOf(deal.closing),
+      gives_up: given === null ? null : paymentOf(given),
+      result,
+      files: files.map(({ side: of, body, summary, filed }) => ({
+        side: of,
+        body,
+        summary: summary === '' ? null : summary,
+        filed,
+      })),
+      pool_warnings: await poolWarnings(
+        deps,
+        deploymentId,
+        pool?.kind === 'ok' ? pool.value : null,
+      ),
+    },
+  };
+}
+
+function dealResult(proposal: GovernanceProposalRecord): DealView['result'] {
+  const closed = dealClosedSchema.safeParse(proposal.ledgerResult);
+  if (!closed.success) return null;
+  const { toPayer, toPayee, toAppellant } = closed.data;
+  return { to_payer: toPayer, to_payee: toPayee, to_appellant: toAppellant };
+}
+
+/** The hash that a side's offer names its file by. */
+export const fileHash = (body: string): string =>
+  `0x${createHash('sha256').update(body, 'utf8').digest('hex')}`;
+
+/** Write what one side has to say to the jurors.  Its offer fixes it. */
+export async function saveDealFile(
+  deps: DealDeps,
+  input: { proposalId: string; userId: string; body: string },
+): Promise<TreasuryGovernanceError | { ok: true }> {
+  const { proposalId, userId, body } = input;
+  const held = await readHeld(deps, await deps.proposals.getById(proposalId));
+  if (held === 'unavailable') {
+    return tgErr(503, 'gateway_unavailable', 'The Knomosis ledger is not available.');
+  }
+  const side = held === null ? null : await sideOfUser(deps, held.terms, userId);
+  if (held === null || side === null) {
+    return tgErr(404, 'not_found', 'There is no such held grant.');
+  }
+  const fixed = tgErr(409, 'file_fixed', 'The file cannot be changed at this step.');
+  if (held.deal === null || !canOffer(held.deal, side)) return fixed;
+  // An offer on its way to the ledger names the file as it is.
+  const offers = await deps.actions.listUnsettledByRoom(held.proposal.roomId, 'deal_offer');
+  const signer = accountOf(held.terms, side);
+  const sent = offers.some(
+    ({ signedAction: { message } }) =>
+      message['proposalId'] === proposalId && message['signer'] === signer,
+  );
+  if (sent) return fixed;
+  const saved = await deps.dealFiles.save({
+    proposalId,
+    side,
+    authorUserId: userId,
+    body,
+    fileHash: fileHash(body),
+    updatedAt: new Date(deps.now()).toISOString(),
+  });
+  return saved === null ? fixed : { ok: true };
+}
+
+/** The open held grants this person is a side of. */
+export async function dealsOf(
+  deps: DealDeps & { rooms: { isSteward(roomId: string, userId: string): Promise<boolean> } },
+  userId: string,
+): Promise<{ proposal: GovernanceProposalRecord; side: LedgerSide }[]> {
+  const mine: { proposal: GovernanceProposalRecord; side: LedgerSide }[] = [];
+  for (const proposal of await deps.proposals.listOpenDeals()) {
+    if (proposal.recipientRef !== null && (await ownsWallet(deps, userId, proposal.recipientRef))) {
+      mine.push({ proposal, side: 'payee' });
+    } else if (await deps.rooms.isSteward(proposal.roomId, userId)) {
+      mine.push({ proposal, side: 'payer' });
+    }
+  }
+  return mine;
+}
+
+// ---------------------------------------------------------------------------
+// The ledger's log
+// ---------------------------------------------------------------------------
+
+const DEAL_EVENTS: ReadonlySet<string> = new Set([
+  'dealAccepted',
+  'offerFiled',
+  'ballotCast',
+  'dealAppealed',
+  'dealClosed',
+]);
+
+export const isDealEvent = (type: string): boolean => DEAL_EVENTS.has(type);
+
+/** Take in what happened to a deal of one of Licio's rooms. */
+export async function applyDealEvent(
+  deps: DealDeps,
+  deploymentId: string,
+  event: Parameters<RoomLedgerPort['onEvent']>[1],
+): Promise<void> {
+  const { payer, deal: number } = offerFiledSchema
+    .pick({ payer: true, deal: true })
+    .parse(event.payload);
+  // Only rooms open deals with Licio so far, and their treasuries pay them.
+  const room = BigInt(payer) - LEDGER_TREASURY_BASE;
+  const treasury =
+    room < 0n ? null : await deps.treasuries.getByLedgerRoom(deploymentId, `${room}`);
+  const proposal =
+    treasury === null ? null : await deps.proposals.getByLedgerNumber(treasury.roomId, number);
+  const terms = proposal === null ? null : heldTerms(proposal);
+  if (treasury === null || proposal === null || terms === null) return;
+  const { proposalId, roomId } = proposal;
+  if (event.type === 'offerFiled') {
+    const { signer, file } = offerFiledSchema.parse(event.payload);
+    const side = signer === terms.payee ? 'payee' : 'payer';
+    await deps.dealFiles.markFiled(proposalId, side, file);
+  }
+  if (event.type === 'dealClosed') {
+    const result = dealClosedSchema.parse(event.payload);
+    await deps.transact(async ({ proposals, governanceAudit }) => {
+      if (!(await proposals.setLedgerResult(proposalId, result))) return;
+      await appendChainedAudit(
+        { ...deps, governanceAudit },
+        {
+          roomId,
+          actionType: 'deal_closed',
+          actorUserId: null,
+          details: { proposal_id: proposalId, to_payer: result.toPayer, to_payee: result.toPayee },
+          proposalId,
+          treasuryId: treasury.treasuryId,
+        },
+      );
+    });
+  }
+  if (event.type === 'ballotCast') {
+    // One ballot is nothing to tell the sides; the ruling is.
+    const read = await deps.gateway()?.getDeal(payer, number);
+    if (read?.kind === 'ok' && (read.value.appeal ?? read.value.jury)?.decided == null) return;
+  }
+  await notifySides(deps, terms);
+}
+
+/** Tell both sides that their deal has moved.  Best effort: the deal's page says
+ *  what happened, and the ledger's log must not wait for a push service. */
+export async function notifySides(deps: DealDeps, terms: GatewayDealTerms): Promise<void> {
+  for (const side of LEDGER_SIDES) {
+    try {
+      const read = await deps.gateway()?.getAccount(accountOf(terms, side));
+      const address = read?.kind === 'ok' ? read.value.signerAddress : null;
+      if (address == null) continue;
+      const owner = await walletOwner(deps, address);
+      if (owner !== null) await deps.notifyUser(owner);
+    } catch (error) {
+      deps.alert('treasury.deal.notify_failed', { error: String(error) });
+    }
+  }
+}

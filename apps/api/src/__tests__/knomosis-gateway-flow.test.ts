@@ -164,6 +164,35 @@ async function deposit(h: Harness, overrides: Record<string, string> = {}): Prom
   };
 }
 
+const roomSays = (h: Harness, draft: RoomActionDraft): void => {
+  h.fixture.knomosis.roomLedger = { draft: async () => draft, onEvent: async () => {} };
+};
+
+/** The signed end of a deal, which names no amount of its own. */
+async function dealClosing(h: Harness): Promise<Signed> {
+  const { treasuryId: _t, amount: _a, asset, ...common } = await depositMessage(h.fixture.gateway);
+  const message = {
+    ...common,
+    asset: asset ?? '',
+    proposalId: '55555555-5555-4555-8555-555555555555',
+    ledgerProposal: '0',
+    pool: '1',
+    recipient: testAccount2.address,
+    recipientAccount: '4',
+    appellant: '4',
+    toPayer: '0',
+    toPayee: '5000',
+    toAppellant: '0',
+  };
+  roomSays(h, { ok: true, message });
+  return {
+    ...(await deposit(h)),
+    actionType: 'deal_close',
+    typedDataMessage: message,
+    signature: await signedLedgerAction('deal_close', message),
+  };
+}
+
 /** A signed contribution to a bounty. */
 async function bounty(h: Harness, amount: string): Promise<Signed> {
   const { treasuryId: _, ...common } = await depositMessage(h.fixture.gateway, { amount });
@@ -197,10 +226,6 @@ async function payout(h: Harness): Promise<Signed> {
     signature: await signedLedgerAction('grant_payout', message),
   };
 }
-
-const roomSays = (h: Harness, draft: RoomActionDraft): void => {
-  h.fixture.knomosis.roomLedger = { draft: async () => draft, onEvent: async () => {} };
-};
 
 async function preflighted(h: Harness, request: Signed): Promise<SubmitActionInput> {
   const pre = await runPreflight(h.deps, request);
@@ -533,6 +558,15 @@ describe('WS-L.3.2 submission + state machine', () => {
     const input = await preflighted(h, await payout(h));
     roomSays(h, { ok: false, code: 'POLICY_CONFLICT', message: 'Too late.' });
     expect(refusal(await submitAction(h.deps, input))).toBe('POLICY_CONFLICT');
+  });
+
+  it('lets a side of a deal act that is no member, also when the room is frozen', async () => {
+    const h = await setup({ rooms: room('frozen', { member: false }) });
+    expect(await runPreflight(h.deps, await deposit(h))).toMatchObject({ result: 'fail' });
+    const sent = vi.spyOn(h.fixture.gateway, 'submitAction');
+    // It is up to the ledger, which has no such deal here.
+    await submitted(h, await dealClosing(h));
+    expect(await sent.mock.results[0]?.value).toMatchObject({ kind: 'declined' });
   });
 
   it('asks once more, with the action on record, before a payout’s vote is opened', async () => {

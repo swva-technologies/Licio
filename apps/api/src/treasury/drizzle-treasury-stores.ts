@@ -10,8 +10,10 @@ import {
   actionBudgets,
   type createDbClient,
   type DbExecutor,
+  dealFiles,
   governanceChallenges,
   governanceCharterVersions,
+  jurors,
   paymentIntents,
   roomGovernanceProfiles,
   roomReadinessAttestations,
@@ -20,8 +22,22 @@ import {
   treasuryReconciliationSnapshots,
 } from '@licio/db';
 import { PAYMENT_INTENT_TIMED_STATES } from '@licio/governance';
-import type { PauseFlags, PaymentIntentState } from '@licio/shared';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import type { LedgerSide, PauseFlags, PaymentIntentState } from '@licio/shared';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  not,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
 import {
   DrizzleGovernanceAuditStore,
   DrizzleGovernanceProposalStore,
@@ -36,8 +52,12 @@ import type {
   ChallengeStore,
   CharterStore,
   CharterVersionRecord,
+  DealFileRecord,
+  DealFileStore,
   GovernanceProfileRecord,
   GovernanceProfileStore,
+  JurorRecord,
+  JurorStore,
   NewPaymentIntent,
   PaymentIntentRecord,
   PaymentIntentStore,
@@ -840,6 +860,159 @@ function mapVoter(row: typeof roomVoters.$inferSelect): RoomVoterRecord {
   return { ...row, updatedAt: iso(row.updatedAt) };
 }
 
+const mapDealFile = (row: typeof dealFiles.$inferSelect): DealFileRecord => ({
+  ...row,
+  updatedAt: iso(row.updatedAt),
+});
+
+export class DrizzleDealFileStore implements DealFileStore {
+  constructor(private readonly db: Db) {}
+
+  async save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null> {
+    const updatedAt = new Date(record.updatedAt);
+    const { authorUserId, body, fileHash } = record;
+    const rows = await this.db
+      .insert(dealFiles)
+      .values({ ...record, updatedAt })
+      .onConflictDoUpdate({
+        target: [dealFiles.proposalId, dealFiles.side],
+        set: { authorUserId, body, fileHash, updatedAt, summary: null },
+        setWhere: eq(dealFiles.filed, false),
+      })
+      .returning();
+    return rows[0] ? mapDealFile(rows[0]) : null;
+  }
+
+  async list(proposalId: string): Promise<DealFileRecord[]> {
+    const rows = await this.db.select().from(dealFiles).where(eq(dealFiles.proposalId, proposalId));
+    return rows.map(mapDealFile);
+  }
+
+  async markFiled(proposalId: string, side: LedgerSide, fileHash: string): Promise<boolean> {
+    const rows = await this.db
+      .update(dealFiles)
+      .set({ filed: true })
+      .where(
+        and(
+          eq(dealFiles.proposalId, proposalId),
+          eq(dealFiles.side, side),
+          eq(dealFiles.fileHash, fileHash),
+        ),
+      )
+      .returning({ side: dealFiles.side });
+    return rows.length > 0;
+  }
+
+  async setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void> {
+    await this.db
+      .update(dealFiles)
+      .set({ summary })
+      .where(
+        and(
+          eq(dealFiles.proposalId, proposalId),
+          eq(dealFiles.side, side),
+          // An erased text stays erased.
+          isNotNull(dealFiles.authorUserId),
+        ),
+      );
+  }
+
+  async listByAuthor(userId: string): Promise<DealFileRecord[]> {
+    const rows = await this.db.select().from(dealFiles).where(eq(dealFiles.authorUserId, userId));
+    return rows.map(mapDealFile);
+  }
+
+  async eraseAuthor(userId: string): Promise<number> {
+    const rows = await this.db
+      .update(dealFiles)
+      .set({ authorUserId: null, body: '', summary: null })
+      .where(eq(dealFiles.authorUserId, userId))
+      .returning({ side: dealFiles.side });
+    return rows.length;
+  }
+
+  async clear(): Promise<void> {
+    await this.db.delete(dealFiles);
+  }
+}
+
+const mapJuror = (row: typeof jurors.$inferSelect): JurorRecord => ({
+  ...row,
+  updatedAt: iso(row.updatedAt),
+});
+
+export class DrizzleJurorStore implements JurorStore {
+  constructor(private readonly db: Db) {}
+
+  async request(record: JurorRecord): Promise<JurorRecord | null> {
+    const updatedAt = new Date(record.updatedAt);
+    const { userId, walletAccountId } = record;
+    try {
+      const rows = await this.db
+        .insert(jurors)
+        .values({ ...record, wanted: true, updatedAt })
+        .onConflictDoUpdate({
+          target: [jurors.deploymentId, jurors.actorId],
+          set: { userId, walletAccountId, wanted: true, updatedAt },
+          setWhere: sql`${jurors.userId} = ${userId} OR NOT ${jurors.wanted}`,
+        })
+        .returning();
+      return rows[0] ? mapJuror(rows[0]) : null;
+    } catch (error) {
+      // `juror_user_uq`: this person is a juror with another wallet already.
+      if (isUniqueViolation(error)) return null;
+      throw error;
+    }
+  }
+
+  async getByUser(deploymentId: string, userId: string): Promise<JurorRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(jurors)
+      .where(and(eq(jurors.deploymentId, deploymentId), eq(jurors.userId, userId)))
+      .orderBy(desc(jurors.wanted))
+      .limit(1);
+    return rows[0] ? mapJuror(rows[0]) : null;
+  }
+
+  async listAll(deploymentId: string): Promise<JurorRecord[]> {
+    const rows = await this.db.select().from(jurors).where(eq(jurors.deploymentId, deploymentId));
+    return rows.map(mapJuror);
+  }
+
+  async withdraw(deploymentId: string, userId: string, updatedAt: string): Promise<void> {
+    await this.db
+      .update(jurors)
+      .set({ wanted: false, updatedAt: new Date(updatedAt) })
+      .where(and(eq(jurors.deploymentId, deploymentId), eq(jurors.userId, userId), jurors.wanted));
+  }
+
+  async withdrawUser(userId: string): Promise<number> {
+    const rows = await this.db
+      .update(jurors)
+      .set({ userId: null, walletAccountId: null, wanted: false })
+      .where(eq(jurors.userId, userId))
+      .returning({ jurorId: jurors.jurorId });
+    return rows.length;
+  }
+
+  async setPlace(jurorId: string, place: string | null): Promise<void> {
+    await this.db.update(jurors).set({ place }).where(eq(jurors.jurorId, jurorId));
+  }
+
+  async setToldOf(jurorId: string, toldOf: string[]): Promise<void> {
+    await this.db.update(jurors).set({ toldOf }).where(eq(jurors.jurorId, jurorId));
+  }
+
+  async delete(jurorId: string): Promise<void> {
+    await this.db.delete(jurors).where(and(eq(jurors.jurorId, jurorId), not(jurors.wanted)));
+  }
+
+  async clear(): Promise<void> {
+    await this.db.delete(jurors);
+  }
+}
+
 export class DrizzleRoomVoterStore implements RoomVoterStore {
   constructor(private readonly db: Db) {}
 
@@ -1143,6 +1316,8 @@ export function createDrizzleTreasuryStores(db: Db) {
     intents: new DrizzlePaymentIntentStore(db),
     budgets: new DrizzleActionBudgetStore(db),
     voters: new DrizzleRoomVoterStore(db),
+    dealFiles: new DrizzleDealFileStore(db),
+    jurors: new DrizzleJurorStore(db),
     challenges: new DrizzleChallengeStore(db),
     snapshots: new DrizzleSnapshotStore(db),
     attestations: new DrizzleAttestationStore(db),

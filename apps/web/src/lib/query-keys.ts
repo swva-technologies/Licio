@@ -108,6 +108,9 @@ export const queryKeys = {
   governanceProfile: (roomId: string) => ['room', roomId, 'governance-profile'] as const,
   treasuryTab: (roomId: string) => ['room', roomId, 'treasury-tab'] as const,
   voterRegistration: (roomId: string) => ['room', roomId, 'voter'] as const,
+  deals: ['deal'] as const,
+  deal: (proposalId: string) => ['deal', proposalId] as const,
+  juror: ['deal', 'juror'] as const,
   paymentIntent: (roomId: string, intentId: string) =>
     ['room', roomId, 'payment-intent', intentId] as const,
   auditChainVerification: (roomId: string) => ['room', roomId, 'audit-chain'] as const,

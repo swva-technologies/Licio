@@ -11,6 +11,7 @@ import {
   type LedgerVoteChoice,
   ledgerTreasuryAccount,
 } from '@licio/shared';
+import { type DevLedgerDeals, type LedgerPayment, openingPayment } from './dev-ledger-deals.js';
 import type { GatewayProposal, GatewayRoom } from './gateway-schemas.js';
 import {
   canonicalText,
@@ -19,13 +20,6 @@ import {
   type LedgerEffect,
   type LedgerRoomAction,
 } from './room-events.js';
-
-/** A payment out of a room's treasury, which the caller makes. */
-export interface LedgerPayout {
-  readonly resource: string;
-  readonly recipient: string;
-  readonly amount: bigint;
-}
 
 interface Proposal extends Omit<GatewayProposal, 'turn' | 'confirming'> {
   readonly voters: Set<string>;
@@ -57,13 +51,25 @@ export function runningClock(now: () => number = Date.now): () => bigint {
   return () => BigInt(Math.floor((now() - start) / (LEDGER_TURN_SECONDS * 1000)));
 }
 
+/** What an enacted proposal takes out of the room's treasury, if anything. */
+function paymentOf(treasury: string, effect: LedgerEffect): LedgerPayment | null {
+  if (effect.kind === 'deal') return openingPayment(effect.terms);
+  if (effect.kind !== 'payout') return null;
+  const { resource, recipient, amount } = effect;
+  return { from: treasury, resource, credits: [{ recipient, amount }] };
+}
+
 export class DevLedgerRooms {
   readonly #rooms = new Map<string, Room>();
   readonly #clock: () => bigint;
   #skipped = 1n;
 
-  /** `clock`: the turns that have passed by themselves. */
-  constructor(clock: () => bigint = () => 0n) {
+  /** `deals`: where a treasury opens a deal.  `clock`: the turns that have passed
+   *  by themselves. */
+  constructor(
+    private readonly deals: DevLedgerDeals,
+    clock: () => bigint = () => 0n,
+  ) {
     this.#clock = clock;
   }
 
@@ -82,8 +88,8 @@ export class DevLedgerRooms {
   apply(
     signer: string,
     action: LedgerRoomAction,
-    canPay: (payment: LedgerPayout) => boolean,
-  ): string | LedgerPayout | null {
+    canPay: (payment: LedgerPayment) => boolean,
+  ): string | LedgerPayment | null {
     const number = `${action.room}`;
     if (action.kind === 'openRoom') return this.#open(number, action);
     const room = this.#rooms.get(number);
@@ -94,17 +100,21 @@ export class DevLedgerRooms {
     switch (action.kind) {
       case 'proposeCharter':
       case 'proposeOfficers':
-      case 'proposePayout': {
+      case 'proposePayout':
+      case 'proposeDeal': {
         if (!room.roles.has(signer)) return 'not a member';
         if (proposal !== undefined) return 'proposal exists';
         const effect = effectOf(action);
+        if (effect.kind === 'deal' && effect.terms.payer !== room.record.treasury) {
+          return 'not the treasury’s deal';
+        }
         if (effect.kind === 'charter' && !validCharter(effect.charter)) return 'invalid rule';
         const { charterRule, payoutRule } = room.record.charter;
         room.proposals.set(id, {
           room: number,
           proposal: id,
           effect,
-          rule: effect.kind === 'payout' ? payoutRule : charterRule,
+          rule: ['payout', 'deal'].includes(effect.kind) ? payoutRule : charterRule,
           opened: this.turn,
           electorate: BigInt(room.roles.size),
           approve: 0n,
@@ -137,8 +147,12 @@ export class DevLedgerRooms {
         const effect = effectOf(action);
         if (!sameEffect(proposal.effect, effect)) return 'another effect than was voted';
         if (this.#standing(proposal).state !== 'enactable') return 'not enactable';
-        const payment = effect.kind === 'payout' ? effect : null;
+        const payment = paymentOf(room.record.treasury, effect);
         if (payment !== null && !canPay(payment)) return 'insufficient balance';
+        if (effect.kind === 'deal') {
+          const refusal = this.deals.open(this.turn, id, effect.terms);
+          if (refusal !== null) return refusal;
+        }
         room.proposals.set(id, { ...proposal, outcome: 'enacted' });
         const { record } = room;
         if (effect.kind === 'charter') {

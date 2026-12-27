@@ -42,6 +42,8 @@ gateway security), §30.7 (K2 testnet-gateway phase).
 | `GET /v1/actors/{actorId}/balances`, `…/budget` | what an account holds; its action budget | `standing.ts`, `preflight.ts`, `reconciliation.ts` |
 | `GET /v1/limits` | the most an action signed now should be allowed to cost, and until which turn | the account lookup route, `treasury/room-ledger.ts`, `treasury/registrar.ts` |
 | `GET /v1/rooms/{room}` | a ledger room, its steward and its treasury account | attaching a room treasury (`treasury/treasury.ts`) |
+| `GET /v1/deals/{payer}/{deal}`, `…/jury` | a deal the ledger holds money for, and its jury's seats | `treasury/deals.ts` |
+| `GET /v1/juries/{pool}`, `…/places/{place}` | the pool of jurors, and who has a place in it | `treasury/jurors.ts`, `treasury/deals.ts` |
 | `GET /v1/events?since=&limit=` | the ledger's log, by cursor | `ingest.ts` |
 
 Three implementations of the interface exist: `HttpKnomosisGateway`
@@ -82,9 +84,13 @@ Knomosis `docs/planning/licio_action_mapping.md`.
 | `payout_proposal`, `charter_proposal`, `officers_proposal` | `propose`, which opens the vote on that effect |
 | `proposal_vote`, `proposal_cancel` | `castVote`, `cancelProposal` |
 | `grant_payout`, `charter_update`, `steward_rotation` | `enact` of the passed proposal with that effect |
+| `deal_proposal`, `deal_opening` | `propose` and `enact` of a deal: the grant and its jury's deposit go to the account that holds them |
+| `deal_accept`, `deal_offer`, `deal_ballot`, `deal_appeal`, `deal_close` | the step of that deal, by a side, a drawn juror, or anybody once the result is final |
 
 Licio's registrar signs `setRole`, which puts an account on a room's list of
-voters or takes it off (`apps/api/src/treasury/registrar.ts`).
+voters or takes it off, `openPool`, which opens the pool of jurors, and
+`setPlace`, which gives a place in it to an account or to nobody
+(`apps/api/src/treasury/registrar.ts`).
 
 `POST /v1/actions` carries the signed action in the ledger's binary encoding
 (`encodeLedgerSignedAction`), base64 under `encoding: "cbe"`.  The encoder is
@@ -176,7 +182,8 @@ alert and asks a human for a treasury freeze review.
   never logged.  It authorizes no user action.  mTLS is residual R2.
 - **No key custody.** Neither the gateway nor the BFF holds user keys or signs
   for a user.  The BFF holds one key of its own, the registrar's
-  (`KNOMOSIS_REGISTRAR_KEY_FILE`), which signs `setRole` alone.
+  (`KNOMOSIS_REGISTRAR_KEY_FILE`), which signs
+  `setRole`, `openPool` and `setPlace` alone.
 - **Replay.** The ledger's nonce is what makes a replay harmless.  On top of
   it, the web-facing submit carries an `idempotency_key` unique per account
   (`knomosis_action_idem_idx`), and a preflight token is single use and bound

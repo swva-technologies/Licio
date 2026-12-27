@@ -1167,9 +1167,9 @@ entries:
     status: closed
     owner: CR
     title: "`tgError` types its context as `{ json: (body: unknown, status: never) => Response }`, erasing the RPC contract for ~20 treasury-governance error branches"
-    location: apps/api/src/routes/treasury-governance.ts:107
+    location: apps/api/src/routes/treasury-responses.ts
     evidence:
-      - path: apps/api/src/routes/treasury-governance.ts
+      - path: apps/api/src/routes/treasury-responses.ts
         contains: "function tgError(c: Context<AuthEnv>, error: TreasuryGovernanceError)"
 
   - id: JUL-100

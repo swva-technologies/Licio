@@ -96,6 +96,7 @@ import {
 } from './ranking/services.js';
 import { createTestAuthRoute } from './routes/test-auth.js';
 import { createTestWalletRoute } from './routes/test-wallet.js';
+import { eraseTreasuryData, exportTreasuryData } from './treasury/data-rights.js';
 import { buildWsmReadinessChecklistPort } from './treasury/readiness.js';
 import { loadRegistrar } from './treasury/registrar.js';
 import {
@@ -336,10 +337,6 @@ knomosisServices.roomMode = buildRoomModePort(forumServices);
 // captures THIS const so the ladder is not self-referential.
 const localeRegionResolver = buildRegionResolver(identityServices);
 knomosisServices.regionResolver = localeRegionResolver;
-identityServices.exportFinancialWallets = (userId) =>
-  exportFinancialWalletData(knomosisServices, userId);
-identityServices.purgeFinancialWallets = (userId) =>
-  purgeFinancialWalletData(knomosisServices, userId);
 await storeKnomosisConfigValue(eventServices.configStore, 'cryptoEnabled', true);
 await storeKnomosisConfigValue(eventServices.configStore, 'governanceEnabled', true);
 await knomosisServices.reloadConfig();
@@ -394,6 +391,14 @@ const treasuryServices = createInMemoryTreasuryServices({
   registrar: loadRegistrar(env, knomosisServices.gateway),
 });
 setTreasuryServices(treasuryServices);
+identityServices.exportFinancialWallets = async (userId) => ({
+  ...(await exportFinancialWalletData(knomosisServices, userId)),
+  ...(await exportTreasuryData(treasuryServices, userId)),
+});
+identityServices.purgeFinancialWallets = async (userId) => {
+  await purgeFinancialWalletData(knomosisServices, userId);
+  await eraseTreasuryData(treasuryServices, userId);
+};
 knomosisServices.roomTreasuries = buildRoomTreasuryPort(treasuryServices);
 knomosisServices.roomLedger = buildRoomLedgerPort(treasuryServices);
 knomosisServices.readinessChecklist = buildWsmReadinessChecklistPort(treasuryServices);

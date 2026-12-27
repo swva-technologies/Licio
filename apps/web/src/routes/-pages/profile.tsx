@@ -217,6 +217,12 @@ export function ProfilePage(): React.ReactElement {
           // surfaces this index pairs with; `layers` avoids the cross-surface collision.
           icon: 'layers',
         },
+        {
+          to: '/profile/jury',
+          label: t('profile.jury', 'Juries and held grants'),
+          description: t('profile.jury.desc', 'Decide disputes, and follow your grants.'),
+          icon: 'flag',
+        },
       ],
     },
     // Safety & support: the WS-J.1 user-facing surfaces.  These pages existed

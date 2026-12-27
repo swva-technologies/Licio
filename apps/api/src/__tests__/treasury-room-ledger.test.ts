@@ -9,8 +9,9 @@ import { join } from 'node:path';
 import { type LawPack, LEDGER_TURN_SECONDS } from '@licio/governance';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LedgerRoomAction } from '../knomosis/room-events.js';
+import { payableAt } from '../treasury/payout-limits.js';
 import { setGovernanceFreeze } from '../treasury/profile.js';
-import { createProductionProposal, payableAt } from '../treasury/proposals.js';
+import { createProductionProposal } from '../treasury/proposals.js';
 import { loadRegistrar } from '../treasury/registrar.js';
 import { createTreasury } from '../treasury/treasury.js';
 import { registerVoter, syncVoters, voterRegistration, withdrawVoter } from '../treasury/voters.js';
@@ -189,6 +190,7 @@ describe('what a member may sign about a proposal', () => {
         actor: VOTER.address,
         proposalId,
         choice: 'approve',
+        payeeShare: null,
         exitAddress: null,
       }),
     ).toMatchObject({ code: 'DEPLOYMENT_UNKNOWN' });
@@ -210,7 +212,7 @@ describe('what a member may sign about a proposal', () => {
     const enact = () => draft(room, PROPOSER, 'grant_payout', of);
 
     expect(await open()).toMatchObject({ code: 'POLICY_CONFLICT' });
-    endDiscussion(room);
+    await endDiscussion(room);
     expect(await vote(VOTER, 'approve')).toMatchObject({ code: 'POLICY_CONFLICT' });
     expect(await draft(room, VOTER, 'charter_proposal', of)).toMatchObject({
       code: 'PAYLOAD_MISMATCH',
@@ -236,9 +238,9 @@ describe('what a member may sign about a proposal', () => {
     for (const who of [STEWARD, VOTER]) {
       await act(room, who, 'proposal_vote', { ...of, choice: 'approve' });
     }
-    room.pass(3 * DAY);
+    await room.pass(3 * DAY);
     expect((await standingOf(room, { proposalId })).state).toBe('waiting');
-    room.pass(2 * DAY);
+    await room.pass(2 * DAY);
     const before = await room.gateway.getBalances(await accountOf(room, PAYEE));
     await act(room, PROPOSER, 'grant_payout', of);
     const after = await room.gateway.getBalances(await accountOf(room, PAYEE));
@@ -281,7 +283,7 @@ describe('what a member may sign about a proposal', () => {
   it('is only for registered voters, with the wallet they registered', async () => {
     const room = await openedRoom();
     const { proposalId } = await propose(room);
-    endDiscussion(room);
+    await endDiscussion(room);
     await act(room, STEWARD, 'payout_proposal', { proposalId });
     await withdrawVoter(room.treasury, { roomId: ROOM, userId: VOTER.userId });
     expect(
@@ -292,7 +294,7 @@ describe('what a member may sign about a proposal', () => {
   it('asks again whether the payout still fits when the vote is opened', async () => {
     const room = await openedRoom();
     const { proposalId } = await propose(room);
-    endDiscussion(room);
+    await endDiscussion(room);
     const { treasuryId } = room.record;
     const { treasuries } = room.treasury;
     await treasuries.setReconciliation(treasuryId, 'divergent', {}, new Date().toISOString());
@@ -352,7 +354,7 @@ describe('payouts opened at the same moment', () => {
   it('counts one that is on its way to the ledger against the caps', async () => {
     const room = await openedRoom();
     const [first, second, third] = [await propose(room), await propose(room), await propose(room)];
-    endDiscussion(room);
+    await endDiscussion(room);
     const open = (of: { proposalId: string }, who = VOTER) =>
       draft(room, who, 'payout_proposal', { proposalId: of.proposalId });
     // Each alone is within the day's 10000; the three together are not.
@@ -468,7 +470,7 @@ describe('the charter and the officers', () => {
         requested_action: { kind: 'law_pack_upgrade', law_pack_id: lawPackId },
       };
       const { proposalId } = await propose(room, change, STEWARD);
-      endDiscussion(room);
+      await endDiscussion(room);
       return draft(room, VOTER, 'charter_proposal', { proposalId });
     };
     expect(await vote(2)).toMatchObject({
@@ -548,7 +550,7 @@ describe('the charter and the officers', () => {
         requested_action: { kind: 'charter_update', sections: newSections },
       }),
     ];
-    endDiscussion(room);
+    await endDiscussion(room);
     expect(await draft(room, VOTER, 'charter_proposal', late)).toMatchObject({ ok: true });
     const other = await publishPack(room, lawPackDocument({ version: '3.0.0' }));
     const profile = await room.treasury.profiles.get(ROOM);
@@ -598,7 +600,7 @@ describe('the charter and the officers', () => {
         choice: 'approve',
       });
     }
-    room.pass(6 * DAY);
+    await room.pass(6 * DAY);
     await onLedger(room, VOTER, { kind: 'enactCharter', ...action });
     await deliver(room);
     expect(alerts).toEqual(['wsm.ledger_charter.unknown']);
@@ -661,7 +663,7 @@ describe('what others do on the ledger', () => {
     for (const who of [VOTER, STEWARD]) {
       await onLedger(room, who, { kind: 'castVote', ...proposal, choice: 'approve' });
     }
-    room.pass(6 * DAY);
+    await room.pass(6 * DAY);
     const paidOut = (atLeast: string) =>
       room.knomosis.roomTreasuries.paidOut(ROOM, 'USDC', atLeast);
     expect(await paidOut('77')).toBe('0');
@@ -686,7 +688,7 @@ describe('what others do on the ledger', () => {
     expect(
       await room.treasury.proposals.getByLedgerNumber(ROOM, mine.ledgerNumber ?? ''),
     ).toMatchObject({ requestedAmount: '77' });
-    endDiscussion(room);
+    await endDiscussion(room);
     await act(room, VOTER, 'payout_proposal', { proposalId: mine.proposalId });
   });
 
@@ -852,6 +854,8 @@ describe('the list of voters', () => {
     let failed = false;
     room.treasury.registrar = {
       account: () => registrar.account(),
+      openPool: (pool) => registrar.openPool(pool),
+      setPlace: (place) => registrar.setPlace(place),
       setRole: async (role) => {
         if (failed) return registrar.setRole(role);
         failed = true;

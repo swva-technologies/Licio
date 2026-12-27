@@ -2,8 +2,8 @@
   "$comment": "WS-L.1.1a — THE version-controlled Knomosis pin file (SPEC §25.6, §30.7 K0). Deployment pipelines, the config-sync boot job (WS-L.1.1a-1), and the cross-stack fixture gate (WS-L.1.1d) all consume THIS file; no deployment value is ever hardcoded or derived at runtime. Changing any pinned value requires a reviewed PR with justification. The `local` deployment pins the in-memory dev/fake gateway: its commit/hash values are WELL-FORMED SENTINELS (all-zero). Both the boot-time loader (apps/api/src/knomosis/pin.ts) and the CI gate (scripts/check-knomosis-pins.ts, `pnpm check:knomosis-pins`) accept sentinels ONLY for environment=local — a testnet or production deployment with sentinel values fails closed (rejected at boot AND blocked in CI). Reversibility statements and confirmation depths are sourced from docs/knomosis/finality-validation-memo.md (WS-L.1.1b-1); values marked provisional there are launch-blocking for testnet promotion.",
   "version": 1,
   "validation_memo": "docs/knomosis/finality-validation-memo.md",
-  "gateway_contract_version": "0.14.64",
-  "knomosis_commit": "9232cbcb53f2dfd53caa90b60c399f4937e97764",
+  "gateway_contract_version": "0.14.67",
+  "knomosis_commit": "ee68c46a73cd241cc61502e1dee57b02b52038bd",
   "toolchains": {
     "lean": "sentinel-local-only",
     "solidity": "sentinel-local-only",
@@ -17,6 +17,12 @@
       "chain_name": "Knomosis ledger (in-memory gateway)",
       "ledger_deployment_id": "6c6f63616c",
       "resources": { "USDC": "2" },
+      "jury_pool": {
+        "number": "1",
+        "largest_deal": "1000000000",
+        "most_open": "100000000000",
+        "min_juror_pay": "5000000"
+      },
       "l1_bridge_address": "0x0000000000000000000000000000000000000001",
       "runtime_endpoint_ref": "knomosis.gateway.local",
       "contract_manifest_hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -34,7 +40,14 @@
         "proposal_cancel": "A cancelled proposal cannot be brought back; a new one can be opened.",
         "grant_payout": "Payouts are final once Ethereum has confirmed them.",
         "charter_update": "The new charter is in force once this settles; only another vote can change it.",
-        "steward_rotation": "The new officers are in place once this settles; only another vote can change them."
+        "steward_rotation": "The new officers are in place once this settles; only another vote can change them.",
+        "deal_proposal": "The proposal is public for good. The steward can cancel it; otherwise the members' vote decides it.",
+        "deal_opening": "The money leaves the treasury and is held until the grant is settled. What the payee does not get comes back to the treasury.",
+        "deal_accept": "Accepting binds both sides to the terms and to the jury's decision. It cannot be taken back.",
+        "deal_offer": "Each side files one offer. It is public for good and cannot be changed. If the other side does not answer within three days, your offer applies.",
+        "deal_ballot": "Your vote is public for good and cannot be changed.",
+        "deal_appeal": "There is one appeal and its result is final. The jurors are paid from what you pay in now; what they do not take comes back.",
+        "deal_close": "The payment is final once Ethereum has confirmed it."
       },
       "status": "active"
     }

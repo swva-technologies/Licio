@@ -176,7 +176,8 @@ export async function depositMessage(
     actor: account.address,
     signer: read.value.actorId,
     nonce: read.value.nextNonce,
-    ...limits.value,
+    maxCharge: limits.value.maxCharge,
+    lastTurn: limits.value.lastTurn,
     deploymentId: LOCAL_DEPLOYMENT.deployment_id,
     ...overrides,
   };

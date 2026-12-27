@@ -18,6 +18,8 @@ import {
   type PaymentIntentState,
 } from '@licio/governance';
 import {
+  isFundTransfer,
+  isKnomosisSignedActionType,
   KILL_SWITCH_IDS,
   type KnomosisSignedActionType,
   killSwitchAdminRequestSchema,
@@ -53,7 +55,7 @@ import {
   requestKillSwitchDeactivation,
 } from '../knomosis/killswitch.js';
 import { ledgerSalt, pinnedDeployment } from '../knomosis/pin.js';
-import { FUND_TRANSFER_ACTIONS, type PreflightDeps, runPreflight } from '../knomosis/preflight.js';
+import { type PreflightDeps, runPreflight } from '../knomosis/preflight.js';
 import { getKnomosisServices, type KnomosisServices } from '../knomosis/services.js';
 import { composeStandingEtag, readBalances, readBudget } from '../knomosis/standing.js';
 import { type SubmissionDeps, submitAction } from '../knomosis/submission.js';
@@ -391,11 +393,10 @@ export function createKnomosisRoutes() {
           // through an intent, so gating only the intent route would let those
           // proceed on unacknowledged disclosures.  Fail-closed: an unreadable
           // ack store reports them missing.
-          // `action_type` is an unvalidated wire string here (runPreflight is
-          // what rejects an unregistered one), so widen the set for the lookup:
-          // a non-fund-transfer — registered or not — simply skips this gate
-          // and meets its own rejection inside the pipeline.
-          const movesFunds = (FUND_TRANSFER_ACTIONS as ReadonlySet<string>).has(body.action_type);
+          // `action_type` is an unvalidated wire string here: an unregistered
+          // one skips this gate and is rejected inside the pipeline.
+          const movesFunds =
+            isKnomosisSignedActionType(body.action_type) && isFundTransfer(body.action_type);
           if (movesFunds && complianceServicesConfigured()) {
             const disclosureCheck = await disclosureGate(
               buildDisclosureDeps(getComplianceServices()),
@@ -565,7 +566,8 @@ export function createKnomosisRoutes() {
           // has never acknowledged.  This is the same reason submit re-checks
           // sanctions, jurisdiction, and fraud rather than trusting the token;
           // disclosures were the one gate left behind.
-          const movesFunds = (FUND_TRANSFER_ACTIONS as ReadonlySet<string>).has(body.action_type);
+          const movesFunds =
+            isKnomosisSignedActionType(body.action_type) && isFundTransfer(body.action_type);
           if (!isRetry && movesFunds && complianceServicesConfigured()) {
             const disclosureCheck = await disclosureGate(
               buildDisclosureDeps(getComplianceServices()),

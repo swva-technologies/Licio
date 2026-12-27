@@ -16,7 +16,7 @@
 // preflight and submission reject it (`ACTION_TYPE_UNKNOWN`).
 
 import { z } from 'zod';
-import { LEDGER_VOTE_CHOICES, type LedgerActionKind } from './ledger-action.js';
+import { LEDGER_SIDES, LEDGER_VOTE_CHOICES, type LedgerActionKind } from './ledger-action.js';
 import {
   KNOMOSIS_SIGNED_ACTION_TYPES,
   type KnomosisSignedActionType,
@@ -35,6 +35,20 @@ export const roomActionTypeSchema = knomosisSignedActionTypeSchema.exclude([
   'bounty_contribution',
 ]);
 export type RoomActionType = z.infer<typeof roomActionTypeSchema>;
+
+/** The steps of a deal that a room has opened.  They belong to its sides and its
+ *  jurors, who need not be members of the room. */
+export const dealStepSchema = knomosisSignedActionTypeSchema.extract([
+  'deal_accept',
+  'deal_offer',
+  'deal_ballot',
+  'deal_appeal',
+  'deal_close',
+]);
+export type DealStep = z.infer<typeof dealStepSchema>;
+
+export const isDealStep = (value: string): value is DealStep =>
+  dealStepSchema.safeParse(value).success;
 
 /** A 0x-prefixed 20-byte hex address (case-insensitive; checksum is verified server-side). */
 export const hexAddressSchema = z
@@ -107,6 +121,23 @@ const charter = {
   payoutGrace: uint64StringSchema,
 } as const;
 
+/** The terms a room's treasury opens a deal with.  The treasury is the payer, and
+ *  the proposal's number is the deal's. */
+const terms = {
+  ...proposal,
+  ...payee,
+  ...money,
+  /** The hash of what was agreed. */
+  agreement: hexBytes32Schema,
+  /** The account that acts for the room. */
+  agent: uint64StringSchema,
+  pool: uint64StringSchema,
+  fallbackShare: uint256StringSchema,
+  contestBefore: uint64StringSchema,
+  minJurorPay: uint256StringSchema,
+} as const;
+const deal = { ...proposal, pool: uint64StringSchema } as const;
+
 const officers = { registrar: uint64StringSchema, steward: uint64StringSchema } as const;
 
 const message = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shape, ...envelope }).strict();
@@ -177,6 +208,65 @@ export const KNOMOSIS_SIGNED_ACTIONS: Readonly<
     kind: 'enactOfficers',
     messageSchema: message({ ...proposal, ...officers }),
     actionName: 'Put the new officers in place',
+  },
+  deal_proposal: {
+    kind: 'proposeDeal',
+    messageSchema: message(terms),
+    actionName: 'Open the vote on a held grant',
+  },
+  deal_opening: {
+    kind: 'enactDeal',
+    messageSchema: message(terms),
+    actionName: 'Set the grant aside until it is delivered',
+  },
+  deal_accept: {
+    kind: 'acceptDeal',
+    messageSchema: message(deal),
+    actionName: 'Accept the grant and its terms',
+  },
+  deal_offer: {
+    kind: 'offerSplit',
+    messageSchema: message({
+      ...deal,
+      payeeShare: uint256StringSchema,
+      file: hexBytes32Schema,
+      asset: assetCodeSchema,
+      deposit: uint256StringSchema,
+    }),
+    actionName: 'File your offer',
+  },
+  deal_ballot: {
+    kind: 'castBallot',
+    messageSchema: message({
+      ...deal,
+      onAppeal: z.enum(['true', 'false']),
+      seat: uint64StringSchema,
+      place: uint64StringSchema,
+      period: uint64StringSchema,
+      random: uint64StringSchema,
+      choice: z.enum(LEDGER_SIDES),
+      asset: assetCodeSchema,
+      pay: uint256StringSchema,
+    }),
+    actionName: 'Vote as a juror',
+  },
+  deal_appeal: {
+    kind: 'appealRuling',
+    messageSchema: message({ ...deal, asset: assetCodeSchema, bond: uint256StringSchema }),
+    actionName: 'Appeal the ruling',
+  },
+  deal_close: {
+    kind: 'closeDeal',
+    messageSchema: message({
+      ...deal,
+      ...payee,
+      asset: assetCodeSchema,
+      appellant: uint64StringSchema,
+      toPayer: uint256StringSchema,
+      toPayee: uint256StringSchema,
+      toAppellant: uint256StringSchema,
+    }),
+    actionName: 'Close the deal and pay it out',
   },
 };
 

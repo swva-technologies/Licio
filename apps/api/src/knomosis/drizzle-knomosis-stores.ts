@@ -1075,6 +1075,7 @@ function mapProposal(row: typeof governanceProposals.$inferSelect): GovernancePr
     deliberationEndsAt: isoOrNull(row.deliberationEndsAt),
     ledgerNumber: row.ledgerNumber,
     ledgerEffect: row.ledgerEffect as Record<string, unknown> | null,
+    ledgerResult: row.ledgerResult as Record<string, unknown> | null,
   };
 }
 
@@ -1109,6 +1110,7 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
       deliberationEndsAt: dateOrNull(record.deliberationEndsAt ?? null),
       ledgerNumber: record.ledgerNumber ?? null,
       ledgerEffect: record.ledgerEffect ?? null,
+      ledgerResult: record.ledgerResult ?? null,
     });
     return record;
   }
@@ -1158,7 +1160,7 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
       .where(
         and(
           eq(governanceProposals.roomId, roomId),
-          sql`${governanceProposals.ledgerEffect} ->> 'kind' = 'payout'`,
+          sql`${governanceProposals.ledgerEffect} ->> 'kind' IN ('payout', 'deal')`,
           enactedSince === null
             ? undefined
             : or(
@@ -1201,6 +1203,34 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
       )
       .returning({ proposalId: governanceProposals.proposalId });
     return rows.length > 0;
+  }
+
+  async setLedgerResult(proposalId: string, result: Record<string, unknown>): Promise<boolean> {
+    const rows = await this.db
+      .update(governanceProposals)
+      .set({ ledgerResult: result })
+      .where(
+        and(
+          eq(governanceProposals.proposalId, proposalId),
+          isNull(governanceProposals.ledgerResult),
+        ),
+      )
+      .returning({ proposalId: governanceProposals.proposalId });
+    return rows.length > 0;
+  }
+
+  async listOpenDeals(): Promise<GovernanceProposalRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(governanceProposals)
+      .where(
+        and(
+          sql`${governanceProposals.ledgerEffect} ->> 'kind' = 'deal'`,
+          isNotNull(governanceProposals.executedAt),
+          isNull(governanceProposals.ledgerResult),
+        ),
+      );
+    return rows.map(mapProposal);
   }
 
   async update(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord> {

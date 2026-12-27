@@ -298,7 +298,7 @@ Analysis by sub-scenario:
 **Scenario.** The key of the wallet that is a room's steward on the ledger is
 stolen, or the registrar's key that the BFF holds.
 
-**L: low–med**. **I: med** (neither moves money).
+**L: low–med**. **I: med** (neither moves money by itself).
 
 What each key can do, and what holds it:
 
@@ -310,8 +310,15 @@ What each key can do, and what holds it:
   the vote was opened. A packed vote still has its delay, in which the steward
   can cancel it, and every role is public. The members replace the registrar by
   a vote.
+- **The registrar's** also keeps the pool of jurors. A thief can fill it with
+  accounts of theirs, which are drawn after four weeks there and can then decide
+  disputes for one of the two sides. They pick one of the two offers and cannot
+  pay a third person, every place is public, and one deal and all open deals
+  together are capped by the pool. New held grants have to stop within the four
+  weeks; open ones keep their pool.
 - The key file is read once, at the start, and what it holds is never logged or
-  repeated in an error (`treasury/registrar.ts`). It signs `setRole` alone.
+  repeated in an error (`treasury/registrar.ts`). It signs `setRole`,
+  `openPool` and `setPlace` alone.
 - In Licio the wallet must also be the *linked* wallet of an authenticated user
   with the role (`preflight.ts` steps 3–4) and submission needs a fresh step-up
   (`routes/knomosis.ts`); a thief who goes to the ledger directly passes none

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A room on the ledger (GL.7): the messages its members sign, and what their
-// actions change in Licio once the ledger has them.
+// A room on the ledger (GL.7): the messages its members sign, and those of the
+// sides and jurors of its held grants, and what the actions change in Licio once
+// the ledger has them.
 //
 // `draftRoomAction` writes the whole message for one action or says why it may
 // not be taken now.  Preflight and submission call it again and accept only the
@@ -13,6 +14,7 @@
 import { createHash } from 'node:crypto';
 import { PAYOUT_CATEGORY } from '@licio/governance';
 import {
+  isDealStep,
   type KnomosisReasonCode,
   LEDGER_TREASURY_BASE,
   type ProductionProposalState,
@@ -20,7 +22,6 @@ import {
   type RoomActionType,
 } from '@licio/shared';
 import { z } from 'zod';
-import type { GovernanceEligibilityDenial } from '../governance/eligibility.js';
 import { gatewayProposalSchema } from '../knomosis/gateway-schemas.js';
 import { type PinnedDeployment, pinnedDeployment } from '../knomosis/pin.js';
 import type { RoomActionDraft, RoomLedgerPort } from '../knomosis/ports.js';
@@ -29,10 +30,12 @@ import { canonicalText, type LedgerEffect, plain } from '../knomosis/room-events
 import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
 import { appendChainedAudit } from './audit-chain.js';
+import { applyDealEvent, type DealDeps, draftDealStep, isDealEvent, notifySides } from './deals.js';
 import { activeLawPack } from './law-packs.js';
 import { adoptLedgerCharter, type LedgerCharter, ledgerCharterOf } from './ledger-charter.js';
 import { ledgerAccountOf, ledgerEffectOf } from './ledger-effect.js';
-import { payoutObjection } from './payout-limits.js';
+import { payableAt, payoutObjection } from './payout-limits.js';
+import { takenBy } from './payouts-made.js';
 import {
   assertGovernanceWritable,
   type GovernanceOperation,
@@ -44,14 +47,11 @@ import {
   deterministicProposalId,
   newLedgerNumber,
   type ProposalDeps,
-  payableAt,
 } from './proposals.js';
 import type { RoomVoterStore, TreasuryRecord } from './stores.js';
 
-export interface RoomLedgerDeps extends ProposalDeps {
+export interface RoomLedgerDeps extends ProposalDeps, DealDeps {
   voters: RoomVoterStore;
-  /** The platform's own bar for taking part in governance; null when met. */
-  governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
 }
 
 type DraftInput = Parameters<RoomLedgerPort['draft']>[0];
@@ -86,6 +86,8 @@ function refusalOf(error: TreasuryGovernanceError): Refusal {
 const EFFECT_KIND: Readonly<Partial<Record<RoomActionType, LedgerEffect['kind']>>> = {
   payout_proposal: 'payout',
   grant_payout: 'payout',
+  deal_proposal: 'deal',
+  deal_opening: 'deal',
   charter_proposal: 'charter',
   charter_update: 'charter',
   officers_proposal: 'officers',
@@ -93,6 +95,7 @@ const EFFECT_KIND: Readonly<Partial<Record<RoomActionType, LedgerEffect['kind']>
 };
 const OPENS: ReadonlySet<RoomActionType> = new Set([
   'payout_proposal',
+  'deal_proposal',
   'charter_proposal',
   'officers_proposal',
 ]);
@@ -118,11 +121,13 @@ export async function draftRoomAction(
   input: DraftInput,
 ): Promise<RoomActionDraft> {
   const { roomId, userId, actionType } = input;
-  if (!(await deps.rooms.isMember(roomId, userId))) {
-    return refuse('ROLE_INSUFFICIENT', 'This action requires room membership.');
+  if (!isDealStep(actionType)) {
+    if (!(await deps.rooms.isMember(roomId, userId))) {
+      return refuse('ROLE_INSUFFICIENT', 'This action requires room membership.');
+    }
+    const ineligible = await deps.governanceEligibility(userId);
+    if (ineligible !== null) return refuse('ROLE_INSUFFICIENT', ineligible.message);
   }
-  const ineligible = await deps.governanceEligibility(userId);
-  if (ineligible !== null) return refuse('ROLE_INSUFFICIENT', ineligible.message);
   const deployment = pinnedDeployment(input.deploymentId);
   if (deployment?.status !== 'active') {
     return refuse('DEPLOYMENT_UNKNOWN', 'Unknown or inactive deployment.');
@@ -136,10 +141,11 @@ export async function draftRoomAction(
   const { actorId, nextNonce } = signer.account;
   const limits = await deps.gateway()?.getLimits();
   if (limits?.kind !== 'ok') return LEDGER_AWAY;
-  const built =
-    actionType === 'room_open'
-      ? await openRoom(deps, input, deployment, actorId)
-      : await onProposal(deps, input, actorId);
+  const { maxCharge, lastTurn } = limits.value;
+  let built: Built;
+  if (isDealStep(actionType)) built = await draftDealStep(deps, actionType, input, actorId);
+  else if (actionType === 'room_open') built = await openRoom(deps, input, deployment, actorId);
+  else built = await onProposal(deps, input, actorId);
   if (!built.ok) return built;
   return {
     ok: true,
@@ -149,7 +155,8 @@ export async function draftRoomAction(
       actor: input.actor,
       signer: actorId,
       nonce: nextNonce,
-      ...limits.value,
+      maxCharge,
+      lastTurn,
       deploymentId: input.deploymentId,
     },
   };
@@ -269,15 +276,34 @@ function effectFields(proposal: GovernanceProposalRecord): Fields {
       return charterFields(effect.charter);
     case 'officers':
       return { registrar: effect.registrar, steward: effect.steward };
-    default:
+    case 'payout':
+      return paidFields(proposal, effect.recipient, effect.amount);
+    case 'deal': {
+      const { agreement, agent, pool, fallbackShare, contestBefore, minJurorPay, ...paid } =
+        effect.terms;
       return {
-        asset: proposal.asset ?? '',
-        amount: `${effect.amount}`,
-        recipient: proposal.recipientRef ?? '',
-        recipientAccount: effect.recipient,
+        ...paidFields(proposal, paid.payee, paid.amount),
+        agreement,
+        agent,
+        pool,
+        fallbackShare: `${fallbackShare}`,
+        contestBefore: `${contestBefore}`,
+        minJurorPay: `${minJurorPay}`,
       };
+    }
   }
 }
+
+const paidFields = (
+  { asset, recipientRef }: GovernanceProposalRecord,
+  account: string,
+  amount: bigint,
+): Fields => ({
+  asset: asset ?? '',
+  amount: `${amount}`,
+  recipient: recipientRef ?? '',
+  recipientAccount: account,
+});
 
 interface OnProposal {
   treasury: TreasuryRecord;
@@ -365,6 +391,7 @@ async function openingObjection(
     category,
     asset: proposal.asset ?? '',
     amount: proposal.requestedAmount ?? '',
+    taken: takenBy(now.effect),
     payableAt: payableAt(room.value.charter.payoutRule, deps.now()),
   });
   return objection && refusalOf(objection);
@@ -395,6 +422,7 @@ export async function applyRoomEvent(
     await deps.voters.setMember(treasury.roomId, actor, member, new Date(deps.now()).toISOString());
     return;
   }
+  if (isDealEvent(event.type)) return applyDealEvent(deps, deploymentId, event);
   const enacted = event.type === 'proposalEnacted';
   if (!enacted && event.type !== 'proposalOpened') return;
   const { room, proposal: number, effect } = proposalEventSchema.parse(event.payload);
@@ -423,6 +451,7 @@ export async function applyRoomEvent(
       },
     );
   });
+  if (effect.kind === 'deal') await notifySides(deps, effect.terms);
 }
 
 /** Licio's row for a proposal of the ledger; one that somebody opened there
@@ -454,6 +483,7 @@ const OUTSIDE: Readonly<
   Record<LedgerEffect['kind'], { type: ProposalType; kind: string; title: string }>
 > = {
   payout: { type: 'capped_grant', kind: 'grant', title: 'Payout opened on the ledger' },
+  deal: { type: 'capped_grant', kind: 'grant', title: 'Held grant opened on the ledger' },
   charter: {
     type: 'charter_update',
     kind: 'charter_update',
@@ -478,15 +508,17 @@ async function outsideProposal(
     asset: null,
     recipientRef: null,
   };
-  if (effect.kind === 'payout') {
-    const account = await deps.gateway()?.getAccount(effect.recipient);
+  if (effect.kind === 'payout' || effect.kind === 'deal') {
+    const { resource, amount } = effect.kind === 'deal' ? effect.terms : effect;
+    const payee = effect.kind === 'deal' ? effect.terms.payee : effect.recipient;
+    const account = await deps.gateway()?.getAccount(payee);
     if (account === undefined || account.kind === 'unavailable') {
       throw new Error('the payee’s account could not be read');
     }
     const resources = pinnedDeployment(treasury.deploymentId)?.resources ?? {};
-    const asset = Object.entries(resources).find(([, r]) => r === effect.resource)?.[0];
+    const asset = Object.entries(resources).find(([, r]) => r === resource)?.[0];
     paid = {
-      requestedAmount: `${effect.amount}`,
+      requestedAmount: `${amount}`,
       asset: asset ?? null,
       recipientRef: account.kind === 'ok' ? account.value.signerAddress : null,
     };

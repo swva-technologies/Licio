@@ -94,6 +94,7 @@ import { createAiGovernanceAdminRoutes } from './ai-governance-admin.js';
 import { createAiGovernancePublicRoutes } from './ai-governance-public.js';
 import { createAuthRoutes } from './auth.js';
 import { createComplianceRoutes } from './compliance.js';
+import { createDealRoutes } from './deals.js';
 import { createEventsRoutes } from './events.js';
 import { createForumRoutes } from './forum.js';
 import { createGovernanceRoutes } from './governance.js';
@@ -566,6 +567,7 @@ export function createV1Routes() {
       .route('/knomosis', createKnomosisRoutes())
       .route('/', createRoomGovernanceSimRoutes())
       .route('/', createTreasuryGovernanceRoutes())
+      .route('/', createDealRoutes())
 
       // --- Compliance (WS-N) --------------------------------------------------
       // Feature availability + identity-free region declaration + risk

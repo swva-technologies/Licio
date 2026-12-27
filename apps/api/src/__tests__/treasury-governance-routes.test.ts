@@ -314,7 +314,7 @@ describe('WS-M treasury + payment intents', () => {
     });
 
     const { proposalId } = await propose(room);
-    endDiscussion(room);
+    await endDiscussion(room);
     const draft = (action_type: string, choice: string | null = null) =>
       req('POST', `/rooms/${ROOM}/governance/actions/draft`, member.cookie, {
         action_type,
@@ -338,7 +338,7 @@ describe('WS-M treasury + payment intents', () => {
       state: 'registered',
     });
 
-    room.pass(360_000);
+    await room.pass(360_000);
     for (const [action, choice] of [
       ['payout_proposal', null],
       ['proposal_vote', 'approve'],

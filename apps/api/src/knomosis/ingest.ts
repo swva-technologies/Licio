@@ -8,8 +8,8 @@
 //
 // The pair says THAT something was applied, not what.  A signer can spend the
 // nonce on an action Licio never saw, so the entry must also show the action's
-// money moving, or the room event the action makes; when it does not, the action
-// can no longer be applied and has failed.
+// money moving, or the event that a room's or a deal's action makes; when it
+// does not, the action can no longer be applied and has failed.
 //
 // Events about Licio's own rooms go to `RoomLedgerPort.onEvent`, whoever signed
 // them.  Everything else in the log is other people's business and is passed over.
@@ -19,7 +19,7 @@ import type { GatewayEvent, KnomosisGateway } from './gateway.js';
 import { balanceChangedSchema, nonceAdvancedSchema } from './gateway-schemas.js';
 import type { RoomLedgerPort } from './ports.js';
 import { type ReceiptDeps, writeReceipts } from './receipts.js';
-import { canonicalText, roomEventOf } from './room-events.js';
+import { canonicalText, ledgerEventOf } from './room-events.js';
 import type {
   KnomosisActionRecordEntity,
   KnomosisActionStore,
@@ -93,7 +93,8 @@ function appliedIn(entry: LedgerEntry, record: KnomosisActionRecordEntity): bool
       entry.moved.get(`${action.recipient}/${action.resource}`) === action.amount
     );
   }
-  return 'room' in action && entry.other.has(eventText(roomEventOf(action, `${signer}`)));
+  const event = ledgerEventOf(action, `${signer}`);
+  return event !== null && entry.other.has(eventText(event));
 }
 
 /** Store the event and finalize the action it is about.  Every step is idempotent,

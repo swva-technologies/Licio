@@ -23,28 +23,33 @@
 // signed the action, and its bytes are forwarded as they are.
 
 import type { LedgerVoteRule } from '@licio/governance';
-import {
-  encodeLedgerSignedAction,
-  type LedgerSignedAction,
-  ledgerTreasuryAccount,
-} from '@licio/shared';
+import { encodeLedgerSignedAction, type LedgerSignedAction } from '@licio/shared';
 import type { z } from 'zod';
-import { DevLedgerRooms, type LedgerPayout } from './dev-ledger-rooms.js';
+import { DevLedgerDeals, type LedgerPayment } from './dev-ledger-deals.js';
+import { DevLedgerRooms } from './dev-ledger-rooms.js';
 import {
+  type GatewayDeal,
+  type GatewayJury,
+  type GatewayJuryPlace,
+  type GatewayJuryPool,
   type GatewayProposal,
   type GatewayRoom,
   gatewayAccountSchema,
   gatewayBalanceListSchema,
   gatewayBudgetSchema,
+  gatewayDealSchema,
   gatewayEventPageSchema,
   type gatewayEventSchema,
   gatewayInfoSchema,
+  gatewayJuryPlaceSchema,
+  gatewayJuryPoolSchema,
+  gatewayJurySchema,
   gatewayLimitsSchema,
   gatewayProposalSchema,
   gatewayRoomSchema,
   gatewayVerdictSchema,
 } from './gateway-schemas.js';
-import { roomEventOf } from './room-events.js';
+import { isDealAction, ledgerEventOf } from './room-events.js';
 
 export type GatewaySubmitResult =
   /** The entry it has in the ledger's log, until L1 says otherwise. */
@@ -96,6 +101,12 @@ export interface KnomosisGateway {
   getLimits(): Promise<GatewayRead<GatewayLimits>>;
   getRoom(room: string): Promise<GatewayRead<GatewayRoom>>;
   getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>>;
+  /** An open deal; one that is closed is missing. */
+  getDeal(payer: string, deal: string): Promise<GatewayRead<GatewayDeal>>;
+  /** The jury that decides it now. */
+  getJury(payer: string, deal: string): Promise<GatewayRead<GatewayJury>>;
+  getJuryPool(pool: string): Promise<GatewayRead<GatewayJuryPool>>;
+  getJuryPlace(pool: string, place: string): Promise<GatewayRead<GatewayJuryPlace>>;
   /** The final entries after `sinceSeq`. */
   getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult>;
 }
@@ -136,11 +147,12 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   readonly #balances = new Map<string, bigint>();
   readonly #verdicts = new Map<string, GatewaySubmitResult>();
   readonly #events: GatewayEvent[] = [];
-  /** `room/proposal` → the last entry that changed it. */
+  /** `room/proposal`, `payer/deal` or `pool/place` → the last entry that changed it. */
   readonly #changed = new Map<string, bigint>();
   #seq = 0n;
   #declineNext: string | null = null;
 
+  readonly #deals = new DevLedgerDeals();
   /** Its rooms, and its turn. */
   readonly rooms: DevLedgerRooms;
   /** When true, every call reports `unavailable` (outage simulation). */
@@ -155,7 +167,7 @@ export class FakeKnomosisGateway implements KnomosisGateway {
   /** `clock`: the turns that pass by themselves; without one, time stands still
    *  until `rooms.skip`. */
   constructor(clock?: () => bigint) {
-    this.rooms = new DevLedgerRooms(clock);
+    this.rooms = new DevLedgerRooms(this.#deals, clock);
   }
 
   // --- Controls -------------------------------------------------------------
@@ -242,6 +254,28 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     };
   }
 
+  #pay({ from, resource, credits }: LedgerPayment) {
+    return credits
+      .filter(({ amount }) => amount > 0n)
+      .flatMap(({ recipient, amount }) => [
+        this.#move(from, resource, -amount),
+        this.#move(recipient, resource, amount),
+      ]);
+  }
+
+  /** What was read, and whether L1 can still take back what wrote it. */
+  #marked<T extends object>(
+    value: T | null,
+    key: string,
+  ): GatewayRead<T & { confirming: boolean }> {
+    if (value === null) return { kind: 'missing' };
+    const changed = this.#changed.get(key) ?? 0n;
+    return {
+      kind: 'ok',
+      value: { ...value, confirming: this.finalSeq !== null && this.finalSeq < changed },
+    };
+  }
+
   #account(actorId: string): FakeAccount | undefined {
     return [...this.#accounts.values()].find((account) => account.actorId === actorId);
   }
@@ -252,43 +286,41 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     if (account === undefined) return 'unknown signer';
     if (nonce !== account.nextNonce) return 'NotAdmissible';
     if (limits.maxCharge < DEV_CHARGE || limits.lastTurn < this.rooms.turn) return 'PastLimits';
-    let payment: (LedgerPayout & { from: string }) | null = null;
-    let event: Pick<GatewayEvent, 'type' | 'payload'>[] = [];
+    let payment: LedgerPayment | null = null;
+    const canPay = ({ from, resource, credits }: LedgerPayment) =>
+      this.#held(from, resource) >= credits.reduce((sum, { amount }) => sum + amount, 0n);
     if (action.kind === 'transfer') {
       if (action.sender !== signer) return 'not the sender';
       payment = {
         from: account.actorId,
         resource: `${action.resource}`,
-        recipient: `${action.recipient}`,
-        amount: action.amount,
+        credits: [{ recipient: `${action.recipient}`, amount: action.amount }],
       };
-      if (this.#held(payment.from, payment.resource) < payment.amount)
-        return 'insufficient balance';
-    } else if ('room' in action) {
-      const from = ledgerTreasuryAccount(`${action.room}`);
-      const paid = this.rooms.apply(
-        account.actorId,
-        action,
-        ({ resource, amount }) => this.#held(from, resource) >= amount,
-      );
-      if (typeof paid === 'string') return paid;
-      if (paid !== null) payment = { ...paid, from };
-      event = [roomEventOf(action, account.actorId)];
+      if (!canPay(payment)) return 'insufficient balance';
+    } else if ('room' in action || isDealAction(action)) {
+      const done = isDealAction(action)
+        ? this.#deals.apply(this.rooms.turn, account.actorId, action, canPay)
+        : this.rooms.apply(account.actorId, action, canPay);
+      if (typeof done === 'string') return done;
+      payment = done;
     } else {
       return 'unsupported action';
     }
-    if ('proposal' in action) {
-      this.#changed.set(`${action.room}/${action.proposal}`, this.#seq + 1n);
+    for (const [of, number] of [
+      ['room', 'proposal'],
+      ['payer', 'deal'],
+      ['pool', 'place'],
+    ] as const) {
+      const fields: Partial<Record<string, unknown>> = action;
+      if (fields[number] !== undefined) {
+        this.#changed.set(`${of} ${fields[of]}/${fields[number]}`, this.#seq + 1n);
+      }
     }
+    const event = ledgerEventOf(action, account.actorId);
     account.nextNonce += 1n;
     this.append(
-      ...(payment === null
-        ? []
-        : [
-            this.#move(payment.from, payment.resource, -payment.amount),
-            this.#move(payment.recipient, payment.resource, payment.amount),
-          ]),
-      ...event,
+      ...(payment === null ? [] : this.#pay(payment)),
+      ...(event === null ? [] : [event]),
       {
         type: 'nonceAdvanced',
         payload: {
@@ -372,8 +404,9 @@ export class FakeKnomosisGateway implements KnomosisGateway {
 
   async getLimits(): Promise<GatewayRead<GatewayLimits>> {
     if (this.offline) return OFFLINE;
-    const lastTurn = `${this.rooms.turn + DEV_TURNS_AHEAD}`;
-    return { kind: 'ok', value: { maxCharge: `${2n * DEV_CHARGE}`, lastTurn } };
+    const { turn } = this.rooms;
+    const lastTurn = `${turn + DEV_TURNS_AHEAD}`;
+    return { kind: 'ok', value: { turn: `${turn}`, maxCharge: `${2n * DEV_CHARGE}`, lastTurn } };
   }
 
   async getRoom(room: string): Promise<GatewayRead<GatewayRoom>> {
@@ -384,11 +417,29 @@ export class FakeKnomosisGateway implements KnomosisGateway {
 
   async getProposal(room: string, proposal: string): Promise<GatewayRead<GatewayProposal>> {
     if (this.offline) return OFFLINE;
-    const value = this.rooms.proposal(room, proposal);
-    if (value === null) return { kind: 'missing' };
-    const changed = this.#changed.get(`${room}/${proposal}`) ?? 0n;
-    const confirming = this.finalSeq !== null && this.finalSeq < changed;
-    return { kind: 'ok', value: { ...value, confirming } };
+    return this.#marked(this.rooms.proposal(room, proposal), `room ${room}/${proposal}`);
+  }
+
+  async getDeal(payer: string, deal: string): Promise<GatewayRead<GatewayDeal>> {
+    if (this.offline) return OFFLINE;
+    return this.#marked(this.#deals.deal(this.rooms.turn, payer, deal), `payer ${payer}/${deal}`);
+  }
+
+  async getJury(payer: string, deal: string): Promise<GatewayRead<GatewayJury>> {
+    if (this.offline) return OFFLINE;
+    const value = this.#deals.jury(this.rooms.turn, payer, deal);
+    return value === null ? { kind: 'missing' } : { kind: 'ok', value };
+  }
+
+  async getJuryPool(pool: string): Promise<GatewayRead<GatewayJuryPool>> {
+    if (this.offline) return OFFLINE;
+    const value = this.#deals.pool(pool);
+    return value === null ? { kind: 'missing' } : { kind: 'ok', value };
+  }
+
+  async getJuryPlace(pool: string, place: string): Promise<GatewayRead<GatewayJuryPlace>> {
+    if (this.offline) return OFFLINE;
+    return this.#marked(this.#deals.place(pool, place), `pool ${pool}/${place}`);
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {
@@ -597,6 +648,22 @@ export class HttpKnomosisGateway implements KnomosisGateway {
       `/v1/rooms/${encodeURIComponent(room)}/proposals/${encodeURIComponent(proposal)}`,
       gatewayProposalSchema,
     );
+  }
+
+  getDeal(payer: string, deal: string): Promise<GatewayRead<GatewayDeal>> {
+    return this.#read(`/v1/deals/${payer}/${deal}`, gatewayDealSchema);
+  }
+
+  getJury(payer: string, deal: string): Promise<GatewayRead<GatewayJury>> {
+    return this.#read(`/v1/deals/${payer}/${deal}/jury`, gatewayJurySchema);
+  }
+
+  getJuryPool(pool: string): Promise<GatewayRead<GatewayJuryPool>> {
+    return this.#read(`/v1/juries/${pool}`, gatewayJuryPoolSchema);
+  }
+
+  getJuryPlace(pool: string, place: string): Promise<GatewayRead<GatewayJuryPlace>> {
+    return this.#read(`/v1/juries/${pool}/places/${place}`, gatewayJuryPlaceSchema);
   }
 
   async getEvents(sinceSeq: string | null, limit: number): Promise<GatewayEventsResult> {

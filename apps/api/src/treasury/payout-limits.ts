@@ -11,6 +11,8 @@ import {
   decSum,
   evaluateTreasuryAction,
   type LawPack,
+  LEDGER_TURN_SECONDS,
+  type LedgerVoteRule,
   PAYOUT_CATEGORY,
   type TreasuryCategory,
 } from '@licio/governance';
@@ -18,6 +20,7 @@ import { ledgerTreasuryAccount } from '@licio/shared';
 import { pinnedDeployment } from '../knomosis/pin.js';
 import type { GovernanceProposalStore, KnomosisActionStore } from '../knomosis/stores.js';
 import { mapBounded } from '../lib/concurrency.js';
+import { paidBy } from './payouts-made.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import { PENDING_STATES, proposalStanding, type StandingDeps } from './proposal-standing.js';
 import type { TreasuryRecord } from './stores.js';
@@ -33,8 +36,18 @@ export interface PayoutRequest {
   category: TreasuryCategory;
   asset: string;
   amount: string;
+  /** What leaves the treasury: a held grant also takes the deposit for a jury. */
+  taken: string;
   /** The first moment it could be paid. */
   payableAt: number;
+}
+
+/** The earliest a payout could be paid whose vote opens at `opensAt` under this
+ *  rule, which is the one the ledger holds for the room.  The ledger counts
+ *  whole turns and the one the vote opens in as the first of them, however late
+ *  in it that is, so up to a turn less may pass. */
+export function payableAt({ window, delay }: LedgerVoteRule, opensAt: number): number {
+  return opensAt + Number(window + delay - 1n) * LEDGER_TURN_SECONDS * 1000;
 }
 
 export async function payoutObjection(
@@ -55,10 +68,12 @@ export async function payoutObjection(
   );
   // On their way to the ledger.  Read before the ledger is: one that lands in
   // between is found there.
+  const unsettled = await Promise.all([
+    deps.actions.listUnsettledByRoom(treasury.roomId, 'payout_proposal'),
+    deps.actions.listUnsettledByRoom(treasury.roomId, 'deal_proposal'),
+  ]);
   const opening = new Set(
-    (await deps.actions.listUnsettledByRoom(treasury.roomId, 'payout_proposal')).map(
-      (action) => action.signedAction.message['proposalId'],
-    ),
+    unsettled.flat().map((action) => action.signedAction.message['proposalId']),
   );
   const others = await mapBounded(
     rows.filter((row) => row.proposalId !== payout.proposalId),
@@ -75,7 +90,7 @@ export async function payoutObjection(
     const { row, state } = other.value;
     const pending = PENDING_STATES.has(state) || (state === 'ready' && opening.has(row.proposalId));
     if (!pending && state !== 'enacted') continue;
-    const amount = row.requestedAmount ?? '0';
+    const amount = paidBy(row);
     history.push({
       category: PAYOUT_CATEGORY[row.proposalType] ?? payout.category,
       amount,
@@ -103,7 +118,7 @@ export async function payoutObjection(
   if (balances === undefined || balances.kind === 'unavailable') return ledgerAway();
   const resource = pinnedDeployment(treasury.deploymentId)?.resources[payout.asset] ?? '';
   const held = balances.kind === 'ok' ? (balances.value.balances[resource] ?? '0') : '0';
-  if (decCompare(decSum([payout.amount, ...promised]), held) > 0) {
+  if (decCompare(decSum([payout.taken, ...promised]), held) > 0) {
     return tgErr(409, 'insufficient_funds', 'The treasury cannot cover this proposal.');
   }
   return null;

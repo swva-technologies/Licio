@@ -1450,6 +1450,34 @@ export class GovernanceService {
   }
 
   /**
+   * Shorten what one side of a held grant wrote for its jurors, or null when no
+   * model is there or it fails: the jurors then read the file itself.  The room is
+   * a party to the case, so neither its prompt nor its model has a part in this.
+   */
+  async shortenCaseFile(input: {
+    ref: string;
+    roomId: string;
+    title: string;
+    body: string;
+  }): Promise<string | null> {
+    const provider = this.deps.nlProvider;
+    if (!provider || provider.kind === 'deterministic') return null;
+    try {
+      const { summary } = await provider.summarizeProposal({
+        roomId: input.roomId,
+        proposal: { proposalId: input.ref, title: input.title, body: input.body, options: [] },
+        roomPromptText: null,
+        promptTemplate: null,
+        summaryStyle: 'neutral_detailed',
+        adjudicationRef: null,
+      });
+      return summary;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Draft the summary text behind the ADR-3 provider port. Without an injected
    * LLM provider this IS the pure deterministic summariser (no extra store
    * reads). With one, the room's member-ratified prompt and the bundle's

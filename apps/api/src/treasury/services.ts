@@ -30,6 +30,7 @@ import { canExpandForRoom } from '../knomosis/reconciliation.js';
 import type { KnomosisServices } from '../knomosis/services.js';
 import { rollbacksOf } from '../lib/in-memory-rollback.js';
 import { InMemoryUnitOfWork } from '../lib/in-memory-unit-of-work.js';
+import type { JurorDeps } from './jurors.js';
 import { payoutsMade } from './payouts-made.js';
 import type { WsmReadinessDeps } from './readiness.js';
 import type { Registrar } from './registrar.js';
@@ -39,7 +40,9 @@ import {
   InMemoryAttestationStore,
   InMemoryChallengeStore,
   InMemoryCharterStore,
+  InMemoryDealFileStore,
   InMemoryGovernanceProfileStore,
+  InMemoryJurorStore,
   InMemoryPaymentIntentStore,
   InMemoryRoomVoterStore,
   InMemorySnapshotStore,
@@ -52,6 +55,7 @@ import type { MembershipFactsPort, VoterDeps } from './voters.js';
 /** Everything the WS-M service functions need, in one injectable bundle. */
 export type TreasuryServices = RoomLedgerDeps &
   VoterDeps &
+  JurorDeps &
   WsmReadinessDeps &
   TreasuryReconciliationDeps;
 
@@ -139,6 +143,11 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
     intents: new InMemoryPaymentIntentStore(),
     budgets,
     voters: new InMemoryRoomVoterStore(),
+    dealFiles: new InMemoryDealFileStore(),
+    jurors: new InMemoryJurorStore(),
+    // The boot that has a push service or a model puts them here.
+    notifyUser: async () => {},
+    shortenCaseFile: async () => null,
     challenges,
     snapshots: new InMemorySnapshotStore(),
     attestations: new InMemoryAttestationStore(),

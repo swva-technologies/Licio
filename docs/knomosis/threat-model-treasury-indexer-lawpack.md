@@ -104,7 +104,8 @@ Mitigations, layered in request order:
    `investment_bands passed` proof for an allocation satisfying no band.
 5. **No server-side key moves money.** The room's agent holds no key, and the
    BFF holds only the registrar's (SPEC §17.6). Whoever takes over the BFF can
-   write voters for later votes and cannot pay anything out.
+   write voters for later votes and jurors for disputes after four weeks, and
+   cannot pay anything out.
 6. **Kill switches.** `action_submission` is checked on the submit route
    (`apps/api/src/routes/knomosis.ts`, WS-L.3.5c); they stop what goes through
    Licio and nothing on the ledger. The shared substrate

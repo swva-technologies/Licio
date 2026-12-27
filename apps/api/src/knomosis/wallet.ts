@@ -446,6 +446,11 @@ const FUND_MOVES: ReadonlySet<KnomosisSignedActionType> = new Set([
   'treasury_deposit',
   'bounty_contribution',
   'grant_payout',
+  'deal_opening',
+  'deal_offer',
+  'deal_ballot',
+  'deal_appeal',
+  'deal_close',
 ]);
 
 /** Map an open signed action to its blocking-obligation description. */

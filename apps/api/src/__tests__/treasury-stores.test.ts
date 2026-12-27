@@ -15,7 +15,9 @@ import {
   InMemoryAttestationStore,
   InMemoryChallengeStore,
   InMemoryCharterStore,
+  InMemoryDealFileStore,
   InMemoryGovernanceProfileStore,
+  InMemoryJurorStore,
   InMemoryPaymentIntentStore,
   InMemoryRoomVoterStore,
   InMemorySnapshotStore,
@@ -23,7 +25,11 @@ import {
   type NewPaymentIntent,
   type TreasuryRecord,
 } from '../treasury/stores.js';
-import { voterStoreContract } from './treasury-test-helpers.js';
+import {
+  dealFileStoreContract,
+  jurorStoreContract,
+  voterStoreContract,
+} from './treasury-test-helpers.js';
 
 const ROOM = '77777777-7777-4777-8777-777777777777';
 const USER = '88888888-8888-4888-8888-888888888888';
@@ -181,6 +187,16 @@ describe('in-memory WS-M stores (the Drizzle contract, no I/O)', () => {
     });
     await store.clear();
     expect(await store.listAll()).toHaveLength(0);
+  });
+
+  it('case files and jurors: fixed once filed, and one place for one person', async () => {
+    const users: [string, string] = [USER, randomUUID()];
+    const files = new InMemoryDealFileStore();
+    await dealFileStoreContract(files, { proposalId: randomUUID(), users });
+    await files.clear();
+    const jurors = new InMemoryJurorStore();
+    await jurorStoreContract(jurors, { users });
+    await jurors.clear();
   });
 
   it('challenges: CAS resolution', async () => {

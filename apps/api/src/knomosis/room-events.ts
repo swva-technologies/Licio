@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The one event the Knomosis ledger logs for each action of a room (Knomosis
-// `LegalKernel/Events/Extract.lean`).  Its payload names everything the action
+// The one event the Knomosis ledger logs for each action of a room or a deal
+// (Knomosis `LegalKernel/Events/Extract.lean`).  Its payload names everything the action
 // decided, so an entry in the log is a given action exactly when it carries the
 // event built here from that action.
 
 import type { LedgerAction } from '@licio/shared';
-import type { GatewayProposal, GatewayRoom } from './gateway-schemas.js';
+import type { GatewayDealTerms, GatewayProposal, GatewayRoom } from './gateway-schemas.js';
 
 type RoomActionKind =
   | 'openRoom'
@@ -14,12 +14,26 @@ type RoomActionKind =
   | 'proposeCharter'
   | 'proposeOfficers'
   | 'proposePayout'
+  | 'proposeDeal'
   | 'castVote'
   | 'cancelProposal'
   | 'enactCharter'
   | 'enactOfficers'
-  | 'enactPayout';
+  | 'enactPayout'
+  | 'enactDeal';
 export type LedgerRoomAction = Extract<LedgerAction, { kind: RoomActionKind }>;
+/** The kinds of deals and juries, with the event of each. */
+const DEAL_EVENTS = {
+  openPool: 'poolOpened',
+  setPlace: 'placeSet',
+  openDeal: 'dealOpened',
+  acceptDeal: 'dealAccepted',
+  offerSplit: 'offerFiled',
+  castBallot: 'ballotCast',
+  appealRuling: 'dealAppealed',
+  closeDeal: 'dealClosed',
+} as const;
+export type LedgerDealAction = Extract<LedgerAction, { kind: keyof typeof DEAL_EVENTS }>;
 type EffectAction = Exclude<
   LedgerRoomAction,
   { kind: 'openRoom' | 'setRole' | 'castVote' | 'cancelProposal' }
@@ -52,6 +66,21 @@ export function charterOf(a: CharterFields): GatewayRoom['charter'] {
   };
 }
 
+export const termsOf = (
+  a: Extract<LedgerAction, { kind: 'proposeDeal' | 'enactDeal' | 'openDeal' }>,
+): GatewayDealTerms => ({
+  agreement: hex(a.agreement),
+  resource: `${a.resource}`,
+  payer: `${a.payer}`,
+  agent: `${a.agent}`,
+  payee: `${a.payee}`,
+  pool: `${a.pool}`,
+  amount: a.amount,
+  fallbackShare: a.fallbackShare,
+  contestBefore: a.contestBefore,
+  minJurorPay: a.minJurorPay,
+});
+
 export function effectOf(a: EffectAction): LedgerEffect {
   switch (a.kind) {
     case 'proposeCharter':
@@ -60,6 +89,9 @@ export function effectOf(a: EffectAction): LedgerEffect {
     case 'proposeOfficers':
     case 'enactOfficers':
       return { kind: 'officers', registrar: `${a.registrar}`, steward: `${a.steward}` };
+    case 'proposeDeal':
+    case 'enactDeal':
+      return { kind: 'deal', terms: termsOf(a) };
     default:
       return {
         kind: 'payout',
@@ -83,10 +115,31 @@ export function canonicalText(value: unknown): string {
 /** The same value as plain JSON, for an event or a stored row. */
 export const plain = (value: unknown): Record<string, unknown> => JSON.parse(canonicalText(value));
 
-export function roomEventOf(
-  action: LedgerRoomAction,
-  signer: string,
-): { type: string; payload: Record<string, unknown> } {
+interface LedgerEvent {
+  type: string;
+  payload: Record<string, unknown>;
+}
+
+/** The event of a room's or a deal's action, or null for any other action. */
+export function ledgerEventOf(action: LedgerAction, signer: string): LedgerEvent | null {
+  if (isDealAction(action)) return dealEventOf(action, signer);
+  return 'room' in action ? roomEventOf(action, signer) : null;
+}
+
+export const isDealAction = (action: LedgerAction): action is LedgerDealAction =>
+  Object.hasOwn(DEAL_EVENTS, action.kind);
+
+function dealEventOf(action: LedgerDealAction, signer: string): LedgerEvent {
+  const type = DEAL_EVENTS[action.kind];
+  if (action.kind === 'openDeal') {
+    return { type, payload: plain({ signer, deal: action.deal, terms: termsOf(action) }) };
+  }
+  const { kind: _, ...fields } = action;
+  const file = 'file' in fields ? { file: hex(fields.file) } : {};
+  return { type, payload: plain({ signer, ...fields, ...file }) };
+}
+
+function roomEventOf(action: LedgerRoomAction, signer: string): LedgerEvent {
   const event = (type: string, payload: Record<string, unknown>) => ({
     type,
     payload: plain({ signer, room: action.room, ...payload }),
@@ -107,6 +160,7 @@ export function roomEventOf(
     case 'proposeCharter':
     case 'proposeOfficers':
     case 'proposePayout':
+    case 'proposeDeal':
       return event('proposalOpened', { proposal: action.proposal, effect: effectOf(action) });
     default:
       return event('proposalEnacted', { proposal: action.proposal, effect: effectOf(action) });

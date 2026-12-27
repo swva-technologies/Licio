@@ -10,6 +10,7 @@
 
 import type { AccountingExportResponse, AccountingExportRow } from '@licio/shared';
 import type { GovernanceProposalStore } from '../knomosis/stores.js';
+import { paidBy } from './payouts-made.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { PaymentIntentStore, SnapshotStore, TreasuryStore } from './stores.js';
 import { allIntentsForTreasury } from './treasury-reconciliation.js';
@@ -80,7 +81,7 @@ export async function buildAccountingExport(
       tx_hash: null,
       // An asset Licio has no name for was never reconciled, so it is excluded.
       asset: payout.asset ?? '',
-      amount: payout.requestedAmount ?? '0',
+      amount: paidBy(payout),
       usd_equivalent_at_event: null,
       category: payout.proposalType,
       occurred_at: payout.executedAt ?? '',

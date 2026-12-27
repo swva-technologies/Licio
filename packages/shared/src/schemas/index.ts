@@ -16,6 +16,7 @@ export * from './claim.js';
 export * from './common.js';
 export * from './compliance-api.js';
 export * from './contribution.js';
+export * from './deals-api.js';
 export * from './debate.js';
 export * from './dev-simulator.js';
 export * from './events/index.js';

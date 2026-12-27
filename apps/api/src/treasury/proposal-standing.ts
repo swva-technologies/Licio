@@ -6,12 +6,12 @@
 
 import { LEDGER_TURN_SECONDS, ledgerVoteStanding, PAYOUT_CATEGORY } from '@licio/governance';
 import type { LedgerVoteWire, ProductionProposal, ProductionProposalState } from '@licio/shared';
-import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
 import type { GatewayProposal } from '../knomosis/gateway-schemas.js';
 import { canonicalText } from '../knomosis/room-events.js';
-import type { FinancialWalletStore, GovernanceProposalRecord } from '../knomosis/stores.js';
+import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import type { TreasuryStore } from './stores.js';
+import { ownsWallet, type WalletDeps } from './wallets.js';
 
 export interface StandingDeps {
   treasuries: TreasuryStore;
@@ -78,20 +78,10 @@ function ledgerStanding(record: GatewayProposal, now: number): ProposalStanding 
   };
 }
 
-/** Whether an address is one of this member's linked wallets. */
-export async function ownsWallet(
-  deps: { wallets: FinancialWalletStore; masterSecret: string },
-  userId: string,
-  address: string,
-): Promise<boolean> {
-  const hash = hashFinancialWalletAddress(deps.masterSecret, address.toLowerCase());
-  return (await deps.wallets.listByUser(userId, false)).some((w) => w.addressHashHex === hash);
-}
-
 /** Whether this member proposed it and disclosed a conflict, or is paid by it:
  *  Licio then offers them no ballot. */
 export async function isConflicted(
-  deps: { wallets: FinancialWalletStore; masterSecret: string },
+  deps: WalletDeps,
   proposal: GovernanceProposalRecord,
   userId: string,
 ): Promise<boolean> {
@@ -101,7 +91,7 @@ export async function isConflicted(
 
 /** A production proposal as its reader sees it. */
 export async function productionProposalView(
-  deps: StandingDeps & { wallets: FinancialWalletStore; masterSecret: string },
+  deps: StandingDeps & WalletDeps,
   proposal: GovernanceProposalRecord,
   viewerUserId: string | null,
 ): Promise<ProductionProposal> {
@@ -122,6 +112,7 @@ export async function productionProposalView(
     requested_action: proposal.requestedAction,
     expected_deliverable: proposal.expectedDeliverable,
     law_pack_version_id: proposal.lawPackVersionId ?? null,
+    held: proposal.ledgerEffect?.['kind'] === 'deal',
     opened_elsewhere: proposal.deliberationEndsAt == null,
     state,
     vote,

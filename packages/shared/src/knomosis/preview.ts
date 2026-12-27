@@ -13,7 +13,7 @@
 // pinned deployment (WS-L.1.1b-1), never guessed at the call site.
 
 import { z } from 'zod';
-import type { LedgerTypedData, LedgerVoteChoice } from './ledger-action.js';
+import type { LedgerSide, LedgerTypedData, LedgerVoteChoice } from './ledger-action.js';
 import { KNOMOSIS_SIGNED_ACTIONS, type KnomosisSignedActionType } from './typed-data.js';
 
 /** Plain-language labels for the fields a wallet shows (WS-L.2.6a). */
@@ -25,6 +25,29 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   room: 'Room number on the ledger',
   proposal: 'Proposal number on the ledger',
   choice: 'Your vote',
+  agreement: 'What was agreed (hash)',
+  payer: 'Account that pays',
+  agent: 'Account that acts for the payer',
+  payee: 'Account that is paid',
+  deal: 'Deal number on the ledger',
+  pool: 'Jury pool',
+  fallbackShare: 'What the payee gets if nobody decides (minor units)',
+  contestBefore: 'Turn of the ledger from which that applies',
+  minJurorPay: 'The least a juror is paid (minor units)',
+  payeeShare: 'What the payee would get (minor units)',
+  file: 'Your side’s file (hash)',
+  deposit: 'Your deposit for the jury (minor units)',
+  onAppeal: 'On the appeal',
+  seat: 'Your seat on the jury',
+  place: 'Your place in the jury pool',
+  period: 'Period of the draw',
+  random: 'The number that was drawn',
+  pay: 'What you are paid for voting (minor units)',
+  bond: 'What the appeal costs at most (minor units)',
+  appellant: 'Account that appealed',
+  toPayer: 'Goes back to the payer (minor units)',
+  toPayee: 'Goes to the payee (minor units)',
+  toAppellant: 'Goes back to whoever appealed (minor units)',
   registrar: 'Account that registers voters',
   steward: 'Steward’s account',
   charterHash: 'Charter and law pack (hash)',
@@ -133,6 +156,11 @@ const VOTE_LABELS: Readonly<Record<LedgerVoteChoice, string>> = {
   abstain: 'Abstain',
 };
 
+const BALLOT_LABELS: Readonly<Record<LedgerSide, string>> = {
+  payer: 'Vote for the room’s offer',
+  payee: 'Vote for the payee’s offer',
+};
+
 /** Exact-outcome primary button labels (WS-L.2.6c: never vague verbs). */
 export function primaryButtonLabel(
   actionType: KnomosisSignedActionType,
@@ -152,6 +180,14 @@ export function primaryButtonLabel(
       return amount !== null ? `Pay out ${amount}` : 'Execute the payout';
     case 'payout_proposal':
       return amount !== null ? `Open the vote on paying ${amount}` : 'Open the vote on the payout';
+    case 'deal_proposal':
+      return amount !== null
+        ? `Open the vote on holding ${amount}`
+        : 'Open the vote on the held grant';
+    case 'deal_opening':
+      return amount !== null ? `Set ${amount} aside` : 'Set the grant aside';
+    case 'deal_ballot':
+      return BALLOT_LABELS[message['choice'] as LedgerSide] ?? 'Cast this vote';
     case 'proposal_vote':
       return VOTE_LABELS[message['choice'] as LedgerVoteChoice] ?? 'Cast this vote';
     default:
@@ -186,14 +222,19 @@ export function assembleTransactionPreview(
   }
   const amount = parsed['amount'] ?? null;
   const { domain } = signed;
-  const { recipient, room } = signed.message;
+  const { recipient, payee, room, deal } = signed.message;
+  const paid = recipient ?? payee;
 
   return {
     action_name: actionName,
     room_name: context.roomName,
     room_id: fieldValue(parsed, 'roomId'),
     recipient_or_contract:
-      recipient === undefined ? `Ledger room ${String(room)}` : `Ledger account ${recipient}`,
+      paid !== undefined
+        ? `Ledger account ${paid}`
+        : room !== undefined
+          ? `Ledger room ${room}`
+          : `Ledger deal ${deal}`,
     asset: parsed['asset'] ?? null,
     // The user-facing amount is the HUMAN-READABLE display value (e.g. `1.05`),
     // not the raw minor-unit integer (`1050000`) — the raw value stays only in

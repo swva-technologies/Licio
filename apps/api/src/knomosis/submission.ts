@@ -20,6 +20,8 @@ import { decCompare } from '@licio/governance';
 import type { KnomosisReasonCode, KnomosisSignedActionType, SubmissionState } from '@licio/shared';
 import {
   featureCellForAction,
+  isDealStep,
+  isFundTransfer,
   isKnomosisSignedActionType,
   isRoomActionType,
   parseLedgerAction,
@@ -45,7 +47,6 @@ import {
   buildPreflightBinding,
   CAP_CATEGORY,
   consumePreflightToken,
-  FUND_TRANSFER_ACTIONS,
   type LawPackPort,
   modePermits,
   type PreflightTokenBinding,
@@ -54,6 +55,7 @@ import {
   type RoomGovernancePort,
   reviewRefFor,
   roomScope,
+  worksWhenFrozen,
 } from './preflight.js';
 import { ledgerSignatureBytes, ledgerSignatureFailure } from './signatures.js';
 import type {
@@ -324,7 +326,7 @@ export async function submitAction(
   // the stored state (fail closed); non-fund governance signatures trust the
   // preflight-refreshed state (WS-L.3.2a / 2.5c-1).
   let riskState = wallet.riskState;
-  if (FUND_TRANSFER_ACTIONS.has(actionType)) {
+  if (isFundTransfer(actionType)) {
     // The shared read-through (thread-Y): escalations apply, but an absence-of-
     // signal `normal` never lifts a still-unscreened `pending` wallet, and an
     // `unavailable` engine leaves the stored state in place.
@@ -334,7 +336,7 @@ export async function submitAction(
       riskState,
     }));
   }
-  if (riskState === 'high' || (riskState === 'pending' && FUND_TRANSFER_ACTIONS.has(actionType))) {
+  if (riskState === 'high' || (riskState === 'pending' && isFundTransfer(actionType))) {
     return {
       ok: false,
       status: 409,
@@ -358,7 +360,7 @@ export async function submitAction(
   // the stale preflight authorization (WS-L.3.2a re-runs
   // WS-L.3.1a steps 2 + 4).
   const room = await deps.rooms.roomGovernance(input.roomId);
-  if (room === null || (room.mode === 'frozen' && actionType !== 'proposal_cancel')) {
+  if (room === null || (room.mode === 'frozen' && !worksWhenFrozen(actionType))) {
     return {
       ok: false,
       status: 409,
@@ -374,7 +376,7 @@ export async function submitAction(
       message: 'This room’s governance mode no longer permits real actions on this deployment.',
     };
   }
-  if (!(await deps.rooms.isMember(input.roomId, input.userId))) {
+  if (!isDealStep(actionType) && !(await deps.rooms.isMember(input.roomId, input.userId))) {
     return {
       ok: false,
       status: 409,
@@ -439,7 +441,7 @@ export async function submitAction(
   // changed (WS-L.3.2a re-runs WS-L.3.1b steps 6/6b/7).  Real-funds environments
   // fail closed on unavailable screening / unknown jurisdiction.
   const realFunds = REAL_FUNDS_ENVIRONMENTS.has(deployment.environment);
-  if (FUND_TRANSFER_ACTIONS.has(actionType) && tokenPermitsThis) {
+  if (isFundTransfer(actionType) && tokenPermitsThis) {
     // BOTH counterparties — the same rule the preflight applies, from the same
     // helper (a payout's actor was screened nowhere but at link).
     const sanctions = await worstSanctionsVerdict(
@@ -531,7 +533,7 @@ export async function submitAction(
     // clearable per-attempt review, so it is refused with guidance to use a
     // payment intent.  The re-check exists precisely because this verdict can flip
     // during the token TTL — a high-value case opened after preflight must bite.
-    if (fraud === 'elevated' && FUND_TRANSFER_ACTIONS.has(actionType)) {
+    if (fraud === 'elevated' && isFundTransfer(actionType)) {
       return {
         ok: false,
         status: 409,
@@ -665,7 +667,7 @@ export async function submitAction(
   // The check above ran before this opening was on record, so two payouts opened
   // at the same moment could each have passed it alone.  Both are on record by
   // now, so of any two at least one sees the other here.
-  if (actionType === 'payout_proposal') {
+  if (actionType === 'payout_proposal' || actionType === 'deal_proposal') {
     const crowded = await roomActionObjection(
       deps.roomLedger,
       actionType,

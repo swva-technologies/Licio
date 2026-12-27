@@ -10,7 +10,8 @@ proposals voted on on the Knomosis ledger, action budgets, freeze/pause
 controls, treasury reconciliation, the accounting export, and the hash-chained
 governance audit log.  The planning documents are
 `docs/planning/14-treasury-and-governance.md` and, for everything about a vote,
-`docs/planning/24-room-votes-on-the-ledger.md`; the design is SPEC §16.5, §17,
+`docs/planning/24-room-votes-on-the-ledger.md` and, for held grants and juries,
+`docs/planning/25-deals-and-juries.md`; the design is SPEC §16.5, §17,
 §22.2, §23.4.
 
 Everything composes with — never parallels — the shipped substrate: the same
@@ -63,7 +64,16 @@ apps/api/src/treasury/
 │                                   and when its vote is opened
 ├── voters.ts                    -- the list of voters: requests, the law pack's rules,
 │                                   and the sweep that has the registrar write roles
-├── registrar.ts                 -- Licio's one ledger key; it signs `setRole` alone
+├── registrar.ts                 -- Licio's one ledger key; it signs `setRole`, and
+│                                   what opens and keeps the pool of jurors
+├── deals.ts                     -- grants the ledger holds until delivery: terms, the
+│                                   stage and steps read from the ledger, each side's
+│                                   file, and what a deal's events change in Licio
+├── jurors.ts                    -- the pool of jurors: requests, the sweep that has
+│                                   the registrar write places and tells who is drawn
+├── wallets.ts                   -- whose linked wallet an account of the ledger is
+├── data-rights.ts               -- a person's voters', jurors' and deal rows: export
+│                                   and erasure
 ├── intents.ts                   -- WS-M.3.1 the 10-state machine of money paid IN:
 │                                   idempotent create vs in-flight-inclusive deposit
 │                                   limits, fail-closed WS-N preflight, quote, signed/
@@ -85,6 +95,8 @@ apps/api/src/treasury/
 
 apps/api/src/routes/
 ├── treasury-governance.ts       -- the WS-M-only surface (~20 endpoints; see below)
+├── deals.ts                     -- held grants and jurors (`/deals/*`, `/juror`): their
+│                                   sides need not be members of the room
 └── room-governance.ts           -- the shipped WS-L.4 paths made MODE-AWARE: readiness
                                     (?target_mode + per-item checklist), the full mode
                                     machine, proposal create/list + treasury read
@@ -96,6 +108,8 @@ packages/governance/src/         -- pure WS-M domain math (no I/O):
 ├── ledger-rules.ts              -- a law pack's quorum, threshold, window, delay and
 │                                   grace as the ledger's voting rules
 ├── ledger-vote.ts               -- a proposal's state from the ledger's record and turn
+├── ledger-deal.ts               -- a deal's deposit, jurors' pay and clock, as the
+│                                   ledger's laws have them
 ├── lifecycle.ts                 -- the 10-state payment-intent + 15-edge governance-
 │                                   mode transition tables (pure data)
 ├── law-pack-validate.ts         -- structural + real-asset completeness validation +
@@ -108,7 +122,7 @@ packages/shared/src/knomosis/assets.ts                  -- KNOMOSIS_ASSET_DECIMA
                                                            parseHumanAmountToMinorUnits
                                                            (client + server, one scale)
 packages/db/src/schema/treasury-governance.ts           -- the enums and tables
-packages/db/drizzle/{0082_ws_m_treasury_and_governance,0132_room_votes_on_the_ledger}.sql
+packages/db/drizzle/{0082_ws_m_treasury_and_governance,0132_room_votes_on_the_ledger,0135_deals_and_juries}.sql
                                                 -- the hand-authored migrations
 
 apps/web/src/components/treasury/  -- the member/steward surfaces (governance modal
@@ -135,6 +149,8 @@ WS-J `restrict` capability:
 | `POST/GET treasury/payment-intents(+/:id)` + `POST …/advance` | the WS-M.3.1 intent machine (advance: preflight/quote/signed/retry; quote returns the fee) |
 | `POST governance/actions/draft` | the whole message for one ledger action: open the room, or open, vote on, cancel or enact a proposal.  It is then signed and goes through `/v1/knomosis/actions/{preflight,submit}` |
 | `GET/POST/DELETE governance/voter` | the caller's place on the list of voters: read, ask to join, leave |
+| `GET /v1/deals/:proposalId`, `PUT …/file`, `POST …/draft` | a held grant: terms, offers, files, ruling and the steps open to the reader; its side's file; the message for one step |
+| `GET/POST/DELETE /v1/juror` | the caller's place in the pool of jurors, their cases and their own held grants; join, leave |
 | `POST governance/proposals/:id/challenge` + `governance/challenges/:id/resolve` | member challenges; legal/capture resolutions = platform; the proposer never self-judges |
 | `GET treasury/export` | steward/platform accounting export (final only) |
 | `GET governance/audit-chain` | on-demand full-chain integrity verification |
@@ -175,6 +191,8 @@ a non-`ordinary` mode) plus the room header:
   the message is not the action that was asked for.
 - `VoterRegistration` — join or leave the list of voters, with the statement
   that it is public for good before joining.
+- `components/deals/DealPanel` and `JurorPanel` — the page of a held grant
+  (`/deals/:proposalId`) and of a juror (`/profile/jury`).
 
 ## Invariants the implementation enforces
 
@@ -245,7 +263,8 @@ a non-`ordinary` mode) plus the room header:
 - **Sweeps** ride the lease-guarded knomosis scheduler tick behind the live
   governance flag: intent expiry, intent reconciliation (action states →
   intent states; receipts at finality), the voter lists (the registrar writes
-  every role that is due), and treasury reconciliation per treasury.
+  every role that is due), the pool of jurors (places, and word to whoever is
+  drawn), and treasury reconciliation per treasury.
 - **Divergence** (a persistent inter-source linkage gap beyond the grace
   window) freezes the treasury, raises an alert, and excludes the asset from
   the accounting export until resolved.
@@ -253,14 +272,16 @@ a non-`ordinary` mode) plus the room header:
   wallet opens the room on the ledger, then attaches it
   (`POST /rooms/:id/treasury`).
 - **The registrar** needs `KNOMOSIS_REGISTRAR_KEY_FILE` and action budget on its
-  ledger account, one action for each role written.  When the ledger declines a
+  ledger account, one action for each role or juror's place written.  When the ledger declines a
   role, the row stays due and the sweep raises an alert.
 
 ## Testing
 
-- `apps/api/src/__tests__/treasury-{governance-foundation,governance-routes,payments,proposals,room-ledger}.test.ts`
+- `apps/api/src/__tests__/treasury-{governance-foundation,governance-routes,payments,proposals,room-ledger,deals,deal-routes}.test.ts`
   — the services and the mounted routes, over the in-memory ledger, which
-  follows the ledger's own rules for rooms, roles, votes and payouts.
+  follows the ledger's own rules for rooms, roles, votes, payouts and deals.
+- `apps/api/src/__tests__/jury-live.test.ts` — a dispute and an appeal on the real
+  system, from L1's contracts to the gateway; run by hand when the pin moves.
 - `apps/api/src/__tests__/knomosis-gateway-contract.test.ts` — the same client
   against the real `knomosis-gateway` (the `Knomosis Contract` CI job).
 - `apps/api/src/__tests__/treasury-integration.test.ts` — the gated live-

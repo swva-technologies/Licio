@@ -632,6 +632,7 @@ export const GOVERNANCE_AUDIT_ACTION_TYPES = [
   'challenge_filed',
   'challenge_resolved',
   'proposal_executed',
+  'deal_closed',
   'treasury_created',
   'deposit_recorded',
   'payment_intent_created',
