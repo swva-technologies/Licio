@@ -71,6 +71,7 @@ import { getIngestionServices } from '../ingestion/services.js';
 import type { StoryRecord, ThreadShellRecord } from '../ingestion/stores.js';
 import { tryGetInvariantServices } from '../invariants/services.js';
 import { getKnomosisServices, knomosisServicesConfigured } from '../knomosis/services.js';
+import { contentWarningsField } from '../lib/content-warnings.js';
 import { DEMO_FEED, demoStory } from '../lib/demo-data.js';
 import { makeMediaUrlMinter } from '../lib/media-urls.js';
 import {
@@ -236,6 +237,7 @@ function realStoryToDetail(
     // feed projection). A settled story is always `validated`; the detail banner
     // renders the terminal "Settled" state.
     ...(story.settledAt != null ? { dispute_settled: true } : {}),
+    ...contentWarningsField(story),
     body_summary: story.excerpt ?? '',
     thread_id: thread?.threadId ?? null,
     // The home room (WS-G.2.2): powers the client's lens composer + conversation

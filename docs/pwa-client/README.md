@@ -645,6 +645,15 @@ server's bars, it does not re-decide them.
   tag is validated server-side against the room. The "Where interpretations differ"
   drawer (WS-H) renders right after the composer with a plain-language divergence
   band. A lens is an interpretation context, never a vote (`check:no-applause`).
+- **Content warnings** (`components/story/ContentWarning`, SPEC §19.4).  The
+  server sends `content_warnings` for a story labelled `graphic` or `crisis`.
+  `StoryCard` names the warning instead of requesting the media.  The story page
+  and its comments page render `ContentWarningScreen` in place of the content
+  until the reader presses "Show story", and neither marks the story as being
+  read before then.  The answer lives in the ui store's `revealedStories`, which
+  is not persisted.  The author of a story is not asked.  When the story does not
+  load, the comments page cannot know about a warning, so it says so and shows
+  the comments (cached ones too) only on request.
 - **Native media rendering** (`components/story/StoryMedia`, wired into
   `StoryCard` and the story page's `StoryArticleCard`). Image/video
   load ONLY through the scan-gated upload URL; video is a native

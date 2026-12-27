@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { ContributionDisputeStatus, StoryCorrections, StorySafetyState } from '@licio/shared';
+import type {
+  ContentWarning,
+  ContributionDisputeStatus,
+  StoryCorrections,
+  StorySafetyState,
+} from '@licio/shared';
 //
 // Presentation types for the story surface (WS-B.2.1a). These are no-applause-
 // safe BY CONSTRUCTION: there is deliberately no `likeCount`, `voteCount`,
@@ -77,4 +82,7 @@ export interface StoryCardData {
   inRoom?: boolean;
   /** WS-Q.5.2c — native image/video post media. */
   media?: StoryMediaData;
+  /** What the story warns about.  The card names it and leaves the media out: opening
+   *  the story asks the reader first. */
+  contentWarnings?: readonly ContentWarning[];
 }

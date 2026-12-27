@@ -217,3 +217,11 @@ describe('ui store rehydration', () => {
     expect(useUIStore.getState().theme).toBe('system');
   });
 });
+
+it('remembers a passed content warning until the page is reloaded, and never stores it', async () => {
+  const { useUIStore } = await freshUI();
+  useUIStore.getState().revealStory('story-1');
+  useUIStore.getState().setFeedMode(useUIStore.getState().feedMode); // writes the stored slice
+  expect(useUIStore.getState().revealedStories.has('story-1')).toBe(true);
+  expect(localStorage.getItem('licio:ui')).not.toContain('story-1');
+});

@@ -35,6 +35,7 @@ export function feedItemToCard(item: FeedItem): StoryCardData {
       return { id: chip.id, label: chip.label, ...(icon ? { icon } : {}) };
     }),
     ...(item.visibility === 'room_only' ? { inRoom: true } : {}),
+    ...(item.content_warnings ? { contentWarnings: item.content_warnings } : {}),
     ...(item.media
       ? {
           media: {

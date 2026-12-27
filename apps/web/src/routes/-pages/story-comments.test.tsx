@@ -3,12 +3,13 @@
 // WS-T.7.2 dedicated comment-centric page: up to two nested reply layers, a
 // focused (rooted) anchor whose replies nest INSIDE its article, drill-down
 // breadcrumbs, and the page-header upper-left back button to the story.
-import type { CommentItem, LensPublic } from '@licio/shared';
+import type { CommentItem, ContentWarning, LensPublic } from '@licio/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/ui/Toast/index.js';
+import { useUIStore } from '../../stores/ui.js';
 
 const navigate = vi.fn();
 const recordReplyDepth = vi.fn();
@@ -16,7 +17,11 @@ const setActiveStory = vi.fn();
 let canGoBack: boolean;
 let search: { root?: string };
 let storyState: {
+  isLoading?: boolean;
+  refetch?: () => void;
   data?: {
+    story_id?: string;
+    content_warnings?: ContentWarning[];
     title: string;
     thread_id: string | null;
     room_id?: string | null;
@@ -70,7 +75,10 @@ vi.mock('@tanstack/react-router', () => ({
   },
 }));
 
-vi.mock('../../components/a11y/index.js', () => ({ useSpaFocus: vi.fn() }));
+vi.mock('../../components/a11y/index.js', () => ({
+  useSpaFocus: vi.fn(),
+  focusMainHeading: vi.fn(),
+}));
 vi.mock('../../signals/runtime.js', () => ({
   getSignalProcessor: () => ({ recordReplyDepth, setActiveStory }),
 }));
@@ -221,6 +229,56 @@ describe('StoryCommentsPage (dedicated comment page)', () => {
     // mounted, so captureCurrent() would emit no aggregate and traversal would
     // be dropped from the now-scored ActiveAttention dimension. (The story ⇄
     // comments hop is de-duped as a return by setActiveStory's touch-on-leave.)
+    expect(setActiveStory).toHaveBeenCalledWith(STORY_ID);
+  });
+
+  it('holds the comments of a labelled story behind its warning', () => {
+    useUIStore.setState({ revealedStories: new Set() });
+    const comment = node('55555555-5555-4555-8555-555555555555', { body: 'What it showed.' });
+    commentsState = { data: { comments: [comment], anchor: null, next_cursor: null } };
+    storyState = {
+      data: {
+        story_id: STORY_ID,
+        content_warnings: ['graphic'],
+        title: 'Footage released',
+        thread_id: THREAD_ID,
+        room_id: ROOM_ID,
+        dispute_status: 'none',
+      },
+    };
+    render(<StoryCommentsPage />);
+    expect(screen.getByRole('region', { name: 'Content warning' })).toBeInTheDocument();
+    expect(screen.queryByText('What it showed.')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Write a comment' })).toBeNull();
+    expect(setActiveStory).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show story' }));
+    expect(screen.getByText('What it showed.')).toBeInTheDocument();
+    expect(setActiveStory).toHaveBeenCalledWith(STORY_ID);
+  });
+
+  it('shows no comment before it knows whether the story carries a warning', () => {
+    storyState = { isLoading: true };
+    const comment = node('55555555-5555-4555-8555-555555555555', { body: 'What it showed.' });
+    commentsState = { data: { comments: [comment], anchor: null, next_cursor: null } };
+    render(<StoryCommentsPage />);
+    expect(screen.queryByText('What it showed.')).toBeNull();
+  });
+
+  it('asks before showing comments when the story, and so its warning, did not load', () => {
+    const refetch = vi.fn();
+    storyState = { refetch };
+    const comment = node('55555555-5555-4555-8555-555555555555', { body: 'What it showed.' });
+    commentsState = { data: { comments: [comment], anchor: null, next_cursor: null } };
+    render(<StoryCommentsPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/cannot tell whether/i);
+    expect(screen.queryByText('What it showed.')).toBeNull();
+    expect(setActiveStory).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show comments' }));
+    expect(screen.getByText('What it showed.')).toBeInTheDocument();
     expect(setActiveStory).toHaveBeenCalledWith(STORY_ID);
   });
 

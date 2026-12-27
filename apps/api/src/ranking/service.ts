@@ -75,6 +75,7 @@ import {
 import { roomContentVisibleToUser } from '../forum/rooms.js';
 import type { ThreadShellRecord } from '../ingestion/stores.js';
 import { mapBounded } from '../lib/concurrency.js';
+import { contentWarningsField } from '../lib/content-warnings.js';
 import { makeMediaUrlMinter } from '../lib/media-urls.js';
 import { feedMediaOf } from '../lib/story-media.js';
 import { killSwitchDecision } from './killswitch.js';
@@ -298,6 +299,7 @@ async function buildFeedItems(
         // cached bundle keeps parsing every not-yet-settled feed. A settled story
         // is always `validated`; the card renders the terminal "Settled" badge.
         ...(story.settledAt != null ? { dispute_settled: true } : {}),
+        ...contentWarningsField(story),
       }),
     );
   }

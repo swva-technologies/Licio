@@ -57,10 +57,22 @@ export function deriveStoryVisibility(
   return requested ?? 'public';
 }
 
-/** Sensitivity labels (SPEC §14.2 classification; content warnings + age gating). */
+/** Sensitivity labels (SPEC §14.2 classification; content warnings). */
 export const SENSITIVITY_LABELS = ['none', 'graphic', 'medical', 'political', 'crisis'] as const;
 export type SensitivityLabel = (typeof SENSITIVITY_LABELS)[number];
 export const sensitivityLabelSchema = z.enum(SENSITIVITY_LABELS);
+
+/** The labels that put a warning screen in front of a story (SPEC §19.4). */
+export const CONTENT_WARNINGS = [
+  'graphic',
+  'crisis',
+] as const satisfies readonly SensitivityLabel[];
+export type ContentWarning = (typeof CONTENT_WARNINGS)[number];
+
+/** The warnings a story's sensitivity labels call for, in a fixed order. */
+export function contentWarningsFor(labels: readonly string[]): ContentWarning[] {
+  return CONTENT_WARNINGS.filter((warning) => labels.includes(warning));
+}
 
 /** Primary media types extractable from a linked document (WS-F.1.4e). */
 export const MEDIA_TYPES = [

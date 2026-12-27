@@ -144,6 +144,26 @@ describe('comments in the unified corpus (WS-F.3.1a)', () => {
     expect(items.some((item) => item.id === commentId)).toBe(false);
   });
 
+  it('shows only the title for hits in a story that carries a content warning', async () => {
+    const storyId = await submitStory({
+      title: 'Glasswort footage released',
+      body: 'Glasswort footage of the collapse shows the injured workers.',
+      sensitivity_labels: ['graphic'],
+    });
+    const commentId = await addComment(storyId, 'The glasswort injuries are described here.');
+    const { items } = await search('q=glasswort');
+    const hits = items.filter((item) => item.id === storyId || item.id === commentId);
+    expect(hits).toHaveLength(2);
+    for (const hit of hits) {
+      expect(hit.title).toBe('Glasswort footage released');
+      expect(hit.snippet).toBeNull();
+    }
+
+    // The story page's payload is what puts the warning screen up.
+    const detail = await app().request(`http://localhost/v1/stories/${storyId}`);
+    expect(await detail.json()).toMatchObject({ content_warnings: ['graphic'] });
+  });
+
   it('bounds the comment snippet', async () => {
     const storyId = await submitStory({ title: 'Long form thread anchor' });
     const commentId = await addComment(storyId, `quenchline ${'filler '.repeat(80)}end`);

@@ -8,6 +8,7 @@ import { topicIdForSlug } from '../constants/topics.js';
 import {
   bcp47Schema,
   canonicalizeBcp47,
+  contentWarningsFor,
   deriveStoryVisibility,
   locationScopeSchema,
   storyCreateRequestSchema,
@@ -412,5 +413,20 @@ describe('storyPublicSchema + responses (WS-F.1.1b)', () => {
         existing_story_id: story.story_id,
       }).success,
     ).toBe(true);
+  });
+});
+
+describe('contentWarningsFor (SPEC §19.4)', () => {
+  it.each([
+    [[], []],
+    [['none'], []],
+    [['medical', 'political'], []],
+    [['graphic'], ['graphic']],
+    [
+      ['political', 'crisis', 'graphic'],
+      ['graphic', 'crisis'],
+    ],
+  ])('%j warns about %j', (labels, warnings) => {
+    expect(contentWarningsFor(labels)).toEqual(warnings);
   });
 });

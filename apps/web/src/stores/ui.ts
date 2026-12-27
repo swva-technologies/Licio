@@ -79,6 +79,10 @@ export interface UIState extends UIPersisted {
    * options from a page the reader has since left.
    */
   searchScopes: SearchScopeOptions;
+  /** Transient: the stories whose content warning the reader has passed. Kept until
+   *  the page is reloaded, so going back to a story does not ask again. */
+  revealedStories: ReadonlySet<string>;
+  revealStory: (storyId: string) => void;
   setTheme: (theme: ThemePreference) => void;
   setReducedMotion: (motion: MotionPreference) => void;
   setFeedMode: (mode: FeedMode) => void;
@@ -117,6 +121,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   sheet: { open: false, id: null },
   searchOpen: false,
   searchScopes: [],
+  revealedStories: new Set(),
+  revealStory: (storyId) =>
+    set((state) => ({ revealedStories: new Set(state.revealedStories).add(storyId) })),
   setTheme: (theme) => {
     applyTheme(theme);
     set({ theme });
