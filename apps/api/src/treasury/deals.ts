@@ -257,10 +257,15 @@ export async function draftDealStep(
       if (choice === undefined) return refuse('PAYLOAD_MISMATCH', 'Choose one of the two offers.');
       // The ledger keeps out the accounts of the two sides; the people behind them
       // may have others, and only Licio knows.
-      if ((await sideOfUser(deps, terms, input.userId)) !== null) {
+      const asSide = await sideOfUser(deps, terms, input.userId);
+      if (asSide === 'unavailable') return LEDGER_AWAY;
+      if (asSide !== null) {
         return refuse('ROLE_INSUFFICIENT', 'A side of the dispute cannot decide it.');
       }
-      // One person, one place: the bar is asked again when it counts.
+      // One person, one place: the seat is the person's who asked for it, not
+      // anybody's who has taken over its account, and the bar is asked again.
+      const rows = await deps.jurors.listByUser(held.deploymentId, input.userId);
+      if (!rows.some((row) => row.actorId === account)) return NOT_YOURS;
       const denial = await deps.governanceEligibility(input.userId);
       if (denial !== null) return refuse('ROLE_INSUFFICIENT', denial.message);
       return {
@@ -325,20 +330,27 @@ async function addressOf(
   return read.kind === 'ok' ? read.value.signerAddress : null;
 }
 
-async function ownsAccount(deps: DealDeps, userId: string, account: string): Promise<boolean> {
+/** Whether this person signs for an account now: its key can go to another wallet. */
+export async function ownsAccount(
+  deps: DealDeps,
+  userId: string,
+  account: string,
+): Promise<boolean | 'unavailable'> {
   const address = await addressOf(deps, account);
-  return address !== null && address !== 'unavailable' && (await ownsWallet(deps, userId, address));
+  if (address === 'unavailable') return address;
+  return address !== null && (await ownsWallet(deps, userId, address));
 }
 
 export async function sideOfUser(
   deps: DealDeps,
   terms: GatewayDealTerms,
   userId: string,
-): Promise<LedgerSide | null> {
-  for (const side of LEDGER_SIDES) {
-    if (await ownsAccount(deps, userId, accountOf(terms, side))) return side;
-  }
-  return null;
+): Promise<LedgerSide | 'unavailable' | null> {
+  const owned = await Promise.all(
+    LEDGER_SIDES.map((side) => ownsAccount(deps, userId, accountOf(terms, side))),
+  );
+  const mine = LEDGER_SIDES.find((_, at) => owned[at] === true);
+  return mine ?? (owned.includes('unavailable') ? 'unavailable' : null);
 }
 
 /** When the ledger will be in a turn. */
@@ -404,7 +416,8 @@ export async function dealView(
   if (deploymentId === undefined) return missing;
   const read = held === 'unavailable' ? null : held;
   const deal = read?.deal ?? null;
-  const side = userId === null ? null : await sideOfUser(deps, terms, userId);
+  const found = userId === null ? null : await sideOfUser(deps, terms, userId);
+  const side = found === 'unavailable' ? null : found;
   // Somebody who changed wallets still decides the cases of the one before.
   const accounts =
     userId === null
@@ -509,6 +522,9 @@ export async function saveDealFile(
     return tgErr(503, 'gateway_unavailable', 'The Knomosis ledger is not available.');
   }
   const side = held === null ? null : await sideOfUser(deps, held.terms, userId);
+  if (side === 'unavailable') {
+    return tgErr(503, 'gateway_unavailable', 'The Knomosis ledger is not available.');
+  }
   if (held === null || side === null) {
     return tgErr(404, 'not_found', 'There is no such held grant.');
   }
@@ -543,7 +559,7 @@ export async function dealsOf(
   // A side is the account that the terms name, whoever signs for it now.
   const accounts = new Map<string, boolean>();
   const isMine = async (account: string): Promise<boolean> => {
-    const known = accounts.get(account) ?? (await ownsAccount(deps, userId, account));
+    const known = accounts.get(account) ?? (await ownsAccount(deps, userId, account)) === true;
     accounts.set(account, known);
     return known;
   };

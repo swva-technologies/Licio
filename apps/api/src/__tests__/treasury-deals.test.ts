@@ -261,6 +261,52 @@ describe('a held grant', () => {
     expect((await view(drawn)).steps).toEqual([]);
   });
 
+  it('gives no place to who takes over the account of a juror', async () => {
+    await open();
+    await step(PAYEE, 'deal_accept');
+    await offer(STEWARD, 100_000_000n);
+    await offer(PAYEE, 240_000_000n);
+    let drawn: Person | undefined;
+    for (let day = 0; day < 6 && drawn === undefined; day += 1) {
+      await room.pass(DAY);
+      for (const who of POOL) {
+        if ((await view(who)).steps.includes('deal_ballot')) drawn ??= who;
+      }
+    }
+    if (drawn === undefined) throw new Error('no juror was drawn');
+    await linkWallet(room.treasury, STRANGER);
+    const { getAccount, getAccountByAddress } = room.gateway;
+    const account = await accountOf(room, drawn);
+    let away = false;
+    room.gateway.getAccount = async (id) => {
+      const read = await getAccount.call(room.gateway, id);
+      if (away) return { kind: 'unavailable', detail: 'away' };
+      return read.kind === 'ok' && id === account
+        ? { ...read, value: { ...read.value, signerAddress: STRANGER.address } }
+        : read;
+    };
+    room.gateway.getAccountByAddress = (address) =>
+      address.toLowerCase() === STRANGER.address.toLowerCase()
+        ? room.gateway.getAccount(account)
+        : getAccountByAddress.call(room.gateway, address);
+    const vote = { proposalId, choice: 'payee' } as const;
+    expect(await draft(room, STRANGER, 'deal_ballot', vote)).toMatchObject({
+      code: 'ROLE_INSUFFICIENT',
+      message: 'This wallet is not the one that can do that.',
+    });
+    // The ledger being away ends nobody's place; a new signer does.
+    away = true;
+    await expect(sweep()).rejects.toThrow('could not be read');
+    away = false;
+    const state = async () => {
+      const read = await jurorStatus(room.treasury, (drawn as Person).userId);
+      return 'code' in read ? read.code : read.status.state;
+    };
+    expect(await state()).toBe('juror');
+    await sweep();
+    expect(await state()).toBe('joining');
+  });
+
   it('keeps a side with a second wallet off its own jury', async () => {
     await open();
     await step(PAYEE, 'deal_accept');

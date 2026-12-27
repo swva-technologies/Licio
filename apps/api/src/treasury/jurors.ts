@@ -15,7 +15,7 @@ import type { GatewayJuryPlace } from '../knomosis/gateway-schemas.js';
 import { KNOMOSIS_PIN, type PinnedDeployment } from '../knomosis/pin.js';
 import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import { gatewayDeployment } from '../knomosis/wiring.js';
-import { type DealDeps, isoAt, readHeld, sideOfUser } from './deals.js';
+import { type DealDeps, isoAt, ownsAccount, readHeld, sideOfUser } from './deals.js';
 import { ledgerAccountOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { Registrar } from './registrar.js';
@@ -251,7 +251,11 @@ async function admitted(deps: JurorDeps, row: JurorRecord): Promise<boolean> {
   // Not knowing is no reason to write: a place that is taken away and given back
   // starts its four weeks again.
   if (denial?.code === 'eligibility_unavailable') throw new Error(denial.message);
-  return denial === null && (await activeWallet(deps, row.walletAccountId, row.userId)) !== null;
+  if (denial !== null) return false;
+  if ((await activeWallet(deps, row.walletAccountId, row.userId)) === null) return false;
+  const owns = await ownsAccount(deps, row.userId, row.actorId);
+  if (owns === 'unavailable') throw new Error('a juror’s account could not be read');
+  return owns;
 }
 
 /** Tell jurors of the cases they have not been told of, and shorten the files. */
