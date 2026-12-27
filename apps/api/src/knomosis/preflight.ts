@@ -44,6 +44,7 @@ import type { EphemeralStore } from '../identity/ephemeral-store.js';
 import { hashFinancialWalletAddress } from '../identity/siwe.js';
 import type { KnomosisRuntimeConfig } from './config.js';
 import type { KnomosisGateway } from './gateway.js';
+import { movedAmount } from './moved-amount.js';
 import { ledgerBinding, type PinnedDeployment, pinnedDeployment } from './pin.js';
 import {
   type CompliancePort,
@@ -659,7 +660,7 @@ export async function runPreflight(
   const fraud = await deps.compliance.fraudRisk({
     userId: input.userId,
     actionType,
-    amountMinorUnits: message['amount'] ?? null,
+    amountMinorUnits: movedAmount(actionType, message),
     // ONLY an intent-backed transfer or a proposal names a review attempt (its
     // id — a genuine per-attempt id, single-use and reviewable).  A DIRECT transfer
     // passes NO ref: `fraudRisk` day-buckets a null-ref high-value case and
@@ -736,9 +737,9 @@ export async function runPreflight(
   // Exact-decimal comparison (amounts are up to 78-digit minor-unit strings, so a
   // JS numeric/lexicographic compare would be wrong); non-amount actions are never
   // high-value.  The submit endpoint enforces the fresh assertion server-side.
-  const preflightAmount = message['amount'];
+  const preflightAmount = movedAmount(actionType, message);
   const highValueStepUpRequired =
-    typeof preflightAmount === 'string' &&
+    preflightAmount !== null &&
     isValidDecimal(preflightAmount) &&
     decCompare(preflightAmount, config.highValueThresholdMinorUnits) >= 0;
   const response: KnomosisPreflightResponse = {

@@ -445,8 +445,10 @@ export interface JurorStore {
   /** Take the person's wish back. */
   withdraw(deploymentId: string, userId: string, updatedAt: string): Promise<void>;
   /** The same everywhere, and forget whose the accounts are (erasure). */
-  withdrawUser(userId: string): Promise<number>;
-  setPlace(jurorId: string, place: string | null): Promise<void>;
+  withdrawUser(userId: string, updatedAt: string): Promise<number>;
+  /** Take a place for a row that is still wanted and has the place `from`; false
+   *  when somebody left, or another sweep was first. */
+  claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean>;
   setToldOf(jurorId: string, cases: string[]): Promise<void>;
   /** Remove a row that nobody asks for any more. */
   delete(jurorId: string): Promise<void>;
@@ -1066,19 +1068,22 @@ export class InMemoryJurorStore implements JurorStore {
     }
   }
 
-  async withdrawUser(userId: string): Promise<number> {
+  async withdrawUser(userId: string, updatedAt: string): Promise<number> {
     const rows = [...this.#rows.values()].filter((r) => r.userId === userId);
     for (const row of rows) {
       row.userId = null;
       row.walletAccountId = null;
       row.wanted = false;
+      row.updatedAt = updatedAt;
     }
     return rows.length;
   }
 
-  async setPlace(jurorId: string, place: string | null): Promise<void> {
+  async claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean> {
     const row = this.#rows.get(jurorId);
-    if (row !== undefined) row.place = place;
+    if (row === undefined || !row.wanted || row.place !== from) return false;
+    row.place = place;
+    return true;
   }
 
   async setToldOf(jurorId: string, cases: string[]): Promise<void> {

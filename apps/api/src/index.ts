@@ -265,10 +265,12 @@ import { assertProductionParity } from './lib/parity-guard.js';
 import { isTierUniqueViolation, TIER_COLLISION_RETRIES } from './lib/pg-errors.js';
 import { pgNoticeLogLevel } from './lib/pg-notices.js';
 import {
+  getPreferences,
   getVapidConfig,
   sendBodylessWakeToUser,
   setPushStateStore,
   subscriptionsForUser,
+  wakeUnlessSuppressed,
 } from './lib/push-service.js';
 import { setReplyNotificationStore } from './lib/reply-notifications.js';
 import { setUserSettingsStore } from './lib/user-settings.js';
@@ -2214,7 +2216,7 @@ if (db) {
 }
 if (alertVapidConfig !== null) {
   treasuryServices.notifyUser = async (userId) => {
-    await sendBodylessWakeToUser(userId, alertVapidConfig);
+    await wakeUnlessSuppressed(userId, alertVapidConfig, await getPreferences(userId));
   };
 }
 treasuryServices.shortenCaseFile = (input) => getGovernanceService().shortenCaseFile(input);

@@ -20,6 +20,8 @@ import {
   PUBLIC_VISIBILITY_DISCLOSURE,
   primaryButtonLabel,
   truncateForDisplay,
+  uint64StringSchema,
+  uint256StringSchema,
 } from '../knomosis/index.js';
 import { knomosisSubmitRequestSchema } from '../schemas/knomosis-api.js';
 import { walletLinkRequestSchema, walletSummarySchema } from '../schemas/wallet-api.js';
@@ -328,6 +330,17 @@ describe('no-custody sweep (WS-L DoD #13)', () => {
           Object.keys(shape).some((k) => /seed|private[_-]?key|mnemonic|passphrase/i.test(k)),
         ).toBe(false);
       }
+    }
+  });
+});
+
+describe('the number schemas', () => {
+  it('refuse what is not a number instead of throwing', () => {
+    for (const schema of [uint256StringSchema, uint64StringSchema]) {
+      for (const value of ['x', '', '-1', '1.5', '9'.repeat(78)]) {
+        expect(schema.safeParse(value).success).toBe(false);
+      }
+      expect(schema.safeParse('7').success).toBe(true);
     }
   });
 });

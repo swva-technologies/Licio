@@ -198,6 +198,19 @@ export function suppressionReason(
   return null;
 }
 
+/** Wake the user's devices, unless they asked not to be disturbed now. */
+export async function wakeUnlessSuppressed(
+  userId: string,
+  vapid: VapidConfig,
+  prefs: NotificationPreferences,
+  topic?: string,
+): Promise<void> {
+  const now = new Date();
+  const minuteOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const about = topic === undefined ? { minuteOfDay } : { topic, minuteOfDay };
+  if (suppressionReason(prefs, about) === null) await sendBodylessWakeToUser(userId, vapid);
+}
+
 /** Account-deletion purge (WS-D.2.4): subscriptions + user-keyed preferences. */
 export async function purgePushStateForUser(userId: string): Promise<void> {
   await store.purgeForUser(userId);

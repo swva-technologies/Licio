@@ -36,13 +36,13 @@ export async function exportTreasuryData(
 }
 
 export async function eraseTreasuryData(
-  services: Pick<TreasuryServices, 'intents' | 'voters' | 'dealFiles' | 'jurors'>,
+  services: Pick<TreasuryServices, 'intents' | 'voters' | 'dealFiles' | 'jurors' | 'now'>,
   userId: string,
 ): Promise<void> {
   // The tombstoned users row never fires payment_intent's SET NULL.
   await services.intents.anonymizeUser(userId);
   // The registrar takes the accounts off the lists of voters and jurors.
   await services.voters.withdrawUser(userId);
-  await services.jurors.withdrawUser(userId);
+  await services.jurors.withdrawUser(userId, new Date(services.now()).toISOString());
   await services.dealFiles.eraseAuthor(userId);
 }

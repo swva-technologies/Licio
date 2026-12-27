@@ -25,6 +25,7 @@
 // room, amount or state rewritten and still verify.
 
 import { canonicalJson, KNOMOSIS_SIGNED_ACTIONS } from '@licio/shared';
+import { movedAmount } from './moved-amount.js';
 import { pairSummaryToPayload } from './preflight.js';
 import type {
   KnomosisActionRecordEntity,
@@ -87,7 +88,7 @@ export function buildPublicReceiptPayload(
     action_type: record.actionType,
     room_id: record.roomId,
     asset: message['asset'] ?? null,
-    amount: message['amount'] ?? null,
+    amount: movedAmount(record.actionType, message),
     tx_ref: record.typedDataHash,
     state: finalState,
     created_at: record.createdAt,

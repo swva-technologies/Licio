@@ -491,6 +491,38 @@ describe('the pool of jurors', () => {
     expect(await placeOf(leaver)).toBeUndefined();
   });
 
+  it('takes no place for somebody who leaves while it is at work', async () => {
+    await linkWallet(room.treasury, STRANGER);
+    expect(await join(STRANGER)).toEqual({ ok: true });
+    const { jurors, registrar } = room.treasury;
+    const claim = jurors.claimPlace.bind(jurors);
+    jurors.claimPlace = async (...asked) => {
+      await withdrawJuror(room.treasury, STRANGER.userId);
+      return claim(...asked);
+    };
+    await sweep();
+    expect(await pool()).toBe(BigInt(POOL.length));
+    expect(await placeOf(STRANGER)).toBeNull();
+
+    // Who leaves once it is claimed is remembered until the request is decided.
+    jurors.claimPlace = claim;
+    expect(await join(STRANGER)).toEqual({ ok: true });
+    const setPlace = registrar.setPlace.bind(registrar);
+    let late = async (): Promise<unknown> => null;
+    registrar.setPlace = async (asked) => {
+      late = () => setPlace(asked);
+      return 'unavailable';
+    };
+    await sweep();
+    registrar.setPlace = setPlace;
+    await withdrawJuror(room.treasury, STRANGER.userId);
+    await sweep();
+    await late();
+    expect(await status(STRANGER)).toBe('leaving');
+    await sweep();
+    expect(await status(STRANGER)).toBe('none');
+  });
+
   it('gives a free place on, however long nobody asked for one', async () => {
     const [first, second] = POOL as [Person, Person];
     const places = [await placeOf(first), await placeOf(second)];

@@ -42,6 +42,10 @@ export function juryDeployment():
   return deployment == null || jury_pool === undefined ? null : { ...deployment, jury_pool };
 }
 
+/** By then the ledger has the registrar's last request for a row, or never takes
+ *  it: a signed action ends long before. */
+const SETTLED_MS = 86_400_000;
+
 const noPool = (): TreasuryGovernanceError =>
   tgErr(409, 'no_jury_pool', 'There is no pool of jurors on this ledger.');
 
@@ -214,8 +218,10 @@ async function syncPlaces(
       if (row.wanted || has(place, row)) continue;
       // Until somebody else can have the place, its juror may have open cases.
       if (place?.juror === row.actorId && !isFree(place)) continue;
-      // A place that was asked for may still be on its way to the ledger.
-      if (row.place === null || place !== null) await deps.jurors.delete(row.jurorId);
+      // A place that was asked for just before may still be on its way to the
+      // ledger, and only this row says whose it is.
+      if (row.place !== null && Date.parse(row.updatedAt) + SETTLED_MS > deps.now()) continue;
+      await deps.jurors.delete(row.jurorId);
     } catch (error) {
       onError(error);
     }
@@ -229,7 +235,7 @@ async function syncPlaces(
       const again =
         row.place !== null && (asked === null ? BigInt(row.place) >= next : isFree(asked));
       const place = again && row.place !== null ? row.place : (free.shift() ?? `${next}`);
-      if (place !== row.place) await deps.jurors.setPlace(row.jurorId, place);
+      if (!(await deps.jurors.claimPlace(row.jurorId, row.place, place))) continue;
       const verdict = await deps.registrar.setPlace({ pool: number, place, juror: row.actorId });
       if (verdict === 'unavailable') return;
       if (verdict === 'accepted' && BigInt(place) === next) next += 1n;

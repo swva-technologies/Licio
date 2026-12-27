@@ -54,6 +54,7 @@ import {
   readKillSwitchRegistry,
   requestKillSwitchDeactivation,
 } from '../knomosis/killswitch.js';
+import { movedAmount } from '../knomosis/moved-amount.js';
 import { ledgerSalt, pinnedDeployment } from '../knomosis/pin.js';
 import { type PreflightDeps, runPreflight } from '../knomosis/preflight.js';
 import { getKnomosisServices, type KnomosisServices } from '../knomosis/services.js';
@@ -544,9 +545,11 @@ export function createKnomosisRoutes() {
             // comparison (amounts are up to 78-digit minor-unit strings); a
             // MALFORMED amount is left for `submitAction`'s typed-data validation
             // to reject (400), never crashing the comparator into a 500.
-            const submitAmount = body.typed_data_message['amount'];
+            const submitAmount = isKnomosisSignedActionType(body.action_type)
+              ? movedAmount(body.action_type, body.typed_data_message)
+              : null;
             if (
-              typeof submitAmount === 'string' &&
+              submitAmount !== null &&
               isValidDecimal(submitAmount) &&
               decCompare(submitAmount, services.config().highValueThresholdMinorUnits) >= 0 &&
               Date.now() - Date.parse(auth.authAssurance.last_verified_at) >

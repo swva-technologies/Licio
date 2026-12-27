@@ -33,6 +33,7 @@ import type { AuditStore } from '../identity/audit.js';
 import type { EphemeralStore } from '../identity/ephemeral-store.js';
 import type { KnomosisRuntimeConfig } from './config.js';
 import type { KnomosisGateway } from './gateway.js';
+import { movedAmount } from './moved-amount.js';
 import { pinnedDeployment } from './pin.js';
 import {
   type CompliancePort,
@@ -505,7 +506,7 @@ export async function submitAction(
     const fraud = await deps.compliance.fraudRisk({
       userId: input.userId,
       actionType,
-      amountMinorUnits: message['amount'] ?? null,
+      amountMinorUnits: movedAmount(actionType, message),
       // ONLY an intent-backed transfer or a proposal names a review attempt.  A
       // direct one passes NO ref (the same choice the preflight makes), so its
       // high-value case is day-bucketed and NEVER honors a clearance — a direct

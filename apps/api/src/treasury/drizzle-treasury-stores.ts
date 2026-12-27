@@ -1006,17 +1006,33 @@ export class DrizzleJurorStore implements JurorStore {
       .where(and(eq(jurors.deploymentId, deploymentId), eq(jurors.userId, userId), jurors.wanted));
   }
 
-  async withdrawUser(userId: string): Promise<number> {
+  async withdrawUser(userId: string, updatedAt: string): Promise<number> {
     const rows = await this.db
       .update(jurors)
-      .set({ userId: null, walletAccountId: null, wanted: false })
+      .set({
+        userId: null,
+        walletAccountId: null,
+        wanted: false,
+        updatedAt: new Date(updatedAt),
+      })
       .where(eq(jurors.userId, userId))
       .returning({ jurorId: jurors.jurorId });
     return rows.length;
   }
 
-  async setPlace(jurorId: string, place: string | null): Promise<void> {
-    await this.db.update(jurors).set({ place }).where(eq(jurors.jurorId, jurorId));
+  async claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean> {
+    const rows = await this.db
+      .update(jurors)
+      .set({ place })
+      .where(
+        and(
+          eq(jurors.jurorId, jurorId),
+          jurors.wanted,
+          from === null ? isNull(jurors.place) : eq(jurors.place, from),
+        ),
+      )
+      .returning({ jurorId: jurors.jurorId });
+    return rows.length > 0;
   }
 
   async setToldOf(jurorId: string, toldOf: string[]): Promise<void> {
