@@ -488,7 +488,8 @@ describe('WS-S.4.3 connectPrivatePeer — §15.4 ICE-restart recovery', () => {
     // The exact case ICE-restart exists for: `iceConnectionState` flips to `failed` while
     // `connectionState` still reads `connected`.  isRecovered() must treat the bad ICE state as
     // a real failure (not mask it via the healthy connectionState), so the offerer re-offers.
-    const { a, b, offerer } = await connectPair();
+    // This tests a recovery, so it has the same generous retry budget as the ones above.
+    const { a, b, offerer } = await connectPair({ iceRestartGraceMs: 25, maxIceRestarts: 50 });
     const off = offerer();
     expect(off.connectionState).toBe('connected');
 
