@@ -310,7 +310,7 @@ export function RoomDetailBody({
         ) : roomFeedItems.length > 0 ? (
           <ul className="flex flex-col gap-3">
             {roomFeedItems.map((item) => (
-              <StoryFeedLink key={item.story_id} item={item} />
+              <StoryFeedLink key={item.story_id} item={item} namesRoom={false} />
             ))}
             {/* Explicit continuation gate (never scroll-triggered, §13.6). */}
             {feed.hasNextPage ? (

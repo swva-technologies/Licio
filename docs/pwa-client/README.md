@@ -395,6 +395,13 @@ A thin typed Promise wrapper over **raw IndexedDB** (no `idb` dependency).
   failed/offline submit keeps the exact draft (stories are draft-preserved, never
   queued to a default room). Share-target intake (`?share_url=`) with no thread
   target seeds a link post in the story composer.
+- **Writing while signed out (SPEC §6.6):** the comment and correction composers
+  offer the sign-in in place of the post button. `components/comments/parked-composition.ts`
+  holds the text and image in memory until the same box mounts again; after a
+  reload the encrypted draft offers the text back. A draft carries the comment
+  it answers or corrects (`target_id`) and is offered only there. A 401 from the
+  CSRF token fetch marks the session ended, because the write itself is refused
+  as a 403.
 - **Pending queue + sync (2.3):** the single source of truth for unsynced writes.
   Server-wins conflict policy — a 4xx rejection (e.g. a locked thread) is terminal
   (notify + preserve the draft); transient failures retry up to 5 times; an

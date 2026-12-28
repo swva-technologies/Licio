@@ -507,6 +507,11 @@ describe.skipIf(!DB_URL)('WS-G forum Drizzle adapters (live Postgres)', () => {
     await roomsStore.touchActivity(base.roomId, t2);
     await roomsStore.touchActivity(base.roomId, t1);
     expect((await roomsStore.getById(base.roomId))?.latestActivityAt).toBe(t2);
+
+    const many = await roomsStore.getByIds([base.roomId, base.roomId, randomUUID()]);
+    expect([...many.keys()]).toEqual([base.roomId]);
+    expect(many.get(base.roomId)).toEqual(await roomsStore.getById(base.roomId));
+    expect((await roomsStore.getByIds([])).size).toBe(0);
   });
 
   it('round-trips stewards and subscriptions, and anonymize removes membership', async () => {

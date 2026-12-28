@@ -34,6 +34,7 @@ import {
   CorrectionComposer,
   commentActionClass,
 } from './CommentParts.js';
+import { peekParked } from './parked-composition.js';
 
 export interface CommentNodeProps {
   storyId: string;
@@ -153,8 +154,15 @@ export function CommentNode({
   depthInView,
   maxDepthInView,
 }: CommentNodeProps): React.ReactElement {
-  const [replying, setReplying] = useState(false);
-  const [correcting, setCorrecting] = useState(false);
+  // Open already when what was written there is waiting after a sign-in.
+  const waitingFor = (contributionType: 'comment' | 'correction'): boolean =>
+    peekParked({
+      threadId: comment.thread_id,
+      contributionType,
+      targetId: comment.contribution_id,
+    }) !== null;
+  const [replying, setReplying] = useState(() => waitingFor('comment'));
+  const [correcting, setCorrecting] = useState(() => waitingFor('correction'));
   const openDebate = useOpenDebate();
   // "Disputed" for dimming + blocking a new correction means an ACTIVE debate or
   // a settled-incorrect outcome. A `validated` comment (challenged and proven

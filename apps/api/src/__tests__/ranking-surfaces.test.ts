@@ -941,3 +941,29 @@ describe('WS-H public story drawers honor the room read bar (WS-Q.3.2)', () => {
     expect((await app.request(`/v1/stories/${storyId}/interpretations`)).status).toBe(404);
   });
 });
+
+describe('what a card says about where a story comes from (SPEC §6.3)', () => {
+  it('names the home room and the posting date, and vouches for nothing', async () => {
+    const roomId = await insertRoom('public');
+    const { storyId } = await seedStory(fixture.ingestion, { roomId });
+    await fixture.invariants.mfciRiskStates.set({
+      targetId: storyId,
+      state: 'normal',
+      score: 0,
+      reason: 'score',
+      updatedAt: new Date().toISOString(),
+    });
+    const app = new Hono().route('/v1', createV1Routes());
+    const body = feedResponseSchema.parse(await (await app.request('/v1/feed?mode=new')).json());
+    const item = body.items.find((entry) => entry.story_id === storyId);
+    const story = await fixture.ingestion.stories.getById(storyId);
+    expect(item).toMatchObject({
+      room_id: roomId,
+      room_name: `Room ${roomId.slice(0, 8)}`,
+      posted_at: story?.createdAt,
+      reading_minutes: 0,
+    });
+    // CL-28: a normal MFCI state is not a finding about the story.
+    expect(item?.context_chips).toEqual([]);
+  });
+});

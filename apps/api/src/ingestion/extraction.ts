@@ -19,6 +19,7 @@
 // classifier is intentionally simple and HONEST about it: it is the
 // graceful-degradation default behind the WS-K classifier seam.
 import { canonicalizeBcp47, type MediaType, type SensitivityLabel } from '@licio/shared';
+import { countWords } from '../lib/reading-time.js';
 
 // ---------------------------------------------------------------------------
 // Quote-aware tag scanning.
@@ -96,10 +97,45 @@ function scanAttributes(
   return { attributes, end: i };
 }
 
+/** Parts of a page that hold no article text, whatever is inside them. */
+const NON_ARTICLE_TAGS: ReadonlySet<string> = new Set(['nav', 'header', 'footer', 'aside', 'form']);
+
+/** Block elements that a paragraph cannot contain, so each one ends it. */
+const PARAGRAPH_ENDING_TAGS: ReadonlySet<string> = new Set([
+  ...NON_ARTICLE_TAGS,
+  'address',
+  'article',
+  'blockquote',
+  'body',
+  'div',
+  'dl',
+  'figure',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'main',
+  'ol',
+  'pre',
+  'section',
+  'table',
+  'ul',
+]);
+
+/** Fewer words than this in a page's paragraphs is a caption, a cookie notice or
+ *  a paywall's first lines, not the article, so the length is unknown. */
+const MIN_ARTICLE_WORDS = 100;
+
 /**
  * Scan the tags of interest from an HTML document: every <meta>/<link>, the
  * <html> tag, the <title> text, the JSON-LD script bodies, and the visible
  * paragraph text (script/style content excluded).
+ *
+ * `articleText` is the narrower text that a reader came for: what stands in
+ * paragraphs, outside the page's navigation, header, footer, sidebars and forms.
  */
 export function scanHtml(html: string): {
   metas: ScannedTag[];
@@ -108,6 +144,7 @@ export function scanHtml(html: string): {
   title: string | null;
   jsonLdBlocks: string[];
   text: string;
+  articleText: string;
 } {
   const metas: ScannedTag[] = [];
   const links: ScannedTag[] = [];
@@ -115,15 +152,22 @@ export function scanHtml(html: string): {
   let title: string | null = null;
   const jsonLdBlocks: string[] = [];
   const textParts: string[] = [];
+  const articleParts: string[] = [];
+  let inParagraph = false;
+  let outsideArticle = 0;
+  const pushText = (part: string): void => {
+    textParts.push(part);
+    if (inParagraph && outsideArticle === 0) articleParts.push(part);
+  };
 
   let i = 0;
   while (i < html.length) {
     const open = html.indexOf('<', i);
     if (open === -1) {
-      textParts.push(html.slice(i));
+      pushText(html.slice(i));
       break;
     }
-    textParts.push(html.slice(i, open));
+    pushText(html.slice(i, open));
     // Comments and doctype.
     if (html.startsWith('<!--', open)) {
       const close = html.indexOf('-->', open + 4);
@@ -147,6 +191,12 @@ export function scanHtml(html: string): {
     const { attributes, end } = scanAttributes(html, j);
     const tagEnd = html.indexOf('>', end);
     i = tagEnd === -1 ? html.length : tagEnd + 1;
+    if (NON_ARTICLE_TAGS.has(name)) {
+      outsideArticle = Math.max(0, outsideArticle + (closing ? -1 : 1));
+    }
+    // `</p>` is optional in HTML: a paragraph ends where the next block starts.
+    if (name === 'p') inParagraph = !closing;
+    else if (PARAGRAPH_ENDING_TAGS.has(name)) inParagraph = false;
     if (closing) continue;
 
     if (name === 'meta') {
@@ -173,7 +223,8 @@ export function scanHtml(html: string): {
     }
   }
   const text = decodeEntities(textParts.join(' ')).replace(/\s+/g, ' ').trim();
-  return { metas, links, htmlLang, title, jsonLdBlocks, text };
+  const articleText = decodeEntities(articleParts.join(' ')).replace(/\s+/g, ' ').trim();
+  return { metas, links, htmlLang, title, jsonLdBlocks, text, articleText };
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +245,8 @@ export interface ExtractedMetadata {
   canonicalUrl: string | null;
   /** The full visible text — used IN MEMORY for dedup/embedding, never stored. */
   bodyText: string;
+  /** Words in the article, or null when the page does not show one. */
+  wordCount: number | null;
 }
 
 function metaContent(metas: ScannedTag[], key: 'name' | 'property', value: string): string | null {
@@ -341,6 +394,8 @@ export function extractMetadata(html: string, sourceDomain: string): ExtractedMe
     }
   }
 
+  const words = countWords(scanned.articleText);
+
   return {
     title,
     author,
@@ -353,6 +408,7 @@ export function extractMetadata(html: string, sourceDomain: string): ExtractedMe
     noarchive,
     canonicalUrl,
     bodyText: scanned.text,
+    wordCount: words < MIN_ARTICLE_WORDS ? null : words,
   };
 }
 

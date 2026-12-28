@@ -161,6 +161,9 @@ export const stories = pgTable(
      */
     mediaWidth: integer('media_width'),
     mediaHeight: integer('media_height'),
+    /** Words in the article or the text post, counted when it was processed; the
+     *  article's own text is not kept.  Null when unknown, never zero. */
+    wordCount: integer('word_count'),
     /**
      * WS-Q.2.2b — cross-tier link: a `room_only` story for the same canonical
      * URL points at the canonical PUBLIC story (self-FK). Null when none / this
@@ -267,6 +270,7 @@ export const stories = pgTable(
     // cardinality(): 0 for the empty array (array_length is NULL there, and a
     // NULL CHECK silently PASSES — the classic Postgres trap).
     check('stories_topics_nonempty', sql`cardinality(${t.topicIds}) >= 1`),
+    check('stories_word_count_ck', sql`${t.wordCount} is null or ${t.wordCount} > 0`),
     check('stories_excerpt_len', sql`${t.excerpt} is null or char_length(${t.excerpt}) <= 2000`),
   ],
 );

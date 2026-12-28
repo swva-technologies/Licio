@@ -11,3 +11,4 @@ export {
   commentActionClass,
 } from './CommentParts.js';
 export { CommentSection, type CommentSectionProps } from './CommentSection.js';
+export { peekParked } from './parked-composition.js';

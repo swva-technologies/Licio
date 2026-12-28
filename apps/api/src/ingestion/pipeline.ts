@@ -26,6 +26,7 @@ import {
   isSentinelTopicId,
 } from '@licio/shared';
 import type { EventPipelineServices } from '../events/services.js';
+import { countWords } from '../lib/reading-time.js';
 import { type ClaimEmbeddingDedup, persistCandidateClaims } from './claims.js';
 import { classifyDuplicate, findNearDuplicates, signatureStory } from './dedup.js';
 import {
@@ -416,6 +417,9 @@ export async function processSubmittedStory(
       sensitivityLabels: sensitivityLabels as StoryRecord['sensitivityLabels'],
       extractionState: 'not_applicable',
       excerpt: boundedExcerpt(bodyText, config.excerptMaxChars),
+      // Only a text post is something to read: an image's alt text and a
+      // video's captions say nothing about how long either takes.
+      wordCount: story.submissionType === 'original_brief' ? countWords(bodyText) || null : null,
     });
     if (updated)
       await recomputeFreshness(ingestion.stories, ingestion.freshness, updated, ingestion.now());
@@ -633,6 +637,7 @@ export async function processSubmittedStory(
     language,
     sensitivityLabels: sensitivityLabels as StoryRecord['sensitivityLabels'],
     excerpt,
+    wordCount: metadata.wordCount,
     publisher: metadata.publisher,
     author: metadata.author,
     publishedAt: metadata.publishedAt,

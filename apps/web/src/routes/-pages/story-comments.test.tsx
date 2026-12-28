@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/ui/Toast/index.js';
 import { useUIStore } from '../../stores/ui.js';
+import { signInMember } from '../../test/session.js';
 
 const navigate = vi.fn();
 const recordReplyDepth = vi.fn();
@@ -140,6 +141,7 @@ function node(id: string, overrides: Partial<CommentItem> = {}): CommentItem {
 }
 
 beforeEach(() => {
+  signInMember();
   navigate.mockReset();
   recordReplyDepth.mockReset();
   setActiveStory.mockReset();

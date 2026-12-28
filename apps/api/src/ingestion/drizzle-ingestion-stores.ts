@@ -130,6 +130,7 @@ export class DrizzleStoryStore implements StoryStore {
       mediaUploadRef: row.mediaUploadRef,
       mediaWidth: row.mediaWidth,
       mediaHeight: row.mediaHeight,
+      wordCount: row.wordCount,
       canonicalPublicStoryId: row.canonicalPublicStoryId,
       language: row.language,
       topicIds: row.topicIds,
@@ -305,6 +306,7 @@ export class DrizzleStoryStore implements StoryStore {
           // Server-parsed intrinsic dimensions (0103).
           mediaWidth: story.mediaWidth ?? null,
           mediaHeight: story.mediaHeight ?? null,
+          wordCount: story.wordCount ?? null,
           language: story.language,
           topicIds: story.topicIds,
           proposedTopicIds: story.proposedTopicIds ?? story.topicIds,
@@ -562,6 +564,7 @@ export class DrizzleStoryStore implements StoryStore {
     if (patch.sensitivityLabels !== undefined)
       values['sensitivityLabels'] = patch.sensitivityLabels;
     if (patch.excerpt !== undefined) values['excerpt'] = patch.excerpt;
+    if (patch.wordCount !== undefined) values['wordCount'] = patch.wordCount;
     if (patch.publisher !== undefined) values['publisher'] = patch.publisher;
     if (patch.author !== undefined) values['author'] = patch.author;
     if (patch.publishedAt !== undefined) values['publishedAt'] = dateOrNull(patch.publishedAt);

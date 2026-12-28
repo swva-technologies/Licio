@@ -3,8 +3,9 @@ name: CodeQL
 on:
   push:
     branches: [main]
+  # Every base, not only main: a pull request stacked on another one is checked
+  # where it stands, and keeps its results when its base merges.
   pull_request:
-    branches: [main]
   schedule:
     - cron: '0 6 * * 1'
 

@@ -224,7 +224,15 @@ export const feedItemSchema = z.object({
   visibility: z.enum(['public', 'room_only']).optional(),
   /** WS-Q.5.2c native media (image/video posts); absent for non-media stories. */
   media: feedMediaSchema.nullish(),
+  /** Minutes to read the article or the text post, 0 when its length is unknown.
+   *  0 and not an absent field, because older cached clients require the field. */
   reading_minutes: z.number().int().nonnegative(),
+  /** The room the story was posted in (SPEC §6.3): the conversation's home.
+   *  Absent in responses cached before the fields existed. */
+  room_id: uuidSchema.optional(),
+  room_name: z.string().min(1).optional(),
+  /** When the story was posted to Licio, not when the source published it. */
+  posted_at: z.string().datetime().optional(),
   /** Published comments carrying ≥1 citation — the same count as the comment
    *  section's "Sources" view (`sources_count` on the WS-T overview), so the
    *  card number always matches what the reader finds inside. Defaults to 0 so
@@ -297,13 +305,14 @@ export type FeedQuery = z.infer<typeof feedQuerySchema>;
 /** Story detail (SPEC §23.2 GET /stories/{id}). FeedItem plus a thread link. */
 export const storyDetailSchema = feedItemSchema.extend({
   body_summary: z.string(),
+  /** A text post's whole body, as Markdown-lite.  Only a text post has one: an
+   *  article's text belongs to its publisher and is never stored. */
+  body: z.string().min(1).optional(),
   thread_id: uuidSchema.nullable(),
-  /** The home room (WS-G.2.2): the client uses it to load the room's
-   *  interpretation lenses for the comment composer + conversation filter.
-   *  Optional so the legacy/demo detail contract stays valid on the wire. */
-  room_id: uuidSchema.optional(),
   /** `topic_ids` is inherited from `feedItemSchema` (shared by the feed card
-   *  and the detail read; powers WS-H.6.1a client loop tracking). */
+   *  and the detail read; powers WS-H.6.1a client loop tracking), and so is
+   *  `room_id`: the client also loads the room's interpretation lenses by it,
+   *  for the comment composer and the conversation filter (WS-G.2.2). */
   /** WS-Q.5.4a — true when the requesting user authored this story (gates the
    *  author visibility control). Absent ⇒ not the owner. */
   is_owner: z.boolean().optional(),

@@ -897,6 +897,17 @@ export class DrizzleRoomStore implements RoomStore {
     }
   }
 
+  async getByIds(roomIds: readonly string[]): Promise<Map<string, RoomRecord>> {
+    const out = new Map<string, RoomRecord>();
+    if (roomIds.length === 0) return out;
+    const rows = await this.#db
+      .select()
+      .from(roomsTable)
+      .where(inArray(roomsTable.roomId, [...new Set(roomIds)]));
+    for (const row of rows) out.set(row.roomId, this.#toRoom(row));
+    return out;
+  }
+
   async getById(roomId: string): Promise<RoomRecord | null> {
     const rows = await this.#db
       .select()

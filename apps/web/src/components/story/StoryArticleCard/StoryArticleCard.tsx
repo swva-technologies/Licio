@@ -29,6 +29,7 @@ import { cn } from '../../../lib/cn.js';
 import { formatSourceUrl } from '../../../lib/format-source-url.js';
 import { raisedInteractive, raisedSurface } from '../../../lib/surfaces.js';
 import { SafeExternalLink } from '../../ugc/SafeExternalLink.js';
+import { UgcBody } from '../../ugc/UgcBody.js';
 import { Icon } from '../../ui/Icon/index.js';
 import { PageTitle } from '../../ui/PageHeader/index.js';
 import { StoryMedia } from '../StoryMedia/index.js';
@@ -39,6 +40,8 @@ export interface StoryArticleCardProps {
   title: string;
   /** The story's summary/body text; empty renders nothing. */
   bodySummary: string;
+  /** A text post's whole body (Markdown-lite), shown in place of the summary. */
+  body?: string | undefined;
   /** Human-readable publication name, shown beside the link target. */
   source: string;
   /** Canonical source URL. Absent ⇒ a native post: the card is not pressable. */
@@ -69,6 +72,7 @@ function publisherLabel(
 export function StoryArticleCard({
   title,
   bodySummary,
+  body,
   source,
   url,
   media,
@@ -110,7 +114,11 @@ export function StoryArticleCard({
           />
         </div>
       ) : null}
-      {bodySummary.length > 0 ? <p className="text-base text-ink">{bodySummary}</p> : null}
+      {body !== undefined ? (
+        <UgcBody markdown={body} />
+      ) : bodySummary.length > 0 ? (
+        <p className="text-base text-ink">{bodySummary}</p>
+      ) : null}
       {/* The link target, stated: a card that opens something must SAY what it
           opens (and where from) rather than relying on the reader guessing that
           the surface is pressable. */}

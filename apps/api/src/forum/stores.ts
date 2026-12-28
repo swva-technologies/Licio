@@ -421,6 +421,8 @@ export interface RoomStore {
    *  room_type returns the conflict outcome (the API maps it to 409). */
   insert(record: RoomInsertInput): Promise<RoomCreateOutcome>;
   getById(roomId: string): Promise<RoomRecord | null>;
+  /** Many rooms in one read, keyed by id; an id with no room is absent. */
+  getByIds(roomIds: readonly string[]): Promise<Map<string, RoomRecord>>;
   /**
    * One page of rooms.
    *
@@ -1260,6 +1262,15 @@ export class InMemoryRoomStore implements RoomStore, InMemoryRollback {
 
   async getById(roomId: string): Promise<RoomRecord | null> {
     return this.#rooms.get(roomId) ?? null;
+  }
+
+  async getByIds(roomIds: readonly string[]): Promise<Map<string, RoomRecord>> {
+    const out = new Map<string, RoomRecord>();
+    for (const roomId of roomIds) {
+      const room = this.#rooms.get(roomId);
+      if (room !== undefined) out.set(roomId, room);
+    }
+    return out;
   }
 
   async list(opts: {

@@ -168,6 +168,16 @@ export function selectIsAuthenticated(state: AuthState): boolean {
 }
 
 /**
+ * True when signing in is what stands between this reader and posting: nobody is
+ * signed in, or the session ran out.  Not the negation of
+ * {@link selectIsAuthenticated}: a suspended member is signed in, and sending
+ * them to the sign-in page would only send them back.
+ */
+export function selectIsSignedOut(state: AuthState): boolean {
+  return state.status === 'unauthenticated' || state.status === 'session-expired';
+}
+
+/**
  * The user id the attention pipeline may attribute uploads to: the session user
  * iff the session is genuinely authenticated (`selectIsAuthenticated`), otherwise
  * `null`. The store retains `user` across `session-expired` (so the UI can show

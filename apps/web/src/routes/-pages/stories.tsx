@@ -10,9 +10,9 @@
 // (WS-T.7.3) and the governing room's governance modal (WS-U §24.6). The story
 // TITLE is unbounded, so it leads the page body as the <h1>.
 import { isSentinelTopicId, type StoryDetail } from '@licio/shared';
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import { CommentSection, CorrectionComposer } from '../../components/comments/index.js';
+import { CommentSection, CorrectionComposer, peekParked } from '../../components/comments/index.js';
 import { DebateArenaModal } from '../../components/debate/DebateArenaModal.js';
 import { LiveDebatesModal } from '../../components/debate/LiveDebatesModal.js';
 import {
@@ -36,6 +36,8 @@ import { Dialog } from '../../components/ui/Dialog/index.js';
 import { ErrorState } from '../../components/ui/ErrorState/index.js';
 import { Icon } from '../../components/ui/Icon/index.js';
 import { PageHeader, PageTitle } from '../../components/ui/PageHeader/index.js';
+import { ReadingEstimate } from '../../components/ui/ReadingEstimate/index.js';
+import { RelativeTime } from '../../components/ui/RelativeTime/index.js';
 import { Tooltip } from '../../components/ui/Tooltip/index.js';
 import { useGoBack } from '../../hooks/useGoBack.js';
 import { useT } from '../../i18n/index.js';
@@ -106,7 +108,10 @@ function StoryCorrectionButton({
   threadId: string;
 }): React.ReactElement {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  // Open already when a correction written here is waiting after a sign-in.
+  const [open, setOpen] = useState(
+    () => peekParked({ threadId, contributionType: 'correction', targetId: null }) !== null,
+  );
   const openDebate = useOpenDebate();
   const label = t('story.correct', 'Correct this story');
   return (
@@ -144,6 +149,42 @@ function StoryCorrectionButton({
         />
       </Dialog>
     </>
+  );
+}
+
+/** Where and when the story was posted, and how long it takes to read: the line
+ *  above the card, and the way into the room whose conversation this is. */
+function StoryPlacement({ story }: { story: StoryDetail }): React.ReactElement | null {
+  const t = useT();
+  const parts: React.ReactElement[] = [];
+  if (story.room_id !== undefined && story.room_name !== undefined) {
+    parts.push(
+      <Link
+        key="room"
+        to="/rooms/$roomId"
+        params={{ roomId: story.room_id }}
+        className="inline-flex min-h-6 items-center gap-1.5 font-medium text-primary-on-soft underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      >
+        <Icon name="grid" className="size-4" aria-hidden />
+        <span className="sr-only">{t('story.room', 'Room:')} </span>
+        {story.room_name}
+      </Link>,
+    );
+  }
+  if (story.posted_at !== undefined) {
+    parts.push(
+      <span key="posted">
+        <span className="sr-only">{t('story.posted', 'Posted')} </span>
+        <RelativeTime iso={story.posted_at} ago />
+      </span>,
+    );
+  }
+  if (story.reading_minutes > 0) {
+    parts.push(<ReadingEstimate key="reading" minutes={story.reading_minutes} />);
+  }
+  if (parts.length === 0) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-muted">{parts}</p>
   );
 }
 
@@ -265,12 +306,14 @@ function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElemen
           </div>
         ) : (
           <div className="flex flex-col gap-4">
+            <StoryPlacement story={data} />
             {/* The story itself is ONE card: headline, posture notice, media,
                 summary — and, when it is a link, the whole card opens
                 the source (so no wide "Read source" button is needed). */}
             <StoryArticleCard
               title={data.title}
               bodySummary={data.body_summary}
+              {...(data.body !== undefined ? { body: data.body } : {})}
               source={data.source}
               {...(data.url ? { url: data.url, onOpenSource: recordSourceOpen } : {})}
               {...(data.media

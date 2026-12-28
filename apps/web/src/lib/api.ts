@@ -176,13 +176,21 @@ export class DuplicateStoryError extends ApiClientError {
 const csrfTokenResponseSchema = z.object({ token: z.string().min(1) });
 let mutationQueue: Promise<unknown> = Promise.resolve();
 
-/** Fetch a fresh single-use CSRF token, or null on any failure (fails closed). */
+/** Fetch a fresh single-use CSRF token, or null on any failure (fails closed).
+ *
+ *  A 401 here says the session has ended, and it is the only place that is said
+ *  plainly: the write that follows carries no token, so the server refuses it as a
+ *  403 before it looks at the session.  A reader who was never signed in stays
+ *  `unauthenticated`; nothing of theirs expired. */
 async function fetchCsrfToken(): Promise<string | null> {
   try {
     const response = await fetch(`${API_BASE}/api/csrf-token`, {
       method: 'GET',
       credentials: 'include',
     });
+    if (response.status === 401 && useAuthStore.getState().status === 'authenticated') {
+      useAuthStore.getState().expireSession();
+    }
     if (!response.ok) return null;
     const parsed = csrfTokenResponseSchema.safeParse(await response.json());
     return parsed.success ? parsed.data.token : null;

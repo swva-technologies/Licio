@@ -7,6 +7,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '../../lib/api.js';
+import { signInMember } from '../../test/session.js';
 
 const mocks = vi.hoisted(() => ({
   saveDraft: vi.fn(),
@@ -43,6 +44,7 @@ const THREAD_ID = '22222222-2222-4222-8222-222222222222';
 const PARENT_ID = '33333333-3333-4333-8333-333333333333';
 
 beforeEach(() => {
+  signInMember();
   mocks.saveDraft.mockResolvedValue(undefined);
   mocks.deleteDraft.mockResolvedValue(undefined);
   mocks.listDraftsForThread.mockResolvedValue([]);
@@ -76,7 +78,7 @@ describe('CommentComposer draft autosave + offline queue', () => {
           storyId: STORY_ID,
           threadId: THREAD_ID,
           contributionType: 'comment',
-          values: { body: 'a comment I do not want to lose' },
+          values: { body: 'a comment I do not want to lose', target_id: PARENT_ID },
         }),
       );
     } finally {

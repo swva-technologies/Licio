@@ -946,6 +946,13 @@
       "when": 1783730007050,
       "tag": "0135_deals_and_juries",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1783730007051,
+      "tag": "0136_story_word_count",
+      "breakpoints": true
     }
   ]
 }

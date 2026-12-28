@@ -68,6 +68,9 @@ export interface StoryRecord {
    *  per-story upload lookup. Both null when unknown. */
   mediaWidth: number | null;
   mediaHeight: number | null;
+  /** Words in the article or the text post (never of the excerpt).  Null when
+   *  unknown: nothing is estimated from a summary. */
+  wordCount: number | null;
   /** WS-Q.2.2b — the canonical PUBLIC story for the same URL (room_only rows). */
   canonicalPublicStoryId: string | null;
   language: string | null;
@@ -137,7 +140,14 @@ export type StoryCreateInput = Omit<
   // stating something it has no business knowing.
   | 'mediaWidth'
   | 'mediaHeight'
-> & { proposedTopicIds?: string[]; mediaWidth?: number | null; mediaHeight?: number | null };
+  // Counted by the pipeline, after the story exists.
+  | 'wordCount'
+> & {
+  proposedTopicIds?: string[];
+  mediaWidth?: number | null;
+  mediaHeight?: number | null;
+  wordCount?: number | null;
+};
 
 export interface ThreadShellRecord {
   threadId: string;
@@ -407,6 +417,7 @@ export interface StoryStore {
         | 'language'
         | 'sensitivityLabels'
         | 'excerpt'
+        | 'wordCount'
         | 'publisher'
         | 'author'
         | 'publishedAt'
@@ -746,6 +757,7 @@ export class InMemoryStoryStore implements StoryStore, InMemoryRollback {
       // knows them (copied from the upload's parsed header).
       mediaWidth: story.mediaWidth ?? null,
       mediaHeight: story.mediaHeight ?? null,
+      wordCount: story.wordCount ?? null,
       createdAt: at,
       updatedAt: at,
       lastMaterialUpdateAt: at,

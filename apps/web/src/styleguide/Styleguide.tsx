@@ -207,6 +207,8 @@ function Gallery(): React.ReactElement {
               source: 'Delta Observer',
               url: '#main',
               readingMinutes: 4,
+              roomName: 'Riverside',
+              postedAt: '2026-06-09T13:00:00.000Z',
             }}
             sourcesCount={3}
             corrections={{ active: 1, validated: 0, incorrect: 0 }}

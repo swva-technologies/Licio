@@ -11,12 +11,12 @@ import {
   type ContributionWriteCreate,
   deriveCitationsFromBody,
 } from '@licio/shared';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ZodError } from 'zod';
 import { ApiClientError, uploadMedia } from '../../lib/api.js';
 import { cn } from '../../lib/cn.js';
 import { useChallengeStandingQuery, useCreateCommentMutation } from '../../lib/queries.js';
-import { relativeTimeShort } from '../../lib/time.js';
 import {
   type DraftContributionRecord,
   deleteDraft,
@@ -24,11 +24,13 @@ import {
   queue,
   saveDraft,
 } from '../../offline/index.js';
+import { selectIsSignedOut, useAuthStore } from '../../stores/index.js';
 import { MarkdownEditor } from '../composer/MarkdownEditor/index.js';
 import { ReportSheet } from '../safety/ReportSheet.js';
 import { DisputeBadge } from '../story/DisputeBadge/index.js';
 import { Button } from '../ui/Button/index.js';
 import { Icon } from '../ui/Icon/index.js';
+import { RelativeTime } from '../ui/RelativeTime/index.js';
 import { type CommentImage, CommentImageField, commentImageMaxBytes } from './CommentImageField.js';
 import {
   challengeRejectionCopy,
@@ -36,9 +38,19 @@ import {
   standingSummary,
   targetBlockCopy,
 } from './challenge-standing.js';
+import {
+  type CompositionTarget,
+  type ParkedComposition,
+  parkComposition,
+  peekParked,
+  releaseParked,
+} from './parked-composition.js';
 
 /** Trailing autosave debounce: one encrypt+write per pause (mirrors StoryComposer). */
 const DRAFT_DEBOUNCE_MS = 800;
+
+/** Long enough for the router to have scrolled the new page to its top. */
+const RESTORE_SCROLL_DELAY_MS = 100;
 
 /**
  * A failed post is TRANSIENT when a later retry could succeed — offline/network,
@@ -86,16 +98,18 @@ interface ContributionDraft {
  */
 function useContributionDraft(args: {
   storyId: string;
-  threadId: string;
-  contributionType: DraftContributionRecord['contributionType'];
+  /** What this composer writes to.  Many composers share a thread, so a draft
+   *  says which comment it answers, and is offered back only there. */
+  target: CompositionTarget;
   body: string;
   /** Repopulate the composer when the user resumes a recovered draft. */
   onRecover: (body: string) => void;
-  /** Reply boxes autosave + queue but skip the resume prompt (many share a thread). */
-  enableRecovery: boolean;
+  /** The composition this composer picked up after a sign-in: the same draft. */
+  restored: ParkedComposition | null;
 }): ContributionDraft {
-  const { storyId, threadId, contributionType, body, onRecover, enableRecovery } = args;
-  const draftId = useRef<string>(crypto.randomUUID());
+  const { storyId, body, onRecover, restored } = args;
+  const { threadId, contributionType, targetId } = args.target;
+  const draftId = useRef<string>(restored?.draftId ?? crypto.randomUUID());
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestBody = useRef(body);
   latestBody.current = body;
@@ -119,16 +133,18 @@ function useContributionDraft(args: {
       storyId,
       threadId,
       contributionType,
-      values: { body: latestBody.current },
+      values: {
+        body: latestBody.current,
+        ...(targetId !== null ? { target_id: targetId } : {}),
+      },
     }).catch(() => undefined);
-  }, [storyId, threadId, contributionType]);
+  }, [storyId, threadId, contributionType, targetId]);
 
-  // Recovery: on mount surface the newest NON-EMPTY saved draft for this thread
+  // Recovery: on mount surface the newest NON-EMPTY saved draft for this target
   // that isn't the one being composed now, so a comment lost to a reload can be
   // resumed. Draft I/O is best-effort — a missing/quota-blocked IndexedDB never
   // breaks composing.
   useEffect(() => {
-    if (!enableRecovery) return;
     let cancelled = false;
     void listDraftsForThread(threadId)
       .then((drafts) => {
@@ -137,6 +153,7 @@ function useContributionDraft(args: {
           (draft) =>
             draft.draftId !== draftId.current &&
             draft.contributionType === contributionType &&
+            (draft.values['target_id'] ?? null) === targetId &&
             (draft.values['body']?.trim().length ?? 0) > 0,
         );
         setRecoverable(prior ?? null);
@@ -145,7 +162,7 @@ function useContributionDraft(args: {
     return () => {
       cancelled = true;
     };
-  }, [enableRecovery, threadId, contributionType]);
+  }, [threadId, contributionType, targetId]);
 
   // Trailing-debounced autosave: an empty composer never writes; each pause
   // persists the latest (AES-GCM-encrypted) body.
@@ -287,6 +304,60 @@ function DraftRecoveryPrompt({
   );
 }
 
+/**
+ * The composition that waited while its author signed in, if this composer is
+ * the one it was written in.  It is taken off the shelf once the composer has
+ * mounted, and the composer is brought back into view, because the reader left
+ * from there and the page has loaded from the top since.
+ */
+function useRestoredComposition(target: CompositionTarget): {
+  restored: ParkedComposition | null;
+  formRef: React.RefObject<HTMLFormElement | null>;
+} {
+  const [restored] = useState(() => peekParked(target));
+  const formRef = useRef<HTMLFormElement | null>(null);
+  useEffect(() => {
+    if (restored === null) return;
+    releaseParked(restored);
+    // After the router's own scroll reset for the new page, which runs first.
+    const timer = setTimeout(() => {
+      formRef.current?.scrollIntoView?.({ block: 'center' });
+      formRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    }, RESTORE_SCROLL_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [restored]);
+  return { restored, formRef };
+}
+
+/**
+ * What a signed-out reader gets in place of the post button.  Pressing it sets
+ * the composition aside and returns to this page after the sign-in.
+ */
+function SignInToPost({
+  label,
+  onLeave,
+}: {
+  label: string;
+  /** Sets the composition aside. */
+  onLeave: () => void;
+}): React.ReactElement {
+  const navigate = useNavigate();
+  return (
+    <Button
+      type="button"
+      variant="primary"
+      onClick={() => {
+        onLeave();
+        // Read when pressed, not when rendered: a search param may have changed.
+        const { pathname, search } = window.location;
+        void navigate({ to: '/login', search: { redirect: `${pathname}${search}` } });
+      }}
+    >
+      {label}
+    </Button>
+  );
+}
+
 export function authorName(comment: CommentItemType): string {
   return comment.author_display_name ?? comment.author_handle ?? 'Deleted account';
 }
@@ -385,13 +456,7 @@ export function CommentHeader({
       <span className="text-ink-muted" aria-hidden>
         ·
       </span>
-      <time
-        dateTime={comment.created_at}
-        title={new Date(comment.created_at).toLocaleString()}
-        className="text-ink-muted"
-      >
-        {relativeTimeShort(comment.created_at)}
-      </time>
+      <RelativeTime iso={comment.created_at} className="text-ink-muted" />
       {typeTag ? (
         <span className={cn(badgeBase, 'border-line text-ink-muted')}>{typeTag}</span>
       ) : null}
@@ -483,16 +548,23 @@ export function CommentComposer({
    *  selector's reading/filter lens, so a member never accidentally posts as a
    *  lens they were only viewing. Shown here purely for transparency. Replies
    *  stay untagged. */
-  postingLens?: { id: string | null; name: string };
+  postingLens?: { id: string | null; name: string; roomId: string };
   /** Node rendered on the LEFT of the action row, opposing the Comment button —
    *  the conversation "view" (sort + reading-filter) selector (top-level only). */
   leadingAction?: ReactNode;
   parentContributionId?: string;
   onCancel?: () => void;
 }): React.ReactElement {
-  const [body, setBody] = useState('');
+  const signedOut = useAuthStore(selectIsSignedOut);
+  const target: CompositionTarget = {
+    threadId,
+    contributionType: 'comment',
+    targetId: parentContributionId ?? null,
+  };
+  const { restored, formRef } = useRestoredComposition(target);
+  const [body, setBody] = useState(restored?.body ?? '');
   const [queued, setQueued] = useState(false);
-  const [image, setImage] = useState<CommentImage | null>(null);
+  const [image, setImage] = useState<CommentImage | null>(restored?.image ?? null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   // Bumped when a comment is sent, so the image field starts over with the text.
@@ -519,16 +591,8 @@ export function CommentComposer({
   const postingLensId = isReply ? null : (postingLens?.id ?? null);
 
   // Draft autosave + offline queue (WS-C.2.2/2.3): a comment typed offline or
-  // lost to a reload survives. Reply boxes autosave + queue but skip the resume
-  // prompt (many replies share one thread).
-  const draft = useContributionDraft({
-    storyId,
-    threadId,
-    contributionType: 'comment',
-    body,
-    onRecover: setBody,
-    enableRecovery: !isReply,
-  });
+  // lost to a reload survives, and is offered back in the box it was typed in.
+  const draft = useContributionDraft({ storyId, target, body, onRecover: setBody, restored });
 
   const clear = (): void => {
     setBody('');
@@ -539,7 +603,7 @@ export function CommentComposer({
   };
 
   const submit = (): void => {
-    if (empty || uploading || mutation.isPending) return;
+    if (signedOut || empty || uploading || mutation.isPending) return;
     setQueued(false);
     setImageError(null);
     if (image === null) {
@@ -615,6 +679,7 @@ export function CommentComposer({
   const fieldId = parentContributionId ? `reply-${parentContributionId}` : 'comment-body';
   return (
     <form
+      ref={formRef}
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
@@ -624,7 +689,11 @@ export function CommentComposer({
     >
       {draft.recoverable !== null ? (
         <DraftRecoveryPrompt
-          label="You have an unsent comment draft. Resume or discard?"
+          label={
+            isReply
+              ? 'You have an unsent reply draft. Resume or discard?'
+              : 'You have an unsent comment draft. Resume or discard?'
+          }
           onResume={draft.resumeRecoverable}
           onDiscard={draft.discardRecoverable}
         />
@@ -683,12 +752,20 @@ export function CommentComposer({
             : `${derivedSources.length} sources linked in this comment.`}
         </p>
       ) : null}
-      {!isReply && postingLens ? (
+      {!isReply && !signedOut && postingLens ? (
         // WS-G.2.2 — transparency only: the lens this comment will post as is the
         // member's chosen membership lens, changed on the room page (never here).
         <p className="text-ink-muted text-xs">
           Posting as <strong className="font-medium text-ink">{postingLens.name}</strong>. Change
-          your lens on the room page.
+          your lens on the{' '}
+          <Link
+            to="/rooms/$roomId"
+            params={{ roomId: postingLens.roomId }}
+            className="text-primary-on-soft underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            room page
+          </Link>
+          .
         </p>
       ) : null}
       <div
@@ -712,19 +789,34 @@ export function CommentComposer({
               Cancel
             </Button>
           ) : null}
-          <Button
-            type="submit"
-            variant="primary"
-            loading={uploading || mutation.isPending}
-            disabled={empty}
-          >
-            {isReply ? 'Reply' : 'Comment'}
-          </Button>
+          {signedOut ? (
+            <SignInToPost
+              label={isReply ? 'Sign in to reply' : 'Sign in to comment'}
+              onLeave={() => {
+                if (!empty) parkComposition({ ...target, draftId: draft.draftId, body, image });
+              }}
+            />
+          ) : (
+            <Button
+              type="submit"
+              variant="primary"
+              loading={uploading || mutation.isPending}
+              disabled={empty}
+            >
+              {isReply ? 'Reply' : 'Comment'}
+            </Button>
+          )}
         </div>
       </div>
       {queued ? (
         <p role="status" className="text-sm text-ink-muted">
           Saved — this comment will post when you’re back online.
+        </p>
+      ) : signedOut && !empty ? (
+        // Shown while there is something to lose, and in place of the post error
+        // when the session ran out under the reader.
+        <p role="status" className="text-sm text-ink-muted">
+          Only members can post. Your {isReply ? 'reply' : 'comment'} is kept while you sign in.
         </p>
       ) : mutation.isError ? (
         <p role="alert" className="text-sm text-error-on-soft">
@@ -756,7 +848,14 @@ export function CorrectionComposer({
   onOpened: (debateId: string) => void;
   onCancel: () => void;
 }): React.ReactElement {
-  const [body, setBody] = useState('');
+  const signedOut = useAuthStore(selectIsSignedOut);
+  const composition: CompositionTarget = {
+    threadId,
+    contributionType: 'correction',
+    targetId: 'commentId' in target ? target.commentId : null,
+  };
+  const { restored, formRef } = useRestoredComposition(composition);
+  const [body, setBody] = useState(restored?.body ?? '');
   const [error, setError] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
   const mutation = useCreateCommentMutation(storyId);
@@ -783,15 +882,14 @@ export function CorrectionComposer({
   // lost to a reload survives rather than being silently dropped.
   const draft = useContributionDraft({
     storyId,
-    threadId,
-    contributionType: 'correction',
+    target: composition,
     body,
     onRecover: setBody,
-    enableRecovery: true,
+    restored,
   });
 
   const submit = (): void => {
-    if (trimmed.length === 0 || mutation.isPending) return;
+    if (signedOut || trimmed.length === 0 || mutation.isPending) return;
     if (!hasSource) {
       setError('A correction must cite at least one source — link the key phrase to its evidence.');
       return;
@@ -850,6 +948,7 @@ export function CorrectionComposer({
 
   return (
     <form
+      ref={formRef}
       className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
@@ -909,18 +1008,33 @@ export function CorrectionComposer({
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          loading={mutation.isPending}
-          disabled={trimmed.length === 0 || !hasSource || policyBlocked}
-        >
-          Open debate
-        </Button>
+        {signedOut ? (
+          <SignInToPost
+            label="Sign in to open a debate"
+            onLeave={() => {
+              if (trimmed.length > 0) {
+                parkComposition({ ...composition, draftId: draft.draftId, body, image: null });
+              }
+            }}
+          />
+        ) : (
+          <Button
+            type="submit"
+            variant="primary"
+            loading={mutation.isPending}
+            disabled={trimmed.length === 0 || !hasSource || policyBlocked}
+          >
+            Open debate
+          </Button>
+        )}
       </div>
       {queued ? (
         <p role="status" className="text-sm text-ink-muted">
           Saved — this correction will open its debate when you’re back online.
+        </p>
+      ) : signedOut && trimmed.length > 0 ? (
+        <p role="status" className="text-sm text-ink-muted">
+          Only members can open a debate. Your correction is kept while you sign in.
         </p>
       ) : mutation.isError ? (
         <p role="alert" className="text-sm text-error-on-soft">

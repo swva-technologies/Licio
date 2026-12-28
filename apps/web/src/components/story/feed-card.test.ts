@@ -42,3 +42,14 @@ it('carries the content warnings, and leaves the field out when there are none',
   ]);
   expect(feedItemToCard(base).contentWarnings).toBeUndefined();
 });
+
+it('carries the room and the date, and no estimate for a story of unknown length', () => {
+  const placed = { room_name: 'Riverside', posted_at: '2026-06-09T13:00:00.000Z' };
+  expect(feedItemToCard({ ...base, ...placed }).story).toMatchObject({
+    roomName: placed.room_name,
+    postedAt: placed.posted_at,
+    readingMinutes: 4,
+  });
+  const unknown = feedItemToCard({ ...base, reading_minutes: 0 }).story;
+  expect(Object.keys(unknown).sort()).toEqual(['id', 'source', 'title']);
+});

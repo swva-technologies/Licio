@@ -8,6 +8,7 @@ import type { ChallengeStanding } from '@licio/shared';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '../../lib/api.js';
+import { signInMember } from '../../test/session.js';
 
 const mocks = vi.hoisted(() => ({
   saveDraft: vi.fn(),
@@ -88,6 +89,7 @@ function renderComposer() {
 }
 
 beforeEach(() => {
+  signInMember();
   mocks.saveDraft.mockResolvedValue(undefined);
   mocks.deleteDraft.mockResolvedValue(undefined);
   mocks.listDraftsForThread.mockResolvedValue([]);

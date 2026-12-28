@@ -9,7 +9,7 @@
 // via each comment's "Continue this thread" / "Show all replies" link.  More
 // TOP-LEVEL comments load in place ("Load more comments") — there is no separate
 // "show more" jump that duplicated the per-thread continuation.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCommentStream } from '../../lib/comment-stream.js';
 import {
   useRoomQuery,
@@ -33,6 +33,7 @@ import {
   viewLabel,
 } from './CommentViewSelector.js';
 import { byParticipationDesc } from './comment-participation.js';
+import { noteCommentView, parkedCommentView } from './parked-composition.js';
 
 export interface CommentSectionProps {
   storyId: string;
@@ -56,7 +57,8 @@ export function CommentSection({
   // join / via the room's lens button), never this filter. `newest`/`oldest` are
   // server-ordered across the whole thread; the participation sort and lens filter
   // are client-side over the loaded top page (this section is a preview).
-  const [view, setView] = useState<CommentViewMode>('oldest');
+  const [view, setView] = useState<CommentViewMode>(() => parkedCommentView(threadId) ?? 'oldest');
+  useEffect(() => noteCommentView(threadId, view), [threadId, view]);
   const [selectorOpen, setSelectorOpen] = useState(false);
   const order: 'newest' | 'oldest' = view === 'newest' ? 'newest' : 'oldest';
 
@@ -93,9 +95,10 @@ export function CommentSection({
   // comment written here joins. Shown to the composer for transparency; changed
   // ONLY on the room page, never here. Offered only when the room has lenses.
   const postingLens =
-    roomLenses.length > 0
+    room.data !== undefined && roomLenses.length > 0
       ? {
-          id: room.data?.my_lens_id ?? null,
+          roomId: room.data.room_id,
+          id: room.data.my_lens_id ?? null,
           name: lensDisplayName(room.data?.my_lens_id ?? null, roomLenses),
         }
       : null;
