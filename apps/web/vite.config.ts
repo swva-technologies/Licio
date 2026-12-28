@@ -55,6 +55,25 @@ function getHttpsConfig(): { key: Buffer; cert: Buffer } | undefined {
 const API_PROXY_TARGET =
   process.env['DEV_HTTPS'] === 'true' ? 'https://localhost:3001' : 'http://localhost:3001';
 
+/** The saved copies of API answers.  Both routes that fill it use one set of rules. */
+const API_CACHE = {
+  cacheName: 'licio-api',
+  expiration: { maxEntries: 200, maxAgeSeconds: 86_400 },
+  // Cache ONLY same-origin 200s. Status 0 IS the opaque cross-origin
+  // response — including it would cache poisoned/opaque bodies, the
+  // exact opposite of the poisoning defense this line is meant to be.
+  cacheableResponse: { statuses: [200] },
+  plugins: [
+    {
+      // Workbox does not read `Cache-Control`.  An answer the server marks
+      // `no-store` (a private room's media, a data export) is never kept.  This
+      // function is copied into the worker as text, so it can use nothing outside it.
+      cacheWillUpdate: async ({ response }: { response: Response }) =>
+        /\bno-store\b/i.test(response.headers.get('cache-control') ?? '') ? null : response,
+    },
+  ],
+};
+
 export default defineConfig({
   base: '/',
   plugins: [
@@ -107,6 +126,17 @@ export default defineConfig({
         importScripts: ['sw-push.js'],
         runtimeCaching: [
           {
+            // The feed alone also gives up on a server that accepts the request and
+            // never answers: after 5 s the reader gets the saved copy, if there is
+            // one, and a late answer still replaces it for next time.  Only the feed,
+            // because elsewhere an old answer after a slow write would hide what the
+            // reader just did (their comment, a changed setting, a kill switch).
+            urlPattern: ({ url }: { url: URL }) => url.pathname === '/v1/feed',
+            handler: 'NetworkFirst',
+            method: 'GET',
+            options: { ...API_CACHE, networkTimeoutSeconds: 5 },
+          },
+          {
             // API GETs: fresh when online, cached fallback offline. Mutations are
             // GET-only here, so POST/PUT/PATCH/DELETE are never cached.
             //
@@ -141,7 +171,12 @@ export default defineConfig({
             //     mutation fetches a fresh one). A NetworkFirst fallback would
             //     replay a consumed token, silently 403-ing the next mutation;
             //     a security token has no business in a durable cache anyway.
-            urlPattern: ({ url }: { url: URL }) =>
+            //   • live streams (`Accept: text/event-stream`, which every EventSource
+            //     sends): the cache keeps a second copy of the response, and that
+            //     copy goes on reading after the page has closed its own, so the
+            //     server would hold a stream open for every story ever visited.
+            urlPattern: ({ request, url }: { request: Request; url: URL }) =>
+              request.headers.get('accept') !== 'text/event-stream' &&
               (url.pathname.startsWith('/v1') || url.pathname.startsWith('/api')) &&
               !url.pathname.startsWith('/v1/auth/') &&
               !url.pathname.startsWith('/v1/moderation') &&
@@ -151,14 +186,7 @@ export default defineConfig({
               !url.pathname.includes('/admin'),
             handler: 'NetworkFirst',
             method: 'GET',
-            options: {
-              cacheName: 'licio-api',
-              expiration: { maxEntries: 200, maxAgeSeconds: 86_400 },
-              // Cache ONLY same-origin 200s. Status 0 IS the opaque cross-origin
-              // response — including it would cache poisoned/opaque bodies, the
-              // exact opposite of the poisoning defense this line is meant to be.
-              cacheableResponse: { statuses: [200] },
-            },
+            options: API_CACHE,
           },
           {
             urlPattern: ({ request }: { request: Request }) => request.destination === 'image',

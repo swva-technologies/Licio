@@ -333,10 +333,14 @@ vite-plugin-pwa (Workbox 7, `generateSW`) with the full strategy table:
 | Request class | Strategy | Cache | Limits |
 |---|---|---|---|
 | App shell / JS / CSS / icons | precache (cache-first) | `licio-precache-<rev>` | revision-managed |
-| API GET (`/v1`, `/api`) | Network First, cache fallback | `licio-api` | 200 entries, 1d, no opaque |
+| API GET (`/v1`, `/api`) | Network First, cache fallback | `licio-api` | 200 entries, 1d, no opaque, no `no-store` answers, no live streams; the feed falls back after 5 s |
 | Images | Stale-While-Revalidate | `licio-img` | 100 entries, 7d |
 | Fonts | Cache First | `licio-font` | 10 entries, 30d |
 | Navigations | app-shell fallback (`/index.html`) | — | `/api`+`/v1` denylisted |
+
+Live streams (`Accept: text/event-stream`) bypass the worker: a cached copy would
+keep the server's stream open after the reader leaves. `e2e/worker-cache.bff.spec.ts`
+covers this and the other two API rules in a real browser.
 
 Mutations are never cached. `cacheId: 'licio'` prefixes every cache (partitioning,
 §25.2). The custom worker code is loaded via **same-origin** `importScripts`
