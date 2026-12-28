@@ -28,6 +28,7 @@ import { useState } from 'react';
 import { useT } from '../../i18n/I18nProvider.js';
 import { ApiClientError } from '../../lib/api.js';
 import { verifyTotp } from '../../lib/auth-api.js';
+import { cn } from '../../lib/cn.js';
 import { saveBlob } from '../../lib/privacy-api.js';
 import { staffDelistPrivateRoom } from '../../lib/private-rooms-api.js';
 import { queryKeys } from '../../lib/query-keys.js';
@@ -60,6 +61,7 @@ import { Button } from '../ui/Button/index.js';
 import { Dialog } from '../ui/Dialog/index.js';
 import { ErrorState } from '../ui/ErrorState/index.js';
 import { Input } from '../ui/Input/index.js';
+import { ScrollArea } from '../ui/ScrollArea/index.js';
 import { Select } from '../ui/Select/index.js';
 import { Tabs } from '../ui/Tabs/index.js';
 import { TextArea } from '../ui/TextArea/index.js';
@@ -160,6 +162,28 @@ function isMfaEnrollmentRequired(error: unknown): boolean {
  *  signs in again, so it must never render as a transient error. */
 function isUnauthenticated(error: unknown): boolean {
   return error instanceof ApiClientError && error.status === 401;
+}
+
+/** Reported text as it was written, in a region a keyboard can scroll: a long line
+ *  does not wrap, so without focus the end of it is out of reach (WCAG 2.1.1). */
+function QuotedText({
+  label,
+  body,
+  className,
+}: {
+  label: string;
+  body: string;
+  className?: string;
+}): React.ReactElement {
+  return (
+    <ScrollArea
+      label={label}
+      orientation="horizontal"
+      className={cn('rounded bg-surface p-2', className)}
+    >
+      <pre>{body}</pre>
+    </ScrollArea>
+  );
 }
 
 /**
@@ -876,9 +900,11 @@ function CaseReviewDialog({
                   a story-level report (reported_contribution_id null) is not in
                   thread_context, so without this the steward never sees it. */}
               {data.snapshot_body ? (
-                <pre className="mt-1 overflow-auto rounded bg-surface p-2 text-xs">
-                  {data.snapshot_body}
-                </pre>
+                <QuotedText
+                  label={t('console.reportedText', 'Text as reported')}
+                  body={data.snapshot_body}
+                  className="mt-1 text-xs"
+                />
               ) : null}
               {data.thread_context.length > 0 ? (
                 <ul className="mt-1 flex flex-col gap-1">
@@ -1017,12 +1043,15 @@ function CaseReviewDialog({
                 {t('console.editedAfter', 'Edited after the report')}
               </h3>
               <div className="mt-1 grid grid-cols-2 gap-2">
-                <pre className="overflow-auto rounded bg-surface p-2 line-through">
-                  {data.side_by_side.original_body}
-                </pre>
-                <pre className="overflow-auto rounded bg-surface p-2">
-                  {data.side_by_side.current_body}
-                </pre>
+                <QuotedText
+                  label={t('console.reportedText', 'Text as reported')}
+                  body={data.side_by_side.original_body}
+                  className="line-through"
+                />
+                <QuotedText
+                  label={t('console.currentText', 'Text now')}
+                  body={data.side_by_side.current_body}
+                />
               </div>
             </section>
           ) : null}
@@ -1607,9 +1636,11 @@ function AppealReviewDialog({
               <h3 className="text-xs font-semibold uppercase text-ink-muted">
                 {t('console.reportedContent', 'Reported content')}
               </h3>
-              <pre className="overflow-auto rounded bg-surface p-2 text-xs">
-                {data.snapshot_body}
-              </pre>
+              <QuotedText
+                label={t('console.reportedText', 'Text as reported')}
+                body={data.snapshot_body}
+                className="text-xs"
+              />
             </section>
           ) : null}
 
@@ -1619,12 +1650,15 @@ function AppealReviewDialog({
                 {t('console.editedAfter', 'Edited after the report')}
               </h3>
               <div className="mt-1 grid grid-cols-2 gap-2">
-                <pre className="overflow-auto rounded bg-surface p-2 line-through">
-                  {data.side_by_side.original_body}
-                </pre>
-                <pre className="overflow-auto rounded bg-surface p-2">
-                  {data.side_by_side.current_body}
-                </pre>
+                <QuotedText
+                  label={t('console.reportedText', 'Text as reported')}
+                  body={data.side_by_side.original_body}
+                  className="line-through"
+                />
+                <QuotedText
+                  label={t('console.currentText', 'Text now')}
+                  body={data.side_by_side.current_body}
+                />
               </div>
             </section>
           ) : null}

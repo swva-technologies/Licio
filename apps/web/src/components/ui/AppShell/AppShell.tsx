@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '../../../lib/cn.js';
 import { SkipToContent } from '../../a11y/index.js';
+import { SafeArea } from '../SafeArea/index.js';
 
 export interface AppShellProps {
   /** Primary navigation (the BottomNav) — the page's single <nav>. */
@@ -19,7 +20,9 @@ export interface AppShellProps {
  * Root layout (WS-B.1.5). Semantic landmarks (header/main/nav/footer), a
  * skip-to-content link as the first focusable element, and a thumb-zone bottom
  * nav on mobile that becomes a side rail at lg+. The `<main>` carries
- * `tabindex=-1` so the SPA focus manager (WS-B.1.6) can land focus on it.
+ * `tabindex=-1` so the SPA focus manager (WS-B.1.6) can land focus on it. The page
+ * is drawn edge to edge (`viewport-fit=cover`), so the shell keeps its content clear
+ * of a notch at either side; the bars at the top and bottom keep their own.
  */
 export function AppShell({
   nav,
@@ -29,7 +32,10 @@ export function AppShell({
   className,
 }: AppShellProps): React.ReactElement {
   return (
-    <div className={cn('flex min-h-dvh flex-col lg:flex-row', className)}>
+    <SafeArea
+      sides={['left', 'right']}
+      className={cn('flex min-h-dvh flex-col lg:flex-row', className)}
+    >
       <SkipToContent />
       {/* Side rail first on desktop; the nav positions itself fixed-bottom on mobile. */}
       <div className="contents lg:order-first">{nav}</div>
@@ -47,6 +53,6 @@ export function AppShell({
           <footer className="hidden border-t border-line bg-canvas lg:block">{footer}</footer>
         ) : null}
       </div>
-    </div>
+    </SafeArea>
   );
 }
