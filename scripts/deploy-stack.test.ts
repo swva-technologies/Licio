@@ -45,6 +45,15 @@ describe('the production stack', () => {
       expect(production.services[name]?.networks).toEqual(['data']);
     }
     expect(production.services['web']?.networks).toEqual(['edge']);
+    // Certificates are issued through 80 and 443, so those stay the defaults.
+    const defaults = production.services['web']?.ports?.map((p) =>
+      /:-(\d+)\}:(.+)$/.exec(p)?.slice(1),
+    );
+    expect(defaults).toEqual([
+      ['80', '80'],
+      ['443', '443'],
+      ['443', '443/udp'],
+    ]);
   });
 
   it('gives no service a privilege it does not name', () => {

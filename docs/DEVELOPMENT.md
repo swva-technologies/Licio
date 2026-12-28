@@ -2509,6 +2509,8 @@ away for some seconds while the API restarts.
   `ALLOW_INSECURE_NULL_MAILER=true` in `deploy/api.env`. The certificate is then
   a private one, so the check needs `CURL_OPTS=--insecure`. CI's **Production
   Stack** job does this on empty volumes, then again on the volumes it left.
+  If the machine already uses port 80 or 443, set `HTTP_PORT` and `HTTPS_PORT` in
+  `deploy/.env`, and give the check the port too (`https://localhost:18443`).
 - **The site address is built into the web image**, because wallet sign-in
   checks it. A new domain needs a new build, which the third command does.
 - **`docker compose down -v` deletes all data.** Without `-v` the volumes stay.
