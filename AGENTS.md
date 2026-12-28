@@ -287,9 +287,11 @@ licio/
 │                              dangerous-code-patterns.ts is the SSOT for the eval /
 │                              Function-constructor / string-timer sinks every code-scan
 │                              gate shares
+├── deploy/                 -- the production stack: images, Compose file, web server
+│                               (docs/DEVELOPMENT.md §17.11)
 ├── docs/                   -- SPEC.md, OFFLINE_SPEC.md, PRIVATE_SPEC.md, planning/
 │                               (00-index.md), per-workstream + policy references
-└── .github/workflows/      -- ci.yml (10 jobs), codeql.yml, advisories.yml
+└── .github/workflows/      -- ci.yml (11 jobs), codeql.yml, advisories.yml
                             (weekly advisory audit of main; dependabot
                             RAISES update PRs but never auto-merges them),
                             webrtc.yml (weekly repeated real-WebRTC specs)
@@ -501,6 +503,10 @@ write for a file the foreground agent may also touch.
   write is itself best-effort.  `check:audited-writes` enforces this for route
   handlers.
 
+- **Durable stores go in through `installStores`** (`apps/api/src/lib/install-stores.ts`),
+  never `Object.assign`, which checks nothing: a store named `config` once replaced
+  a `config()` function, and the production server crashed on every start.
+
 - **Pino is the ONLY server logging path.**  Redaction is worth exactly
   as much as the share of output that passes through it, so a `console.*`
   write — or a LIBRARY that logs on its behalf — is a hole in it, not a
@@ -621,11 +627,12 @@ write code here.
 
 Working rules that follow from it:
 
-- **CSP: ONE definition, three delivery points.**  The directives live in
+- **CSP: ONE definition, four delivery points.**  The directives live in
   `packages/shared/src/security/csp.ts` and nowhere else.  They reach the
-  browser three ways — the `apps/api` response header, the `vite preview`
-  header, and a `<meta http-equiv>` — and all three derive from that module:
-  the two TypeScript consumers import it (the Vite config by RELATIVE path;
+  browser four ways — the `apps/api` response header, the `vite preview`
+  header, the production web server's header (`scripts/generate-edge-headers.ts`),
+  and a `<meta http-equiv>` — and all four derive from that module:
+  the TypeScript consumers import it (the Vite config by RELATIVE path;
   a bare `@licio/shared` specifier is externalised by Vite's config loader,
   which then cannot resolve the package's `.js`-suffixed TS source), and
   `apps/web/index.html` carries NO policy — the `licio:inject-csp-meta`
@@ -975,10 +982,10 @@ preview; `playwright.bff.config.ts` (`pnpm --filter web test:e2e:bff`,
 `*.bff.spec.ts`) is the BFF-in-the-loop harness driving REAL authenticated
 flows against the in-memory `e2e-server`.  Both run in CI.
 
-**CI.**  `.github/workflows/ci.yml` runs 10 jobs on every PR (lint/format +
+**CI.**  `.github/workflows/ci.yml` runs 11 jobs on every PR (lint/format +
 static gates, type check, lockfile, dep budget, test & coverage incl.
-`check:neutrality` + `check:lcap-scheduler`, build & size, E2E, security
-audit, native courier APK, Knomosis contract).  CodeQL (`codeql.yml`) runs
+`check:neutrality` + `check:lcap-scheduler`, build & size, production stack,
+E2E, security audit, native courier APK, Knomosis contract).  CodeQL (`codeql.yml`) runs
 `security-extended` on push to main, PRs, and weekly.  `advisories.yml` runs the advisory gate
 against `main` every Monday, because an advisory can be published against an
 unchanged lockfile; the triage routine is in `docs/DEVELOPMENT.md` §12.

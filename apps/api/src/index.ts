@@ -259,6 +259,8 @@ import {
 import { DrizzlePushStateStore } from './lib/drizzle-push-store.js';
 import { DrizzleReplyNotificationStore } from './lib/drizzle-reply-notification-store.js';
 import { DrizzleUserSettingsStore } from './lib/drizzle-settings-store.js';
+import { createShutdownHandler } from './lib/graceful-shutdown.js';
+import { installStores } from './lib/install-stores.js';
 import { describeListenFailure, systemErrorCode } from './lib/listen-diagnostics.js';
 import { createLogger } from './lib/logger.js';
 import { assertProductionParity } from './lib/parity-guard.js';
@@ -1453,11 +1455,11 @@ if (db) {
   // `check:prod-parity` did not catch it either: an in-memory adapter DOES have
   // a production counterpart here, it just was not reachable.
   //
-  // `Object.assign` over the factory's own return type makes the list
+  // `installStores` over the factory's own return type makes the list
   // exhaustive by construction — the next store is installed by existing
   // (`satisfies` on the factory's side keeps the shapes compatible), and
   // `ai-governance-stores.test.ts` asserts every key actually arrives.
-  Object.assign(aiGovernanceServices, aiStores);
+  installStores(aiGovernanceServices, aiStores);
   // The prohibited-use guard captured the in-memory blocked store at container
   // construction — REBUILD it over the durable store, or its audit rows would
   // keep flowing to the discarded in-memory adapter.
@@ -1667,7 +1669,7 @@ const complianceServices = createInMemoryComplianceServices({
   alert: (event, meta) => logger.error(meta, `ALERT ${event}`),
 });
 if (db) {
-  Object.assign(complianceServices, createDrizzleComplianceStores(db));
+  installStores(complianceServices, createDrizzleComplianceStores(db));
 }
 if (env.REDIS_URL !== undefined && sharedRedis) {
   const IORedis = (await import('ioredis')).default;
@@ -2222,7 +2224,7 @@ const treasuryServices = createInMemoryTreasuryServices({
   registrar: loadRegistrar(env, knomosisServices.gateway),
 });
 if (db) {
-  Object.assign(treasuryServices, createDrizzleTreasuryStores(db));
+  installStores(treasuryServices, createDrizzleTreasuryStores(db));
 }
 if (alertVapidConfig !== null) {
   treasuryServices.notifyUser = async (userId) => {
@@ -2670,3 +2672,13 @@ server.on('error', (error: Error) => {
   logger.flush();
   setTimeout(() => process.exit(1), FATAL_FLUSH_MS);
 });
+
+/** Shorter than the 30 s the production stack waits before it kills the API. */
+const SHUTDOWN_GRACE_MS = 20_000;
+const shutDown = createShutdownHandler(server, {
+  graceMs: SHUTDOWN_GRACE_MS,
+  exit: (code) => process.exit(code),
+  log: (event, meta) => logger.info(meta, event),
+});
+process.once('SIGTERM', shutDown);
+process.once('SIGINT', shutDown);

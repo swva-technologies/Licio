@@ -142,7 +142,7 @@ followed on 2026-12-26, when Licio became adults-only.
 | CL-83 | Every page an end-to-end test loads is checked for accessibility | README: Platform foundations | Gate | `apps/web/e2e/accessible-test.spec.ts`, `scripts/e2e-accessibility.test.ts` |
 | CL-84 | `pnpm dev` runs the whole product with no setup | README: Quick start | Gate | `packages/shared/src/__tests__/env.test.ts`, `apps/api/src/__tests__/demo-seed-showcase.test.ts` |
 | CL-85 | A half-configured production server refuses to start | README: Durable local services; README: Architecture | Gate | `check:prod-parity`, `apps/api/src/__tests__/parity-guard.test.ts` |
-| CL-86 | The platform underneath is complete and hardened | README: Platform foundations | Debt | OB.1; DEC-007. There is no production image, runbook or monitoring, and SR.1 is the first outside test |
+| CL-86 | The platform underneath is complete and hardened | README: Platform foundations | Debt | OB.1; DEC-007. The production stack starts in CI, but nothing is deployed, there is no monitoring or tested backup, and SR.1 is the first outside test |
 | CL-87 | The packages keep to their stated boundaries and dependency budgets | README: Workspace map | Gate | `check:workspace-deps`, `check:deps` |
 | CL-88 | Every gate runs on every pull request, and each can fail | README: Doctrine enforcement | Gate | `scripts/gate-fixtures.test.ts`, `.github/workflows/ci.yml` |
 | CL-89 | The source is open under the AGPL, and dependency licences are checked | README: Licensing and security; SPEC §2.4 | Gate | `scripts/generate-sbom.ts`, run by `.github/workflows/ci.yml` |

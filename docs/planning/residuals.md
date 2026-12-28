@@ -6,8 +6,8 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 12 | 5 | 28 |
-| partial | 0 | 0 | 2 | 1 | 3 |
+| open | 2 | 8 | 12 | 5 | 27 |
+| partial | 0 | 1 | 2 | 1 | 4 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
 | closed | 0 | 15 | 45 | 54 | 114 |
 
@@ -21,7 +21,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-043 | high | PF.4 | /v1/threads directory scan: three uncached queries per scanned thread, up to 15,000 per page request. *Three reads per scanned thread, one thread at a time, up to 25 batches of 200.* | `apps/api/src/routes/forum.ts` |
 | DEC-004 | high | AT.4 | Privacy is coarsening only: the server holds identified, per-story aggregates | `packages/shared/src/schemas/attention.ts` |
 | DEC-005 | high | AB.1 | One client that solves 120 cheap puzzles a minute can deny registration to everyone. *Narrowed on 2026-12-26. Any request used to spend the budget, so junk was enough. Now only a solved puzzle does, at about 20,000 hashes each. AB.1 replaces the fixed budget with a cost that scales.* | `apps/api/src/routes/auth-register.ts` |
-| DEC-007 | high | OB.1 | No deployment artefacts: no application image, infrastructure definition, runbook, metrics or tracing. *The Compose file covers development services only.* | `docker-compose.yml` |
 | DEC-008 | high | PF.2 | Feed serving does not scale as written, and the schedulers run in the API process. *PF.6 owns the schedulers.* | `apps/api/src/ranking/retrievers.ts` |
 | EXT-001 | high | KI.6 | Wallet, treasury and room-vote actions have only ever settled on a local Knomosis ledger. *CI already runs the client against the real gateway in demo mode. No testnet deployment exists to run against.* **Waits for Knomosis M4.** Closes when: Knomosis unit OP.4 publishes the Sepolia manifest, `pin.config.json` holds its real hashes, and the Knomosis contract suite passes against that deployment. | `apps/api/src/knomosis/pin.config.json`, `CLAUDE.md`, `README.md`, `docs/knomosis/README.md` |
 | EXT-002 | high | TM.2 | The limits on what a room's AI may do with a treasury are checked by Licio alone, and no ledger law enforces them. *Today the AI can only draft a payout, which the members vote on. Spending within a voted budget needs the ledger to hold the limits. The spending and trading laws are in no Knomosis plan yet. TM.0 writes the scope note that puts them there.* **Waits for Knomosis M4.** Closes when: The ledger refuses an agent payment over the voted cap and a trade outside the voted bands, with Licio's own checks switched off. | `apps/api/src/treasury/payout-limits.ts`, `CLAUDE.md`, `README.md`, `docs/governance/README.md` |
@@ -33,7 +32,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-011 | medium | OB.2 | Migrations cannot be regenerated from the schema | `CLAUDE.md` |
 | DEC-012 | medium | GV.6 | No identity-verification or compliance provider is configured, so governance eligibility has no real check | `CLAUDE.md` |
 | CLM-001 | medium | CR.6 | SPEC §5.3 credits a question that draws a sourced answer and a comment that closes a gap between communities, and neither outcome is recorded. *A comment scores as an explanation or as low in information, and a correction as a correction. A weight for bridge comments exists, and nothing emits one. The bridge credit rests on SCOI, so it waits for XP.4 to validate SCOI. Weights by kind of comment were withdrawn on 2026-12-25.* | `apps/api/src/forum/contributions.ts` |
-| CLM-002 | medium | CR.6 | The context-coherence weight holds 10 to 15% of the PWAtt score and has no input. *Every story loses the same share, so the order is unaffected. It closes when a context-coherence measure feeds the weight in served scoring, before the XP.3 arms run, so that the arms test the formula SPEC §5.4 states.* | `packages/invariants/src/pwatt/profiles.ts` |
+| CLM-002 | medium | CR.6 | The context-coherence weight holds 10 to 15% of the PWAtt score and has no input. *Every story loses the same share, so the order is unaffected. It closes when a context-coherence measure feeds the weight in served scoring, before the XP.3 comparison starts, so that it tests the formula SPEC §5.4 states.* | `packages/invariants/src/pwatt/profiles.ts` |
 | CLM-004 | medium | CR.6 | SPEC §5.3 conditions a report's weight on its reporter's reputation, and no reporter record exists. *The coordination half is built. A wave of reports from new accounts delays enforcement. The other half needs the outcomes of real cases, so it follows the beta.* | `docs/SPEC.md`, `apps/api/src/moderation/config.ts` |
 | CLM-005 | medium | LR.3 | SPEC §5.4 promises readers an explanation of why a story ranks where it does, and none is shown. *The line on the card was removed as a product decision. The Digital Services Act's rules on recommender transparency bear on what replaces it.* | `packages/shared/src/schemas/feed.ts` |
 | CLM-007 | medium | XP.4 | The README and SPEC §1 say the invariants bound the feed, and only MERI does. *The rest are computed and logged. Each is promoted on evidence or demoted to a diagnostic by L3.* | `apps/api/src/lib/demo-seed.ts`, `CLAUDE.md` |
@@ -48,6 +47,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Id | Severity | Owner | Finding | Evidence |
 |---|---|---|---|---|
+| DEC-007 | high | OB.1 | Nothing is deployed, and the schedulers have no process of their own to deploy. *The images and the stack exist, and CI starts them. Open: the worker's service (after PF.6), metrics and tracing (OB.3), rehearsed backups (OB.4), the operating runbook (OB.5) and the server's definition (OB.6).* | `deploy/compose.yml`, `apps/api/src/index.ts` |
 | JUL-048 | medium | PF.2 | Five identical `stories.listRecent()` scans per feed serve, each transferring the generated tsvector column. *One read per serve now. The read still selects the generated tsvector column.* | `apps/api/src/ranking/retrievers.ts`, `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
 | DEC-009 | medium | WS-S | WS-S was launch-blocking with open metadata leaks, and WS-R had two open authorisation bugs. *WS-S left the launch bar and both WS-R bugs are fixed. The metadata mitigations stay unwired.* | `CLAUDE.md`, `packages/lcap/src/__tests__/records.test.ts` |
 | JUL-053 | low | PF.5 | /rooms/:roomId/join-requests: unbounded SELECT plus one user lookup per pending request. *Handle lookups are batched. The queue read itself has no limit.* | `apps/api/src/__tests__/rooms.test.ts`, `apps/api/src/forum/drizzle-forum-stores.ts` |

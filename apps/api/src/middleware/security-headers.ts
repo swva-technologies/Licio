@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { contentSecurityPolicyHeader } from '@licio/shared';
+import { CSP_REPORT_PATH, HSTS_HEADER, SECURITY_HEADERS } from '@licio/shared';
 import type { MiddlewareHandler } from 'hono';
 import { getCanonicalAppOrigin } from './cors.js';
-
-// The directives themselves live in `@licio/shared` (`security/csp.ts`), because
-// the SAME policy must also reach the `vite preview` header and the `<meta>` the
-// web build injects for the native courier WebView — and three hand-copied lists
-// meant tightening this one silently left the courier on the weakest policy.
-const CSP = contentSecurityPolicyHeader();
-
-const REPORT_PATH = '/api/security/csp-report';
-const REPORTING_ENDPOINTS = `csp-endpoint="${REPORT_PATH}"`;
 
 /**
  * The legacy v0 Reporting API (`Report-To`) is the ONE header here that rejects a
@@ -43,7 +34,7 @@ function reportToHeader(): string | null {
       header: JSON.stringify({
         group: 'csp-endpoint',
         max_age: 86400,
-        endpoints: [{ url: `${origin}${REPORT_PATH}` }],
+        endpoints: [{ url: `${origin}${CSP_REPORT_PATH}` }],
       }),
     };
   }
@@ -54,19 +45,9 @@ export function securityHeadersMiddleware(): MiddlewareHandler {
   return async (c, next) => {
     await next();
 
-    c.res.headers.set('Content-Security-Policy', CSP);
-    c.res.headers.set('Reporting-Endpoints', REPORTING_ENDPOINTS);
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) c.res.headers.set(name, value);
+    c.res.headers.set('Strict-Transport-Security', HSTS_HEADER);
     const reportTo = reportToHeader();
     if (reportTo !== null) c.res.headers.set('Report-To', reportTo);
-    c.res.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
-    c.res.headers.set('X-Content-Type-Options', 'nosniff');
-    c.res.headers.set('X-Frame-Options', 'SAMEORIGIN');
-    c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-    c.res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-    c.res.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
-    c.res.headers.set(
-      'Permissions-Policy',
-      'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), serial=(), midi=()',
-    );
   };
 }

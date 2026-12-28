@@ -1540,7 +1540,7 @@ violation still blocks the merge.
 ### What CI enforces
 
 The CI pipeline ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-runs ten jobs on every PR: **Lint & Format** (Biome, `lint:security`, and the
+runs eleven jobs on every PR: **Lint & Format** (Biome, `lint:security`, and the
 doctrine scans including `check:no-applause` / `check:no-raw-egress` /
 `check:prod-parity` — the dev↔prod parity gate: every in-memory adapter needs
 a boot-wired production counterpart, every env key must be schema-validated or
@@ -1551,7 +1551,8 @@ the private-P2P and update-channel gates), **Type Check** (`typecheck:ci`),
 **Lockfile Integrity**, **Dependency Budget**, **Test & Coverage** (with live
 Postgres/Redis service containers so the gated suites run, plus the named
 neutrality gate), **Build & Size Check** (production build, bundle-size gate,
-and the signed update-manifest verification), **E2E Tests** (the frontend-only
+and the signed update-manifest verification), **Production Stack** (builds the
+images of 17.11 and starts the whole stack twice), **E2E Tests** (the frontend-only
 and BFF-in-the-loop Playwright suites), **Security Audit** (dependency audit,
 SBOM, workspace-boundary and build-output validation — including the service
 worker scan — AGPL header scan, secret scan, install-script detection),
@@ -2040,12 +2041,12 @@ markers are inert prose:
 Everything before this section runs Licio on a development machine. This
 section is the operator-facing counterpart: what a production deployment
 consists of, what it requires, and the order to stand it up. It documents the
-**current state of the repo**: Licio ships as a plain Node API service plus a
-static PWA bundle — there is no Dockerfile, Kubernetes manifest, or
-process-manager config in the repository, so process supervision, TLS
-termination, and static hosting are your platform's concern. What the repo
-*does* pin down precisely is the build, the required environment, the
-serving topology, and the fail-closed behavior of everything optional.
+**current state of the repo**: Licio is a plain Node API service plus a static
+PWA bundle. `deploy/` holds a container stack that runs all of it on one server
+(17.11), and that is the shortest way to a deployment. The sections before it
+say what any other deployment has to provide: the build, the required
+environment, the serving topology, and the fail-closed behavior of everything
+optional.
 
 The production posture in one sentence: **partial configuration fails closed
 instead of silently falling back.** The API refuses to boot without its
@@ -2318,9 +2319,9 @@ three requirements:
    never for `/v1/*`, `/api/*`, or `/health` (those route to the API).
 2. **Security headers on the static responses.** The API stamps its own
    responses, but the document and assets come from the static host — it must
-   send the same posture. The `preview.headers` block in
-   `apps/web/vite.config.ts` is the canonical list (it exists precisely so
-   `vite preview` behaves header-identically to production): the full CSP,
+   send the same posture. `SECURITY_HEADERS` in
+   `packages/shared/src/security/response-headers.ts` is the canonical list,
+   which the API and `vite preview` send too: the full CSP,
    `X-Content-Type-Options: nosniff`, `X-Frame-Options`, Referrer-Policy,
    COOP/CORP, and the Permissions-Policy. Add `Strict-Transport-Security` at
    the TLS-terminating edge (the preview list omits it only because preview is
@@ -2476,6 +2477,48 @@ After a deploy, verify in order:
 5. If you provisioned the local LLM runtime: exercise a governed surface and
    confirm the log shows real completions rather than `unavailable.transport`
    fallbacks (`pnpm setup:llm` performs the same verification pre-boot).
+
+`deploy/smoke.sh https://your-origin` checks the first point and the static
+site's routing, caching and headers in one go.
+
+### 17.11 The container stack
+
+`deploy/compose.yml` runs the web server, the API, Postgres and Redis on one
+server. It needs Docker with the Compose plugin, ports 80 and 443 open, and a
+domain name that already points at the server.
+
+```sh
+deploy/init.sh licio.example          # writes deploy/.env with fresh secrets, and deploy/api.env
+$EDITOR deploy/api.env                # the email group is required; Section 16 has the others
+docker compose -f deploy/compose.yml up -d --build --wait
+deploy/smoke.sh https://licio.example
+```
+
+The third command also deploys a new version, from a checkout of it: it builds
+the images, applies pending migrations, and replaces what changed. The site is
+away for some seconds while the API restarts.
+
+| Service | What it does |
+|---------|--------------|
+| `web` | The only public ports. Caddy gets and renews the certificate, serves the PWA with the headers of 17.6, and proxies the API. It keeps no access log, and neither logs the visitor's address nor passes it on |
+| `api` | The API and, until plan unit PF.6 separates them, its schedulers |
+| `migrate` | Applies pending migrations, then exits. The API does not start unless it succeeds |
+| `postgres`, `redis` | On a network with no route out. The API's database role owns its database and is not a superuser. Redis refuses writes when full, because evicting a key could sign somebody out |
+
+- **To try it without a domain**, use `deploy/init.sh localhost` and put
+  `ALLOW_INSECURE_NULL_MAILER=true` in `deploy/api.env`. The certificate is then
+  a private one, so the check needs `CURL_OPTS=--insecure`. CI's **Production
+  Stack** job does this on empty volumes, then again on the volumes it left.
+- **The site address is built into the web image**, because wallet sign-in
+  checks it. A new domain needs a new build, which the third command does.
+- **`docker compose down -v` deletes all data.** Without `-v` the volumes stay.
+- **Still missing**, each with its plan unit: metrics and alerts (OB.3),
+  rehearsed backups (OB.4), an operating runbook (OB.5) and the definition of the
+  server itself (OB.6). The governance models (17.7) are off, because a container
+  has its own loopback address: their containers have to join the API's network
+  namespace, which GV.3 does.
+- The images do not pin the private-room release keys of 17.2. Those rooms are
+  frozen (WS-S), and the update channel stays not engaged.
 
 ---
 

@@ -222,7 +222,7 @@ export function createInMemoryComplianceServices(
       declarations,
       kyc,
       disclosures,
-      config: options.configStore,
+      configStore: options.configStore,
       get identityAudit(): AuditStore {
         return getIdentityServices().audit;
       },
@@ -266,7 +266,7 @@ export function createInMemoryComplianceServices(
 
     localeRegion: async () => null,
     // Reads THROUGH the container so the production boot's Drizzle store swap
-    // (Object.assign with createDrizzleComplianceStores) is honoured; assigned
+    // (installStores with createDrizzleComplianceStores) is honoured; assigned
     // after construction below because it closes over `services`.
     kycLevel: async () => 'none',
     knomosisFlags: () => ({ cryptoEnabled: false, governanceEnabled: false }),
@@ -303,7 +303,7 @@ export function createInMemoryComplianceServices(
     uuid: options.uuid ?? (() => randomUUID()),
   };
   // The DEFAULT kycLevel reads THROUGH the container (`services.kyc`), so the
-  // production boot's Drizzle store swap (Object.assign with
+  // production boot's Drizzle store swap (installStores with
   // createDrizzleComplianceStores) is honoured without a second closure swap.
   // Any read failure fails closed to 'none' — a level we cannot establish is
   // no level (WS-N.1.1f).

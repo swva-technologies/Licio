@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The Content-Security-Policy — ONE definition, three delivery points.
+// The Content-Security-Policy — ONE definition, four delivery points.
 //
-// The policy has to reach the browser three different ways, and it used to be
-// written out three times to do so:
+// The policy has to reach the browser four different ways, and it used to be
+// written out once for each:
 //
 //   1. the production response header (`apps/api` security-headers middleware);
 //   2. a `<meta http-equiv>` in the served document — REDUNDANT on the web, but
 //      the SOLE policy in the WS-R.15.4a native courier WebView, which serves
 //      the bundled assets from `https://localhost` with no server headers;
-//   3. the `vite preview` header the Playwright E2E suite asserts against.
+//   3. the `vite preview` header the Playwright E2E suite asserts against;
+//   4. the production web server's header (`scripts/generate-edge-headers.ts`).
 //
-// Three hand-maintained copies meant tightening (1) alone silently left the
+// Hand-maintained copies meant tightening (1) alone silently left the
 // courier — the most constrained runtime — on the WEAKEST policy, and the
 // divergence was invisible in review because the copies live in different
 // workspaces and file formats.  They all derive from here now: `apps/api`

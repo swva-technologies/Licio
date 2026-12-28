@@ -1,8 +1,8 @@
 # Licio Implementation Plan — Master Index
 
-**Version:** v4.12
+**Version:** v4.13
 **Source specification:** docs/SPEC.md v0.7 (core); docs/OFFLINE_SPEC.md (LCAP v0.2, WS-R); docs/PRIVATE_SPEC.md (WS-S)
-**Date:** December 26, 2026
+**Date:** December 28, 2026
 
 This plan decomposes the Licio specification into 21 planning documents housed in `docs/planning/` covering 22 workstreams: the 21 dependency-ordered workstreams (WS-0, A-T) plus the cross-cutting **WS-U** AI-governed-rooms redesign (`22-ai-governed-rooms.md`) — with **WS-R and WS-S unified into the single `19-decentralized-data-plane.md`** (the Decentralized Data Plane upgrade), which supersedes the former `19-offline-content-availability.md` and `20-private-p2p-rooms.md`. Each document is independently actionable, dependency-ordered, and composed of **~994 atomic tasks** targeting 0.5-2 engineering days each (WS-0–WS-T contribute ~945; WS-U adds 49 cards across six staged PRs, decomposed in §U.7 Part II — doctrine-first, no runtime code until ratification). Every task carries a unique ID, a spec reference (`Ref:`), a description, measurable acceptance criteria, testing requirements, and explicit dependencies; data-bearing tasks include Drizzle/zod schemas and API request/response shapes. Tasks are independently reviewable, testable, and reversible per Section 30.8. The plan follows the spec's milestone structure (M0-M6), workstream labels (0, A-U), and the critical-path ordering from Section 30.2. WS-R and WS-S derive from the standalone `docs/OFFLINE_SPEC.md` and `docs/PRIVATE_SPEC.md` specifications (not docs/SPEC.md) and are now documented together in `19-decentralized-data-plane.md` (Part I / Part II); **WS-S private P2P rooms (E2EE) and the WS-R native Android courier are frozen and outside the launch bar** by the December 2026 maintainer decision (`23-remediation-plan.md`, decision 9). That decision replaces the 2026-06 ones that made WS-S launch-blocking and the courier a required launch deliverable.
 
@@ -11,6 +11,7 @@ This plan decomposes the Licio specification into 21 planning documents housed i
 > codes (TB to LM). The documents mapped below remain the record of what was designed and built.
 
 **Revision history:**
+- **v4.13** — `23-remediation-plan.md` changed how the beta is filled and measured (its decisions 22 to 24): workstream BC finds the first community and its room hosts, XP.3 mixes the two rankings within each reader's feed, and hosting comes before the speed targets. No card changed.
 - **v4.12** — Licio became adults-only (SPEC §19.4; `23-remediation-plan.md`, decision 19). `05-identity-and-privacy.md` opens with an amendment that retires WS-D.1.7a to WS-D.1.7c, and 02, 09, 10, 15 and 17 no longer give minors rules of their own. No card was added, removed or renumbered.
 - **v4.11** — Added the freeze notice below: WS-S, the Android courier, and WS-O and WS-P as written, each with what unfreezes it, and a count of the open work that leaves them out. The planning documents that still called WS-S launch-blocking now say it is frozen. Neither a card nor the spec changed.
 - **v4.10** — Added `23-remediation-plan.md`, the plan that follows the December 2026 audit of commit `3cb697b` (0.10.5), and `tb-plan.md`, the working document of its first workstream. Recorded that plan's decision 9 here and in `CLAUDE.md`: WS-S and the Android courier are frozen and outside the launch bar. Neither document adds `WS-` cards, so the counts below are unchanged. No spec change.
@@ -48,7 +49,7 @@ reports the law requires. The rest waits for RL.6.
 
 **Open work.** The frozen rows hold 152 of the ~994 cards. The other 842 belong to
 workstreams that are built, and the status table in `CLAUDE.md` gives the evidence
-for each. What is still open in them is not counted in cards. It is the 142 units
+for each. What is still open in them is not counted in cards. It is the 146 units
 of [`23-remediation-plan.md`](23-remediation-plan.md), none of which is frozen, and
 the open entries of the [register](residuals.md). When this notice was
 written, on December 25, 2026, the plan marked 20 of the units done and 122 were

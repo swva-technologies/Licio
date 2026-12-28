@@ -1694,7 +1694,7 @@ export function createComplianceRoutes() {
         // missing a change they made, recoverable by nothing. In one unit a
         // failure costs a retry instead.
         await services.transactor.run(async (stores) => {
-          await storeComplianceConfigValue(stores.config, key, value, {
+          await storeComplianceConfigValue(stores.configStore, key, value, {
             changed_by_ref: services.opaqueRef(auth.userId),
             changed_at: new Date(services.now()).toISOString(),
           });

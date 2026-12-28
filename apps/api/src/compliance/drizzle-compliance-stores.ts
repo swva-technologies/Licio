@@ -1593,7 +1593,7 @@ function complianceStoresOver(db: DbOrTx): ComplianceTxStores {
     disclosures: new DrizzleDisclosureStore(db),
     // The `compliance.*` runtime-config keys, so a change and the record of who
     // made it commit together (one `pwatt_config` table, one handle).
-    config: new DrizzlePwattConfigStore(db),
+    configStore: new DrizzlePwattConfigStore(db),
     // The WS-D trail on the SAME handle: one action, both records.
     identityAudit: new DrizzleAuditStore(db),
   };
@@ -1601,7 +1601,7 @@ function complianceStoresOver(db: DbOrTx): ComplianceTxStores {
 
 /**
  * The production compliance adapters — stores AND the transactor together, so
- * the boot's single `Object.assign` cannot wire Postgres stores while leaving
+ * the boot's single `installStores` cannot wire Postgres stores while leaving
  * the in-memory (non-transactional) unit of work behind.
  */
 export function createDrizzleComplianceStores(db: Db): ComplianceTxStores & {
