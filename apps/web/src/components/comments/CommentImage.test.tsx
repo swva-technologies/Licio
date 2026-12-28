@@ -147,6 +147,16 @@ describe('an image in a comment (SPEC §6.6)', () => {
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
+  it('keeps the image as it is while the comment is being sent', async () => {
+    mocks.uploadMedia.mockReturnValue(new Promise(() => undefined));
+    renderComposer();
+    const user = await attach(png(), 'A gauge');
+    await user.click(postButton());
+    expect(screen.getByLabelText('Image or GIF')).toBeDisabled();
+    expect(screen.getByLabelText(/describe the image/i)).toBeDisabled();
+    expect(screen.getByRole('button', { name: /remove/i })).toBeDisabled();
+  });
+
   it('has no axe violations with an image chosen', async () => {
     const { container } = renderComposer();
     await attach(png(), 'A gauge');

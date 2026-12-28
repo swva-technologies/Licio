@@ -674,6 +674,7 @@ export function CommentComposer({
           setImageError(null);
         }}
         error={imageError}
+        busy={uploading || mutation.isPending}
       />
       {derivedSources.length > 0 ? (
         <p className="text-sm text-ink-muted">

@@ -27,11 +27,14 @@ export function CommentImageField({
   image,
   onChange,
   error,
+  busy,
 }: {
   image: CommentImage | null;
   onChange: (image: CommentImage | null) => void;
   /** Why the image could not be sent, shown beside it. */
   error: string | null;
+  /** The comment is being sent with this image, so it cannot change now. */
+  busy: boolean;
 }): React.ReactElement {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -61,7 +64,8 @@ export function CommentImageField({
     );
   }
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-line p-3">
+    <fieldset disabled={busy} className="flex flex-col gap-2 rounded-md border border-line p-3">
+      <legend className="sr-only">{t('comments.image.group', 'Image in this comment')}</legend>
       <Attachment
         label={t('comments.image.file', 'Image or GIF')}
         accept={UPLOAD_IMAGE_TYPES.join(',')}
@@ -96,6 +100,6 @@ export function CommentImageField({
           {error}
         </p>
       ) : null}
-    </div>
+    </fieldset>
   );
 }
