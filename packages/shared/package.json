@@ -22,7 +22,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
