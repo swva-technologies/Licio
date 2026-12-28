@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 15 | 11 | 37 |
+| open | 2 | 9 | 14 | 11 | 36 |
 | partial | 0 | 0 | 3 | 1 | 4 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 41 | 48 | 104 |
+| closed | 0 | 15 | 42 | 48 | 105 |
 
 ## Open
 
@@ -32,7 +32,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-068 | medium | CR.3 | POST /v1/auth/register is an account-existence oracle: the duplicate-email branch returns the same body but omits the session cookie the new-account branch sets. *The body and the timing match. Only a new account receives a session cookie, so the two answers still differ.* | `apps/api/src/routes/auth-register.ts` |
 | JUL-112 | medium | AM | The MFCI cheap-intake statistic is window-global but attributed to the flagged item. *Needs the MFCI definition to rule on attribution.* | `apps/api/src/invariants/services.ts` |
 | JUL-119 | medium | CR | Some cursor parameters accept any string, so a malformed cursor silently restarts pagination. *Each decoder needs its grammar written as a schema first.* | `apps/api/src/routes/forum.ts`, `apps/api/src/routes/rooms.ts` |
-| DEC-010 | medium | CR.1 | Ingest is not atomic: an event row can exist with no aggregate row | `apps/api/src/events/ingest.ts` |
 | DEC-011 | medium | OB.2 | Migrations cannot be regenerated from the schema | `CLAUDE.md` |
 | DEC-012 | medium | GV.6 | No identity-verification or compliance provider is configured, so governance eligibility has no real check | `CLAUDE.md` |
 | CLM-001 | medium | CR.6 | SPEC §5.3 credits a question that draws a sourced answer and a comment that closes a gap between communities, and neither outcome is recorded. *A comment scores as an explanation or as low in information, and a correction as a correction. A weight for bridge comments exists, and nothing emits one. The bridge credit rests on SCOI, so it waits for XP.4 to validate SCOI. Weights by kind of comment were withdrawn on 2026-12-25.* | `apps/api/src/forum/contributions.ts` |
@@ -126,6 +125,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-093 | medium | CR | ~300 `zValidator` call sites with no hook: every request-validation failure returns a body that violates `apiErrorSchema`, whose own docstring claims otherwise | `apps/api/src/__tests__/validation-error-contract.test.ts` |
 | JUL-094 | medium | CR | The shared `rateLimit` middleware returns a string-valued error body, so the sign-in and security pages' `case 'rate_limited'` branch can never match it | `apps/api/src/__tests__/rate-limit.test.ts` |
 | JUL-109 | medium | LR.2 | The data-subject export and erasure omitted debate data | `apps/api/src/forum/data-rights.ts` |
+| DEC-010 | medium | CR.1 | Ingest is not atomic: an event row can exist with no aggregate row. *The replay nonce was also spent before the save, so a retry after a failure was refused and the reading was lost. It is now recorded after the commit.* | `apps/api/src/events/ingest.ts`, `apps/api/src/__tests__/events-ingest.test.ts` |
 | DEC-013 | medium | TB.6 | Scope is far ahead of validation. *The freeze and what ends it are written down, and every open unit of the plan is outside it.* | `docs/planning/00-index.md` |
 | CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group, and the shipped profiles do not. *Closed by withdrawing the promise, on the owner's decision of 2026-12-26. Every reader past the first-entry gate is treated as an adult, so there are no age groups to weigh differently.* | `docs/planning/23-remediation-plan.md` |
 | JUL-012 | low | CR | Nothing asserts the dev-only `http://localhost:5173` origin is absent in production — it feeds both CORS and the CSRF Origin allowlist | `apps/api/src/__tests__/cors.test.ts` |

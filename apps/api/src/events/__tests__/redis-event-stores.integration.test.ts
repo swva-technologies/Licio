@@ -36,7 +36,9 @@ describe.skipIf(!REDIS_URL)('Redis event-pipeline adapters integration (WS-E)', 
       if (!redis) return;
       const store = new RedisReplayNonceStore(redis, `${prefix}nonce:`);
       const key = `user:${randomUUID()}`;
+      expect(await store.has(key)).toBe(false);
       expect(await store.putIfAbsent(key, 60_000)).toBe(true);
+      expect(await store.has(key)).toBe(true);
       expect(await store.putIfAbsent(key, 60_000)).toBe(false);
       const short = `short:${randomUUID()}`;
       expect(await store.putIfAbsent(short, 150)).toBe(true);

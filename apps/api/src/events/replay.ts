@@ -10,13 +10,20 @@
 //   2. the DURABLE backstop — the event store's event_id uniqueness, which
 //      rejects a replayed event WHILE the row lives (it is retention-purged for
 //      `none`/shortened users, which is exactly why layer 1 must span the window).
-// Nonce keys carry a non-reversible account ref, never the raw user id.
+//
+// A NONCE IS RECORDED ONLY ONCE ITS EVENT IS SAVED.  Ingest asks `has` first and
+// calls `putIfAbsent` after the commit.  Claiming it up front made a failed save
+// permanent: the client's retry carried a nonce already spent, was answered
+// `replay`, and dropped the reading it was still holding.  Two requests racing on
+// one event both pass `has`; the event_id decides between them.
 
 /** Minimum nonce TTL (the online window); the ingest path raises it to span the
  *  acceptance window so a replay is caught for the window's full duration. */
 export const NONCE_TTL_MS = 10 * 60_000;
 
 export interface ReplayNonceStore {
+  /** Whether `key` is recorded and unexpired. */
+  has(key: string, now?: number): Promise<boolean>;
   /**
    * Record `key` if unseen. True ⇒ first use (proceed); false ⇒ replay.
    * Entries expire after `ttlMs`.
@@ -29,6 +36,11 @@ export interface ReplayNonceStore {
 export class InMemoryReplayNonceStore implements ReplayNonceStore {
   readonly #entries = new Map<string, number>();
   #operations = 0;
+
+  async has(key: string, now: number = Date.now()): Promise<boolean> {
+    const expiry = this.#entries.get(key);
+    return expiry !== undefined && expiry > now;
+  }
 
   async putIfAbsent(key: string, ttlMs: number, now: number = Date.now()): Promise<boolean> {
     this.#operations += 1;

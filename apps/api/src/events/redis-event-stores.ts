@@ -36,6 +36,10 @@ export class RedisReplayNonceStore implements ReplayNonceStore {
     this.#prefix = prefix;
   }
 
+  async has(key: string): Promise<boolean> {
+    return (await this.#redis.exists(`${this.#prefix}${key}`)) === 1;
+  }
+
   async putIfAbsent(key: string, ttlMs: number): Promise<boolean> {
     // SET NX PX is atomic: exactly one caller ever wins a given nonce.
     const result = await this.#redis.set(`${this.#prefix}${key}`, '1', 'PX', ttlMs, 'NX');

@@ -256,6 +256,37 @@ describe.skipIf(!DB_URL)('Drizzle event-pipeline stores integration (WS-E.3.1)',
     expect(await aggregates.deleteAnonymizedOlderThan(new Date().toISOString())).toBe(1);
   });
 
+  it('an event and its aggregate rows commit together or not at all (SPEC §25.5)', async () => {
+    const event = eventRow({ ownerUserId: ownerId });
+    const save = (createdAt: string) =>
+      db.transaction(async (tx) => {
+        await new DrizzleEventStore(tx).insertMany([event]);
+        await new DrizzleAttentionAggregateStore(tx).insertMany([
+          {
+            aggregate_id: event.eventId,
+            user_id_or_privacy_bucket: ownerId,
+            story_id: randomUUID(),
+            session_bucket: 's1',
+            active_dwell_bucket: 'medium',
+            source_opened: true,
+            context_opened: false,
+            branch_depth_bucket: 'none',
+            reply_depth_bucket: 'none',
+            return_visit_count_bucket: 'none',
+            privacy_level: 'standard',
+            created_at: createdAt,
+          },
+        ]);
+      });
+    await expect(save('not a date')).rejects.toThrow();
+    expect(await events.getById(event.eventId)).toBeNull();
+    await save(new Date().toISOString());
+    expect(await events.getById(event.eventId)).not.toBeNull();
+    expect((await aggregates.listByUser(ownerId)).map((r) => r.aggregate_id)).toContain(
+      event.eventId,
+    );
+  });
+
   it('aggregation windows: composite-key upsert and trailing-window reads', async () => {
     const itemId = randomUUID();
     const start = new Date(Date.UTC(2026, 5, 10, 10)).toISOString();

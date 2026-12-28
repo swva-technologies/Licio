@@ -519,6 +519,16 @@ if (db) {
   // Signal Ledger, safety states, tunable config, dead letters, and checkpoints.
   eventServices.eventStore = new DrizzleEventStore(db);
   eventServices.attentionStore = new DrizzleAttentionAggregateStore(db);
+  // …and the UNIT ingest writes both through.  Without it the in-memory unit
+  // would run over the Drizzle stores and commit each insert on its own.
+  const eventDb = db;
+  eventServices.transact = (work) =>
+    eventDb.transaction((tx) =>
+      work({
+        eventStore: new DrizzleEventStore(tx),
+        attentionStore: new DrizzleAttentionAggregateStore(tx),
+      }),
+    );
   eventServices.windowStore = new DrizzleAggregationWindowStore(db);
   eventServices.invariantStore = new DrizzleInvariantOutputStore(db);
   eventServices.ledgerStore = new DrizzleSignalLedgerStore(db);

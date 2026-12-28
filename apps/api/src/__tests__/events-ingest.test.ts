@@ -241,6 +241,75 @@ describe('POST /v1/events/attention (WS-E.1.3a)', () => {
   });
 });
 
+describe('a save is all or nothing (SPEC §25.5)', () => {
+  const failOnce = (store: { insertMany: (...args: never[]) => Promise<unknown> }) => {
+    const real = store.insertMany.bind(store);
+    store.insertMany = async () => {
+      store.insertMany = real;
+      throw new Error('database down');
+    };
+  };
+
+  it.each(['eventStore', 'attentionStore'] as const)(
+    'leaves neither row when the %s write fails, and accepts the retry',
+    async (failing) => {
+      const { userId, cookie } = await seedUserWithSession(fixture.identity);
+      const batch = { aggregates: [legacyAggregate(userId), legacyAggregate(userId)] };
+      failOnce(fixture.events[failing]);
+
+      const failed = await app().request(post('/v1/attention/aggregates', batch, cookie));
+      expect(failed.status).toBe(500);
+      expect(await fixture.events.eventStore.listByOwner(userId)).toHaveLength(0);
+      expect(await fixture.events.attentionStore.listByUser(userId)).toHaveLength(0);
+
+      // The client keeps the batch and sends it again: nothing may be lost.
+      const retry = await app().request(post('/v1/attention/aggregates', batch, cookie));
+      expect(retry.status).toBe(202);
+      expect(await retry.json()).toEqual({ accepted: 2 });
+      expect(await fixture.events.eventStore.listByOwner(userId)).toHaveLength(2);
+      expect(await fixture.events.attentionStore.listByUser(userId)).toHaveLength(2);
+    },
+  );
+
+  it('still accepts a saved batch when its nonces cannot be recorded', async () => {
+    const { userId, cookie } = await seedUserWithSession(fixture.identity);
+    const event = attentionEvent(userId);
+    fixture.events.replay.putIfAbsent = async () => {
+      throw new Error('redis down');
+    };
+    expect((await app().request(post('/v1/events/attention', event, cookie))).status).toBe(202);
+    expect(fixture.events.metrics.counter('events_attention_nonce_record_failed')).toBe(1);
+    // The event id is the backstop, so the replay is refused all the same.
+    expect((await app().request(post('/v1/events/attention', event, cookie))).status).toBe(409);
+  });
+
+  it('counts an event or a nonce once when a batch repeats it', async () => {
+    const { userId } = await seedUserWithSession(fixture.identity);
+    const event = attentionEvent(userId);
+    const sameNonce = attentionEvent(userId, { nonce: event.nonce });
+    const sameId = attentionEvent(userId, { event_id: event.event_id });
+    const result = await ingestAttentionEvents(
+      fixture.events,
+      fixture.identity,
+      userId,
+      [event, sameNonce, sameId],
+      ONLINE_ACCEPTANCE,
+    );
+    expect(result).toEqual({ outcomes: ['accepted', 'replay', 'replay'], accepted: 1 });
+    expect(await fixture.events.attentionStore.listByUser(userId)).toHaveLength(1);
+  });
+
+  it('accepts one of two simultaneous uploads of the same event', async () => {
+    const { userId } = await seedUserWithSession(fixture.identity);
+    const event = attentionEvent(userId);
+    const upload = () =>
+      ingestAttentionEvents(fixture.events, fixture.identity, userId, [event], ONLINE_ACCEPTANCE);
+    const results = await Promise.all([upload(), upload()]);
+    expect(results.map((r) => r.accepted).sort()).toEqual([0, 1]);
+    expect(await fixture.events.attentionStore.listByUser(userId)).toHaveLength(1);
+  });
+});
+
 describe('server-side privacy enforcement (WS-E.1.3d)', () => {
   it('discards events from personalization-disabled users with 204', async () => {
     const settings = { ...defaultPrivacySettings(), personalization_enabled: false };

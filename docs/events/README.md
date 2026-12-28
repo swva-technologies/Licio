@@ -90,11 +90,17 @@ Guard order per event: session auth → per-user sliding-window rate limit
 same budget as valid ones, so the JSON/schema path cannot be hammered for
 free) → schema validation → ownership (`user_id` must equal the session
 user) → timestamp window → replay nonce → server-side privacy gate → durable
-insert → publish.
+insert → nonce recorded → publish.
+
+**A save is all or nothing.** An event and its §22.1 aggregate rows commit in one
+transaction (`EventPipelineServices.transact`), and its nonce is recorded only
+after that commit. A failed save therefore leaves nothing behind and the client's
+retry is accepted, where a nonce spent up front would answer it `replay` and lose
+the reading.
 
 **Replay protection** is two-layer: a single-use nonce set (Redis `SET NX PX`,
-10-minute TTL, keys carry a non-reversible account ref) plus the event store's
-event-id uniqueness — the durable backstop that rejects a replayed event
+held for the 7-day offline window on both surfaces, keys carry a non-reversible
+account ref) plus the event store's event-id uniqueness — the durable backstop that rejects a replayed event
 forever, even after the nonce TTL (idempotency is on the event id GLOBALLY,
 never per retention tier, and a replayed event's §22.1 aggregate rows are
 dropped with it, never re-inserted).
