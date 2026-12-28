@@ -160,7 +160,7 @@ describe('WS-S.9 freeze — the old room becomes read-only (fail-closed)', () =>
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     expect(outcome.rejection.status).toBe(409);
-    expect(fixture.forum.metrics.snapshot()['contributions.room_frozen_rejected']).toBe(1);
+    expect(fixture.forum.metrics.counter('contributions.room_frozen_rejected')).toBe(1);
   });
 
   it('a non-frozen room still accepts writes (the freeze is targeted)', async () => {

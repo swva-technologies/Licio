@@ -1113,7 +1113,7 @@ describe('scheduler error + lease handling', () => {
       return originalReload();
     };
     const stop = startKnomosisScheduler(fixture.knomosis, () => {}, 10_000, {
-      lease: { tryAcquire: async () => false },
+      lease: { extend: async () => true, tryAcquire: async () => false },
       holder: 'test',
     });
     await new Promise((r) => setTimeout(r, 5));
@@ -1128,6 +1128,7 @@ describe('scheduler error + lease handling', () => {
     const errors: string[] = [];
     const stop = startKnomosisScheduler(fixture.knomosis, (_e, task) => errors.push(task), 10_000, {
       lease: {
+        extend: async () => true,
         tryAcquire: async () => {
           throw new Error('lease store down');
         },
@@ -1544,6 +1545,7 @@ describe('in-memory store adapters + services getter', () => {
     let granted = true;
     let checks = 0;
     const countingLease = {
+      extend: async () => true,
       tryAcquire: async () => {
         checks += 1;
         return granted;

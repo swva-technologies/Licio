@@ -333,6 +333,7 @@ describe('scheduler branches (WS-H.1.2f)', () => {
       5,
       {
         lease: {
+          extend: async () => true,
           tryAcquire: async () => {
             leaseChecks += 1;
             return granted;

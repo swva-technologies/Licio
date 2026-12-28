@@ -58,6 +58,12 @@ export interface RecoveryReport {
 export async function recoverEventPipeline(
   events: EventPipelineServices,
   now: number = events.now(),
+  /**
+   * False in the worker.  The rebuild clears the counters before it fills them,
+   * so two processes starting together would count the same events twice; the
+   * API, which serves them, is the one that does it.
+   */
+  rebuildRealtime = true,
 ): Promise<RecoveryReport> {
   const report: RecoveryReport = { replayed: {}, realtimeRebuilt: 0 };
 
@@ -83,6 +89,8 @@ export async function recoverEventPipeline(
       events.log('events.recovery.replayed', { consumer: consumer.name, delivered });
     }
   }
+
+  if (!rebuildRealtime) return report;
 
   // 2. Real-time rebuild for the live and previous windows (WS-E.3.2:
   //    "fully rebuildable from the event store — no unique state"). The clear

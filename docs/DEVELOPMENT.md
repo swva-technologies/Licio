@@ -660,11 +660,9 @@ This runs the `web` and `api` dev servers in parallel:
 - **API** (Hono, `tsx watch` — restarts on change): <http://localhost:3001>
 
 On a healthy boot the API logs the startup sequence — service wiring,
-event-pipeline recovery, the fourteen lease-guarded schedulers (privacy,
-ingestion, invariants, event pipeline, ranking, debate, moderation,
-AI-governance, governance elections, Knomosis, compliance, LCAP, rendezvous,
-telemetry) —
-and finishes with `Server started`. The PWA renders **demo feed fixtures** immediately,
+event-pipeline recovery, the lease-guarded background jobs
+(`apps/api/src/background-jobs.ts` lists them; production runs them in a process
+of their own, 17.5) — and finishes with `Server started`. The PWA renders **demo feed fixtures** immediately,
 so you see real end-to-end pages before submitting anything; content you
 create through the UI then flows through the same production read paths.
 
@@ -2103,7 +2101,7 @@ Ongoing operations after launch: take Postgres backups (and rely on Redis
 persistence only for sessions/limits — it is reconstructible state); re-run
 steps 3–4 + 6 + 8 for every release (`gen:update-manifest` on every web
 release; `db:migrate` on every API release that adds migrations); scale API
-replicas freely (schedulers serialize through the Postgres job lease, 17.5).
+replicas and workers freely (jobs serialize through the Postgres job lease, 17.5).
 
 ### 17.1 Topology — one origin behind an edge
 
@@ -2119,6 +2117,7 @@ simulates in development (Section 7.3):
                   │  proxy or CDN      │
                   └──┬─────────────┬──┘
    /v1/*  /api/*  /health          everything else
+   /stories/<id>[/comments]
           │                            │
 ┌─────────▼──────────┐      ┌──────────▼──────────┐
 │ apps/api            │      │ static host serving  │
@@ -2135,9 +2134,18 @@ PostgreSQL   Redis 7      ┌─────────────────
                           └───────────────────────────────┘
 ```
 
-- **The API never serves the web build** — `apps/api` has no static-file
-  handler. Route `/v1/*`, `/api/*`, and `/health` to the API; serve everything
-  else from `apps/web/dist` with an SPA fallback to `index.html`. Never let
+- **The API serves one page of the web build.** Chat apps and search engines
+  read the document at a link and never run the app, so the document at a
+  story's address has to carry the headline. `/stories/<id>` and
+  `/stories/<id>/comments` therefore go to the API, which answers with
+  `apps/web/dist/index.html` and adds the headline when the story may show one
+  (SPEC §19.4, `apps/api/src/lib/story-preview.ts`). The API reads that file
+  from beside itself, so the two builds must be of one version. If the API is
+  away or slow, serve the plain `index.html` at those addresses, as
+  `deploy/Caddyfile` does; only the previews are lost.
+- **Everything else in the web build is static** — `apps/api` has no
+  static-file handler. Route `/v1/*`, `/api/*`, and `/health` to the API; serve
+  the rest from `apps/web/dist` with an SPA fallback to `index.html`. Never let
   API paths fall back to the shell (the service worker's navigation fallback
   already denylists `/api` and `/v1` for the same reason).
 - **TLS terminates at the edge; the API speaks plain HTTP behind it.** The
@@ -2288,12 +2296,21 @@ event-pipeline recovery (at-least-once replay from durable checkpoints) → the
 **runtime parity guard** (`lib/parity-guard.ts`: production REFUSES TO SERVE
 if any container field still holds an un-allowlisted in-memory adapter — a
 wiring regression crashes loudly instead of silently serving restart-volatile
-state) → the lease-guarded schedulers → `Server started`. The demo seeds, the
+state) → the background jobs, in a worker → `Server started`, in the API, or
+`Worker started`. The demo seeds, the
 traffic simulator, and the simulated LLM runtime are all `NODE_ENV`-gated and
 never construct in production.
 
-- **Multiple API replicas are safe.** Every scheduler claims its window
-  through the Postgres job lease, so ticks never double-fire across replicas.
+- **Two kinds of process, one image.** `LICIO_ROLE=api` answers requests and
+  runs no background job; `LICIO_ROLE=worker` runs them all and opens no port, so
+  a long job never delays a request. Left out, the variable means `all`: one
+  process does both, as in development. Run at least one worker, or nothing is
+  scored, swept or purged. Both reload the runtime settings from Postgres every
+  minute, so an admin change needs no restart.
+- **Any number of either is safe.** A job claims its window through the Postgres
+  job lease and renews it while it runs, so two workers never run the same job at
+  once, however long it takes. When a worker dies, another takes the job over
+  after the lease ends.
   One caveat: the ADR-6 LLM debate budget is tracked per process, so N
   replicas admit up to N× the hourly budget before the MLP fallback takes
   over.
@@ -2483,8 +2500,8 @@ site's routing, caching and headers in one go.
 
 ### 17.11 The container stack
 
-`deploy/compose.yml` runs the web server, the API, Postgres and Redis on one
-server. It needs Docker with the Compose plugin, ports 80 and 443 open, and a
+`deploy/compose.yml` runs the web server, the API, the background worker, Postgres
+and Redis on one server. It needs Docker with the Compose plugin, ports 80 and 443 open, and a
 domain name that already points at the server.
 
 ```sh
@@ -2492,6 +2509,7 @@ deploy/init.sh licio.example          # writes deploy/.env with fresh secrets, a
 $EDITOR deploy/api.env                # the email group is required; Section 16 has the others
 docker compose -f deploy/compose.yml up -d --build --wait
 deploy/smoke.sh https://licio.example
+deploy/check-jobs.sh                  # soon after a start: which jobs ran, and where
 ```
 
 The third command also deploys a new version, from a checkout of it: it builds
@@ -2500,8 +2518,9 @@ away for some seconds while the API restarts.
 
 | Service | What it does |
 |---------|--------------|
-| `web` | The only public ports. Caddy gets and renews the certificate, serves the PWA with the headers of 17.6, and proxies the API. It keeps no access log, and neither logs the visitor's address nor passes it on |
-| `api` | The API and, until plan unit PF.6 separates them, its schedulers |
+| `web` | The only public ports. Caddy gets and renews the certificate, serves the PWA with the headers of 17.6, and proxies the API and the story pages (17.1). It keeps no access log, and neither logs the visitor's address nor passes it on |
+| `api` | The API. It runs no background job |
+| `worker` | The background jobs, from the same image (17.5). It is unhealthy when its event loop stops for two minutes |
 | `migrate` | Applies pending migrations, then exits. The API does not start unless it succeeds |
 | `postgres`, `redis` | On a network with no route out. The API's database role owns its database and is not a superuser. Redis refuses writes when full, because evicting a key could sign somebody out |
 
@@ -2513,6 +2532,10 @@ away for some seconds while the API restarts.
   `deploy/.env`, and give the check the port too (`https://localhost:18443`).
 - **The site address is built into the web image**, because wallet sign-in
   checks it. A new domain needs a new build, which the third command does.
+- **Set the `S3_*` group to be exact about deletion.** Without it a data export
+  is kept in the API's memory, where the worker cannot remove it: an export made
+  just before an account is deleted stays there, encrypted and unreachable, until
+  it expires after 72 hours or the API restarts.
 - **`docker compose down -v` deletes all data.** Without `-v` the volumes stay.
 - **Still missing**, each with its plan unit: metrics and alerts (OB.3),
   rehearsed backups (OB.4), an operating runbook (OB.5) and the definition of the

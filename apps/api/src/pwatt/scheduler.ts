@@ -10,13 +10,12 @@
 // are recomputed too — idempotent upserts — which also folds in late
 // offline-sync events), run the retention sweeps, and reconcile the real-time
 // counters against the durable aggregation within the HLL error bound.
-import { hostname } from 'node:os';
 import { HLL_STANDARD_ERROR } from '../events/hll.js';
 import { realtimeWindowStart } from '../events/realtime.js';
 import { runRetentionSweeps } from '../events/retention.js';
 import type { EventPipelineServices } from '../events/services.js';
-import type { JobLeaseStore } from '../identity/job-lease.js';
 import type { IdentityServices } from '../identity/services.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { runBehaviorAuthenticityJob } from './behavior.js';
 import { DEFAULT_PWATT_RUNTIME_CONFIG, loadPwattRuntimeConfig } from './config.js';
 import { runPwattWindow, windowsNeedingCompute } from './scoring.js';
@@ -123,23 +122,14 @@ export function startEventPipelineScheduler(
   identity: IdentityServices,
   onError: (err: unknown, task: SchedulerTask) => void = () => {},
   intervalMs: number = EVENT_PIPELINE_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        if (!(await runner.lease.tryAcquire(EVENT_PIPELINE_JOB_LEASE, leaseTtlMs, holder))) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return; // fail closed: skip the tick, idempotent re-runs catch up
-      }
-    }
-    await runEventPipelineTick(events, identity, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-  void tick();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: EVENT_PIPELINE_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runEventPipelineTick(events, identity, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

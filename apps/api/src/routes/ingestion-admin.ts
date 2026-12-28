@@ -588,7 +588,7 @@ export function createIngestionAdminRoutes() {
       // --- Observability (counters; no content values) ----------------------
       .get('/metrics', async (c) => {
         const ingestion = getIngestionServices();
-        return c.json({ counters: ingestion.metrics.snapshot() });
+        return c.json({ counters: await ingestion.metrics.snapshot() });
       })
   );
 }

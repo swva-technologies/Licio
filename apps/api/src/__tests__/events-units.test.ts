@@ -212,6 +212,7 @@ describe('event-pipeline scheduler (lease-guarded, WS-E.1.4/2.1a)', () => {
       3_600_000,
       {
         lease: {
+          extend: async () => true,
           tryAcquire: async () => {
             throw new Error('lease store down');
           },

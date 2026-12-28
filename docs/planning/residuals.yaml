@@ -1483,24 +1483,21 @@ entries:
     severity: high
     status: partial
     owner: OB.1
-    title: Nothing is deployed, and the schedulers have no process of their own to deploy
+    title: Nothing is deployed
     evidence:
       - path: deploy/compose.yml
         contains: "services:"
-      - path: apps/api/src/index.ts
-        contains: startEventPipelineScheduler(
-    note: "The images and the stack exist, and CI starts them. Open: the worker's service (after PF.6), metrics and tracing (OB.3), rehearsed backups (OB.4), the operating runbook (OB.5) and the server's definition (OB.6)."
+    note: "The images and the stack exist, and CI starts them. Open: metrics and tracing (OB.3), rehearsed backups (OB.4), the operating runbook (OB.5) and the server's definition (OB.6)."
 
   - id: DEC-008
     source: 2026-12-11 audit
     severity: high
     status: open
     owner: PF.2
-    title: Feed serving does not scale as written, and the schedulers run in the API process
+    title: Feed serving does not scale as written
     evidence:
       - path: apps/api/src/ranking/retrievers.ts
         contains: const components = await this.ports.latestPwattComponents(story.storyId);
-    note: PF.6 owns the schedulers.
 
   - id: DEC-009
     source: 2026-12-11 audit

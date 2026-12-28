@@ -176,8 +176,8 @@ describe('integrity escalation (the forum-thread-posture consumer)', () => {
     await fixture.settleAll();
     expect(await safetyState()).toBe('elevated');
     expect(await conversationState()).toBe('tense');
-    expect(fixture.forum.metrics.snapshot()['threads.safety_escalated']).toBe(1);
-    expect(fixture.forum.metrics.snapshot()['threads.marked_tense']).toBe(1);
+    expect(fixture.forum.metrics.counter('threads.safety_escalated')).toBe(1);
+    expect(fixture.forum.metrics.counter('threads.marked_tense')).toBe(1);
   });
 
   it('is idempotent under at-least-once redelivery', async () => {
@@ -189,8 +189,8 @@ describe('integrity escalation (the forum-thread-posture consumer)', () => {
     expect(await safetyState()).toBe('elevated');
     expect(await conversationState()).toBe('tense');
     // Exactly one transition per dimension ever applied.
-    expect(fixture.forum.metrics.snapshot()['threads.safety_escalated']).toBe(1);
-    expect(fixture.forum.metrics.snapshot()['threads.marked_tense']).toBe(1);
+    expect(fixture.forum.metrics.counter('threads.safety_escalated')).toBe(1);
+    expect(fixture.forum.metrics.counter('threads.marked_tense')).toBe(1);
     expect(await fixture.events.deadLetters.list()).toEqual([]);
   });
 

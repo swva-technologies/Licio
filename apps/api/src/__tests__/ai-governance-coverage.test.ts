@@ -318,6 +318,7 @@ describe('WS-K scheduler tick', () => {
     const reload = vi.spyOn(ai, 'reloadConfig');
     const stop = startAiGovernanceScheduler(ai, () => {}, 5, {
       lease: {
+        extend: async () => true,
         tryAcquire: async () => {
           checks += 1;
           return false;
@@ -344,7 +345,7 @@ describe('WS-K scheduler tick', () => {
     const { ai } = fresh();
     const reload = vi.spyOn(ai, 'reloadConfig');
     const stop = startAiGovernanceScheduler(ai, () => {}, 5, {
-      lease: { tryAcquire: async () => true },
+      lease: { extend: async () => true, tryAcquire: async () => true },
     });
     await vi.waitFor(() => expect(reload).toHaveBeenCalled(), { timeout: 1_000 });
     stop();
@@ -362,6 +363,7 @@ describe('WS-K scheduler tick', () => {
     const tasks: string[] = [];
     const stop = startAiGovernanceScheduler(ai, (_err, task) => tasks.push(task), 5, {
       lease: {
+        extend: async () => true,
         tryAcquire: async () => {
           throw new Error('lease store unreachable');
         },

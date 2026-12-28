@@ -53,6 +53,7 @@ import {
   type DeadLetterRecord,
   type DeadLetterStore,
   type EventStore,
+  type InvariantOutputQuality,
   type InvariantOutputRecord,
   type InvariantOutputStore,
   type InvariantTimeWindow,
@@ -812,6 +813,26 @@ export class DrizzleInvariantOutputStore implements InvariantOutputStore {
       // No rows ⇒ nothing matched ⇒ the denominator is zero. (The window
       // function has no row to ride back on, which is the same answer.)
       total: Number(rows[0]?.total ?? 0),
+    };
+  }
+
+  async qualitySince(invariantType: string, sinceIso: string): Promise<InvariantOutputQuality> {
+    const o = invariantOutputs;
+    const [row] = await this.#db
+      .select({
+        count: sql<number>`count(*)`,
+        coverage: sql<number>`coalesce(avg(${o.coverage}), 0)`,
+        confidence: sql<number>`coalesce(avg(${o.confidence}), 0)`,
+        fallback: sql<number>`coalesce(avg(${o.fallbackUsed}::int), 0)`,
+      })
+      .from(o)
+      .where(and(eq(o.invariantType, invariantType), gte(o.createdAt, new Date(sinceIso))));
+    // An aggregate always gives a row; `Number` because the driver sends text.
+    return {
+      count: Number(row?.count ?? 0),
+      meanCoverage: Number(row?.coverage ?? 0),
+      meanConfidence: Number(row?.confidence ?? 0),
+      fallbackRate: Number(row?.fallback ?? 0),
     };
   }
 

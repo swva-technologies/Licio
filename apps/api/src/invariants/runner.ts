@@ -15,6 +15,7 @@
 
 import {
   degradedEnvelope,
+  type HealthMetrics,
   type InvariantComputation,
   type InvariantTarget,
   type InvariantTimeWindow,
@@ -40,61 +41,43 @@ export interface RunnerDeps {
   now: () => number;
 }
 
-/** Per-invariant rolling health (WS-H.1.2g; feeds getHealthMetrics). */
-export class HealthRecorder {
-  readonly #latencies: number[] = [];
-  #errorCount = 0;
-  #fallbackCount = 0;
-  #outputCount = 0;
-  #coverageSum = 0;
-  #confidenceSum = 0;
-  #lastSuccessAt: string | null = null;
+/** How far back the health of an invariant is read. */
+const HEALTH_WINDOW_MS = 7 * 86_400_000;
+/** Enough for steady percentiles; an hourly tier makes 168 runs a week. */
+const HEALTH_RUN_LIMIT = 1_000;
 
-  observe(
-    latencyMs: number,
-    outputs: readonly { coverage: number; confidence: number; fallback_used: boolean }[],
-  ): void {
-    this.#latencies.push(latencyMs);
-    if (this.#latencies.length > 1_000) this.#latencies.shift();
-    for (const output of outputs) {
-      this.#outputCount += 1;
-      this.#coverageSum += output.coverage;
-      this.#confidenceSum += output.confidence;
-      if (output.fallback_used) this.#fallbackCount += 1;
-    }
-    this.#lastSuccessAt = new Date().toISOString();
-  }
-
-  observeError(): void {
-    this.#errorCount += 1;
-  }
-
-  snapshot(): {
-    latencyMsP50: number;
-    latencyMsP99: number;
-    errorCount: number;
-    coverageRatio: number;
-    confidenceRatio: number;
-    fallbackRate: number;
-    outputCount: number;
-    lastSuccessAt: string | null;
-  } {
-    const sorted = [...this.#latencies].sort((a, b) => a - b);
-    const pick = (q: number): number =>
-      sorted.length === 0
-        ? 0
-        : (sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0);
-    return {
-      latencyMsP50: pick(0.5),
-      latencyMsP99: pick(0.99),
-      errorCount: this.#errorCount,
-      coverageRatio: this.#outputCount === 0 ? 0 : this.#coverageSum / this.#outputCount,
-      confidenceRatio: this.#outputCount === 0 ? 0 : this.#confidenceSum / this.#outputCount,
-      fallbackRate: this.#outputCount === 0 ? 0 : this.#fallbackCount / this.#outputCount,
-      outputCount: this.#outputCount,
-      lastSuccessAt: this.#lastSuccessAt,
-    };
-  }
+/**
+ * Per-invariant rolling health (WS-H.1.2g; feeds getHealthMetrics), read from
+ * the recorded runs and stored outputs.  The process that computes them is not
+ * the one that answers a steward or decides a promotion, and a counter in memory
+ * would also start again at every deploy.
+ */
+export async function readHealth(
+  runMetadata: RunMetadataStore,
+  outputs: InvariantOutputStore,
+  invariantType: string,
+  now: number,
+): Promise<HealthMetrics> {
+  const since = new Date(now - HEALTH_WINDOW_MS).toISOString();
+  const [recent, quality] = await Promise.all([
+    runMetadata.listRecent(invariantType, HEALTH_RUN_LIMIT),
+    outputs.qualitySince(invariantType, since),
+  ]);
+  const runs = recent.filter((run) => Date.parse(run.startedAt) >= Date.parse(since));
+  const succeeded = runs.filter((run) => run.success);
+  const latencies = succeeded.map((run) => run.durationMs).sort((a, b) => a - b);
+  const pick = (q: number): number =>
+    latencies[Math.min(latencies.length - 1, Math.floor(q * latencies.length))] ?? 0;
+  return {
+    latencyMsP50: pick(0.5),
+    latencyMsP99: pick(0.99),
+    errorCount: runs.length - succeeded.length,
+    coverageRatio: quality.meanCoverage,
+    confidenceRatio: quality.meanConfidence,
+    fallbackRate: quality.fallbackRate,
+    outputCount: quality.count,
+    lastSuccessAt: succeeded[0]?.startedAt ?? null,
+  };
 }
 
 /** A promise that rejects after `ms` (cooperative timeout). */

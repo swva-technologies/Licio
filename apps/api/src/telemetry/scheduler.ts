@@ -12,8 +12,7 @@
 //      fires the alert channel, payload naming the worst-regressing bucket.
 //   3. Retention sweeps: raw samples shortly after they age out of the 24h
 //      window; aggregates at 90 days.
-import { hostname } from 'node:os';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { aggregateWindow, computeVitalAlerts } from './aggregate.js';
 import type { TelemetryServices } from './service.js';
 
@@ -89,25 +88,14 @@ export function startTelemetryScheduler(
   services: TelemetryServices,
   onError: (err: unknown, task: TelemetrySchedulerTask) => void = () => {},
   intervalMs: number = TELEMETRY_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        const acquired = await runner.lease.tryAcquire(
-          TELEMETRY_JOB_LEASE,
-          Math.ceil(intervalMs * 0.9),
-          runner.holder ?? hostname(),
-        );
-        if (!acquired) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return; // fail closed: skip the tick; idempotent tasks catch up next time
-      }
-    }
-    await runTelemetryTick(services, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  timer.unref();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: TELEMETRY_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: false,
+    run: () => runTelemetryTick(services, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

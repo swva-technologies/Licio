@@ -5,8 +5,9 @@
 // next frame (so the new view has rendered its <h1>) and then:
 //   - moves focus to the new view's <h1> (or the <main> landmark), and
 //   - announces the new page title via the assertive route-announcer region.
+// The browser tab takes the same title at once.
 // It does not fight browser-native scroll restoration on back/forward.
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { useRouteAnnouncer } from './RouteAnnouncer.js';
 
 /**
@@ -25,11 +26,27 @@ export function focusMainHeading(mainId = 'main'): void {
 }
 
 /**
+ * Name the browser tab after what the page shows, once that has loaded.  Every page
+ * has a general name from `useSpaFocus`; this one runs after it on every render, so
+ * the particular name wins whichever of the two re-ran.
+ */
+export function usePageTitle(title: string | undefined): void {
+  useEffect(() => {
+    if (title) document.title = `${title} · Licio`;
+  });
+}
+
+/**
  * Run focus + announcement on each route change. Pass the routeKey (e.g. the
  * pathname) and the human-readable page title.
  */
 export function useSpaFocus(routeKey: string, title: string, mainId = 'main'): void {
   const announce = useRouteAnnouncer();
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: two rooms share a title, and leaving one must drop its name.
+  useLayoutEffect(() => {
+    document.title = title ? `${title} · Licio` : 'Licio';
+  }, [routeKey, title]);
 
   // Keyed on the route only. `announce` is intentionally excluded: the no-provider
   // fallback returns a fresh function each render, so depending on it would re-run

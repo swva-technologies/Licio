@@ -229,6 +229,12 @@ describe('sw-push.js push (WS-T.6.2b)', () => {
     expect((await push()).silent).toBe(true);
   });
 
+  it('lets only one of two pushes at once have the last sound of the budget', async () => {
+    answer = { ...reply(), budget_limit: 1 };
+    await Promise.all([push(), push()]);
+    expect(shown.map(({ silent }) => silent).sort()).toEqual([false, true]);
+  });
+
   it('keeps quiet hours on the device clock, by the shared arithmetic', async () => {
     for (const [start_minute, end_minute] of [
       [22 * 60, 7 * 60],

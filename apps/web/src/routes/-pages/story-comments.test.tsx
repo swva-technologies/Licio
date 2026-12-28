@@ -76,7 +76,8 @@ vi.mock('@tanstack/react-router', () => ({
   },
 }));
 
-vi.mock('../../components/a11y/index.js', () => ({
+vi.mock('../../components/a11y/index.js', async (actual) => ({
+  ...(await actual<typeof import('../../components/a11y/index.js')>()),
   useSpaFocus: vi.fn(),
   focusMainHeading: vi.fn(),
 }));
@@ -250,14 +251,17 @@ describe('StoryCommentsPage (dedicated comment page)', () => {
         dispute_status: 'none',
       },
     };
+    document.title = 'Comments · Licio';
     render(<StoryCommentsPage />);
     expect(screen.getByRole('region', { name: 'Content warning' })).toBeInTheDocument();
+    expect(document.title).toBe('Comments · Licio');
     expect(screen.queryByText('What it showed.')).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Write a comment' })).toBeNull();
     expect(setActiveStory).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show story' }));
     expect(screen.getByText('What it showed.')).toBeInTheDocument();
+    expect(document.title).toBe('Comments: Footage released · Licio');
     expect(setActiveStory).toHaveBeenCalledWith(STORY_ID);
   });
 

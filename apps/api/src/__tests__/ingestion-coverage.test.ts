@@ -43,6 +43,7 @@ describe('scheduler edges', () => {
       3_600_000,
       {
         lease: {
+          extend: async () => true,
           tryAcquire: async () => {
             throw new Error('lease store down');
           },

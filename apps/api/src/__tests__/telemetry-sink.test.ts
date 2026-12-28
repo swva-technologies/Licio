@@ -225,6 +225,7 @@ describe('startTelemetryScheduler', () => {
     const tickReads = vi.spyOn(services.samples, 'listSince');
     const failures: string[] = [];
     const lease: JobLeaseStore = {
+      extend: async () => true,
       tryAcquire: async () => {
         throw new Error('lease store down');
       },

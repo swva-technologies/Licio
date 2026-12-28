@@ -1825,6 +1825,7 @@ describe('the debate scheduler under a failing job lease', () => {
     try {
       const stop = startDebateScheduler(onError, 10, {
         lease: {
+          extend: async () => true,
           tryAcquire: async () => {
             throw new Error('connection terminated unexpectedly');
           },

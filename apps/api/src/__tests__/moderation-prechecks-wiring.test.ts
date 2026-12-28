@@ -85,7 +85,7 @@ describe('WS-J.2.6 contribution auto-block', () => {
     // #15: a `removed` auto-block took the no-emission suppress path (scoring,
     // freshness, and room activity must not count content readers cannot see).
     expect(
-      fixture.forum.metrics.snapshot()['contributions.held_emission_deferred'] ?? 0,
+      fixture.forum.metrics.counter('contributions.held_emission_deferred'),
     ).toBeGreaterThanOrEqual(1);
   });
 
@@ -154,7 +154,7 @@ describe('WS-J.2.6 contribution auto-block', () => {
       expect(n.reasonCode).toBeNull();
       expect(n.appealable).toBe(false);
     }
-    expect(fixture.forum.metrics.snapshot()['contributions.agent_moderated'] ?? 0).toBe(2);
+    expect(fixture.forum.metrics.counter('contributions.agent_moderated')).toBe(2);
   });
 
   it('#3 does not flag a duplicate flood one submission/room early (no double-count)', async () => {

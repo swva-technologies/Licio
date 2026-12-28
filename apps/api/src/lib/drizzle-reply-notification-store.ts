@@ -226,15 +226,13 @@ export class DrizzleReplyNotificationStore implements ReplyNotificationStore {
       );
   }
 
-  async listAwaitingAlert(notSince: Date, limit: number): Promise<string[]> {
-    const recentlyAlerted = this.#db
-      .select({ id: replyNotificationsTable.recipientUserId })
-      .from(replyNotificationsTable)
-      .where(gt(replyNotificationsTable.alertedAt, notSince));
+  async listAwaitingAlert(limit: number, after?: string): Promise<string[]> {
+    const recipient = replyNotificationsTable.recipientUserId;
     const rows = await this.#db
-      .selectDistinct({ id: replyNotificationsTable.recipientUserId })
+      .selectDistinct({ id: recipient })
       .from(replyNotificationsTable)
-      .where(and(WAITING, notInArray(replyNotificationsTable.recipientUserId, recentlyAlerted)))
+      .where(and(WAITING, after === undefined ? undefined : gt(recipient, after)))
+      .orderBy(recipient)
       .limit(limit);
     return rows.map((row) => row.id);
   }

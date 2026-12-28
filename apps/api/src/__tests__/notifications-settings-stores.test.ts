@@ -56,12 +56,13 @@ async function checkAlerts(store: ReplyNotificationStore, userId: string): Promi
     await store.enqueue(enqueueInput({ recipientUserId: userId })),
     await store.enqueue(enqueueInput({ recipientUserId: userId })),
   ].map((reply) => reply.notification_id) as [string, string, string];
-  expect(await store.listAwaitingAlert(long, 1000)).toContain(userId);
+  const awaiting = async () => (await store.listAwaitingAlert(1000)).includes(userId);
+  expect(await awaiting()).toBe(true);
+  expect(await store.listAwaitingAlert(1000, userId)).not.toContain(userId);
 
   // Of several callers with different replies, one sends today's alert.
   const claims = await Promise.all([a, b].map((id) => store.claimAlert(userId, [id], at, long)));
   expect(claims.filter(Boolean)).toHaveLength(1);
-  expect(await store.listAwaitingAlert(long, 1000)).not.toContain(userId);
   expect(await store.claimAlert(userId, [a, b, c], next, at)).toBe(true);
   // Nothing is left to claim, and each reply keeps the time of its own alert.
   expect(await store.claimAlert(userId, [a, b, c], next)).toBe(false);
@@ -74,9 +75,9 @@ async function checkAlerts(store: ReplyNotificationStore, userId: string): Promi
   const e = (await store.enqueue(enqueueInput({ recipientUserId: userId }))).notification_id;
   expect(await store.claimAlert(randomUUID(), [d], later)).toBe(false);
   await store.dropAlert(userId, [d]);
-  expect(await store.listAwaitingAlert(later, 1000)).toContain(userId);
+  expect(await awaiting()).toBe(true);
   await store.markAllRead(userId, new Date(Date.now() + 60_000));
-  expect(await store.listAwaitingAlert(later, 1000)).not.toContain(userId);
+  expect(await awaiting()).toBe(false);
   expect(await store.claimAlert(userId, [d, e], later)).toBe(false);
   expect(await store.claimAlert(userId, [], later)).toBe(false);
   await store.dropAlert(userId, []);
@@ -95,8 +96,9 @@ async function checkAlerts(store: ReplyNotificationStore, userId: string): Promi
   for (let i = 0; i < REPLY_NOTIFICATIONS_PER_USER_CAP + 5; i += 1) {
     await store.enqueue(enqueueInput({ recipientUserId: userId }));
   }
-  expect(await store.listAwaitingAlert(next, 1000)).not.toContain(userId);
   const kept = await store.listForUser(userId, 1000);
+  const newest = kept.map((reply) => reply.notification_id).filter((id) => id !== f);
+  expect(await store.claimAlert(userId, newest, later, next)).toBe(false);
   expect(kept.map((reply) => reply.notification_id)).toContain(f);
   expect(kept.length).toBeLessThanOrEqual(REPLY_NOTIFICATIONS_PER_USER_CAP + 1);
 }

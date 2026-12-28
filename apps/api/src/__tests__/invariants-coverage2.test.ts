@@ -3,12 +3,16 @@
 // WS-H coverage, second wave: the POPULATED public read surfaces (all four
 // exposure-label tiers; interpretations with real SCOI data), admin-route
 // validation branches, per-invariant scheduler failure isolation (the
-// observeError paths), the REAL MinHash near-duplicate grouping path for
+// recorded-failure paths), the REAL MinHash near-duplicate grouping path for
 // MERI assembly, degraded-input branches of the supporting services, and
-// runner internals (latency-buffer trim, versionMetadata persistence,
+// runner internals (health, versionMetadata persistence,
 // empty bounded maps).
 import { randomUUID } from 'node:crypto';
-import { minhashSignature, REASON_CODE_REGISTRY_VERSION } from '@licio/invariants';
+import {
+  emptyHealthMetrics,
+  minhashSignature,
+  REASON_CODE_REGISTRY_VERSION,
+} from '@licio/invariants';
 import { UNCLASSIFIED_TOPIC_ID } from '@licio/shared';
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,18 +23,14 @@ import {
   assembleTopicCascade,
   citationDomainToken,
 } from '../invariants/data.js';
-import {
-  HealthRecorder,
-  hourWindow,
-  mapBounded,
-  persistComputations,
-} from '../invariants/runner.js';
+import { hourWindow, mapBounded, persistComputations, readHealth } from '../invariants/runner.js';
 import { runBatchTier } from '../invariants/scheduler.js';
 import { GLOBAL_FEED_TARGET_ID } from '../invariants/services-impl.js';
 import { createV1Routes } from '../routes/v1.js';
 import { attentionEvent } from './event-test-helpers.js';
 import {
   freshInvariantServices,
+  invariantOutput,
   seedStory,
   seedUserWithSession,
 } from './invariant-test-helpers.js';
@@ -174,7 +174,7 @@ describe('scheduler failure isolation per invariant', () => {
     }
     await runBatchTier(fixture.invariants, fixture.events, fixture.ingestion, Date.now());
     for (const service of fixture.invariants.all()) {
-      expect(service.getHealthMetrics().errorCount).toBe(1);
+      expect((await service.getHealthMetrics()).errorCount).toBe(1);
     }
     // Nothing was persisted (no degraded score ever lands as a value).
     expect(await fixture.events.invariantStore.listAll()).toHaveLength(0);
@@ -442,16 +442,40 @@ describe('assembleMfciActions batch reads', () => {
 });
 
 describe('runner internals', () => {
-  it('the health recorder trims its latency buffer and reports percentiles', () => {
-    const recorder = new HealthRecorder();
-    for (let i = 0; i < 1_100; i += 1) {
-      recorder.observe(i, [{ coverage: 1, confidence: 1, fallback_used: i % 2 === 0 }]);
+  it('reads health from the recorded runs and stored outputs of the last week', async () => {
+    const now = Date.now();
+    const at = (daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
+    const { events, invariants } = freshInvariantServices();
+    const health = () => readHealth(invariants.runMetadata, events.invariantStore, 'MERI', now);
+    expect(await health()).toEqual(emptyHealthMetrics());
+
+    const run = { invariantType: 'MERI', tier: 'batch' as const, targetCount: 1 };
+    const good = { ...run, success: true, failureReason: null };
+    for (let i = 0; i < 100; i += 1) {
+      await invariants.runMetadata.append({ ...good, durationMs: i, startedAt: at(1) });
     }
-    const snapshot = recorder.snapshot();
-    expect(snapshot.outputCount).toBe(1_100);
-    expect(snapshot.latencyMsP50).toBeGreaterThan(0);
-    expect(snapshot.latencyMsP99).toBeGreaterThanOrEqual(snapshot.latencyMsP50);
-    expect(snapshot.fallbackRate).toBeCloseTo(0.5, 1);
+    await invariants.runMetadata.append({ ...good, durationMs: 9_999, startedAt: at(8) });
+    const bad = { ...run, success: false, failureReason: 'TIMEOUT' };
+    await invariants.runMetadata.append({ ...bad, durationMs: 5_000, startedAt: at(0.5) });
+    for (const output of [
+      { coverage: 1, confidence: 0.5, fallbackUsed: true, createdAt: at(1) },
+      { coverage: 0.5, confidence: 0.25, createdAt: at(2) },
+      { coverage: 0, confidence: 0, createdAt: at(8) },
+      { invariantType: 'SCOI', coverage: 0, confidence: 0 },
+    ]) {
+      await events.invariantStore.upsert(invariantOutput(output));
+    }
+
+    expect(await health()).toEqual({
+      latencyMsP50: 50,
+      latencyMsP99: 99,
+      errorCount: 1,
+      coverageRatio: 0.75,
+      confidenceRatio: 0.375,
+      fallbackRate: 0.5,
+      outputCount: 2,
+      lastSuccessAt: at(1),
+    });
   });
 
   it('persistComputations records versionMetadata and the reason-code registry version', async () => {
@@ -794,7 +818,7 @@ describe('guarded SCOI recompute (WS-H.1.2c on the on-demand path)', () => {
     const result = await recomputeScoiFor(fixture.invariants, fixture.events, randomUUID());
     expect(result).toBeNull();
     expect(Date.now() - started).toBeLessThan(1_500); // cut off, not awaited
-    expect(fixture.invariants.scoi.getHealthMetrics().errorCount).toBe(1);
+    expect((await fixture.invariants.scoi.getHealthMetrics()).errorCount).toBe(1);
     const runs = await fixture.invariants.runMetadata.listRecent('SCOI', 1);
     expect(runs[0]?.success).toBe(false);
     expect(runs[0]?.failureReason).toBe('TIMEOUT');

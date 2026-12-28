@@ -210,13 +210,8 @@ describe('runModerationTick', () => {
     services.cases.list = async () => {
       throw new Error('queue');
     };
-    services.submissions.prune = () => {
-      throw new Error('prune');
-    };
     await runModerationTick(services, (_e, task) => errs.push(task));
-    expect(errs.sort()).toEqual(
-      ['config_reload', 'mute_expiry', 'queue_metrics', 'submission_prune'].sort(),
-    );
+    expect(errs.sort()).toEqual(['config_reload', 'mute_expiry', 'queue_metrics'].sort());
   });
 });
 

@@ -13,6 +13,7 @@
 import type { RoomDetail } from '@licio/shared';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
+import { usePageTitle } from '../../components/a11y/index.js';
 import { DiminishingReturnsPrompt } from '../../components/feed/DiminishingReturnsPrompt/DiminishingReturnsPrompt.js';
 import { GovernanceButton } from '../../components/governance/GovernanceButton.js';
 import { RoomGovernanceDialog } from '../../components/governance/RoomGovernanceDialog.js';
@@ -142,6 +143,7 @@ export function RoomDetailPage(): React.ReactElement {
   const { roomId } = useParams({ from: '/rooms_/$roomId' });
   usePageFocus(t('room.title', 'Room'));
   const room = useRoomQuery(roomId);
+  usePageTitle(room.data?.name);
   const navigate = useNavigate();
   // Return to wherever the room was opened from (the rooms list, a link, a
   // profile); a cold-loaded deep link falls back (replacing) to the rooms list.

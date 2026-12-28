@@ -426,7 +426,7 @@ Configure `vite-plugin-pwa` with Workbox 7 in the Vite build:
 | Request class | Strategy | Cache name (prefixed) | Limits |
 |---|---|---|---|
 | App-shell HTML, JS, CSS, icons (precache) | Cache First (precache) | `licio-precache-<rev>` | revision-managed |
-| API GET (feed, thread, room, profile) | Network First, cache fallback | `licio-api` | maxEntries 200, maxAge 1d |
+| API GET (feed, thread, room, profile) | Network First, cache fallback | `licio-api` | maxEntries 200, maxAge 1d; never a `no-store` answer or a live stream; the feed falls back after 5 s |
 | Images / media | Stale-While-Revalidate | `licio-img` | maxEntries 100, maxAge 7d |
 | Fonts (if any self-hosted) | Cache First | `licio-font` | maxEntries 10, maxAge 30d |
 | Navigation requests | App-shell fallback (precached `index.html`) | -- | -- |
