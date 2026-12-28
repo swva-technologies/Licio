@@ -81,6 +81,24 @@ async function checkAlerts(store: ReplyNotificationStore, userId: string): Promi
   expect(await store.claimAlert(userId, [], later)).toBe(false);
   await store.dropAlert(userId, []);
   expect(await unread(store, userId)).toBe(0);
+
+  // A claim whose push failed is undone, and only that claim.
+  const f = (await store.enqueue(enqueueInput({ recipientUserId: userId }))).notification_id;
+  expect(await store.claimAlert(userId, [f], later)).toBe(true);
+  await store.releaseAlert(userId, [a, f], next);
+  await store.releaseAlert(userId, [], later);
+  expect(await store.claimAlert(userId, [f], later)).toBe(false);
+  await store.releaseAlert(userId, [f], later);
+  expect(await store.claimAlert(userId, [f], later, next)).toBe(true);
+
+  // A full inbox does not forget when the last digest went out.
+  for (let i = 0; i < REPLY_NOTIFICATIONS_PER_USER_CAP + 5; i += 1) {
+    await store.enqueue(enqueueInput({ recipientUserId: userId }));
+  }
+  expect(await store.listAwaitingAlert(next, 1000)).not.toContain(userId);
+  const kept = await store.listForUser(userId, 1000);
+  expect(kept.map((reply) => reply.notification_id)).toContain(f);
+  expect(kept.length).toBeLessThanOrEqual(REPLY_NOTIFICATIONS_PER_USER_CAP + 1);
 }
 
 describe('InMemoryReplyNotificationStore contract', () => {

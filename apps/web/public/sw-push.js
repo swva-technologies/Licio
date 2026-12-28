@@ -234,12 +234,13 @@ async function fetchAlert() {
 }
 
 // A browser expects every push to show something, so quiet hours, a spent daily
-// budget and a circled topic make the notification silent; they never drop it.
+// budget and a circled topic make the notification silent; they never drop it.  So
+// does not knowing the reader's settings.
 async function showPush() {
   const answer = await fetchAlert();
   const alert = answer?.alert && (await isNewAlert(answer.alert.alerted_at)) ? answer.alert : null;
   const topics = alert ? await Promise.all(alert.topic_ids.map(isTopicQuiet)) : [];
-  const spent = answer !== null && (await notificationsShownToday()) >= answer.budget_limit;
+  const spent = answer === null || (await notificationsShownToday()) >= answer.budget_limit;
   await Promise.all([
     self.registration.showNotification(alert ? alert.title : 'Licio', {
       body: alert ? alert.body : 'You have a new update.',

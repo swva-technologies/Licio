@@ -96,7 +96,7 @@ export type ReplyInboxItem = z.infer<typeof replyInboxItemSchema>;
 
 export const notificationsResponseSchema = z
   .object({
-    notifications: z.array(replyInboxItemSchema).max(100),
+    notifications: z.array(replyInboxItemSchema).max(200),
     unread_count: z.number().int().min(0),
   })
   .strict();

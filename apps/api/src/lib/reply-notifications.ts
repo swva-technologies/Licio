@@ -36,7 +36,8 @@ export function awaitsAlert(item: StoredReplyNotification): boolean {
 }
 
 /** Per-recipient inbox bound: enqueue prunes rows beyond the newest N, so the
- *  inbox stays bounded without a dedicated sweep job. */
+ *  inbox stays bounded without a dedicated sweep job.  The one reply that was
+ *  announced last is kept as well, because it says when the next digest is due. */
 export const REPLY_NOTIFICATIONS_PER_USER_CAP = 200;
 
 /** The house convention for an erased author (matches the comment-projection
@@ -63,6 +64,8 @@ export interface ReplyNotificationStore {
     at: Date,
     notSince?: Date,
   ): Promise<boolean>;
+  /** Undo the claim made at `at` for these replies: its push reached no device. */
+  releaseAlert(userId: string, notificationIds: readonly string[], at: Date): Promise<void>;
   /** No push will announce these; they stay in the inbox. */
   dropAlert(userId: string, notificationIds: readonly string[]): Promise<void>;
   /** Users with a reply waiting who had no alert after `notSince`. */
@@ -126,7 +129,13 @@ export class InMemoryReplyNotificationStore implements ReplyNotificationStore {
     const forUser = [...this.#items.values()]
       .filter((row) => row.recipient_user_id === input.recipientUserId)
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const lastAlert = forUser.reduce<string | null>(
+      (last, row) => ((row.alerted_at ?? '') > (last ?? '') ? row.alerted_at : last),
+      null,
+    );
+    const keep = forUser.find((row) => lastAlert !== null && row.alerted_at === lastAlert);
     for (const stale of forUser.slice(REPLY_NOTIFICATIONS_PER_USER_CAP)) {
+      if (stale === keep) continue;
       this.#items.delete(stale.notification_id);
       this.#byComment.delete(stale.comment_id);
     }
@@ -169,6 +178,13 @@ export class InMemoryReplyNotificationStore implements ReplyNotificationStore {
     );
     for (const item of waiting) item.alerted_at = at.toISOString();
     return waiting.length > 0;
+  }
+
+  async releaseAlert(userId: string, notificationIds: readonly string[], at: Date): Promise<void> {
+    for (const item of this.#ofUser(userId)) {
+      if (item.alerted_at === at.toISOString() && notificationIds.includes(item.notification_id))
+        item.alerted_at = null;
+    }
   }
 
   async dropAlert(userId: string, notificationIds: readonly string[]): Promise<void> {
@@ -223,6 +239,7 @@ export const replyNotifications: ReplyNotificationStore = {
   markRead: (notificationId, userId) => store.markRead(notificationId, userId),
   markAllRead: (userId, until) => store.markAllRead(userId, until),
   claimAlert: (userId, ids, at, notSince) => store.claimAlert(userId, ids, at, notSince),
+  releaseAlert: (userId, ids, at) => store.releaseAlert(userId, ids, at),
   dropAlert: (userId, ids) => store.dropAlert(userId, ids),
   listAwaitingAlert: (notSince, limit) => store.listAwaitingAlert(notSince, limit),
   purgeForUser: (userId) => store.purgeForUser(userId),

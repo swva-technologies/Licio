@@ -200,9 +200,13 @@ describe('sw-push.js push (WS-T.6.2b)', () => {
     expect((await push()).title).toBe('@bo replied to you');
   });
 
-  it('shows the general notice when the server cannot be asked', async () => {
+  it('shows the general notice, silently, when the server cannot be asked', async () => {
     answer = null;
-    expect(await push()).toMatchObject({ title: 'Licio', body: 'You have a new update.' });
+    expect(await push()).toMatchObject({
+      title: 'Licio',
+      body: 'You have a new update.',
+      silent: true,
+    });
   });
 
   it('never opens another site', async () => {
