@@ -5,8 +5,6 @@
 export {
   Attachment,
   type AttachmentProps,
-  CitationCapture,
-  type CitationCaptureProps,
   getSpeechRecognition,
   PrivacyWarning,
   type PrivacyWarningProps,

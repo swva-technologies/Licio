@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Tests for the composer input affordances (WS-B.2.11): voice dictation,
-// citation capture, and file attachment. Every affordance must degrade
+// Tests for the composer input affordances (WS-B.2.11): voice dictation and file
+// attachment. Every affordance must degrade
 // gracefully, stay keyboard-operable, and announce its result to assistive tech.
 // Web Speech is not in jsdom, so we install a minimal fake constructor on
 // `window` only for the "supported" path and delete it for the "unsupported"
@@ -11,7 +11,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkA11y } from '../../../test/axe.js';
 import { Attachment } from './Attachment.js';
-import { CitationCapture } from './CitationCapture.js';
 import type {
   SpeechRecognitionErrorEventLike,
   SpeechRecognitionEventLike,
@@ -201,48 +200,6 @@ describe('VoiceDictation (WS-B.2.11) — graceful degradation', () => {
   });
 });
 
-describe('CitationCapture (WS-B.2.11)', () => {
-  it('prefills an editable field from a captured URL and lets the user edit before inserting', async () => {
-    const user = userEvent.setup();
-    const onInsert = vi.fn();
-    render(<CitationCapture initialUrl="https://example.org/a" onInsert={onInsert} />);
-
-    const field = screen.getByLabelText(/Citation/i);
-    expect(field).toHaveValue('https://example.org/a');
-
-    await user.clear(field);
-    await user.type(field, 'https://example.org/edited');
-    await user.click(screen.getByRole('button', { name: /insert citation/i }));
-    expect(onInsert).toHaveBeenCalledWith('https://example.org/edited');
-    // The inserted citation is announced.
-    expect(screen.getByText(/Citation inserted:/i)).toBeInTheDocument();
-  });
-
-  it('works as a manual paste fallback with no Web Share (empty initial URL)', async () => {
-    const user = userEvent.setup();
-    const onInsert = vi.fn();
-    render(<CitationCapture onInsert={onInsert} />);
-    const field = screen.getByLabelText(/Citation/i);
-    expect(field).toHaveValue('');
-    await user.type(field, 'Pasted reference, 2026');
-    await user.click(screen.getByRole('button', { name: /insert citation/i }));
-    expect(onInsert).toHaveBeenCalledWith('Pasted reference, 2026');
-  });
-
-  it('does not insert an empty citation', async () => {
-    const user = userEvent.setup();
-    const onInsert = vi.fn();
-    render(<CitationCapture onInsert={onInsert} />);
-    await user.click(screen.getByRole('button', { name: /insert citation/i }));
-    expect(onInsert).not.toHaveBeenCalled();
-  });
-
-  it('has no axe violations', async () => {
-    const { container } = render(<CitationCapture initialUrl="https://example.org" />);
-    expect(await checkA11y(container)).toHaveNoViolations();
-  });
-});
-
 describe('Attachment (WS-B.2.11)', () => {
   it('shows a privacy warning before the file input', () => {
     render(<Attachment />);
@@ -268,6 +225,18 @@ describe('Attachment (WS-B.2.11)', () => {
     await user.click(remove);
     expect(screen.queryByText('evidence.png')).not.toBeInTheDocument();
     expect(onFilesChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it('replaces the file rather than adding one when only one is allowed', async () => {
+    const user = userEvent.setup();
+    const onFilesChange = vi.fn();
+    render(<Attachment onFilesChange={onFilesChange} />);
+    const input = screen.getByLabelText(/Attach a file/i);
+    const second = new File(['b'], 'second.png', { type: 'image/png' });
+    await user.upload(input, new File(['a'], 'first.png', { type: 'image/png' }));
+    await user.upload(input, second);
+    expect(onFilesChange).toHaveBeenLastCalledWith([second]);
+    expect(screen.queryByText('first.png')).not.toBeInTheDocument();
   });
 
   it('has no axe violations with an attached file', async () => {
