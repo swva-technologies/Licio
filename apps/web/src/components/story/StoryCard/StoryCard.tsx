@@ -86,7 +86,7 @@ export function StoryCard({
     >
       {/* 1. Title (heading, plain text). The whole feed card — title included —
           opens the discussion through the StoryFeedLink overlay; the source is
-          reached from the story page's in-app reader. Keeping the title as text
+          reached from the story page's article card. Keeping the title as text
           (never a nested <a>) is what prevents the "<a> cannot be a descendant
           of <a>" hydration error when the card sits inside a route link. */}
       {/* `pe-12` reserves the top-right corner for the feed wrapper's overlaid

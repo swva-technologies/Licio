@@ -120,8 +120,8 @@ the SW-update / eviction toasts, and emits a navigation breadcrumb (route PATTER
   session.  Operator consoles are online-only by design.
 - **Story surface (`components/story/StoryArticleCard`):** the headline, the
   dispute notice, the media and the summary are ONE raised card, and for a link
-  story that whole card is the control that opens the in-app reader — a
-  stretched overlay `<button>` named "Read the source for <title>" (the feed
+  story that whole card is the link to the publisher's page, opened in a new
+  tab after the link-safety check — a stretched overlay link named "Read the source for <title>" (the feed
   card's pattern), with the media raised into its own stacking layer so a
   `<video controls>` stays operable under it. A story with no `url` renders the
   same card with nothing pressable. The `<h1>` lives INSIDE that card, so

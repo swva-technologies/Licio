@@ -4,12 +4,11 @@
 
 > **Implementation status:** Fully implemented in `apps/web/src` (tokens in
 > `design-system/`, primitives in `components/ui/`, application components in
-> `components/{story,feed,wellbeing,profile,reader,composer,thread,cognitive,i18n}/`,
+> `components/{story,feed,wellbeing,profile,composer,thread,cognitive,i18n}/`,
 > localization in `i18n/`, SPA focus management in `components/a11y/`, and a
 > code-split component workbench in `styleguide/` served at `/styleguide`). This
 > includes the layout/virtualization (`VirtualList`, with arrow-key roving +
-> focus retention), the sandboxed reader's DOMPurify-sanitized, Web-Worker
-> readability extraction, the manual dark-mode `ThemeToggle`, and the
+> focus retention), the manual dark-mode `ThemeToggle`, and the
 > `tap-target` hit-slop. Localization is a full minimal-ICU pipeline (plural /
 > select / selectordinal + apostrophe escaping) with lazy per-locale catalogs
 > (`loadCatalog`) and an `en-XA` pseudo-locale that proves it end-to-end; the
@@ -1019,6 +1018,11 @@ Build the Signal Ledger panel within the Profile tab. This is a private, user-fa
 ### WS-B.2.7 In-app source reader
 **ID:** WS-B.2.7
 **Ref:** Section 6.1 requirement 6, Section 25.2
+
+> **Withdrawn (maintainer decision, 2026-12-28).** A source opens on the publisher's
+> site in a new tab (`SafeExternalLink`). The reader was built, but Licio's own policy
+> (`default-src 'self'`) blocked the frame, so it showed an error. The text below is
+> kept as the record of what was planned.
 
 Build a sandboxed in-app source reader for opening external sources without leaving the thread. Uses a sandboxed `<iframe>` with `sandbox` attribute to prevent script execution from external content. Includes a clear escape button to return to the thread. Supports a readability mode that extracts and renders the main content. Citation capture allows the user to select text and create a citation for use in the composer.
 

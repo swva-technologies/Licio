@@ -3,7 +3,7 @@
 // StoryFeedLink — the feed-card link wrapper shared by the front page, the topic
 // surface, and room feeds. The WHOLE card — title included — opens the story
 // detail (the discussion) through a single "stretched" overlay link; the source
-// URL is reached from the story page's in-app reader, so the card carries no
+// URL is reached from the story page's article card, so the card carries no
 // competing inner link.
 //
 // Why an overlay SIBLING and not an <a> WRAPPING the card:

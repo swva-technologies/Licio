@@ -20,7 +20,7 @@ export interface Story {
   title: string;
   /** Human-readable source/publication name. */
   source: string;
-  /** Canonical URL (opened in the in-app reader); optional for offline drafts. */
+  /** Canonical URL (opened in a new tab); optional for offline drafts. */
   url?: string;
   /** Estimated active reading time in minutes (a cognitive-accessibility aid). */
   readingMinutes: number;

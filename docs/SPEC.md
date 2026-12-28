@@ -386,7 +386,7 @@ Requirements:
 3. The default feed uses finite sections and stopping cues, not endless engagement extraction.
 4. Long threads are navigable by semantic structure, not only chronological scrolling.
 5. Context is available through bottom sheets and cards without losing reading position.
-6. Source opening uses an in-app reader (sandboxed `iframe`/reader view) with a clear escape back to the thread. On the story surface the affordance IS the article card — headline, notice, media and summary as one pressable surface — so opening the source costs no separate button; the actions beneath it (correct, save offline, share, report) are icon-only, each named for assistive tech and labelled on hover/focus.
+6. A source opens on the publisher's own site, in a new tab, after the wallet-drainer link check (Section 25); the thread stays where the reader left it. (An in-app reader was planned here and is withdrawn: most publishers refuse to be framed, and framing any site would let every publisher see the reader from inside Licio.) On the story surface the affordance IS the article card — headline, notice, media and summary as one pressable surface — so opening the source costs no separate button; the actions beneath it (correct, save offline, share, report) are icon-only, each named for assistive tech and labelled on hover/focus.
 7. Drafting autosaves locally (IndexedDB) and syncs safely when online.
 8. Offline reading is supported for saved stories, permitted source snapshots, and draft contributions.
 9. Push notifications are limited, explainable, and user-controllable (Web Push; on iOS only for installed home-screen web apps, iOS 16.4+).
@@ -450,7 +450,6 @@ The app does not optimize for compulsive infinite scroll: section endpoints ("Yo
 | App shell | Route handling, navigation, feature-flag bootstrap, install prompt. |
 | Service worker | Offline caching strategy, background sync (where supported), push handling, update lifecycle. |
 | Feed engine | Local caching, pagination, deduplication, scroll-position restoration. |
-| Reader | Sandboxed in-app source reader, readability mode, citation capture. |
 | Thread viewer | Branch navigation, lazy loading, semantic anchors. |
 | Composer | Structured contribution entry, drafts, citations, attachments. |
 | Signal processor | On-device (in-browser) attention feature extraction and caps. |

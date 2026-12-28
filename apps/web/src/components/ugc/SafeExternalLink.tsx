@@ -19,15 +19,30 @@ export interface SafeExternalLinkProps {
   /** The user-supplied destination (already schema-validated as http(s)/doi). */
   href: string;
   className?: string;
-  children: React.ReactNode;
+  /** Accessible name, for a link that has no text of its own (an overlay). */
+  label?: string;
+  /** Called each time the destination really opens, never when the warning stops it. */
+  onOpen?: (() => void) | undefined;
+  children?: React.ReactNode;
 }
 
 export function SafeExternalLink({
   href,
   className,
+  label,
+  onOpen,
   children,
 }: SafeExternalLinkProps): React.ReactElement {
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+
+  const open = (url: string, onBlocked: () => void): void => {
+    let blocked = false;
+    openExternal(url, () => {
+      blocked = true;
+      onBlocked();
+    });
+    if (!blocked) onOpen?.();
+  };
 
   const activate = (event: { preventDefault: () => void }): void => {
     // doi:/mailto: are not browsing destinations the interstitial covers; let
@@ -36,7 +51,7 @@ export function SafeExternalLink({
     event.preventDefault();
     void checkLinkSafety(href).then((verdict) => {
       if (verdict.suspicious) setPendingUrl(href);
-      else openExternal(href, () => setPendingUrl(href));
+      else open(href, () => setPendingUrl(href));
     });
   };
 
@@ -47,6 +62,7 @@ export function SafeExternalLink({
         target="_blank"
         rel="noreferrer nofollow"
         className={className}
+        aria-label={label}
         onClick={activate}
         onKeyDown={(event) => {
           if (event.key === 'Enter') activate(event);
@@ -58,7 +74,7 @@ export function SafeExternalLink({
         <LinkInterstitial
           url={pendingUrl}
           onContinue={() => {
-            openExternal(pendingUrl, () => {});
+            open(pendingUrl, () => {});
             setPendingUrl(null);
           }}
           onBack={() => setPendingUrl(null)}
