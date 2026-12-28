@@ -23,6 +23,7 @@ import {
   toUserContext,
   verifyEmail,
   verifyEmailLogin,
+  verifyEmailRegistration,
 } from './auth-api.js';
 import { resetSignupCaptcha } from './pow-captcha.js';
 
@@ -215,49 +216,24 @@ describe('passkey login', () => {
   });
 });
 
-describe('registerWithEmail (anti-enumeration outcome)', () => {
-  it('solves the sign-up proof-of-work, attaches it, and returns the user when a session minted', async () => {
+describe('email registration', () => {
+  const signup = {
+    handle: 'ada',
+    display_name: 'Ada',
+    adult_declared: true,
+    email: 'a@example.com',
+  } as const;
+
+  it('solves the sign-up proof-of-work and attaches it', async () => {
     mockRoutes({
       'POST /v1/auth/captcha/challenge': () => jsonResponse(captchaChallenge),
       'POST /v1/auth/register': () => jsonResponse({ status: 'accepted' }),
-      'GET /v1/auth/status': () =>
-        jsonResponse({
-          authenticated: true,
-          user: {
-            id: USER_PUBLIC.user_id,
-            handle: 'ada',
-            display_name: 'Ada',
-            account_state: 'active',
-            locale: 'en-US',
-          },
-        }),
     });
-    const outcome = await registerWithEmail({
-      handle: 'ada',
-      display_name: 'Ada',
-      adult_declared: true,
-      email: 'a@example.com',
-    });
-    expect(outcome.user?.handle).toBe('ada');
+    await registerWithEmail(signup);
     const register = calls.find((c) => c.url.includes('/v1/auth/register'));
     // The REAL solve rode along: the brute-forced secret for the fixture is 3.
     const registerBody = register?.body as { captcha?: { number?: number } } | undefined;
     expect(registerBody?.captcha?.number).toBe(3);
-  });
-
-  it('returns null (neutral guidance) when no session appears', async () => {
-    mockRoutes({
-      'POST /v1/auth/captcha/challenge': () => jsonResponse(captchaChallenge),
-      'POST /v1/auth/register': () => jsonResponse({ status: 'accepted' }),
-      'GET /v1/auth/status': () => jsonResponse({ authenticated: false }),
-    });
-    const outcome = await registerWithEmail({
-      handle: 'ada',
-      display_name: 'Ada',
-      adult_declared: true,
-      email: 'taken@example.com',
-    });
-    expect(outcome.user).toBeNull();
   });
 
   it('retries ONCE with a fresh solve when the server rejects the captcha', async () => {
@@ -273,16 +249,16 @@ describe('registerWithEmail (anti-enumeration outcome)', () => {
             )
           : jsonResponse({ status: 'accepted' });
       },
-      'GET /v1/auth/status': () => jsonResponse({ authenticated: false }),
     });
-    const outcome = await registerWithEmail({
-      handle: 'ada',
-      display_name: 'Ada',
-      adult_declared: true,
-      email: 'a@example.com',
-    });
+    await registerWithEmail(signup);
     expect(registerAttempts).toBe(2);
-    expect(outcome.user).toBeNull();
+  });
+
+  it('redeems the emailed code for the new account', async () => {
+    mockRoutes({ 'POST /v1/auth/register/verify': () => jsonResponse(SESSION_RESULT) });
+    expect((await verifyEmailRegistration(' abcd2345 ')).handle).toBe('ada');
+    const verify = calls.find((c) => c.url.includes('/register/verify'));
+    expect(verify?.body).toEqual({ code: 'ABCD2345' });
   });
 });
 

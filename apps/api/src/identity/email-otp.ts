@@ -14,6 +14,7 @@ export const MAX_OTP_ATTEMPTS = 5;
 export const RESEND_COOLDOWN_MS = 60_000;
 
 const loginKey = (attemptId: string): string => `emaillogin:${attemptId}`;
+const registerKey = (attemptId: string): string => `emailregister:${attemptId}`;
 const verifyKey = (userId: string): string => `emailverify:${userId}`;
 // Step-up satisfaction lives in its OWN slot, disjoint from the factor-verify
 // slot: a step-up code (sent to the CURRENT verified address) must never be
@@ -21,8 +22,17 @@ const verifyKey = (userId: string): string => `emailverify:${userId}`;
 const stepUpKey = (userId: string): string => `emailstepup:${userId}`;
 const resendKey = (accountRef: string): string => `emailresend:${accountRef}`;
 
+// A sign-in attempt for an address with NO account still gets a record, under an
+// id no user can have.  Without one, wrong codes against a real account ran into
+// its lockout (429) while wrong codes against an unknown address never did.
+const NO_ACCOUNT_PREFIX = 'no-account:';
+export const noAccountId = (accountRef: string): string => `${NO_ACCOUNT_PREFIX}${accountRef}`;
+/** Whether an attempt's id names a user, as opposed to an address with no account. */
+export const namesAccount = (id: string): boolean => !id.startsWith(NO_ACCOUNT_PREFIX);
+
 interface OtpRecord {
-  /** Login: the resolved user; factor-verify: the enrolling user. */
+  /** Login: the resolved user, or a `noAccountId`; factor-verify: the enrolling
+   *  user; registration: the attempt id, because no user exists yet. */
   userId: string;
   /** The address the code was DELIVERED to.  The email-change promotion path
    *  binds a pending-address change to this, so a code proving control of the
@@ -57,6 +67,19 @@ export async function startEmailLogin(
   now: number = Date.now(),
 ): Promise<{ code: string }> {
   return issueCode(store, loginKey(attemptId), userId, '', now);
+}
+
+/**
+ * Mint and store the code that completes an email registration.  Bound to the
+ * browser that asked (`attemptId`) and to the address it is sent to.
+ */
+export async function startEmailRegistration(
+  store: EphemeralStore,
+  attemptId: string,
+  target: string,
+  now: number = Date.now(),
+): Promise<{ code: string }> {
+  return issueCode(store, registerKey(attemptId), attemptId, target, now);
 }
 
 /**
@@ -131,6 +154,16 @@ export async function verifyEmailLogin(
   now: number = Date.now(),
 ): Promise<OtpVerifyResult> {
   return consumeCode(store, loginKey(attemptId), submittedCode, now);
+}
+
+/** Verify the code that completes an email registration (browser binding). */
+export async function verifyEmailRegistration(
+  store: EphemeralStore,
+  attemptId: string,
+  submittedCode: string,
+  now: number = Date.now(),
+): Promise<OtpVerifyResult> {
+  return consumeCode(store, registerKey(attemptId), submittedCode, now);
 }
 
 /** Verify an email-factor enrollment code for `userId`. */

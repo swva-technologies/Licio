@@ -26,9 +26,10 @@ import {
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { generateOneTimeCode, hashOneTimeCode } from '../identity/codes.js';
 import {
   canResend,
+  namesAccount,
+  noAccountId,
   peekEmailLoginUserId,
   startEmailLogin,
   verifyEmailLogin,
@@ -61,6 +62,7 @@ import {
   checkRateLimit,
   clearAttemptCookie,
   contractVerifierFor,
+  deliverMail,
   deriveSessionRef,
   err,
   finalizeLogin,
@@ -146,28 +148,24 @@ function createLoginRoutes(resolve: () => IdentityServices) {
         // and the identical 202 keeps account existence unobservable.
         const sendable = await canResend(services.otp, `login:${accountKey}`);
 
-        // Timing equalization: always do the code-hash work so the response time
-        // does not reveal whether the account exists.
-        hashOneTimeCode(generateOneTimeCode());
-
         const user = await services.store.getUserByEmail(email);
         const attemptId = randomUUID();
         // Send a login code to ANY account whose email matches — verified OR not.
         // Completing the code proves mailbox control and verifies the email on
         // success (below), so a signup that lost its session before verifying can
-        // still recover instead of being permanently stranded.  Identical 202
-        // either way keeps account existence unobservable.
-        if (sendable && user) {
-          const { code } = await startEmailLogin(services.otp, attemptId, user.userId);
-          // Fire-and-forget the SES round trip: awaiting it on the response path
-          // would make the dominant HTTPS send latency an account-existence oracle
-          // (the branch only runs for an existing account).  The code-mint store
-          // write above already happened on both branches' cheap local/Redis path,
-          // so the 202 returns after uniform work either way.  Delivery is
-          // best-effort — a send failure never surfaces to the caller (mirrors the
-          // security-alerts.ts onError best-effort transports); the payload never
-          // touches a log line (§19.1).
-          void services.mailer.sendCode(email, code, 'login').catch(() => {});
+        // still recover instead of being permanently stranded.
+        //
+        // An address with NO account gets an attempt too, whose code is sent to
+        // nobody: the work here and the lockout in `verify-login` are then the
+        // same for both, and neither says whether the account exists.
+        if (sendable) {
+          const { code } = await startEmailLogin(
+            services.otp,
+            attemptId,
+            user?.userId ?? noAccountId(accountKey),
+          );
+          // Detached: awaiting the send would show in the response time.
+          if (user) deliverMail(services.mailer.sendCode(email, code, 'login'), 'email_login');
         }
         c.header('Set-Cookie', buildAttemptCookie(ATTEMPT_COOKIES.emailLogin, attemptId), {
           append: true,
@@ -195,7 +193,7 @@ function createLoginRoutes(resolve: () => IdentityServices) {
         if (!result.ok) {
           await recordAuthFailure(services, {
             accountKey,
-            ...(userId ? { alertUserId: userId } : {}),
+            ...(userId && namesAccount(userId) ? { alertUserId: userId } : {}),
             authMethod: 'email_otp',
           });
           return c.json(err('invalid_code', 'Invalid or expired code.'), 400);

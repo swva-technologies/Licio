@@ -813,17 +813,18 @@ entries:
   - id: JUL-068
     source: 2026-07-28 deep audit
     severity: medium
-    status: open
+    status: closed
     owner: CR.3
     title: "POST /v1/auth/register is an account-existence oracle: the duplicate-email branch returns the same body but omits the session cookie the new-account branch sets"
     location: apps/api/src/routes/auth-register.ts:281
     evidence:
-      - path: apps/api/src/routes/auth-register.ts
-        contains: |-
-          return c.json(registrationAcceptedSchema.parse({ status: 'accepted' }));
-                  }
-                  if (await services.store.getUserByHandle(body.handle))
-    note: The body and the timing match. Only a new account receives a session cookie, so the two answers still differ.
+      - path: apps/api/src/__tests__/identity-routes.test.ts
+        contains: gives the same bytes at every step for a known and an unknown address
+      - path: apps/api/src/__tests__/identity-routes.test.ts
+        contains: locks out wrong codes for an unknown address exactly as for a known one
+      - path: apps/api/src/__tests__/auth-extended.test.ts
+        contains: answers the same for a taken and a free address when changing an email
+    note: Registration creates the account only when the emailed code is entered. The sign-in lockout and the add-an-email route told the same thing in other ways and are fixed too.
 
   - id: JUL-069
     source: 2026-07-28 deep audit
@@ -1117,16 +1118,15 @@ entries:
   - id: JUL-095
     source: 2026-07-28 deep audit
     severity: medium
-    status: partial
+    status: closed
     owner: CR
     title: "`await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created"
     location: apps/api/src/routes/auth-register.ts:299
     evidence:
-      - path: apps/api/src/__tests__/auth-extended.test.ts
-        contains: completes /v1/auth/register with a session when the verification mail throws
       - path: apps/api/src/routes/auth-credentials.ts
-        contains: await services.mailer.sendCode(user.email, code, 'verify');
-    note: The registration, resend and add-address routes are guarded. The step-up email route still awaits the send.
+        contains: deliverMail(services.mailer.sendCode(user.email, code, 'verify'), 'step_up');
+      - path: apps/api/src/__tests__/auth-extended.test.ts
+        contains: answers the step-up route before the provider does
 
   - id: JUL-096
     source: 2026-07-28 deep audit

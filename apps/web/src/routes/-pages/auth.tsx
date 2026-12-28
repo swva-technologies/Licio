@@ -5,9 +5,9 @@
 // the universal fallback — never a password.  The flows live in
 // `lib/auth-api.ts` (zod-validated, ceremony plumbing in `lib/webauthn.ts`);
 // this page owns only presentation and the post-login redirect, which is
-// allowlisted via sanitizeRedirect (open-redirect defense).  Anti-enumeration
-// copy is deliberate: email registration shows the SAME neutral guidance
-// whether or not the address already had an account.
+// allowlisted via sanitizeRedirect (open-redirect defense).  Email registration
+// asks for the emailed code whether or not the address already had an account, and
+// the account exists only once the code is entered.
 import type { UserContext } from '@licio/shared';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -20,11 +20,13 @@ import { formatDate } from '../../i18n/format.js';
 import { useI18n, useT } from '../../i18n/index.js';
 import { ApiClientError, fetchAuthStatus } from '../../lib/api.js';
 import {
+  devCompleteEmailSignup,
   loginWithPasskey,
   registerWithEmail,
   signupWithPasskey,
   startEmailLogin,
   verifyEmailLogin,
+  verifyEmailRegistration,
 } from '../../lib/auth-api.js';
 import { primeSignupCaptcha } from '../../lib/pow-captcha.js';
 import { cancelAccountDeletion } from '../../lib/privacy-api.js';
@@ -55,6 +57,11 @@ function messageFor(error: unknown, t: Translate): string {
         return t('login.error.authFailed', 'Sign-in failed. Please try again.');
       case 'handle_taken':
         return t('login.error.handleTaken', 'That handle is unavailable.');
+      case 'email_taken':
+        return t(
+          'login.error.emailTaken',
+          'That email already has an account. Sign in with it instead.',
+        );
       case 'captcha_required':
       case 'captcha_invalid':
         // The flows auto-solve and retry once; reaching the UI means both
@@ -182,6 +189,8 @@ function CreateAccountPanel({ onSignedIn }: PanelProps): React.ReactElement {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const passkeysAvailable = isWebAuthnAvailable();
 
   // Bot-prevention layer 1: start fetching + solving the sign-up proof-of-work
@@ -205,10 +214,104 @@ function CreateAccountPanel({ onSignedIn }: PanelProps): React.ReactElement {
       await flow();
     } catch (err) {
       setError(messageFor(err, t));
+      // One of the two names was taken while the code was on its way, so this
+      // sign-up is over: back to the form that can change them.
+      if (
+        err instanceof ApiClientError &&
+        (err.code === 'handle_taken' || err.code === 'email_taken')
+      ) {
+        setCode('');
+        setCodeSent(false);
+      }
     } finally {
       setBusy(false);
     }
   };
+
+  const messages = (
+    <>
+      {error ? (
+        <p role="alert" className="text-sm text-error-on-soft">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="text-sm text-ink-muted">
+          {notice}
+        </p>
+      ) : null}
+    </>
+  );
+
+  if (codeSent) {
+    return (
+      <form
+        className="flex flex-col gap-3 pt-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => onSignedIn(await verifyEmailRegistration(code)));
+        }}
+      >
+        <p role="status" className="text-sm text-ink">
+          {t(
+            'login.create.codeSent',
+            'We have emailed this address. If it is new to Licio, the email has a code that creates your account. If it already has an account, sign in instead.',
+          )}
+        </p>
+        <Input
+          label={t('login.create.code', 'Sign-up code')}
+          helperText={t('login.codeHelp', 'Enter the 8-character code we emailed you.')}
+          autoComplete="one-time-code"
+          inputMode="text"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          required
+        />
+        <Button type="submit" variant="primary" loading={busy}>
+          {t('login.create.codeSubmit', 'Create account')}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await registerWithEmail({ ...profile, email });
+              setNotice(t('login.create.codeResent', 'We have sent another email.'));
+            })
+          }
+        >
+          {t('login.create.codeResend', 'Send another code')}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setNotice(null);
+            setCode('');
+            setCodeSent(false);
+          }}
+        >
+          {t('login.create.codeBack', 'Change my details')}
+        </Button>
+        {/* DEVELOPMENT ONLY: the code is only in the API log.  Tree-shaken out of
+            production builds AND fail-closed on the server (404). */}
+        {import.meta.env.DEV ? (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => void run(async () => onSignedIn(await devCompleteEmailSignup()))}
+          >
+            {t('login.create.devVerify', 'Create without the code (dev)')}
+          </Button>
+        ) : null}
+        {messages}
+      </form>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3 pt-4">
@@ -249,17 +352,8 @@ function CreateAccountPanel({ onSignedIn }: PanelProps): React.ReactElement {
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            const outcome = await registerWithEmail({ ...profile, email });
-            if (outcome.user) {
-              onSignedIn(outcome.user);
-            } else {
-              setNotice(
-                t(
-                  'login.create.neutral',
-                  'If that address was available, your account is ready and a verification code is in your inbox. If it already belongs to an account, sign in instead.',
-                ),
-              );
-            }
+            await registerWithEmail({ ...profile, email });
+            setCodeSent(true);
           });
         }}
       >
@@ -281,16 +375,7 @@ function CreateAccountPanel({ onSignedIn }: PanelProps): React.ReactElement {
         </Button>
       </form>
 
-      {error ? (
-        <p role="alert" className="text-sm text-error-on-soft">
-          {error}
-        </p>
-      ) : null}
-      {notice ? (
-        <p role="status" className="text-sm text-ink-muted">
-          {notice}
-        </p>
-      ) : null}
+      {messages}
     </div>
   );
 }

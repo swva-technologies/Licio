@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // /v1/auth registration surface (WS-D.1.4a, WS-D.1.2): passkey-FIRST signup (the
-// primary path — a passkey-only account with no email), email registration, and
+// primary path — a passkey-only account with no email), email registration (the
+// account exists only once the emailed code is entered), and
 // the email-factor verify/resend/add flows that let a registered or passkey-only
 // account confirm or attach an email.  Passwordless throughout.
 import { randomUUID } from 'node:crypto';
@@ -12,6 +13,7 @@ import {
   defaultPrivacySettings,
   emailRegisterRequestSchema,
   emailSchema,
+  emailVerifyRequestSchema,
   handleSchema,
   powCaptchaDisabledSchema,
   powSolutionSchema,
@@ -19,9 +21,16 @@ import {
   webauthnRegisterVerifyRequestSchema,
 } from '@licio/shared';
 import type { RegistrationResponseJSON } from '@simplewebauthn/server';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
-import { canResend, startEmailVerification, verifyEmailFactor } from '../identity/email-otp.js';
+import {
+  canResend,
+  EMAIL_OTP_TTL_MS,
+  startEmailRegistration,
+  startEmailVerification,
+  verifyEmailFactor,
+  verifyEmailRegistration,
+} from '../identity/email-otp.js';
 import {
   isPowCaptchaEnabled,
   issuePowChallenge,
@@ -31,6 +40,7 @@ import {
 import type { IdentityServices } from '../identity/services.js';
 import { buildSessionCookie, readSessionToken, rotateSession } from '../identity/sessions.js';
 import { createRegistrationOptions, verifyRegistration } from '../identity/webauthn.js';
+import { isUniqueViolation } from '../lib/pg-errors.js';
 import { FixedWindowBudget, refuseWhenSpent } from '../lib/rate-limit.js';
 import { zValidator } from '../lib/validate.js';
 import { type AuthEnv, authMiddleware, requireStepUp } from '../middleware/auth.js';
@@ -49,6 +59,7 @@ import {
 
 const PENDING_SIGNUP_TTL_MS = 5 * 60_000;
 const pendingKey = (attemptId: string) => `pksignup:${attemptId}`;
+const pendingEmailKey = (attemptId: string) => `emsignup:${attemptId}`;
 
 const passkeySignupRequestSchema = z
   .object({
@@ -74,6 +85,134 @@ const pendingSignupSchema = z
   })
   .strict();
 type PendingSignup = z.infer<typeof pendingSignupSchema>;
+
+/** The email twin.  `email` is here for the development shortcut; the real path
+ *  takes the address from the code record, which is what the code proved. */
+const pendingEmailSignupSchema = pendingSignupSchema.extend({ email: emailSchema }).strict();
+type PendingEmailSignup = z.infer<typeof pendingEmailSignupSchema>;
+
+async function takePendingEmailSignup(
+  services: IdentityServices,
+  attemptId: string,
+): Promise<PendingEmailSignup | null> {
+  const raw = await services.challenges.take(pendingEmailKey(attemptId));
+  if (!raw) return null;
+  try {
+    return pendingEmailSignupSchema.safeParse(JSON.parse(raw)).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+type SignupRefusal = 'handle_taken' | 'email_taken';
+
+/** Which of the two names, if either, already belongs to an account. */
+async function signupRefusal(
+  store: Pick<IdentityServices['store'], 'getUserByHandle' | 'getUserByEmail'>,
+  signup: { handle: string; email: string },
+): Promise<SignupRefusal | null> {
+  if (await store.getUserByEmail(signup.email)) return 'email_taken';
+  if (await store.getUserByHandle(signup.handle)) return 'handle_taken';
+  return null;
+}
+
+/**
+ * Create the account a completed email registration asked for, and sign it in.
+ *
+ * Both names are checked again, because minutes passed since the form was sent.
+ * A refusal here tells the caller nothing they may not know: they have just
+ * proved that they read this mailbox.
+ */
+async function completeEmailSignup(
+  services: IdentityServices,
+  c: Context<AuthEnv>,
+  signup: PendingEmailSignup,
+) {
+  const create = () =>
+    services.transact(async (tx) => {
+      const refusal = await signupRefusal(tx.store, signup);
+      if (refusal !== null) return refusal;
+      const user = await tx.store.createUser({
+        handle: signup.handle,
+        displayName: signup.displayName,
+        email: signup.email,
+        accountState: 'active',
+        locale: null,
+        privacySettings: defaultPrivacySettings(),
+        personalizationSettings: defaultPersonalizationSettings(),
+        roles: ['user'],
+      });
+      await tx.store.setAuth(user.userId, {
+        emailVerified: true,
+        emailVerifiedAt: new Date().toISOString(),
+      });
+      await tx.audit.append({
+        actorUserId: user.userId,
+        eventType: 'auth_method_add',
+        context: { auth_method: 'email_otp' },
+      });
+      return user;
+    });
+  const created = await create().catch(async (error: unknown) => {
+    // Another sign-up took one of the names between the check and the insert.
+    if (!isUniqueViolation(error)) throw error;
+    const refusal = await signupRefusal(services.store, signup);
+    if (refusal === null) throw error;
+    return refusal;
+  });
+  c.header('Set-Cookie', clearAttemptCookie(ATTEMPT_COOKIES.emailSignup), { append: true });
+  if (created === 'handle_taken') {
+    return c.json(err('handle_taken', 'That handle is unavailable.'), 409);
+  }
+  if (created === 'email_taken') {
+    return c.json(err('email_taken', 'That email already has an account.'), 409);
+  }
+  const fin = await finalizeLogin(services, c, {
+    userId: created.userId,
+    authMethod: 'email_otp',
+    credentialRef: null,
+    rememberMe: false,
+  });
+  if (!fin.ok) return c.json(loginDenialResponse(fin.code), 403);
+  c.header('Set-Cookie', buildSessionCookie(fin.session.token, fin.session.maxAgeSec), {
+    append: true,
+  });
+  return c.json(
+    authSessionResultSchema.parse({ status: 'authenticated', user: publicUser(created) }),
+  );
+}
+
+/**
+ * Tell the owner of `email` that somebody else tried to use it, at most once a
+ * minute.  Callers hand the whole thing to `deliverMail`, cooldown included, so
+ * that none of it is on the response path.
+ */
+async function noticeOwner(services: IdentityServices, email: string, kind: string): Promise<void> {
+  if (await canResend(services.otp, `notice:${accountRefForEmail(services, email)}`)) {
+    await services.mailer.sendNotice(email, kind);
+  }
+}
+
+/**
+ * Send the code that confirms `target` as `userId`'s address.  When it belongs to
+ * somebody else its owner gets a notice and the code goes nowhere, and the caller
+ * cannot tell the two apart: the code is minted and stored either way.
+ */
+async function sendAddressCode(
+  services: IdentityServices,
+  userId: string,
+  target: string,
+  kind: string,
+): Promise<void> {
+  const holder = await services.store.getUserByEmail(target);
+  const { code } = await startEmailVerification(services.otp, userId, target);
+  deliverMail(
+    holder && holder.userId !== userId
+      ? noticeOwner(services, target, 'duplicate_email_add')
+      : services.mailer.sendCode(target, code, 'verify'),
+    kind,
+  );
+}
 
 export function createRegisterRoutes(resolve: () => IdentityServices) {
   // GLOBAL (identity-free) budget on unauthenticated ACCOUNT CREATION: bounds
@@ -271,60 +410,71 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
         },
       )
 
-      // --- Passwordless email registration (logs in, reduced cap) ------------
+      // --- Passwordless email registration -----------------------------------
+      //
+      // No account is made here, and the answer never says whether the address
+      // already has one (JUL-068).  A new address is mailed a code; the owner of a
+      // known one is mailed a notice.  Everything the caller can see is the same:
+      // the body, the headers, the attempt cookie, the pending record, the cooldown
+      // and the work done before the answer.  The handle is not claimed either, or
+      // asking for it a second time would tell the two apart.
       .post('/register', signupLimit, zValidator('json', emailRegisterRequestSchema), async (c) => {
         const services = resolve();
         const body = c.req.valid('json');
-        // Proof-of-work FIRST — before the duplicate-email branch, so the
-        // anti-enumeration notice mail path also sits behind the CPU cost.
+        // Proof-of-work FIRST, so an unpaid request sends no mail.
         const admitted = await admitSignup(services, body.captcha);
         if (!admitted.ok) return c.json(admitted.error, admitted.status);
-        // Anti-enumeration: a duplicate email returns the same generic response and
-        // notifies the existing owner instead of creating a second account.  The
-        // notice is under the same per-mailbox cooldown as code issuance, so
-        // repeated duplicate registrations cannot bomb the owner's inbox.  The
-        // send is DETACHED (`deliverMail`) on this branch and on the new-account
-        // branch below, so neither pays the SES round trip on the response path
-        // and the two cannot be told apart by timing.
-        if (await services.store.getUserByEmail(body.email)) {
-          if (await canResend(services.otp, `notice:${accountRefForEmail(services, body.email)}`)) {
-            deliverMail(
-              services.mailer.sendNotice(body.email, 'duplicate_registration'),
-              'duplicate_registration',
-            );
-          }
-          return c.json(registrationAcceptedSchema.parse({ status: 'accepted' }));
-        }
+        // Handles are public, so this one may be answered.
         if (await services.store.getUserByHandle(body.handle)) {
           return c.json(err('handle_taken', 'That handle is unavailable.'), 409);
         }
-        const user = await services.store.createUser({
+        // One message a minute to any mailbox, known or not.
+        if (
+          !(await canResend(services.otp, `register:${accountRefForEmail(services, body.email)}`))
+        ) {
+          return c.json(err('cooldown', 'Please wait before requesting another code.'), 429);
+        }
+        const known = (await services.store.getUserByEmail(body.email)) !== null;
+        const attemptId = randomUUID();
+        const pending: PendingEmailSignup = {
           handle: body.handle,
           displayName: body.display_name,
           email: body.email,
-          accountState: 'active',
-          locale: null,
-          privacySettings: defaultPrivacySettings(),
-          personalizationSettings: defaultPersonalizationSettings(),
-          roles: ['user'],
-        });
-        const { code } = await startEmailVerification(services.otp, user.userId, body.email);
-        // Detached: the user row is already committed, so an SES fault must not
-        // 500 the request and strand a real account with no session — the user
-        // is signed in below and can pull a fresh code from /email/resend.
-        deliverMail(services.mailer.sendCode(body.email, code, 'verify'), 'register_verify');
-        // The account is active (reduced capability until the email is verified).
-        const fin = await finalizeLogin(services, c, {
-          userId: user.userId,
-          authMethod: 'email_otp',
-          credentialRef: null,
-          rememberMe: false,
-        });
-        if (!fin.ok) return c.json(loginDenialResponse(fin.code), 403);
-        c.header('Set-Cookie', buildSessionCookie(fin.session.token, fin.session.maxAgeSec), {
+        };
+        await services.challenges.set(
+          pendingEmailKey(attemptId),
+          JSON.stringify(pending),
+          EMAIL_OTP_TTL_MS,
+        );
+        const { code } = await startEmailRegistration(services.otp, attemptId, body.email);
+        deliverMail(
+          known
+            ? noticeOwner(services, body.email, 'duplicate_registration')
+            : services.mailer.sendCode(body.email, code, 'verify'),
+          'register',
+        );
+        c.header('Set-Cookie', buildAttemptCookie(ATTEMPT_COOKIES.emailSignup, attemptId), {
           append: true,
         });
         return c.json(registrationAcceptedSchema.parse({ status: 'accepted' }));
+      })
+
+      // The emailed code creates the account and signs it in.  For a known address
+      // the code was sent to nobody, so every guess is simply a wrong code.
+      .post('/register/verify', zValidator('json', emailVerifyRequestSchema), async (c) => {
+        const services = resolve();
+        const invalid = () => c.json(err('invalid_code', 'Invalid or expired code.'), 400);
+        const attemptId = readAttempt(c.req.header('cookie'), ATTEMPT_COOKIES.emailSignup);
+        if (!attemptId) return invalid();
+        const result = await verifyEmailRegistration(
+          services.otp,
+          attemptId,
+          c.req.valid('json').code,
+        );
+        if (!result.ok) return invalid();
+        const pending = await takePendingEmailSignup(services, attemptId);
+        if (!pending) return invalid();
+        return completeEmailSignup(services, c, { ...pending, email: result.target });
       })
 
       // --- Email factor verify / resend / add (authenticated) ---------------
@@ -358,7 +508,8 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
             // Promote the staged address.  Re-check uniqueness at confirm time so a
             // concurrent claim of the same email can't be force-promoted past the
             // unique index (the in-memory store does not enforce it on write).
-            if (await services.store.getUserByEmail(pending)) {
+            const holder = await services.store.getUserByEmail(pending);
+            if (holder && holder.userId !== auth.userId) {
               await services.store.setAuth(auth.userId, { pendingEmail: null });
               return c.json(err('email_taken', 'That email is no longer available.'), 409);
             }
@@ -426,11 +577,10 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
         if (!(await canResend(services.otp, accountRef))) {
           return c.json(err('cooldown', 'Please wait before requesting another code.'), 429);
         }
-        const { code } = await startEmailVerification(services.otp, auth.userId, target);
         // The cooldown above is the real bound; the send itself is best-effort
         // and off the response path (an SES fault must not 500 a resend the
         // caller would then have to wait out the cooldown to retry).
-        deliverMail(services.mailer.sendCode(target, code, 'verify'), 'email_resend');
+        await sendAddressCode(services, auth.userId, target, 'email_resend');
         return c.json({ status: 'sent' as const });
       })
 
@@ -444,47 +594,29 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
           const auth = c.get('auth');
           if (!auth) return c.json(err('unauthenticated', 'Authentication required'), 401);
           const { email } = c.req.valid('json');
-          // Generic response on a taken email (no enumeration); notify the owner —
-          // under the per-mailbox cooldown so repeats cannot bomb their inbox.
-          if (await services.store.getUserByEmail(email)) {
-            if (await canResend(services.otp, `notice:${accountRefForEmail(services, email)}`)) {
-              deliverMail(
-                services.mailer.sendNotice(email, 'duplicate_email_add'),
-                'duplicate_email_add',
-              );
-            }
-            return c.json({ status: 'sent' as const });
-          }
           // STAGE the new address as pending — do NOT touch the current (possibly
           // only) verified email until the new one proves control on /email/verify.
           // This keeps an email-only account from being stranded by a typo (the
           // last-verified-method invariant the removal endpoints already enforce).
+          //
+          // Staged for a TAKEN address as well: the credentials list shows whether a
+          // change is pending, so skipping it would say that the address has an
+          // account.  Its code is sent to nobody, so it can never be confirmed.
           await services.store.setAuth(auth.userId, { pendingEmail: email });
-          const { code } = await startEmailVerification(services.otp, auth.userId, email);
-          // Detached like the taken-address branch above: the pending address is
-          // already staged, so an SES fault must not 500 the request (which would
-          // leave a staged pendingEmail behind a 500 the caller reads as failure).
-          deliverMail(services.mailer.sendCode(email, code, 'verify'), 'email_add_verify');
+          await sendAddressCode(services, auth.userId, email, 'email_add_verify');
           return c.json({ status: 'sent' as const });
         },
       )
 
-      // --- DEVELOPMENT ONLY: become verified (NEVER in production) -----------
-      // A freshly EMAIL-registered account is active but UNVERIFIED (reduced
-      // capability, WS-D.1.6a): verified-only surfaces such as GET
-      // /v1/privacy/settings answer 403 until the email is confirmed. In local
-      // development the one-time code is only surfaced to the SERVER log, so
-      // there is no in-browser way to clear that state and exercise the verified
-      // capabilities. This dev-only shortcut flips the account to verified
-      // WITHOUT the code, mirroring /email/verify (marks the email factor
-      // verified, audits, rotates the session id on the privilege change).
+      // --- DEVELOPMENT ONLY: finish a registration without its code -----------
+      // Local development has no mail server, so the code is only in the API log.
+      // This completes the sign-up this browser has pending without it.
       //
-      // FAIL-CLOSED: the gate runs BEFORE auth and ALLOWLISTS only an explicit
-      // development/test NODE_ENV. Production, a staging/preview environment, or an
-      // UNSET NODE_ENV all read 404, so the route is indistinguishable from "not
-      // found" on any deployed environment and can never be a verification bypass
-      // (an allowlist, not merely "deny production"). The calling control is ALSO
-      // gated to `import.meta.env.DEV` in the client (defense in depth).
+      // FAIL-CLOSED: the gate ALLOWLISTS an explicit development/test NODE_ENV.
+      // Production, a staging/preview environment, or an UNSET NODE_ENV all read
+      // 404, so the route is indistinguishable from "not found" on any deployed
+      // environment (an allowlist, not merely "deny production"). The calling
+      // control is ALSO gated to `import.meta.env.DEV` in the client.
       .post(
         '/dev/verify',
         async (c, next) => {
@@ -495,37 +627,12 @@ export function createRegisterRoutes(resolve: () => IdentityServices) {
           await next();
           return;
         },
-        authMiddleware(resolve),
         async (c) => {
           const services = resolve();
-          const auth = c.get('auth');
-          if (!auth) return c.json(err('unauthenticated', 'Authentication required'), 401);
-          const user = await services.store.getUser(auth.userId);
-          if (!user) return c.json(err('unauthenticated', 'Authentication required'), 401);
-          // Only an email factor becomes verified this way; a passkey/wallet
-          // account already holds a verified credential, so this is a no-op for it.
-          if (user.email && !(await services.store.getAuth(auth.userId))?.emailVerified) {
-            await services.transact(async (tx) => {
-              await tx.store.setAuth(auth.userId, {
-                emailVerified: true,
-                emailVerifiedAt: new Date().toISOString(),
-              });
-              await tx.audit.append({
-                actorUserId: auth.userId,
-                eventType: 'auth_method_add',
-                context: { auth_method: 'email_otp', reason: 'dev_verify' },
-              });
-            });
-            // Privilege change ⇒ rotate the session id (mirrors /email/verify).
-            const token = readSessionToken(c.req.header('cookie'));
-            const rotated = token ? await rotateSession(services.sessions, token) : null;
-            if (rotated) {
-              c.header('Set-Cookie', buildSessionCookie(rotated.token, rotated.maxAgeSec), {
-                append: true,
-              });
-            }
-          }
-          return c.json({ status: 'verified' as const });
+          const attemptId = readAttempt(c.req.header('cookie'), ATTEMPT_COOKIES.emailSignup);
+          const pending = attemptId ? await takePendingEmailSignup(services, attemptId) : null;
+          if (!pending) return c.json(err('not_applicable', 'No sign-up is pending.'), 400);
+          return completeEmailSignup(services, c, pending);
         },
       )
   );

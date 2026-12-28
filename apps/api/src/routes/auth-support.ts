@@ -53,6 +53,7 @@ export const ATTEMPT_COOKIES = {
   webauthnLogin: '__Host-wa',
   walletLogin: '__Host-siwe',
   passkeySignup: '__Host-pksignup',
+  emailSignup: '__Host-emsignup',
   walletSignup: '__Host-wsignup',
   stepUp: '__Host-su',
 } as const;

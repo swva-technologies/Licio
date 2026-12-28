@@ -9,9 +9,8 @@
 // appears in this module: it rides in the HttpOnly cookie set by the BFF.
 //
 // Anti-enumeration note: /register answers identically whether or not the email
-// already had an account (the existing owner is notified out-of-band), so
-// `registerWithEmail` resolves the outcome from the client's OWN session status
-// afterwards, never from a distinguishable response.
+// already had an account (the existing owner is notified out-of-band).  The account
+// exists only once `verifyEmailRegistration` redeems the emailed code.
 import {
   type AuthSessionResult,
   authSessionResultSchema,
@@ -167,27 +166,31 @@ export async function signupWithPasskey(profile: SignupProfile): Promise<UserCon
 
 // --- Passwordless email registration (WS-D.1.2a) ------------------------------
 
-export interface EmailRegistrationOutcome {
-  /** Set when the registration minted a session (the normal path). */
-  user: UserContext | null;
-}
-
-/**
- * Register with handle + email.  The server's response is enumeration-safe, so
- * the outcome is read from our OWN session status: a session means the account
- * was created and is signed in (a verification code is already in the inbox);
- * no session means the address may already belong to an account — the page
- * shows the same neutral guidance either way.
- */
-export async function registerWithEmail(
-  input: SignupProfile & { email: string },
-): Promise<EmailRegistrationOutcome> {
+/** Ask for a sign-up code.  Resolves identically whether the email has an account. */
+export async function registerWithEmail(input: SignupProfile & { email: string }): Promise<void> {
   await withSignupCaptcha(async (captcha) => {
     const res = await client.v1.auth.register.$post({ json: { ...input, captcha } });
     return parseResponse(res, registrationAcceptedSchema);
   });
-  const status = await fetchAuthStatus();
-  return { user: status.authenticated ? status.user : null };
+}
+
+/** Redeem the emailed code: it creates the account and signs it in. */
+export async function verifyEmailRegistration(code: string): Promise<UserContext> {
+  const res = await client.v1.auth.register.verify.$post({
+    json: { code: code.trim().toUpperCase() },
+  });
+  return refreshedUserContext((await parseResponse(res, authSessionResultSchema)).user);
+}
+
+/**
+ * DEVELOPMENT ONLY: finish the pending email sign-up without its code, which a
+ * development server only prints to its log.  The route answers 404 unless
+ * NODE_ENV is development/test, and the calling control is gated to
+ * `import.meta.env.DEV`, so this is unreachable in a production build.
+ */
+export async function devCompleteEmailSignup(): Promise<UserContext> {
+  const res = await client.v1.auth.dev.verify.$post();
+  return refreshedUserContext((await parseResponse(res, authSessionResultSchema)).user);
 }
 
 // --- Session sign-out (WS-D.1.3c) ----------------------------------------------
@@ -358,19 +361,6 @@ export async function verifyEmail(code: string): Promise<void> {
 export async function resendEmailCode(): Promise<void> {
   const res = await client.v1.auth.email.resend.$post();
   await parseResponse(res, sentSchema);
-}
-
-/**
- * DEVELOPMENT ONLY: mark the signed-in account verified without the email OTP,
- * so verified-only capabilities (e.g. GET /v1/privacy/settings, which 403s for
- * an unconfirmed email-registration) are exercisable locally. The server route
- * is fail-closed — it answers only when NODE_ENV is development/test, 404
- * otherwise (production, staging/preview, or unset) — and the calling control is
- * gated to `import.meta.env.DEV`, so this is unreachable in a production build.
- */
-export async function devVerifyAccount(): Promise<void> {
-  const res = await client.v1.auth.dev.verify.$post();
-  await parseResponse(res, z.object({ status: z.literal('verified') }).strict());
 }
 
 /** Disable the email factor (step-up + the server's last-method guard). */

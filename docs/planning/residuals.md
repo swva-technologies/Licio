@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 14 | 11 | 36 |
-| partial | 0 | 0 | 3 | 1 | 4 |
+| open | 2 | 9 | 13 | 11 | 35 |
+| partial | 0 | 0 | 2 | 1 | 3 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 42 | 48 | 105 |
+| closed | 0 | 15 | 44 | 48 | 107 |
 
 ## Open
 
@@ -29,7 +29,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-049 | medium | PF.2 | The user's 30-day attention history is re-queried three times per feed serve, with no supporting composite index. *Three separate reads per serve, and the only owner index has no time column.* | `apps/api/src/ranking/services.ts`, `packages/db/drizzle/0003_ws_e_events.sql` |
 | JUL-050 | medium | PF.5 | MinHash candidate retrieval has no LIMIT — a hot LSH band degenerates the "sub-linear" dedup screen | `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
 | JUL-063 | medium | WS-S | The §15.3.2 announce-jitter, cover-record and risk-tier discovery mitigations have no runtime consumer, so the rendezvous server sees an exact, un-decoyed, synchronized per-room online-device count. *Only the package and its own test use the mitigations. Frozen with WS-S; it closes before any other work when WS-S restarts.* | `packages/private-p2p/src/sync/rendezvous.ts` |
-| JUL-068 | medium | CR.3 | POST /v1/auth/register is an account-existence oracle: the duplicate-email branch returns the same body but omits the session cookie the new-account branch sets. *The body and the timing match. Only a new account receives a session cookie, so the two answers still differ.* | `apps/api/src/routes/auth-register.ts` |
 | JUL-112 | medium | AM | The MFCI cheap-intake statistic is window-global but attributed to the flagged item. *Needs the MFCI definition to rule on attribution.* | `apps/api/src/invariants/services.ts` |
 | JUL-119 | medium | CR | Some cursor parameters accept any string, so a malformed cursor silently restarts pagination. *Each decoder needs its grammar written as a schema first.* | `apps/api/src/routes/forum.ts`, `apps/api/src/routes/rooms.ts` |
 | DEC-011 | medium | OB.2 | Migrations cannot be regenerated from the schema | `CLAUDE.md` |
@@ -57,7 +56,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | Id | Severity | Owner | Finding | Evidence |
 |---|---|---|---|---|
 | JUL-048 | medium | PF.2 | Five identical `stories.listRecent()` scans per feed serve, each transferring the generated tsvector column. *One read per serve now. The read still selects the generated tsvector column.* | `apps/api/src/ranking/retrievers.ts`, `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
-| JUL-095 | medium | CR | `await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created. *The registration, resend and add-address routes are guarded. The step-up email route still awaits the send.* | `apps/api/src/__tests__/auth-extended.test.ts`, `apps/api/src/routes/auth-credentials.ts` |
 | DEC-009 | medium | WS-S | WS-S was launch-blocking with open metadata leaks, and WS-R had two open authorisation bugs. *WS-S left the launch bar and both WS-R bugs are fixed. The metadata mitigations stay unwired.* | `CLAUDE.md`, `packages/lcap/src/__tests__/records.test.ts` |
 | JUL-053 | low | PF.5 | /rooms/:roomId/join-requests: unbounded SELECT plus one user lookup per pending request. *Handle lookups are batched. The queue read itself has no limit.* | `apps/api/src/__tests__/rooms.test.ts`, `apps/api/src/forum/drizzle-forum-stores.ts` |
 
@@ -108,6 +106,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-065 | medium | CR.5 | validate() binds a checkpoint inclusion proof to the record's room using the UNSIGNED proof.room_id, so any room authority can elevate another room's record to `checkpointed` | `packages/lcap/src/__tests__/validate.test.ts` |
 | JUL-066 | medium | CR.5 | reduceThreadProjection accepts an `edit` from ANY author, so a room member can replace another member's contribution content in the deterministic visible projection | `packages/lcap/src/__tests__/records.test.ts` |
 | JUL-067 | medium | CR | A `restricted` account can never mint a session, so the WS-J restrict sanction locks the user out of the appeal path the middleware promises them | `apps/api/src/__tests__/auth-extended.test.ts` |
+| JUL-068 | medium | CR.3 | POST /v1/auth/register is an account-existence oracle: the duplicate-email branch returns the same body but omits the session cookie the new-account branch sets. *Registration creates the account only when the emailed code is entered. The sign-in lockout and the add-an-email route told the same thing in other ways and are fixed too.* | `apps/api/src/__tests__/identity-routes.test.ts`, `apps/api/src/__tests__/auth-extended.test.ts` |
 | JUL-069 | medium | CR | POST /v1/ai/summaries/:id/report and /v1/ai/translations/:id/report let one authenticated account insert unbounded rows into the steward review queue | `apps/api/src/routes/ai-governance-public.ts`, `apps/api/src/__tests__/ai-governance-routes.test.ts` |
 | JUL-070 | medium | CR | Search cursor `created_at` is validated with Date.parse, which accepts strings Postgres's ::timestamptz rejects — unauthenticated 500 on GET /v1/search | `apps/api/src/ingestion/search.ts` |
 | JUL-073 | medium | SG.5 | Turning personalization OFF does not clear the dwell-cap / source-open / traversal trackers, so pre-opt-out attention is uploaded after re-opt-in | `apps/web/src/signals/processor.test.ts` |
@@ -124,6 +123,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-091 | medium | PF.7 | Feed and comment images reserve no space — no width/height and no aspect-ratio box on the LCP surface | `apps/web/src/components/story/StoryMedia/StoryMedia.test.tsx` |
 | JUL-093 | medium | CR | ~300 `zValidator` call sites with no hook: every request-validation failure returns a body that violates `apiErrorSchema`, whose own docstring claims otherwise | `apps/api/src/__tests__/validation-error-contract.test.ts` |
 | JUL-094 | medium | CR | The shared `rateLimit` middleware returns a string-valued error body, so the sign-in and security pages' `case 'rate_limited'` branch can never match it | `apps/api/src/__tests__/rate-limit.test.ts` |
+| JUL-095 | medium | CR | `await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created | `apps/api/src/routes/auth-credentials.ts`, `apps/api/src/__tests__/auth-extended.test.ts` |
 | JUL-109 | medium | LR.2 | The data-subject export and erasure omitted debate data | `apps/api/src/forum/data-rights.ts` |
 | DEC-010 | medium | CR.1 | Ingest is not atomic: an event row can exist with no aggregate row. *The replay nonce was also spent before the save, so a retry after a failure was refused and the reading was lost. It is now recorded after the commit.* | `apps/api/src/events/ingest.ts`, `apps/api/src/__tests__/events-ingest.test.ts` |
 | DEC-013 | medium | TB.6 | Scope is far ahead of validation. *The freeze and what ends it are written down, and every open unit of the plan is outside it.* | `docs/planning/00-index.md` |
