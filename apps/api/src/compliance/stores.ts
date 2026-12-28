@@ -540,7 +540,7 @@ export interface ComplianceTxStores {
   disclosures: DisclosureStore;
   /** The runtime-config store, so a `compliance.*` key change and the record of
    *  who made it commit together. */
-  config: PwattConfigStore;
+  configStore: PwattConfigStore;
 }
 
 /**
