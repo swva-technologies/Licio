@@ -31,6 +31,11 @@ vi.mock('@tanstack/react-router', () => ({
     opts.select({ location: { pathname: '/profile' } }),
 }));
 
+const unread = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../../lib/replies.js', () => ({
+  useRepliesQuery: () => ({ data: { notifications: [], unread_count: unread.count } }),
+}));
+
 interface TestUser {
   id: string;
   handle: string;
@@ -111,5 +116,19 @@ describe('the role-gated Operations group', () => {
     expect(link).toHaveAttribute('href', '/compliance-console');
     expect(screen.queryByText('Moderation console')).toBeNull();
     expect(await checkA11y(container)).toHaveNoViolations();
+  });
+});
+
+describe('the Replies link', () => {
+  it('says when something is unseen, without a count', () => {
+    const { rerender } = render(<ProfilePage />);
+    const link = () => screen.getByRole('link', { name: /^Replies/ });
+    expect(link()).toHaveAttribute('href', '/profile/replies');
+    expect(link()).not.toHaveTextContent('new replies');
+    unread.count = 3;
+    rerender(<ProfilePage />);
+    expect(link()).toHaveTextContent('You have new replies.');
+    expect(link()).not.toHaveTextContent('3');
+    unread.count = 0;
   });
 });

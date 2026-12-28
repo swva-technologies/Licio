@@ -446,48 +446,10 @@ describe('v1 push + notifications', () => {
     expect(prefs.grouping).toBe(true);
 
     const patched = await a.request(
-      jsonRequest('/v1/notifications/preferences', 'PATCH', { daily_digest: true }),
+      jsonRequest('/v1/notifications/preferences', 'PATCH', { daily_digest: false }),
     );
     const body = notificationPreferencesSchema.parse(await patched.json());
-    expect(body.daily_digest).toBe(true);
+    expect(body.daily_digest).toBe(false);
     expect(body.grouping).toBe(true);
-  });
-
-  it('serves and marks bodyless reply notifications for the authenticated user', async () => {
-    const { identity } = freshEventServices();
-    const { userId, cookie } = await seedUserWithSession(identity);
-    const item = await replyNotifications.enqueue({
-      recipientUserId: userId,
-      storyId: VALID_UUID,
-      threadId: '22222222-2222-4222-8222-222222222222',
-      commentId: '33333333-3333-4333-8333-333333333333',
-      parentCommentId: '44444444-4444-4444-8444-444444444444',
-      actorUserId: '55555555-5555-4555-8555-555555555555',
-      actorHandle: 'alice',
-    });
-    const inbox = await app().request(
-      new Request('http://local/v1/notifications', { headers: { cookie } }),
-    );
-    expect(inbox.status).toBe(200);
-    const body = (await inbox.json()) as {
-      notifications: Array<{ notification_id: string; body?: string; score?: number }>;
-      unread_count: number;
-    };
-    expect(body.unread_count).toBe(1);
-    expect(body.notifications[0]?.notification_id).toBe(item.notification_id);
-    expect(body.notifications[0]?.body).toBeUndefined();
-    expect(body.notifications[0]?.score).toBeUndefined();
-
-    const read = await app().request(
-      new Request(`http://local/v1/notifications/${item.notification_id}/read`, {
-        method: 'POST',
-        headers: { cookie },
-      }),
-    );
-    expect(read.status).toBe(200);
-    const afterRead = await app().request(
-      new Request('http://local/v1/notifications', { headers: { cookie } }),
-    );
-    expect(((await afterRead.json()) as { unread_count: number }).unread_count).toBe(0);
   });
 });

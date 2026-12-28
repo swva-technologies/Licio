@@ -31,6 +31,7 @@ import { Route as ProfileModeRouteImport } from './routes/profile_.mode'
 import { Route as ProfileNoticesRouteImport } from './routes/profile_.notices'
 import { Route as ProfileOfflineRouteImport } from './routes/profile_.offline'
 import { Route as ProfilePrivacyRouteImport } from './routes/profile_.privacy'
+import { Route as ProfileRepliesRouteImport } from './routes/profile_.replies'
 import { Route as ProfileSafetyRouteImport } from './routes/profile_.safety'
 import { Route as ProfileSavedRouteImport } from './routes/profile_.saved'
 import { Route as ProfileSecurityRouteImport } from './routes/profile_.security'
@@ -144,6 +145,11 @@ const ProfilePrivacyRoute = ProfilePrivacyRouteImport.update({
   path: '/profile/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProfileRepliesRoute = ProfileRepliesRouteImport.update({
+  id: '/profile_/replies',
+  path: '/profile/replies',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProfileSafetyRoute = ProfileSafetyRouteImport.update({
   id: '/profile_/safety',
   path: '/profile/safety',
@@ -226,6 +232,7 @@ export interface FileRoutesByFullPath {
   '/profile/notices': typeof ProfileNoticesRoute
   '/profile/offline': typeof ProfileOfflineRoute
   '/profile/privacy': typeof ProfilePrivacyRoute
+  '/profile/replies': typeof ProfileRepliesRoute
   '/profile/safety': typeof ProfileSafetyRoute
   '/profile/saved': typeof ProfileSavedRoute
   '/profile/security': typeof ProfileSecurityRoute
@@ -259,6 +266,7 @@ export interface FileRoutesByTo {
   '/profile/notices': typeof ProfileNoticesRoute
   '/profile/offline': typeof ProfileOfflineRoute
   '/profile/privacy': typeof ProfilePrivacyRoute
+  '/profile/replies': typeof ProfileRepliesRoute
   '/profile/safety': typeof ProfileSafetyRoute
   '/profile/saved': typeof ProfileSavedRoute
   '/profile/security': typeof ProfileSecurityRoute
@@ -294,6 +302,7 @@ export interface FileRoutesById {
   '/profile_/notices': typeof ProfileNoticesRoute
   '/profile_/offline': typeof ProfileOfflineRoute
   '/profile_/privacy': typeof ProfilePrivacyRoute
+  '/profile_/replies': typeof ProfileRepliesRoute
   '/profile_/safety': typeof ProfileSafetyRoute
   '/profile_/saved': typeof ProfileSavedRoute
   '/profile_/security': typeof ProfileSecurityRoute
@@ -330,6 +339,7 @@ export interface FileRouteTypes {
     | '/profile/notices'
     | '/profile/offline'
     | '/profile/privacy'
+    | '/profile/replies'
     | '/profile/safety'
     | '/profile/saved'
     | '/profile/security'
@@ -363,6 +373,7 @@ export interface FileRouteTypes {
     | '/profile/notices'
     | '/profile/offline'
     | '/profile/privacy'
+    | '/profile/replies'
     | '/profile/safety'
     | '/profile/saved'
     | '/profile/security'
@@ -397,6 +408,7 @@ export interface FileRouteTypes {
     | '/profile_/notices'
     | '/profile_/offline'
     | '/profile_/privacy'
+    | '/profile_/replies'
     | '/profile_/safety'
     | '/profile_/saved'
     | '/profile_/security'
@@ -431,6 +443,7 @@ export interface RootRouteChildren {
   ProfileNoticesRoute: typeof ProfileNoticesRoute
   ProfileOfflineRoute: typeof ProfileOfflineRoute
   ProfilePrivacyRoute: typeof ProfilePrivacyRoute
+  ProfileRepliesRoute: typeof ProfileRepliesRoute
   ProfileSafetyRoute: typeof ProfileSafetyRoute
   ProfileSavedRoute: typeof ProfileSavedRoute
   ProfileSecurityRoute: typeof ProfileSecurityRoute
@@ -586,6 +599,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProfilePrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/profile_/replies': {
+      id: '/profile_/replies'
+      path: '/profile/replies'
+      fullPath: '/profile/replies'
+      preLoaderRoute: typeof ProfileRepliesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/profile_/safety': {
       id: '/profile_/safety'
       path: '/profile/safety'
@@ -717,6 +737,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProfileNoticesRoute: ProfileNoticesRoute,
   ProfileOfflineRoute: ProfileOfflineRoute,
   ProfilePrivacyRoute: ProfilePrivacyRoute,
+  ProfileRepliesRoute: ProfileRepliesRoute,
   ProfileSafetyRoute: ProfileSafetyRoute,
   ProfileSavedRoute: ProfileSavedRoute,
   ProfileSecurityRoute: ProfileSecurityRoute,

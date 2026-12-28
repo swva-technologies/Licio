@@ -11,6 +11,8 @@
 const METER_DB = 'licio-meter';
 const METER_STORE = 'counts';
 const QUIET_STORE = 'quiet-topics';
+/** Read and written by the worker alone; created here too, whoever opens first. */
+const ALERT_STORE = 'alerts';
 
 /** How long a looped topic stays quiet (matches the PHI session TTL). */
 export const QUIET_TOPIC_TTL_MS = 6 * 3_600_000;
@@ -32,8 +34,9 @@ function utcDay(at: Date = new Date()): string {
 
 function openMeterDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    // v2 adds the quiet-topics store (WS-H.6.1c); upgrades are idempotent.
-    const request = indexedDB.open(METER_DB, 2);
+    // v2 adds the quiet-topics store (WS-H.6.1c), v3 the worker's note of the last
+    // reply alert it showed; upgrades are idempotent.
+    const request = indexedDB.open(METER_DB, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(METER_STORE)) {
@@ -41,6 +44,9 @@ function openMeterDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(QUIET_STORE)) {
         db.createObjectStore(QUIET_STORE, { keyPath: 'topicClusterId' });
+      }
+      if (!db.objectStoreNames.contains(ALERT_STORE)) {
+        db.createObjectStore(ALERT_STORE, { keyPath: 'kind' });
       }
     };
     request.onsuccess = () => resolve(request.result);

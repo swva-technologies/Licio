@@ -55,7 +55,7 @@ export const notificationPreferencesSchema = z.object({
   reply_notifications: z.boolean(),
   /** Collapse same-thread notifications (default on, SPEC §6.7). */
   grouping: z.boolean(),
-  /** Coalesce into a single daily summary instead of real-time. */
+  /** At most one alert a day, covering every reply since the last one. */
   daily_digest: z.boolean(),
   quiet_hours: quietHoursSchema,
   /** Topic/room ids the user has muted. */
@@ -65,11 +65,11 @@ export const notificationPreferencesSchema = z.object({
 });
 export type NotificationPreferences = z.infer<typeof notificationPreferencesSchema>;
 
-/** Privacy-safe defaults: grouped, quiet hours off, a modest daily budget. */
+/** The defaults of SPEC §6.7: one grouped alert a day, and a modest budget. */
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   reply_notifications: true,
   grouping: true,
-  daily_digest: false,
+  daily_digest: true,
   quiet_hours: { enabled: false, start_minute: 22 * 60, end_minute: 7 * 60 },
   muted_topics: [],
   budget_limit: 20,
@@ -90,13 +90,49 @@ export const replyNotificationSchema = z
   .strict();
 export type ReplyNotification = z.infer<typeof replyNotificationSchema>;
 
+/** A reply as its recipient sees it: with the title of the story it is on. */
+export const replyInboxItemSchema = replyNotificationSchema.extend({ story_title: z.string() });
+export type ReplyInboxItem = z.infer<typeof replyInboxItemSchema>;
+
 export const notificationsResponseSchema = z
   .object({
-    notifications: z.array(replyNotificationSchema).max(100),
+    notifications: z.array(replyInboxItemSchema).max(100),
     unread_count: z.number().int().min(0),
   })
   .strict();
 export type NotificationsResponse = z.infer<typeof notificationsResponseSchema>;
+
+/** Marks everything that arrived up to `until` read, so a reply that lands while
+ *  the reader is looking at the list is not marked unseen. */
+export const notificationsReadAllRequestSchema = z.object({ until: isoTimestampSchema }).strict();
+
+/**
+ * What the service worker asks for when a push wakes it (a push carries no
+ * content).  `alert` is null when no reply explains the wake.  The rest is what
+ * only the device can judge: its own clock, and what it has shown today.
+ */
+export const notificationAlertResponseSchema = z
+  .object({
+    alert: z
+      .object({
+        title: z.string().min(1),
+        body: z.string().min(1),
+        /** Same-origin path the alert opens. */
+        path: z.string().startsWith('/'),
+        /** Alerts with the same tag replace each other. */
+        tag: z.string().min(1),
+        /** When the wake for it was sent; a device shows each one once. */
+        alerted_at: isoTimestampSchema,
+        /** The stories' topics: one the reader is circling makes no sound. */
+        topic_ids: z.array(z.string()),
+      })
+      .strict()
+      .nullable(),
+    quiet_hours: quietHoursSchema,
+    budget_limit: z.number().int().positive(),
+  })
+  .strict();
+export type NotificationAlertResponse = z.infer<typeof notificationAlertResponseSchema>;
 
 /**
  * Whether `minuteOfDay` falls inside the quiet-hours window. Handles the

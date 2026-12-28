@@ -242,6 +242,15 @@ export class DrizzleContributionStore implements ContributionStore {
     return rows[0] ? this.#toRecord(rows[0]) : null;
   }
 
+  async getByIds(contributionIds: readonly string[]): Promise<Map<string, ContributionRecord>> {
+    if (contributionIds.length === 0) return new Map();
+    const rows = await this.#db
+      .select()
+      .from(contributionsTable)
+      .where(inArray(contributionsTable.contributionId, [...new Set(contributionIds)]));
+    return new Map(rows.map((row) => [row.contributionId, this.#toRecord(row)]));
+  }
+
   async getByDraft(userId: string, clientDraftId: string): Promise<ContributionRecord | null> {
     const rows = await this.#db
       .select()

@@ -47,6 +47,7 @@ export const queryKeys = {
   featureFlags: () => ['feature-flags'] as const,
   featureAvailability: () => ['feature-availability'] as const,
   notificationPreferences: () => ['notification-preferences'] as const,
+  replies: () => ['replies'] as const,
   notificationBudget: () => ['notification-budget'] as const,
   authSessions: () => ['auth-sessions'] as const,
   authCredentials: () => ['auth-credentials'] as const,

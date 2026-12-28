@@ -267,13 +267,12 @@ import { assertProductionParity } from './lib/parity-guard.js';
 import { isTierUniqueViolation, TIER_COLLISION_RETRIES } from './lib/pg-errors.js';
 import { pgNoticeLogLevel } from './lib/pg-notices.js';
 import {
-  getPreferences,
   getVapidConfig,
   sendBodylessWakeToUser,
   setPushStateStore,
   subscriptionsForUser,
-  wakeUnlessSuppressed,
 } from './lib/push-service.js';
+import { startReplyAlertScheduler } from './lib/reply-alerts.js';
 import { setReplyNotificationStore } from './lib/reply-notifications.js';
 import { setUserSettingsStore } from './lib/user-settings.js';
 import { getTokenStore, RedisTokenStore, setTokenStore } from './middleware/csrf.js';
@@ -2228,7 +2227,7 @@ if (db) {
 }
 if (alertVapidConfig !== null) {
   treasuryServices.notifyUser = async (userId) => {
-    await wakeUnlessSuppressed(userId, alertVapidConfig, await getPreferences(userId));
+    await sendBodylessWakeToUser(userId, alertVapidConfig);
   };
 }
 treasuryServices.shortenCaseFile = (input) => getGovernanceService().shortenCaseFile(input);
@@ -2518,6 +2517,16 @@ startRendezvousScheduler(
   RENDEZVOUS_SCHEDULER_INTERVAL_MS,
   { lease: makeJobLease() },
 );
+
+// WS-T.6.2: the daily digests whose day has passed, under their own job lease.
+if (alertVapidConfig !== null) {
+  startReplyAlertScheduler(
+    () => ({ forum: forumServices, ingestion: ingestionServices, events: eventServices }),
+    alertVapidConfig,
+    (err) => logger.error({ err }, 'reply alert scheduler failed'),
+    makeJobLease(),
+  );
+}
 
 // Hourly WS-P.1.1d telemetry maintenance: rolling-24h p75 aggregation per
 // (metric, device class, connection, route) bucket, the target-regression

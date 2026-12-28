@@ -30,7 +30,9 @@ import {
   LEGACY_DISTRIBUTION_REASON,
   legacyPreservingFeedMode,
   legacyRatingLabel,
+  notificationAlertResponseSchema,
   notificationPreferencesSchema,
+  notificationsReadAllRequestSchema,
   notificationsResponseSchema,
   okAckSchema,
   pushRegisterRequestSchema,
@@ -85,7 +87,8 @@ import {
 } from '../lib/push-service.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { readingMinutes } from '../lib/reading-time.js';
-import { replyNotifications } from '../lib/reply-notifications.js';
+import { readableReplies, replyAlertFor } from '../lib/reply-alerts.js';
+import { replyNotifications, toPublicNotification } from '../lib/reply-notifications.js';
 import { feedMediaOf } from '../lib/story-media.js';
 import { getUserSettingsStore } from '../lib/user-settings.js';
 import { zValidator } from '../lib/validate.js';
@@ -156,6 +159,15 @@ async function settingsKey(cookieHeader: string | undefined): Promise<string | u
   if (userId !== null) return userId;
   const token = readSessionToken(cookieHeader);
   return token === undefined ? undefined : sha256Hex(token);
+}
+
+/** What deciding whether somebody may read a reply takes. */
+function notificationBundle() {
+  return {
+    forum: getForumServices(),
+    ingestion: getIngestionServices(),
+    events: getEventPipelineServices(),
+  };
 }
 
 const notFound = { error: { code: 'not_found', message: 'Resource not found' } } as const;
@@ -821,14 +833,45 @@ export function createV1Routes() {
       .get('/notifications', authMiddleware(), async (c) => {
         const auth = getAuth(c);
         if (!auth) return c.json(notFound, 404);
-        const notifications = await replyNotifications.listForUser(auth.userId);
+        const replies = await readableReplies(
+          notificationBundle(),
+          auth.userId,
+          await replyNotifications.listForUser(auth.userId),
+        );
         return c.json(
           notificationsResponseSchema.parse({
-            notifications,
-            unread_count: await replyNotifications.unreadCount(auth.userId),
+            notifications: replies.map(({ reply, story }) => ({
+              ...toPublicNotification(reply),
+              story_title: story.title,
+            })),
+            unread_count: replies.filter(({ reply }) => reply.read_at === null).length,
           }),
         );
       })
+      // What the service worker shows when a push wakes it.
+      .get('/notifications/alert', authMiddleware(), async (c) => {
+        const auth = getAuth(c);
+        if (!auth) return c.json(notFound, 404);
+        const prefs = await getPreferences(auth.userId);
+        return c.json(
+          notificationAlertResponseSchema.parse({
+            alert: await replyAlertFor(notificationBundle(), auth.userId, prefs),
+            quiet_hours: prefs.quiet_hours,
+            budget_limit: prefs.budget_limit,
+          }),
+        );
+      })
+      .post(
+        '/notifications/read-all',
+        authMiddleware(),
+        zValidator('json', notificationsReadAllRequestSchema),
+        async (c) => {
+          const auth = getAuth(c);
+          if (!auth) return c.json(notFound, 404);
+          await replyNotifications.markAllRead(auth.userId, new Date(c.req.valid('json').until));
+          return c.json(okAckSchema.parse({ ok: true }));
+        },
+      )
       .post(
         '/notifications/:notificationId/read',
         authMiddleware(),
