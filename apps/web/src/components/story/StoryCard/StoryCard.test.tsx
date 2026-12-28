@@ -73,9 +73,7 @@ describe('StoryCard layout (WS-B.2.1a)', () => {
   });
 
   it('has no axe violations', async () => {
-    const { container } = render(
-      <StoryCard {...sample} onSave={() => undefined} onOpenContext={() => undefined} />,
-    );
+    const { container } = render(<StoryCard {...sample} />);
     expect(await checkA11y(container)).toHaveNoViolations();
   });
 });
@@ -96,15 +94,6 @@ describe('StoryCard screen-reader order (WS-B.2.1c / WCAG 1.3.2)', () => {
       // Each element precedes the next in document order.
       expect(position && position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
-  });
-
-  it('interactive actions come after the content in the DOM', () => {
-    render(<StoryCard {...sample} onSave={() => undefined} />);
-    const preview = screen.getByText('Sources: gauge readings');
-    const saveButton = screen.getByRole('button', { name: /Save/ });
-    expect(
-      preview.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it('does not reorder content with CSS (no row-reverse / order utilities)', () => {

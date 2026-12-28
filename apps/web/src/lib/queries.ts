@@ -18,7 +18,6 @@ import type {
   RoomJoinModel,
   RoomPostingPolicy,
   SignalLedgerResponse,
-  StoryDetail,
   UserSettings,
 } from '@licio/shared';
 import { PAYMENT_INTENT_RESTING_STATES } from '@licio/shared';
@@ -35,8 +34,10 @@ import {
   cacheSignalLedger,
   cacheStoryCommentsSnapshot,
   cacheThreadSnapshot,
+  isStorySaved,
   listSavedStories,
   readCachedSignalLedger,
+  type SaveableStory,
   saveStory,
   unsaveStory,
 } from '../offline/read-through.js';
@@ -46,7 +47,6 @@ import { useFeatureFlagStore } from '../stores/feature-flags.js';
 import * as api from './api.js';
 import { emitContentSaved } from './attention-egress.js';
 import { fetchCredentials, fetchSecurityActivity, fetchSessions } from './auth-api.js';
-import { fetchFeatureAvailability } from './compliance-api.js';
 import * as dealsApi from './deals-api.js';
 import * as governanceApi from './governance-api.js';
 import {
@@ -141,20 +141,6 @@ export function useFeatureFlagsRefresh(): void {
     // A failed refresh must never leave stale-enabled flags standing: fail closed.
     else if (isError) useFeatureFlagStore.getState().hydrate(null);
   }, [data, isError]);
-}
-
-/**
- * The §17.10 per-feature availability (region + the concrete disable REASON per
- * crypto/governance feature). Always-fresh (a jurisdiction change or kill switch
- * must surface promptly), so it powers the wallet page's DisabledFeatureExplanation
- * with the real reason a feature is off rather than a generic notice.
- */
-export function useFeatureAvailabilityQuery() {
-  return useQuery({
-    queryKey: queryKeys.featureAvailability(),
-    queryFn: () => fetchFeatureAvailability(),
-    ...cachePolicy.featureFlags,
-  });
 }
 
 export function useStoryQuery(storyId: string) {
@@ -679,7 +665,7 @@ export function useUpdateSettingsMutation() {
 
 /** Save or unsave input: saving needs the story; unsaving needs only its id. */
 export type SaveStoryInput =
-  { action: 'save'; story: StoryDetail } | { action: 'unsave'; storyId: string };
+  { action: 'save'; story: SaveableStory } | { action: 'unsave'; storyId: string };
 
 /**
  * Save/unsave a story for offline reading. Writes through to IndexedDB and
@@ -691,8 +677,13 @@ export function useToggleSavedStoryMutation() {
   // attention pipeline never attributes a signal to a non-authenticated session.
   const collectionUserId = useAuthStore(selectCollectionUserId);
   return useMutation({
-    mutationFn: (input: SaveStoryInput) =>
-      input.action === 'save' ? saveStory(input.story) : unsaveStory(input.storyId),
+    mutationFn: async (input: SaveStoryInput): Promise<void> => {
+      if (input.action === 'unsave') return unsaveStory(input.storyId);
+      await saveStory(input.story);
+      // The store never throws (a full or blocked IndexedDB must not break the
+      // page), so ask it: "saved" is only said of a story that is there.
+      if (!(await isStorySaved(input.story.story_id))) throw new Error('story was not saved');
+    },
     onSuccess: (_data, input) => {
       // §5.3 "Save for later": emit the low-weight save SIGNAL only after the
       // local save succeeded, only on SAVE (never unsave), and ONLY when

@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../../components/ui/Toast/index.js';
 import { useAuthStore } from '../../stores/auth.js';
 import { useUIStore } from '../../stores/ui.js';
 import { checkA11y } from '../../test/axe.js';
@@ -50,6 +51,8 @@ const joinRoom = vi.hoisted(() => vi.fn());
 const leaveRoom = vi.hoisted(() => vi.fn());
 const roomQuery = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/queries.js', () => ({
+  useSavedStoriesQuery: () => ({ data: [] }),
+  useToggleSavedStoryMutation: () => ({ mutate: vi.fn(), isPending: false }),
   useRoomFeedQuery: (_roomId: string, enabled: boolean) => roomFeed(enabled),
   // RoomDetailPage's own read (the banner + the governance modal both need the
   // loaded room); the body-only cases never reach it.
@@ -127,7 +130,9 @@ function renderBody(room: RoomDetail) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <RoomDetailBody roomId={ROOM_ID} room={room} />
+      <ToastProvider>
+        <RoomDetailBody roomId={ROOM_ID} room={room} />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -144,7 +149,9 @@ function renderPage(room: RoomDetail) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <RoomDetailPage />
+      <ToastProvider>
+        <RoomDetailPage />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -261,7 +268,9 @@ describe('RoomDetailBody (WS-Q.5.3a/b)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { rerender } = render(
       <QueryClientProvider client={client}>
-        <RoomDetailPage />
+        <ToastProvider>
+          <RoomDetailPage />
+        </ToastProvider>
       </QueryClientProvider>,
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -271,7 +280,9 @@ describe('RoomDetailBody (WS-Q.5.3a/b)', () => {
     searchMock.mockReturnValue({ governance: 'overview' });
     rerender(
       <QueryClientProvider client={client}>
-        <RoomDetailPage />
+        <ToastProvider>
+          <RoomDetailPage />
+        </ToastProvider>
       </QueryClientProvider>,
     );
     expect(

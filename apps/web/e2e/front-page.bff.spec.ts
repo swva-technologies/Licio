@@ -16,13 +16,13 @@
 import type { Page } from '@playwright/test';
 import { expect, expectAccessible, test } from './accessible-test.js';
 
+const STORY = /Regional water board publishes the full testing dataset/;
+
 /** Wait for real feed CONTENT — never the skeleton the scan must not judge. */
 async function feedLoaded(page: Page): Promise<void> {
   await page.goto('/');
   // A seeded story headline: proof the API answered and the cards rendered.
-  await expect(
-    page.getByRole('heading', { name: /Regional water board publishes the full testing dataset/ }),
-  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: STORY })).toBeVisible({ timeout: 15_000 });
   // And no skeleton is left behind mid-scan.
   await expect(page.getByText(/^Loading…$/)).toHaveCount(0);
 }
@@ -61,18 +61,77 @@ test('a labelled story opens behind its content warning', async ({ page }) => {
     const body = (await response.json()) as Record<string, unknown>;
     await route.fulfill({ response, json: { ...body, content_warnings: ['graphic', 'crisis'] } });
   });
-  const title = /Regional water board publishes the full testing dataset/;
   await feedLoaded(page);
-  await page.getByRole('link', { name: title }).first().click();
+  await page.getByRole('link', { name: STORY }).first().click();
 
   const warning = page.getByRole('region', { name: 'Content warning' });
   await expect(warning).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: STORY })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Conversation' })).toHaveCount(0);
   await expectAccessible(page);
 
   await warning.getByRole('button', { name: 'Show story' }).click();
   await expect(warning).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Conversation' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: STORY })).toBeFocused();
+});
+
+test.describe('touch shortcuts on a feed card', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  /** A real touch through the browser's own input pipeline, so that the click the
+   *  browser would make afterwards, and its scrolling, are part of the test. */
+  async function touch(page: Page, dx: number, holdMs = 0): Promise<void> {
+    const card = page.getByRole('link', { name: STORY }).first();
+    // Raw input goes to a point on the screen, so the card has to be there, and
+    // the pictures above it have to have taken their space.
+    await page.waitForLoadState('networkidle');
+    await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const box = await card.boundingBox();
+    if (!box) throw new Error('the card is not on the page');
+    const from = { x: box.x + box.width - 60, y: box.y + box.height / 2 };
+    const cdp = await page.context().newCDPSession(page);
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: x === undefined ? [] : [{ x, y: from.y }],
+      });
+    await send('touchStart', from.x);
+    if (holdMs > 0) await page.waitForTimeout(holdMs);
+    for (let step = 1; dx !== 0 && step <= 8; step += 1) {
+      await send('touchMove', from.x + (dx * step) / 8);
+    }
+    await send('touchEnd');
+  }
+
+  test.beforeEach(({ browserName }) => {
+    test.skip(browserName !== 'chromium', 'raw touch input is a Chromium protocol');
+  });
+
+  test('swiping left saves the story and stays on the page', async ({ page }) => {
+    await feedLoaded(page);
+    const card = page.getByRole('listitem').filter({
+      has: page.getByRole('link', { name: STORY }),
+    });
+    await touch(page, -160);
+    await expect(page.getByText('Saved for offline.')).toBeVisible();
+    await expect(card.getByRole('button', { name: /Save this story/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('holding opens the report form and stays on the page', async ({ page }) => {
+    await feedLoaded(page);
+    await touch(page, 0, 800);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('a tap still opens the story', async ({ page }) => {
+    await feedLoaded(page);
+    await touch(page, 0);
+    await expect(page).toHaveURL(/\/stories\//);
+  });
 });

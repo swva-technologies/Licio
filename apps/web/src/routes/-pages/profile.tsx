@@ -39,8 +39,8 @@ import { useGoBack } from '../../hooks/useGoBack.js';
 import { useT } from '../../i18n/index.js';
 import { revokeCurrentSession } from '../../lib/auth-api.js';
 import { cn } from '../../lib/cn.js';
+import { useFeatureAvailabilityQuery } from '../../lib/compliance-queries.js';
 import {
-  useFeatureAvailabilityQuery,
   useNotificationBudgetQuery,
   useNotificationPreferencesQuery,
   useRoomsQuery,

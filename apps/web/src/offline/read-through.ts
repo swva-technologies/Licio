@@ -284,8 +284,11 @@ export async function expireOldSnapshots(now: number = Date.now()): Promise<void
 
 // --- Saved stories (explicit save for offline reading) --------------------
 
+/** What a save keeps: a story page has all of it, a feed card all but the room. */
+export type SaveableStory = Pick<StoryDetail, 'story_id' | 'title' | 'source' | 'url' | 'room_id'>;
+
 /** Save a story for offline reading (idempotent; re-saving refreshes savedAt). */
-export async function saveStory(story: StoryDetail): Promise<void> {
+export async function saveStory(story: SaveableStory): Promise<void> {
   await bestEffort(() =>
     savedStories.put({
       schemaVersion: RECORD_SCHEMA_VERSION,
