@@ -1661,7 +1661,7 @@ Create the GitHub Actions CI workflow file at `.github/workflows/ci.yml` with th
 
 **Workflow triggers:**
 - `push` to `main` branch
-- `pull_request` to `main` branch
+- `pull_request` to any base, so that a stacked pull request is checked too
 - Manual trigger (`workflow_dispatch`) for ad-hoc runs
 
 **Top-level hardening:**
@@ -2042,7 +2042,7 @@ Add a GitHub CodeQL (or equivalent SAST) workflow that performs semantic static 
 
 **Configuration (`.github/workflows/codeql.yml`):**
 - Languages: `javascript-typescript`.
-- Triggers: `pull_request` to `main`, `push` to `main`, and a weekly scheduled scan (to catch newly published query updates against unchanged code).
+- Triggers: `pull_request` to any base, `push` to `main`, and a weekly scheduled scan (to catch newly published query updates against unchanged code).
 - Query suite: `security-extended` (broader than the default).
 - Results surfaced in the GitHub Security tab (job adds `security-events: write`).
 - Fail the PR on new high/critical findings (treat as a required check via WS-0.6.1f).
