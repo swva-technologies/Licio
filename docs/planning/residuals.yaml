@@ -1652,7 +1652,7 @@ entries:
     evidence:
       - path: packages/invariants/src/pwatt/profiles.ts
         contains: no production provider
-    note: Every story loses the same share, so the order is unaffected. It closes when a context-coherence measure feeds the weight in served scoring, before the XP.3 arms run, so that the arms test the formula SPEC §5.4 states.
+    note: Every story loses the same share, so the order is unaffected. It closes when a context-coherence measure feeds the weight in served scoring, before the XP.3 comparison starts, so that it tests the formula SPEC §5.4 states.
 
   - id: CLM-003
     source: TB.2, 2026-12-24
