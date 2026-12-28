@@ -32,7 +32,7 @@ export const DIGEST_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const ALERT_RETRY_MS = 2 * DIGEST_INTERVAL_MS;
 export const REPLY_ALERT_SCHEDULER_INTERVAL_MS = 15 * 60 * 1000;
 const REPLY_ALERT_JOB_LEASE = 'reply_alerts';
-/** Users handled in one sweep; the rest are first in line at the next. */
+/** Users read at a time while sweeping. */
 const SWEEP_BATCH = 500;
 
 /** The page that lists every reply. */
@@ -92,19 +92,23 @@ export async function announceReplies(
   if (waiting.length === 0) return false;
   const prefs = await getPreferences(userId);
   // Without a device there is nobody to tell, now or when one is added.
-  const reachable = (await subscriptionsForUser(userId)).length > 0;
-  const wanted =
-    prefs.reply_notifications && reachable
-      ? (await readableReplies(bundle, userId, waiting)).filter(
-          ({ story }) => story.roomId === null || !prefs.muted_topics.includes(story.roomId),
-        )
-      : [];
+  const tellable = prefs.reply_notifications && (await subscriptionsForUser(userId)).length > 0;
+  const notSince = prefs.daily_digest ? new Date(now.getTime() - DIGEST_INTERVAL_MS) : undefined;
+  // A digest that is not due yet, which most sweeps find.  `claimAlert` has the last word.
+  const lastAlert = inbox.reduce((last, { alerted_at }) => {
+    return alerted_at !== null && alerted_at > last ? alerted_at : last;
+  }, '');
+  if (tellable && notSince !== undefined && lastAlert > notSince.toISOString()) return false;
+  const wanted = tellable
+    ? (await readableReplies(bundle, userId, waiting)).filter(
+        ({ story }) => story.roomId === null || !prefs.muted_topics.includes(story.roomId),
+      )
+    : [];
   const ids = new Set(wanted.map(({ reply }) => reply.notification_id));
   await replyNotifications.dropAlert(
     userId,
     waiting.map((reply) => reply.notification_id).filter((id) => !ids.has(id)),
   );
-  const notSince = prefs.daily_digest ? new Date(now.getTime() - DIGEST_INTERVAL_MS) : undefined;
   if (!(await replyNotifications.claimAlert(userId, [...ids], now, notSince))) return false;
   let reached = 0;
   try {
@@ -145,14 +149,17 @@ export async function replyAlertFor(
   );
   if (latest === null || latest.reply.alerted_at === null) return null;
   const { reply } = latest;
-  const covered = prefs.daily_digest
-    ? announced.filter((item) => item.reply.alerted_at === reply.alerted_at)
-    : prefs.grouping
-      ? announced.filter((item) => item.reply.story_id === reply.story_id)
-      : [latest];
+  // One push can stand for several replies, after a failure or a restart, and then the
+  // alert has to cover them all.  Grouping adds what the same story already had waiting.
+  const pushed = announced.filter((item) => item.reply.alerted_at === reply.alerted_at);
+  const oneStory = pushed.every((item) => item.reply.story_id === reply.story_id);
+  const grouped = !prefs.daily_digest && prefs.grouping && oneStory;
+  const covered = grouped
+    ? announced.filter((item) => item.reply.story_id === reply.story_id)
+    : pushed;
   const tag = prefs.daily_digest
     ? 'licio-digest'
-    : prefs.grouping
+    : grouped
       ? `licio-story-${reply.story_id}`
       : `licio-reply-${reply.comment_id}`;
   const about = {
@@ -171,7 +178,11 @@ export async function replyAlertFor(
   return {
     ...about,
     title: `${covered.length} new replies`,
-    body: prefs.daily_digest ? 'Your replies since the last digest.' : 'All in one conversation.',
+    body: prefs.daily_digest
+      ? 'Your replies since the last digest.'
+      : oneStory
+        ? 'All in one conversation.'
+        : 'In several conversations.',
     path: REPLIES_PATH,
   };
 }
@@ -183,14 +194,18 @@ export async function runReplyAlertTick(
   onError: (err: unknown) => void = () => {},
   now: Date = new Date(),
 ): Promise<void> {
-  const notSince = new Date(now.getTime() - DIGEST_INTERVAL_MS);
-  for (const userId of await replyNotifications.listAwaitingAlert(notSince, SWEEP_BATCH)) {
-    try {
-      await announceReplies(bundle, userId, vapid, now);
-    } catch (err) {
-      onError(err);
+  let after: string | undefined;
+  do {
+    const users = await replyNotifications.listAwaitingAlert(SWEEP_BATCH, after);
+    for (const userId of users) {
+      try {
+        await announceReplies(bundle, userId, vapid, now);
+      } catch (err) {
+        onError(err);
+      }
     }
-  }
+    after = users.length === SWEEP_BATCH ? users.at(-1) : undefined;
+  } while (after !== undefined);
 }
 
 /** Start the interval runner (one instance per window holds the lease). */

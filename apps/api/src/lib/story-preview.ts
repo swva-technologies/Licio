@@ -23,8 +23,9 @@ export function previewHeadline(story: StoryRecord | null, room: RoomRecord | nu
   if (story === null || room === null) return null;
   if (room.storageMode !== 'server' || room.visibility !== 'public') return null;
   if (story.visibility !== 'public' || story.hiddenState !== null) return null;
-  // Until the text has been read, nobody knows whether the story needs a warning.
-  if (story.extractionState === 'pending') return null;
+  // Until the text has been read, nobody knows whether the story needs a warning.  A
+  // failed fetch is tried again, and is classified only when that has ended.
+  if (story.extractionState === 'pending' || story.extractionState === 'failed') return null;
   if (contentWarningsFor(story.sensitivityLabels).length > 0) return null;
   return story.title.replace(/\s+/g, ' ').trim() || null;
 }

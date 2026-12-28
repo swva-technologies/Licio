@@ -129,18 +129,21 @@ function meterRequest(request) {
   });
 }
 
+// Count one notification, and return how many were shown today before it.  One
+// transaction reads and writes, so two pushes at once cannot both be the last one
+// that the daily budget allows.
 async function recordNotificationShown() {
   try {
     const db = await openMeterDb();
     const day = new Date().toISOString().slice(0, 10);
-    const existing = await meterRequest(db.transaction('counts').objectStore('counts').get(day));
-    const count = (existing && typeof existing.count === 'number' ? existing.count : 0) + 1;
-    await meterRequest(
-      db.transaction('counts', 'readwrite').objectStore('counts').put({ day, count }),
-    );
+    const store = db.transaction('counts', 'readwrite').objectStore('counts');
+    const existing = await meterRequest(store.get(day));
+    const before = existing && typeof existing.count === 'number' ? existing.count : 0;
+    await meterRequest(store.put({ day, count: before + 1 }));
     db.close();
+    return before;
   } catch {
-    // Non-fatal: the budget indicator is best-effort.
+    return 0; // The budget is best-effort.
   }
 }
 
@@ -175,18 +178,6 @@ async function isNewAlert(alertedAt) {
     return fresh;
   } catch {
     return true;
-  }
-}
-
-async function notificationsShownToday() {
-  try {
-    const db = await openMeterDb();
-    const day = new Date().toISOString().slice(0, 10);
-    const record = await meterRequest(db.transaction('counts').objectStore('counts').get(day));
-    db.close();
-    return record && typeof record.count === 'number' ? record.count : 0;
-  } catch {
-    return 0;
   }
 }
 
@@ -240,19 +231,17 @@ async function showPush() {
   const answer = await fetchAlert();
   const alert = answer?.alert && (await isNewAlert(answer.alert.alerted_at)) ? answer.alert : null;
   const topics = alert ? await Promise.all(alert.topic_ids.map(isTopicQuiet)) : [];
-  const spent = answer === null || (await notificationsShownToday()) >= answer.budget_limit;
-  await Promise.all([
-    self.registration.showNotification(alert ? alert.title : 'Licio', {
-      body: alert ? alert.body : 'You have a new update.',
-      // An alert with the same tag replaces the one on screen (grouping).
-      tag: alert ? alert.tag : 'licio-notification',
-      icon: '/assets/light_192.png',
-      badge: '/assets/light_192.png',
-      silent: spent || topics.includes(true) || isQuietNow(answer?.quiet_hours),
-      data: { url: safeNavigationUrl(alert?.path) },
-    }),
-    recordNotificationShown(),
-  ]);
+  const shownBefore = await recordNotificationShown();
+  const spent = answer === null || shownBefore >= answer.budget_limit;
+  await self.registration.showNotification(alert ? alert.title : 'Licio', {
+    body: alert ? alert.body : 'You have a new update.',
+    // An alert with the same tag replaces the one on screen (grouping).
+    tag: alert ? alert.tag : 'licio-notification',
+    icon: '/assets/light_192.png',
+    badge: '/assets/light_192.png',
+    silent: spent || topics.includes(true) || isQuietNow(answer?.quiet_hours),
+    data: { url: safeNavigationUrl(alert?.path) },
+  });
 }
 
 self.addEventListener('push', (event) => {
