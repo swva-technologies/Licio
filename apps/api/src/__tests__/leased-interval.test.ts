@@ -68,6 +68,30 @@ describe('the shared background-job loop', () => {
     await stop();
   });
 
+  it('waits for a slow renewal, which would otherwise cut the next lease short', async () => {
+    const lease = new InMemoryJobLeaseStore();
+    let calls = 0;
+    const { seen, start } = processes(
+      {
+        tryAcquire: (...args) => lease.tryAcquire(...args),
+        extend: async (...args) => {
+          calls += 1;
+          if (calls === 1) await new Promise((done) => setTimeout(done, 100_000));
+          return lease.extend(...args);
+        },
+      },
+      () => (seen.runs === 1 ? 45_000 : 90_000),
+    );
+    const stops = [start('a'), start('b')];
+    // The first renewal lands at 118 s, in the middle of the second run.
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(seen.runs).toBeGreaterThan(1);
+    expect(seen.mostAtOnce).toBe(1);
+    const stopped = Promise.all(stops.map((stop) => stop()));
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    await stopped;
+  });
+
   it('says so when it loses the lease, and leaves the new holder alone', async () => {
     const lease = new InMemoryJobLeaseStore();
     const { seen, start } = processes(lease, () => 2 * MINUTE);

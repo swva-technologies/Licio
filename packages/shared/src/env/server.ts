@@ -92,6 +92,10 @@ export const serverEnvSchema = z.object({
   // job never delays a request.  `all` is the default because leaving the
   // variable out must not leave the jobs unrun.
   LICIO_ROLE: z.enum(['all', 'api', 'worker']).default('all'),
+  // A file the worker touches while it runs, for a health check to read
+  // (deploy/compose.yml).  Unset, it touches none: a fixed name in a shared
+  // temporary directory could be another user's link.
+  WORKER_ALIVE_FILE: z.string().startsWith('/').optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   // Required in production; in dev/test a localhost default is filled below.
   CORS_ORIGIN: z.string().url({ message: 'CORS_ORIGIN must be a valid URL' }).optional(),

@@ -119,7 +119,7 @@ describe('WS-S.11 — assertNoP2PServerContent umbrella (in-memory)', () => {
     // header: a distinctive code here confirmed an `unlisted` room's existence.
     expect(feedStatus).toBe(404);
     // The submission counter records the rejection (no story was written).
-    expect(fixture.ingestion.metrics.snapshot()['submission.p2p_room_rejected']).toBe(1);
+    expect(fixture.ingestion.metrics.counter('submission.p2p_room_rejected')).toBe(1);
   });
 
   it('emits the exact §23.3/§23.5 rejection codes (no oracle, no side effect)', async () => {
@@ -153,7 +153,7 @@ describe('WS-S.11 — assertNoP2PServerContent umbrella (in-memory)', () => {
     });
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.rejection.status).toBe(404);
-    expect(fixture.forum.metrics.snapshot()['contributions.p2p_room_rejected']).toBe(1);
+    expect(fixture.forum.metrics.counter('contributions.p2p_room_rejected')).toBe(1);
   });
 
   it('a SERVER room is unaffected — the audit is targeted, not a blanket block', async () => {

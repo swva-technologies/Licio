@@ -91,7 +91,7 @@ describe('WS-S.1.3 submission guard', () => {
     const recent = await fixture.ingestion.stories.listRecent(100);
     expect(recent.some((s) => s.roomId === roomId)).toBe(false);
     expect(recent.some((s) => s.submittedBy === userId)).toBe(false);
-    expect(fixture.ingestion.metrics.snapshot()['submission.p2p_room_rejected']).toBe(1);
+    expect(fixture.ingestion.metrics.counter('submission.p2p_room_rejected')).toBe(1);
   });
 });
 
@@ -109,7 +109,7 @@ describe('WS-S.1.3 contribution guard (defense in depth)', () => {
     });
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.rejection.status).toBe(404);
-    expect(fixture.forum.metrics.snapshot()['contributions.p2p_room_rejected']).toBe(1);
+    expect(fixture.forum.metrics.counter('contributions.p2p_room_rejected')).toBe(1);
   });
 
   it('still accepts a contribution to a SERVER-room thread (the guard is targeted)', async () => {

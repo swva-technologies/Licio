@@ -126,9 +126,10 @@ services:
     environment:
       <<: *app-environment
       LICIO_ROLE: worker
+      WORKER_ALIVE_FILE: /tmp/licio-worker-alive # this container's own /tmp
     healthcheck:
       # The worker touches this file every 30 s while its event loop turns.
-      test: ["CMD-SHELL", "find /tmp/licio-worker-alive -mmin -2 | grep -q ."]
+      test: ["CMD-SHELL", 'find "$$WORKER_ALIVE_FILE" -mmin -2 | grep -q .']
       interval: 30s
       timeout: 5s
       retries: 3

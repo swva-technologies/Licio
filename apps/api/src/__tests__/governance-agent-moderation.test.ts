@@ -55,7 +55,7 @@ function fixedAgent(state: 'published' | 'under_review' | 'removed' | null): Roo
   return { moderateContribution: async () => (state === null ? null : { state }) };
 }
 function metric(name: string): number {
-  return fixture.forum.metrics.snapshot()[name] ?? 0;
+  return fixture.forum.metrics.counter(name);
 }
 
 describe('WS-U agent on the contribution path (combination + intake)', () => {

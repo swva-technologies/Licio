@@ -48,21 +48,27 @@ export function startLeasedInterval(job: LeasedInterval): StopJob {
     const windowEnd = Date.now() + ttlMs;
     if (!(await lease.tryAcquire(jobName, ttlMs, holder))) return;
     let heldUntil = windowEnd;
-    let renewal: Promise<void> = Promise.resolve();
+    // One at a time: a slow write that landed after a later one, or after this
+    // run, would shorten a lease that somebody relies on.
+    let renewal: Promise<void> | null = null;
+    const renew = async (): Promise<void> => {
+      const until = Math.max(windowEnd, Date.now() + ttlMs);
+      try {
+        if (await lease.extend(jobName, holder, until)) {
+          heldUntil = until;
+          return;
+        }
+        clearInterval(heartbeat);
+        onError(new Error(`${jobName}: the lease passed to another process mid-run`));
+      } catch (err) {
+        onError(err);
+      }
+    };
     const heartbeat = setInterval(
       () => {
-        const until = Math.max(windowEnd, Date.now() + ttlMs);
-        renewal = lease
-          .extend(jobName, holder, until)
-          .then((held) => {
-            if (held) {
-              heldUntil = until;
-              return;
-            }
-            clearInterval(heartbeat);
-            onError(new Error(`${jobName}: the lease passed to another process mid-run`));
-          })
-          .catch(onError);
+        renewal ??= renew().finally(() => {
+          renewal = null;
+        });
       },
       Math.max(1, Math.floor(ttlMs / 3)),
     );

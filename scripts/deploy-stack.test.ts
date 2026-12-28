@@ -61,7 +61,11 @@ describe('the production stack', () => {
     const { api, worker } = production.services;
     expect(api?.environment?.['LICIO_ROLE']).toBe('api');
     // Any other difference would be a setting that only one of them has.
-    expect(worker?.environment).toEqual({ ...api?.environment, LICIO_ROLE: 'worker' });
+    expect(worker?.environment).toEqual({
+      ...api?.environment,
+      LICIO_ROLE: 'worker',
+      WORKER_ALIVE_FILE: '/tmp/licio-worker-alive',
+    });
     expect(worker?.image).toBe(api?.image);
   });
 

@@ -3,8 +3,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { DbExecutor } from '@licio/db';
 import { createDbClient, pingDatabase } from '@licio/db';
 import type { PrivacyClassification, RetentionTier } from '@licio/shared';
@@ -243,6 +241,7 @@ import {
 } from './lib/push-service.js';
 import { setReplyNotificationStore } from './lib/reply-notifications.js';
 import { startSettingsRefresh } from './lib/settings-refresh.js';
+import { RedisCounterStore, startPublishingCounters } from './lib/shared-counters.js';
 import { setUserSettingsStore } from './lib/user-settings.js';
 import { getTokenStore, RedisTokenStore, setTokenStore } from './middleware/csrf.js';
 import { actorQueues } from './moderation/authz.js';
@@ -562,6 +561,7 @@ const ingestionServices = createInMemoryIngestionServices({
 });
 if (env.REDIS_URL !== undefined && sharedRedis) {
   const redis = sharedRedis;
+  ingestionServices.metrics.store = new RedisCounterStore(redis);
   ingestionServices.submissionLimiter = new SubmissionRateLimiter(
     new RedisSlidingWindowStore(redis),
   );
@@ -613,6 +613,7 @@ const forumServices = createInMemoryForumServices({
 if (env.REDIS_URL !== undefined && sharedRedis) {
   const IORedis = (await import('ioredis')).default;
   const redis = sharedRedis;
+  forumServices.metrics.store = new RedisCounterStore(redis);
   forumServices.contributionLimiter = new ContributionRateLimiter(
     new RedisSlidingWindowStore(redis),
   );
@@ -2342,6 +2343,11 @@ const stopRefreshingSettings = startSettingsRefresh(
   (err, source) => logger.error({ err, source }, 'settings refresh failed; keeping the old ones'),
 );
 
+const stopPublishingCounters = startPublishingCounters(
+  [ingestionServices.metrics, forumServices.metrics],
+  (err) => logger.error({ err }, 'counters not published; the next attempt adds them'),
+);
+
 const stopJobs = runsJobs
   ? startBackgroundJobs({
       identity: identityServices,
@@ -2390,12 +2396,13 @@ const stopServing = servesRequests
 
 // A worker has no socket: this timer holds the process open, and the file's age
 // tells the production stack that the event loop still turns (deploy/compose.yml).
-const WORKER_ALIVE_FILE = join(tmpdir(), 'licio-worker-alive');
 const WORKER_ALIVE_INTERVAL_MS = 30_000;
-const touchAliveFile = (): Promise<void> =>
-  writeFile(WORKER_ALIVE_FILE, '').catch((err: unknown) =>
+const touchAliveFile = async (): Promise<void> => {
+  if (!env.WORKER_ALIVE_FILE) return;
+  await writeFile(env.WORKER_ALIVE_FILE, '').catch((err: unknown) =>
     logger.error({ err }, 'worker health file not written'),
   );
+};
 let aliveTimer: NodeJS.Timeout | undefined;
 if (env.LICIO_ROLE === 'worker') {
   await touchAliveFile();
@@ -2409,6 +2416,7 @@ const shutDown = createShutdownHandler(
   async () => {
     clearInterval(aliveTimer);
     await Promise.all([stopServing?.(), stopJobs?.(), stopRefreshingSettings()]);
+    await stopPublishingCounters();
   },
   {
     graceMs: SHUTDOWN_GRACE_MS,
