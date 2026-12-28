@@ -303,7 +303,7 @@ jobs:
       - name: Settings for a trial without email
         run: |
           deploy/init.sh localhost
-          printf 'ALLOW_INSECURE_NULL_MAILER=true\nGOVERNANCE_LLM_PROVIDER=deterministic\n' > deploy/api.env
+          echo 'ALLOW_INSECURE_NULL_MAILER=true' >> deploy/api.env
       - run: docker compose up -d --build --wait --wait-timeout 180
       - run: deploy/smoke.sh "https://localhost:$HTTPS_PORT"
       - name: It starts again on the volumes it left, and stops when asked
