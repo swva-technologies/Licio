@@ -73,6 +73,7 @@ import { tryGetInvariantServices } from '../invariants/services.js';
 import { getKnomosisServices, knomosisServicesConfigured } from '../knomosis/services.js';
 import { contentWarningsField } from '../lib/content-warnings.js';
 import { DEMO_FEED, demoStory } from '../lib/demo-data.js';
+import { parseKeysetPosition, readableCursorSchema } from '../lib/keyset-cursor.js';
 import { makeMediaUrlMinter } from '../lib/media-urls.js';
 import {
   getPreferences,
@@ -482,7 +483,10 @@ export function createV1Routes() {
       .get(
         '/signal-ledger',
         authMiddleware(),
-        zValidator('query', z.object({ cursor: z.string().min(1).max(512).optional() })),
+        zValidator(
+          'query',
+          z.object({ cursor: readableCursorSchema(parseKeysetPosition).optional() }),
+        ),
         async (c) => {
           const auth = getAuth(c);
           if (!auth) return c.json(notFound, 404);

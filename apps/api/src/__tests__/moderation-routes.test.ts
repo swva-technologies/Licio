@@ -1714,6 +1714,11 @@ describe('console route branches (assign, bulk, revert, reviewer-status, queue f
       get(`/v1/moderation/audit?action=hide&limit=1&cursor=${body1.next_cursor}`, admin.cookie),
     );
     expect(((await page2.json()) as { items: unknown[] }).items.length).toBe(1);
+    // A cursor neither queue can read is refused, not answered with page one again.
+    for (const path of ['audit', 'queue']) {
+      const res = await app().request(get(`/v1/moderation/${path}?cursor=garbage`, admin.cookie));
+      expect(res.status).toBe(400);
+    }
   });
 
   it('#18 reviewer availability is gated to report/appeal reviewers', async () => {

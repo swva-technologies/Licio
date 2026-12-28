@@ -45,7 +45,12 @@ import {
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { getIdentityServices } from '../identity/services.js';
-import { decodeKeysetCursor, isCursorUuid, keysetCursorSchema } from '../lib/keyset-cursor.js';
+import {
+  decodeKeysetCursor,
+  isCursorUuid,
+  keysetCursorSchema,
+  readableCursorSchema,
+} from '../lib/keyset-cursor.js';
 import { zValidator } from '../lib/validate.js';
 import { type AuthEnv, authMiddleware, getAuth } from '../middleware/auth.js';
 import { applyAction, revertAction } from '../moderation/actions.js';
@@ -74,6 +79,7 @@ import {
   buildAppealReview,
   buildCaseReview,
   buildReportQueue,
+  decodeQueueCursor,
 } from '../moderation/review.js';
 import { getModerationServices } from '../moderation/services.js';
 import type { ModerationTx } from '../moderation/transactor.js';
@@ -97,23 +103,30 @@ const encodeAuditCursor = (ordinal: number): string =>
 /** Decode an audit cursor into the store filter fragment.  Accepts BOTH the ordinal
  *  form and the legacy `timestamp|uuid` form, so a console page opened before this
  *  deploy still pages correctly — the legacy id is exact, and the store resolves that
- *  row's own ordinal from it.  A malformed cursor restarts from the head (defensive:
- *  never a 500 from a failed cast inside a store). */
+ *  row's own ordinal from it.  `null` for a malformed cursor, which the route's schema
+ *  answers with a 400. */
 function decodeAuditCursor(
-  cursor: string | undefined,
-): { afterOrdinal: number } | { afterAuditId: string } | Record<string, never> {
-  if (!cursor) return {};
+  cursor: string,
+): { afterOrdinal: number } | { afterAuditId: string } | null {
   const raw = Buffer.from(cursor, 'base64url').toString('utf-8');
   if (raw.startsWith('o|')) {
     const ordinal = Number(raw.slice(2));
-    return Number.isSafeInteger(ordinal) && ordinal > 0 ? { afterOrdinal: ordinal } : {};
+    return Number.isSafeInteger(ordinal) && ordinal > 0 ? { afterOrdinal: ordinal } : null;
   }
   // The legacy form's id is exact, so the timestamp beside it does not have to parse —
   // only the id is used.  `decodeKeysetCursor` requires both, so this checks the id
   // directly rather than discarding a usable cursor.
   const [, id] = raw.split('|');
-  return id !== undefined && isCursorUuid(id) ? { afterAuditId: id } : {};
+  return id !== undefined && isCursorUuid(id) ? { afterAuditId: id } : null;
 }
+
+const reportQueueQuerySchema = reportQueueFilterSchema.extend({
+  cursor: readableCursorSchema(decodeQueueCursor).optional(),
+});
+const auditListQuerySchema = auditQuerySchema.extend({
+  cursor: readableCursorSchema(decodeAuditCursor).optional(),
+});
+
 const uuidParam = <K extends string>(name: K) =>
   z.object({ [name]: uuidSchema } as Record<K, typeof uuidSchema>);
 
@@ -213,7 +226,7 @@ export function createModerationConsoleRoutes() {
       .use('*', requireConsole)
 
       // --- Report queue (WS-J.2.1a/b) -------------------------------------
-      .get('/queue', zValidator('query', reportQueueFilterSchema), async (c) => {
+      .get('/queue', zValidator('query', reportQueueQuerySchema), async (c) => {
         const actor = mustActor(c);
         const queueDenial = denyQueue(actor, 'report-queue');
         if (queueDenial) return c.json(deny(queueDenial.code, queueDenial.message), DENIAL_STATUS);
@@ -824,7 +837,7 @@ export function createModerationConsoleRoutes() {
       )
 
       // --- Audit viewer + transparency export (WS-J.2.5b) -----------------
-      .get('/audit', zValidator('query', auditQuerySchema), async (c) => {
+      .get('/audit', zValidator('query', auditListQuerySchema), async (c) => {
         const actor = mustActor(c);
         // The audit log is the accountability surface — gated to moderation /
         // integrity / appeals roles (an evidence-only steward cannot read it).
@@ -839,7 +852,7 @@ export function createModerationConsoleRoutes() {
         // which the previous `(eventTime, auditId)` pair was not: the timestamp came
         // back from the driver already truncated to the millisecond, so each page
         // silently dropped the rest of the cursor row's millisecond (migration 0115).
-        const cursor = decodeAuditCursor(q.cursor);
+        const cursor = q.cursor === undefined ? null : decodeAuditCursor(q.cursor);
         const limit = q.limit ?? 50;
         const records = await mod.audit.list({
           ...(q.actor_id ? { actorUserId: q.actor_id } : {}),

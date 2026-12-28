@@ -17,6 +17,7 @@ import type { ActorBehaviorWindow } from '@licio/invariants';
 import type { PrivacyClassification, RetentionTier } from '@licio/shared';
 import { PRIVACY_BUCKET } from '@licio/shared';
 import { type InMemoryRollback, mapRollback } from '../lib/in-memory-rollback.js';
+import { parseKeysetPosition } from '../lib/keyset-cursor.js';
 
 /** A stored event row (ISO timestamps; mirrors packages/db `events`). */
 export interface StoredEvent {
@@ -970,18 +971,17 @@ export class InMemorySignalLedgerStore implements SignalLedgerStore {
           Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.entryId.localeCompare(a.entryId),
       );
     let start = 0;
-    if (cursor) {
-      const [cursorRecordedAt, cursorEntryId] = cursor.split('|');
+    const at = cursor ? parseKeysetPosition(cursor) : null;
+    if (at !== null) {
       // Keyset (range) resolution matching the Drizzle store: the first row that
       // sorts strictly AFTER the cursor in the (recordedAt DESC, entryId DESC)
       // order (row-value `(recordedAt, entryId) < cursor`).  Resolving by range
       // (not an exact row match) degrades gracefully if the cursor's row was
       // purged — pagination resumes at the right place instead of resetting.
-      const cursorMs = Date.parse(cursorRecordedAt ?? '');
+      const cursorMs = Date.parse(at.time);
       const found = sorted.findIndex(
         (r) =>
-          Date.parse(r.recordedAt) < cursorMs ||
-          (r.recordedAt === cursorRecordedAt && r.entryId < (cursorEntryId ?? '')),
+          Date.parse(r.recordedAt) < cursorMs || (r.recordedAt === at.time && r.entryId < at.id),
       );
       start = found === -1 ? sorted.length : found;
     }

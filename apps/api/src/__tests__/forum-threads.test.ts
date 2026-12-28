@@ -501,10 +501,12 @@ describe('WS-G.3.3 — thread directory (GET /v1/threads)', () => {
     expect(ids).not.toContain(orphan.threadId);
   });
 
-  it('coerces a malformed cursor to a top-of-directory read (no 500)', async () => {
-    // The cursor is an opaque thread UUID; a non-UUID query must restart from the
-    // top, never reach getThreadById (which would cast-error on Postgres).
-    const res = await app().request('http://local/v1/threads?cursor=not-a-uuid');
+  it('refuses a malformed cursor, and restarts on one whose thread has gone', async () => {
+    // The cursor is a thread UUID: anything else is a 400, never a cast error on
+    // Postgres and never a silent page one. A well-formed id that no longer
+    // resolves is a position that has gone, which restarts from the top.
+    expect((await app().request('http://local/v1/threads?cursor=not-a-uuid')).status).toBe(400);
+    const res = await app().request(`http://local/v1/threads?cursor=${randomUUID()}`);
     expect(res.status).toBe(200);
     const page = threadListResponseSchema.parse(await res.json());
     const top = await directory();

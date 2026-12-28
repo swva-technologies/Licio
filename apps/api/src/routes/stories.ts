@@ -33,10 +33,12 @@ import { getForumServices } from '../forum/services.js';
 import { viewerHideSet } from '../forum/threads.js';
 import { getIdentityServices } from '../identity/services.js';
 import { readSessionToken, validateSession } from '../identity/sessions.js';
+import { decodeSearchCursor } from '../ingestion/search.js';
 import { getIngestionServices } from '../ingestion/services.js';
 import type { SourceRecord, StoryRecord } from '../ingestion/stores.js';
 import { submitStory } from '../ingestion/submission.js';
 import { changeStoryVisibility } from '../ingestion/visibility.js';
+import { MALFORMED_CURSOR } from '../lib/keyset-cursor.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { zValidator } from '../lib/validate.js';
 import { type AuthEnv, authMiddleware, getAuth, requireUnrestricted } from '../middleware/auth.js';
@@ -225,7 +227,13 @@ export function createStoriesRoutes() {
       .get(
         '/search',
         rateLimit({ limit: 300, windowMs: 60_000 }),
-        zValidator('query', searchRequestSchema),
+        zValidator(
+          'query',
+          searchRequestSchema.refine(
+            ({ cursor }) => cursor === undefined || decodeSearchCursor(cursor) !== null,
+            { message: MALFORMED_CURSOR, path: ['cursor'] },
+          ),
+        ),
         async (c) => {
           const ingestion = getIngestionServices();
           const forum = getForumServices();

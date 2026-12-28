@@ -24,7 +24,7 @@ import {
   type UserHistory,
   type UserHistoryAction,
 } from '@licio/shared';
-import { decodeKeysetCursor, encodeKeysetCursor } from '../lib/keyset-cursor.js';
+import { decodeKeysetCursor, parseKeysetPosition } from '../lib/keyset-cursor.js';
 import { actionValidForTarget, enforcementType } from './actions.js';
 import { auditToView } from './audit.js';
 import {
@@ -107,7 +107,7 @@ export interface QueueFilterInput {
 // the exact page boundary where emergencies filled the page but standard cases
 // still remain.
 type QueueSection = 'e' | 's';
-function decodeQueueCursor(
+export function decodeQueueCursor(
   cursor: string | undefined,
 ): { section: QueueSection; sla: string; id: string } | null {
   if (!cursor) return null;
@@ -118,7 +118,7 @@ function decodeQueueCursor(
     // The `s||` sentinel: start of the standard section, no keyset position.
     if (!sla && !id) return { section, sla: '', id: '' };
     // Anything else has to BE a position — both parts are cast in the store.
-    const at = decodeKeysetCursor(encodeKeysetCursor(sla ?? '', id ?? ''));
+    const at = parseKeysetPosition(`${sla}|${id}`);
     return at === null ? null : { section, sla: at.time, id: at.id };
   }
   if (parts.length === 2) {

@@ -85,7 +85,6 @@ export type WalletLinkResponse = z.infer<typeof walletLinkResponseSchema>;
 export const walletListQuerySchema = z
   .object({
     include_unlinked: z.enum(['true', 'false']).optional(),
-    cursor: z.string().min(1).max(512).optional(),
   })
   .strict();
 export type WalletListQuery = z.infer<typeof walletListQuerySchema>;

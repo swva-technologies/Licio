@@ -692,9 +692,11 @@ describe('seen-aware pagination (the ?cursor= page chain)', () => {
     expect(
       (await fixture.ranking.decisionLogs.getByRequestId(served.requestId))?.parent_request_id,
     ).toBeNull();
-    // Garbage (non-uuid) cursors through the ROUTE behave the same way.
+    // Through the ROUTE an expired id behaves the same way; a cursor that is no
+    // request id at all is refused rather than answered with page one again.
     const app = new Hono().route('/v1', createV1Routes());
-    const response = await app.request('/v1/feed?cursor=not-a-request-id');
+    expect((await app.request('/v1/feed?cursor=not-a-request-id')).status).toBe(400);
+    const response = await app.request(`/v1/feed?cursor=${randomUUID()}`);
     expect(response.status).toBe(200);
     expect(feedResponseSchema.parse(await response.json()).items).toHaveLength(1);
   });

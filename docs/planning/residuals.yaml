@@ -1380,15 +1380,16 @@ entries:
   - id: JUL-119
     source: 2026-07 register
     severity: medium
-    status: open
+    status: closed
     owner: CR
     title: Some cursor parameters accept any string, so a malformed cursor silently restarts pagination
+    location: apps/api/src/routes/forum.ts
     evidence:
-      - path: apps/api/src/routes/forum.ts
-        contains: "cursor: z.string().min(1).max(512).optional()"
-      - path: apps/api/src/routes/rooms.ts
-        contains: "cursor: z.string().min(1).max(512).optional()"
-    note: Each decoder needs its grammar written as a schema first.
+      - path: apps/api/src/lib/keyset-cursor.ts
+        contains: readableCursorSchema
+      - path: apps/api/src/__tests__/keyset-cursor-validation.test.ts
+        contains: every public list refuses a cursor it cannot read
+    note: Every list builds its cursor schema from its own decoder and answers 400. A well-formed cursor whose row has gone still restarts.
 
   - id: DEC-001
     source: 2026-12-11 audit

@@ -39,6 +39,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import { parseKeysetPosition } from '../lib/keyset-cursor.js';
 import {
   type ActorAuthenticityRecord,
   type ActorBehaviorStore,
@@ -961,13 +962,11 @@ export class DrizzleSignalLedgerStore implements SignalLedgerStore {
     cursor?: string,
   ): Promise<{ entries: SignalLedgerRecord[]; nextCursor: string | null }> {
     const conditions = [eq(signalLedgerEntries.ownerUserId, userId)];
-    if (cursor) {
-      const [recordedAtIso, entryId] = cursor.split('|');
-      if (recordedAtIso && entryId) {
-        conditions.push(
-          sql`(${signalLedgerEntries.recordedAt}, ${signalLedgerEntries.entryId}) < (${recordedAtIso}::timestamptz, ${entryId}::uuid)`,
-        );
-      }
+    const at = cursor ? parseKeysetPosition(cursor) : null;
+    if (at !== null) {
+      conditions.push(
+        sql`(${signalLedgerEntries.recordedAt}, ${signalLedgerEntries.entryId}) < (${at.time}::timestamptz, ${at.id}::uuid)`,
+      );
     }
     const rows = await this.#db
       .select()

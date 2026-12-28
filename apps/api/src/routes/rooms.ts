@@ -66,6 +66,7 @@ import type { Role } from '../identity/rbac.js';
 import { getIdentityServices, type IdentityServices } from '../identity/services.js';
 import { readSessionToken, validateSession } from '../identity/sessions.js';
 import { getIngestionServices } from '../ingestion/services.js';
+import { parseKeysetPosition, readableCursorSchema } from '../lib/keyset-cursor.js';
 import { zValidator } from '../lib/validate.js';
 import {
   type AuthEnv,
@@ -145,6 +146,10 @@ function governanceInfo(room: RoomRecord) {
   };
 }
 
+/** The `created_at~thread_id` cursor of a room's thread list. */
+const parseThreadCursor = (raw: string) => parseKeysetPosition(raw, '~');
+const threadCursorSchema = readableCursorSchema(parseThreadCursor);
+
 export function createRoomsRoutes() {
   return (
     new Hono<AuthEnv>()
@@ -158,7 +163,7 @@ export function createRoomsRoutes() {
             joined: z.enum(['true', 'false']).optional(),
             recommended: z.enum(['true', 'false']).optional(),
             q: z.string().min(1).max(200).optional(),
-            cursor: z.string().min(1).max(512).optional(),
+            cursor: uuidSchema.optional(),
             limit: z.coerce.number().int().min(1).max(50).optional(),
           }),
         ),
@@ -483,7 +488,7 @@ export function createRoomsRoutes() {
       .get(
         '/rooms/:roomId/threads',
         zValidator('param', z.object({ roomId: uuidSchema })),
-        zValidator('query', z.object({ cursor: z.string().min(1).max(512).optional() })),
+        zValidator('query', z.object({ cursor: threadCursorSchema.optional() })),
         async (c) => {
           const { roomId } = c.req.valid('param');
           const { cursor } = c.req.valid('query');
@@ -498,11 +503,8 @@ export function createRoomsRoutes() {
           if (!(await roomContentVisibleToUser(forum, room, userId))) {
             return c.json(notFound, 404);
           }
-          let before: { createdAt: string; threadId: string } | null = null;
-          if (cursor !== undefined) {
-            const [createdAt, threadId] = cursor.split('~');
-            if (createdAt && threadId) before = { createdAt, threadId };
-          }
+          const at = cursor === undefined ? null : parseThreadCursor(cursor);
+          const before = at === null ? null : { createdAt: at.time, threadId: at.id };
           const threads = await ingestion.stories.listThreadsByRoom(roomId, before, 20);
           const items = [];
           for (const thread of threads) {

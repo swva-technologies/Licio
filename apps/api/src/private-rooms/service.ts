@@ -22,7 +22,7 @@
 //   • The §8.1 forbidden key classes are refused inside `signed_stub`, the one
 //     free-form field a column allowlist cannot see into.
 import { createDbClient } from '@licio/db';
-import { z } from 'zod';
+import { parseKeysetPosition, readableCursorSchema } from '../lib/keyset-cursor.js';
 import { createLogger } from '../lib/logger.js';
 import { pgNoticeLogLevel } from '../lib/pg-notices.js';
 import { DrizzlePrivateRoomStubStore } from './drizzle-store.js';
@@ -831,8 +831,6 @@ function isLegacySignedStub(body: Record<string, unknown>): boolean {
   return body['schema'] !== 'licio.private.directory_stub.v2';
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Split `<iso>|<stubId>`; anything else is treated as no cursor at all. */
 /**
  * A directory/`/mine` cursor the server can actually READ, checked at the route
@@ -848,28 +846,17 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * The grammar is the parser's own, so the two cannot drift: a value this schema
  * accepts is one `parseDirectoryCursor` returns a cursor for.
  */
-export const directoryCursorSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .refine((cursor) => parseDirectoryCursor(cursor) !== undefined, {
-    message: 'malformed cursor — pass the `next_cursor` from the previous page, or omit it',
-  });
+export const directoryCursorSchema = readableCursorSchema(parseKeysetPosition);
 
 function parseDirectoryCursor(
   cursor: string | undefined,
 ): { createdAt: string; stubId: string } | undefined {
   if (cursor === undefined) return undefined;
-  const at = cursor.indexOf('|');
-  if (at <= 0) return undefined;
-  const createdAt = cursor.slice(0, at);
-  const stubId = cursor.slice(at + 1);
-  // The id half must be a UUID, not merely non-empty: the Drizzle adapter
-  // compares it against a `uuid` column, so `…|not-a-uuid` makes Postgres reject
-  // the statement — turning a mangled link on an UNAUTHENTICATED route into a
-  // 500. Fail-closed to "no cursor", like every other malformed shape here.
-  if (!UUID_RE.test(stubId) || Number.isNaN(Date.parse(createdAt))) return undefined;
-  return { createdAt, stubId };
+  // Fail-closed to "no cursor": the Drizzle adapter compares the id against a `uuid`
+  // column, so `…|not-a-uuid` would turn a mangled link on an UNAUTHENTICATED route
+  // into a 500.
+  const at = parseKeysetPosition(cursor);
+  return at === null ? undefined : { createdAt: at.time, stubId: at.id };
 }
 
 function buildStore(): PrivateRoomStubStore {
