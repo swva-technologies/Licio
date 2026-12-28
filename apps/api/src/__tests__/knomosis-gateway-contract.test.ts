@@ -141,7 +141,7 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
     ]);
   });
 
-  it('submits an action signed under the limits it proposes', async () => {
+  it('says that an action would run, and takes it once it is signed', async () => {
     const limits = await client().getLimits();
     if (limits.kind !== 'ok') throw new Error(JSON.stringify(limits));
     const signedAction = {
@@ -155,6 +155,10 @@ describe.skipIf(!BINARY)('the pinned gateway, in demo mode', () => {
       },
       signature: new Uint8Array(65),
     } as const;
+    const { signature: _, ...unsigned } = signedAction;
+    expect(await client().checkAction(unsigned)).toMatchObject({
+      value: { runs: true, conditions: [{ name: 'paysSomething', holds: true }] },
+    });
     expect(
       await client().submitAction({ signedAction, idempotencyKey: crypto.randomUUID() }),
     ).toEqual({ kind: 'accepted', seq: expect.stringMatching(/^[1-9]\d*$/) });

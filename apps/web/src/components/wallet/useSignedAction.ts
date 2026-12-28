@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// One wallet-signed action from its preview to its submission: sign what the
-// preview shows, preflight it, and submit it behind a step-up.  The caller
-// makes the preview, shows it, and says what happens in between and after.
+// One wallet-signed action from its preview to its submission: ask the ledger
+// whether it would run, sign what the preview shows, preflight it, and submit it
+// behind a step-up.  The caller makes the preview, shows it with the ledger's
+// conditions, and says what happens in between and after.
 
 import {
-  type KnomosisPreflightRequest,
+  type KnomosisCheckRequest,
+  type LedgerCondition,
   type LedgerTypedData,
   type TransactionPreview,
   truncateForDisplay,
@@ -14,13 +16,17 @@ import {
 import { useState } from 'react';
 import { useT } from '../../i18n/index.js';
 import { ApiClientError } from '../../lib/api.js';
-import { preflightKnomosisAction, submitKnomosisAction } from '../../lib/wallet-api.js';
+import {
+  checkKnomosisAction,
+  preflightKnomosisAction,
+  submitKnomosisAction,
+} from '../../lib/wallet-api.js';
 import { discoverProviders, requestAccount, signTypedData } from '../../lib/wallet-signing.js';
 import { useStepUpGate } from '../security/StepUpDialog/index.js';
 
 export interface PreparedAction {
   /** What the server is told. */
-  request: Omit<KnomosisPreflightRequest, 'signature'>;
+  request: KnomosisCheckRequest;
   /** The wallet that signs, and the ledger action it signs. */
   address: string;
   payload: LedgerTypedData;
@@ -28,6 +34,8 @@ export interface PreparedAction {
 }
 
 interface Attempt extends PreparedAction {
+  /** What the ledger asks of it, as of the last time it was asked. */
+  conditions: readonly LedgerCondition[];
   /** The submit's idempotency key (WS-L.3.2a): one for each attempt, so that a
    *  retry after a lost answer replays the one action. */
   submitKey: string;
@@ -64,7 +72,12 @@ export function useSignedAction() {
   return {
     preview: attempt?.preview ?? null,
     dialog: gate.dialog,
-    prepare: (action: PreparedAction) => setAttempt({ ...action, submitKey: crypto.randomUUID() }),
+    conditions: attempt?.conditions ?? [],
+
+    async prepare(action: PreparedAction): Promise<void> {
+      const { conditions } = await checkKnomosisAction(action.request);
+      setAttempt({ ...action, conditions, submitKey: crypto.randomUUID() });
+    },
     cancel: () => setAttempt(null),
 
     /** The address the browser's wallet acts for, and which of the member's
@@ -105,6 +118,14 @@ export function useSignedAction() {
       const { request, submitKey } = attempt;
       let { signed } = attempt;
       if (signed === undefined) {
+        // The preview may be old, and a signature for nothing helps nobody.
+        const { runs, conditions } = await checkKnomosisAction(request);
+        setAttempt((current) => (current === null ? null : { ...current, conditions }));
+        if (!runs) {
+          throw new ActionStopped(
+            t('wallet.sign.wouldRefuse', 'The ledger would refuse this now. Nothing was signed.'),
+          );
+        }
         const signature = await signTypedData({
           provider: await browserWallet(),
           address: attempt.address,

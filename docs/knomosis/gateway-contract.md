@@ -23,7 +23,7 @@ gateway security), §30.7 (K2 testnet-gateway phase).
 - **Web-facing (`/v1/knomosis/*`, browser → Licio BFF).** Session-cookie +
   CSRF authenticated, zod-validated routes in
   `apps/api/src/routes/knomosis.ts` (deployments, manifest, ledger account
-  lookup, preflight, submit, action status, standing, receipts, kill-switch
+  lookup, check, preflight, submit, action status, standing, receipts, kill-switch
   admin) and the wallet-link surface in `apps/api/src/routes/wallet.ts`.
   Everything except the admin surface requires the fail-closed runtime crypto
   flag (`apps/api/src/knomosis/config.ts`, `cryptoEnabled` default `false`);
@@ -38,6 +38,7 @@ gateway security), §30.7 (K2 testnet-gateway phase).
 |---|---|---|
 | `GET /v1/info` | which contract and which ledger this is | every call, through `HttpKnomosisGateway` (§2) |
 | `POST /v1/actions` | submit a signed action, answered with a verdict | `submission.ts` |
+| `POST /v1/actions/check` | whether an action would run now, and each thing the ledger asks of it | the check route, `submission.ts` |
 | `GET /v1/addresses/{address}`, `GET /v1/actors/{actorId}` | an account: its id, its key's address, its next nonce | the account lookup route, preflight, lost verdicts, the rebuild after a gap |
 | `GET /v1/actors/{actorId}/balances`, `…/budget` | what an account holds; its action budget | `standing.ts`, `preflight.ts`, `reconciliation.ts` |
 | `GET /v1/limits` | the most an action signed now should be allowed to cost, and until which turn | the account lookup route, `treasury/room-ledger.ts`, `treasury/registrar.ts` |
@@ -99,6 +100,22 @@ held to the corpus Lean emits, byte for byte (`knomosis-ledger-action.test.ts`).
 A signature must be a 65-byte ECDSA signature: a contract wallet's (EIP-1271)
 is refused before submission, because the ledger verifies keys only.
 
+### The question before the signature
+
+`POST /v1/actions/check` takes the same bytes with 65 zero bytes in the place of
+the signature, which nobody looks at.  The ledger answers whether the action
+would run now and lists its conditions.  Each has a sentence, the values it
+compares, whether it holds, and what would make it hold if that is known.  The
+sentences are the ledger's own, proved to be all that it asks (Knomosis plan
+unit LI.7, `question_right`), so Licio writes none itself.
+
+The browser asks twice: before it shows the preview, which lists the conditions
+and cannot be signed while one of them does not hold, and again before the
+wallet opens, because the preview may be old
+(`apps/web/src/components/wallet/useSignedAction.ts`).  An outage, or a
+ledger with no turn open to the action, stops it before anything is signed.  The answer promises nothing about later: what
+runs in between can change it, and the verdict of §4 decides.
+
 ## 4. The verdict
 
 - **`Ok`** advances the record to `accepted` and names its log entry
@@ -108,7 +125,9 @@ is refused before submission, because the ledger verifies keys only.
   that was sent before may be that one, so it stays `submitted` and the log
   decides.
 - **`NotAdmissible`** with any other reason is a normal answer, not a transport error.  The record
-  becomes `failed` with reason code `POLICY_CONFLICT`.
+  becomes `failed` with reason code `POLICY_CONFLICT`.  The verdict has no
+  sentence, so Licio asks the question of §3 again and gives the member the
+  conditions that do not hold.
 - **`ParseError`**, and the statuses `400`, `413`, `415` and `422`, mean the
   ledger or the gateway could not read the request: the record becomes
   `failed`.

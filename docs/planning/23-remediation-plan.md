@@ -430,6 +430,7 @@ Phase 4 is the bar between a beta among invited people and a service open to the
 | KI.5 | Wallet signing under the Knomosis action domain; the web signing module and the EIP-712 registry updated | A signature produced in the browser is admitted by a real kernel | With KI.4 |
 | KI.6 | The Sepolia manifest replaces the all-zero sentinel pin; `check:knomosis-pins` verifies real hashes \[LI.4\] | Residual entries for the pin closed | Knomosis OP.4, at M4 |
 | KI.7 | The agent-bounds claim tied to what Knomosis guarantees at the pinned version, by reference to its trust model | `docs/TRUST_MODEL.md` cites the Knomosis units KR and BF by name | With KI.6 |
+| KI.8 | The ledger is asked before the wallet opens: each thing it asks, in its own words and with the values it compares, is on the preview, and a refusal is never signed \[LI.8\] | The contract test reads a real answer; a refused action never reaches the wallet (`ProposalsPanel.test.tsx`) | Knomosis 0.14.71 |
 
 KI.0 to KI.5 can be done in any gap from Phase 0 onward. They move WS-L from "tested against a fake we wrote" to "tested against the real server's mock mode" long before the testnet exists. KI.6 and KI.7 need the testnet and gate the public launch. Most of the effort for KI.4 to KI.7 is counted in the Knomosis plan (LI and GL), so it is not counted again here.
 
@@ -459,7 +460,7 @@ The limits have to be Knomosis laws and not Licio checks, because Licio's own fr
 | TM.6 | Screens and compliance: deposit and bridging, grant review, multi-signature approval, delegation, risk disclosures, sanctions screening and identity checks | Each flow passes an end-to-end and an accessibility test; no region is enabled without a policy |
 | TM.7 | Testnet pilot in beta rooms. The agent proposes first and a human submits; it then acts alone. Balances are reconciled daily and one incident is rehearsed | Pilot report signed; no unexplained difference in balances |
 
-**Phase 4 exit (L4, public-launch ready).** LR.2 to LR.7 and the test-funds part of LR.8 signed off by counsel; SR.4 closed; KI.0 to KI.7 merged; the TM.7 pilot report signed; RL.6 signed. The crypto flags are on only for regions whose policy allows it, and every treasury is pinned to the testnet. The frozen surfaces are confirmed off in the production configuration.
+**Phase 4 exit (L4, public-launch ready).** LR.2 to LR.7 and the test-funds part of LR.8 signed off by counsel; SR.4 closed; KI.0 to KI.8 merged; the TM.7 pilot report signed; RL.6 signed. The crypto flags are on only for regions whose policy allows it, and every treasury is pinned to the testnet. The frozen surfaces are confirmed off in the production configuration.
 
 ## Phase 5: real money
 

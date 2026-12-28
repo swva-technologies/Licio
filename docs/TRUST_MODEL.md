@@ -93,8 +93,8 @@ The rest is trust:
 ## What Knomosis guarantees, and what it does not
 
 Knomosis is the ledger under room treasuries. Licio is pinned to its version
-0.14.67, and this section describes that version. Its
-[own trust model](https://github.com/swva-technologies/knomosis/blob/b790b6f4d9c94fd34275d21e7d795ecf7e314539/docs/TRUST_MODEL.md)
+0.14.71, and this section describes that version. Its
+[own trust model](https://github.com/swva-technologies/knomosis/blob/488469840616e8129523135dd07b51de10e84e34/docs/TRUST_MODEL.md)
 has the full list. Licio has used it only as a local ledger (EXT-001), and the
 features that touch it are off by default.
 
@@ -103,6 +103,9 @@ Proved in Lean, about the ledger's model:
 - Every state the ledger reaches comes from steps that were allowed
   (its workstream KR, `runtime_trace_reachable`).
 - No signed action runs twice (`nonce_never_reused`).
+- The answer to "would this run now?", which Licio shows before you sign, is what
+  then happens if you sign it at once and nothing else runs first (its workstream LI,
+  `question_right`).
 - A vote is counted once, and the tally is the votes cast (its workstream GL,
   `vote_counted_once`, `tally_eq_votes_cast`).
 - Money leaves a room's treasury only by a payment that passed its vote, and

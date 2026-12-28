@@ -49,7 +49,7 @@ reports the law requires. The rest waits for RL.6.
 
 **Open work.** The frozen rows hold 152 of the ~994 cards. The other 842 belong to
 workstreams that are built, and the status table in `CLAUDE.md` gives the evidence
-for each. What is still open in them is not counted in cards. It is the 146 units
+for each. What is still open in them is not counted in cards. It is the 147 units
 of [`23-remediation-plan.md`](23-remediation-plan.md), none of which is frozen, and
 the open entries of the [register](residuals.md). When this notice was
 written, on December 25, 2026, the plan marked 20 of the units done and 122 were

@@ -172,7 +172,7 @@ export function useRoomAction(
               : formatMinorUnits(amount, decimals),
         });
         setMessage(drafted);
-        signing.prepare({
+        await signing.prepare({
           request: {
             action_type: action,
             room_id: room.roomId,
@@ -210,6 +210,7 @@ export function useRoomAction(
         <>
           <TransactionPreviewCard
             preview={signing.preview}
+            conditions={signing.conditions}
             onSign={() => void send()}
             onCancel={() => {
               signing.cancel();

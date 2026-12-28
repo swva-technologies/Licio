@@ -6,7 +6,7 @@
 // answers through them, so a field that is renamed or retyped there fails in CI
 // before it fails in production.  A member that Licio does not read is ignored.
 
-import { LEDGER_SIDES } from '@licio/shared';
+import { LEDGER_SIDES, ledgerConditionSchema } from '@licio/shared';
 import { z } from 'zod';
 
 /** A non-negative integer of any width, in decimal. */
@@ -57,6 +57,13 @@ export const gatewayLimitsSchema = z.object({
   maxCharge: integer,
   lastTurn: integer,
 });
+
+/** Whether an action would run now, and everything the ledger asks of it. */
+export const gatewayOutlookSchema = z
+  .object({ runs: z.boolean(), conditions: z.array(ledgerConditionSchema) })
+  .refine((o) => o.runs === o.conditions.every((c) => c.holds), {
+    message: '`runs` must say whether every condition holds',
+  });
 
 const voteRule = z.object({
   quorumBps: count,

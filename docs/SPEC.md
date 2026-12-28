@@ -1655,6 +1655,7 @@ Financial/governance APIs are versioned, idempotent, audit-logged, and separated
 
     GET  /knomosis/deployments
     GET  /knomosis/deployments/{deployment_id}/manifest
+    POST /knomosis/actions/check
     POST /knomosis/actions/preflight
     POST /knomosis/actions/submit
     GET  /knomosis/actions/{action_record_id}

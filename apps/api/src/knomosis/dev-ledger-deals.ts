@@ -159,11 +159,28 @@ const placeOf = (random: bigint, name: string, onAppeal: boolean, seat: bigint, 
   places;
 
 export class DevLedgerDeals {
-  readonly #pools = new Map<string, GatewayJuryPool>();
-  readonly #places = new Map<string, Place>();
-  readonly #deals = new Map<string, Deal>();
-  readonly #counts = new Map<string, bigint>();
-  readonly #ballots = new Map<string, LedgerSide>();
+  #pools = new Map<string, GatewayJuryPool>();
+  #places = new Map<string, Place>();
+  #deals = new Map<string, Deal>();
+  #counts = new Map<string, bigint>();
+  #ballots = new Map<string, LedgerSide>();
+
+  /** Do something to the deals and the pools, and take it back. */
+  tried<T>(work: () => T): T {
+    // What the maps hold is never changed, only replaced.
+    const before = [
+      new Map(this.#pools),
+      new Map(this.#places),
+      new Map(this.#deals),
+      new Map(this.#counts),
+      new Map(this.#ballots),
+    ] as const;
+    try {
+      return work();
+    } finally {
+      [this.#pools, this.#places, this.#deals, this.#counts, this.#ballots] = before;
+    }
+  }
 
   /** Open a deal, by its payer or by the vote of a room: why not, or null. */
   open(now: bigint, number: string, terms: GatewayDealTerms): string | null {
