@@ -10,10 +10,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 // workspace specifier, and Node then cannot resolve this package's
 // `.js`-suffixed TypeScript source at config-eval time.  A relative import is
 // bundled into the config, so the policy really is single-sourced.
-import {
-  contentSecurityPolicyHeader,
-  contentSecurityPolicyMeta,
-} from '../../packages/shared/src/security/csp.js';
+import { contentSecurityPolicyMeta } from '../../packages/shared/src/security/csp.js';
+import { SECURITY_HEADERS } from '../../packages/shared/src/security/response-headers.js';
 import { injectCspMeta } from './src/dev/inject-csp-meta.js';
 
 /**
@@ -333,15 +331,6 @@ export default defineConfig({
           },
         }
       : {}),
-    headers: {
-      'Content-Security-Policy': contentSecurityPolicyHeader(),
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'SAMEORIGIN',
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'Permissions-Policy':
-        'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), serial=(), midi=()',
-    },
+    headers: { ...SECURITY_HEADERS },
   },
 });

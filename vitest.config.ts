@@ -80,6 +80,9 @@ export default defineConfig({
         // the BFF E2E harness — same rationale as the e2e-server entrypoint
         // above.  The composed logic (createApp / every service) IS covered.
         'apps/api/src/index.ts',
+        // The migration command of the production image.  CI's Production Stack job
+        // runs it on an empty database.
+        'apps/api/src/migrate.ts',
         // WS-L test-only fixture signer (mounted ONLY by the e2e-server; driven
         // by Playwright, never a unit test) — same precedent as test-auth.ts.
         'apps/api/src/routes/test-wallet.ts',

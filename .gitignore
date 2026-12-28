@@ -64,3 +64,7 @@ dump.rdb
 
 # Agent/audit working directory (transient findings, worklists, scratch scripts).
 /scratchpad/
+
+# The production stack's settings and secrets (deploy/*.example are the templates)
+deploy/.env
+deploy/api.env

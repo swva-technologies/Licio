@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The one public door of a deployment: TLS, the static site, and the proxy to
+# the API.  Certificates for LICIO_DOMAIN are obtained and renewed by Caddy.
+{
+	admin off
+	# There is no access log.  Caddy's own error lines would carry the visitor's
+	# address and headers, and Licio records neither (SPEC §19.1).
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+}
+
+{$LICIO_DOMAIN} {
+	encode zstd gzip
+
+	@api path /v1/* /api/* /health /health/*
+	handle @api {
+		reverse_proxy api:3001 {
+			# The application never reads the visitor's address, so it is not sent.
+			header_up -X-Forwarded-For
+		}
+	}
+
+	handle {
+		root * /srv
+		import security-headers.caddy
+
+		# Hashed files never change; everything else is checked on each load, so a
+		# new release reaches the service worker at once.
+		@hashed path_regexp ^/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$
+		@unhashed not path_regexp ^/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$
+		header @unhashed Cache-Control no-cache
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+
+		# A page address gets the app; a missing file gets a 404.
+		@page {
+			not path /assets/*
+			not file
+		}
+		rewrite @page /index.html
+		file_server
+	}
+
+	handle_errors {
+		import security-headers.caddy
+		header Cache-Control no-store
+		respond "{err.status_code} {err.status_text}"
+	}
+}
