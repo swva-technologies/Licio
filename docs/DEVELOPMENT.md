@@ -2119,6 +2119,7 @@ simulates in development (Section 7.3):
                   │  proxy or CDN      │
                   └──┬─────────────┬──┘
    /v1/*  /api/*  /health          everything else
+   /stories/<id>[/comments]
           │                            │
 ┌─────────▼──────────┐      ┌──────────▼──────────┐
 │ apps/api            │      │ static host serving  │
@@ -2135,9 +2136,18 @@ PostgreSQL   Redis 7      ┌─────────────────
                           └───────────────────────────────┘
 ```
 
-- **The API never serves the web build** — `apps/api` has no static-file
-  handler. Route `/v1/*`, `/api/*`, and `/health` to the API; serve everything
-  else from `apps/web/dist` with an SPA fallback to `index.html`. Never let
+- **The API serves one page of the web build.** Chat apps and search engines
+  read the document at a link and never run the app, so the document at a
+  story's address has to carry the headline. `/stories/<id>` and
+  `/stories/<id>/comments` therefore go to the API, which answers with
+  `apps/web/dist/index.html` and adds the headline when the story may show one
+  (SPEC §19.4, `apps/api/src/lib/story-preview.ts`). The API reads that file
+  from beside itself, so the two builds must be of one version. If the API is
+  away or slow, serve the plain `index.html` at those addresses, as
+  `deploy/Caddyfile` does; only the previews are lost.
+- **Everything else in the web build is static** — `apps/api` has no
+  static-file handler. Route `/v1/*`, `/api/*`, and `/health` to the API; serve
+  the rest from `apps/web/dist` with an SPA fallback to `index.html`. Never let
   API paths fall back to the shell (the service worker's navigation fallback
   already denylists `/api` and `/v1` for the same reason).
 - **TLS terminates at the edge; the API speaks plain HTTP behind it.** The
@@ -2500,7 +2510,7 @@ away for some seconds while the API restarts.
 
 | Service | What it does |
 |---------|--------------|
-| `web` | The only public ports. Caddy gets and renews the certificate, serves the PWA with the headers of 17.6, and proxies the API. It keeps no access log, and neither logs the visitor's address nor passes it on |
+| `web` | The only public ports. Caddy gets and renews the certificate, serves the PWA with the headers of 17.6, and proxies the API and the story pages (17.1). It keeps no access log, and neither logs the visitor's address nor passes it on |
 | `api` | The API and, until plan unit PF.6 separates them, its schedulers |
 | `migrate` | Applies pending migrations, then exits. The API does not start unless it succeeds |
 | `postgres`, `redis` | On a network with no route out. The API's database role owns its database and is not a superuser. Redis refuses writes when full, because evicting a key could sign somebody out |

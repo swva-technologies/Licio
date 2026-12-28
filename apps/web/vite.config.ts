@@ -328,6 +328,12 @@ export default defineConfig({
             '/v1': { target: 'http://localhost:3001', changeOrigin: true },
             '/api': { target: 'http://localhost:3001', changeOrigin: true },
             '/health': { target: 'http://localhost:3001', changeOrigin: true },
+            // A story's own address, as deploy/Caddyfile sends it: the page with the
+            // headline in it.
+            '^/stories/[0-9A-Fa-f-]{36}(/comments)?(\\?.*)?$': {
+              target: 'http://localhost:3001',
+              changeOrigin: true,
+            },
           },
         }
       : {}),

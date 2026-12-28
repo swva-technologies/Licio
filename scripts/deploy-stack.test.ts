@@ -79,6 +79,20 @@ describe('the production stack', () => {
   });
 });
 
+describe('the page at a story address', () => {
+  it('goes to the API by the same rule in production and in the browser tests', () => {
+    const rule = '^/stories/[0-9A-Fa-f-]{36}(/comments)?';
+    expect(read('deploy/Caddyfile')).toContain(`@story path_regexp ${rule}$\n`);
+    expect(read('apps/web/vite.config.ts')).toContain(`'${rule}(\\\\?.*)?$'`);
+  });
+
+  it('is asked for without the reader’s address or session', () => {
+    const story = /\thandle @story \{\n[\s\S]*?\n\t\}/.exec(read('deploy/Caddyfile'))?.[0];
+    expect(story).toContain('header_up -X-Forwarded-For');
+    expect(story).toContain('header_up -Cookie');
+  });
+});
+
 describe('the headers of the static site', () => {
   it('are the ones the API sends', () => {
     const snippet = edgeHeadersSnippet();

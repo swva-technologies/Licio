@@ -1404,7 +1404,7 @@ Users can view the Signal Ledger; disable personalized recommendations; reset to
 
 ## 19.4 Adults only
 
-Licio is for people aged 18 or older and is not directed to children. The first screen a browser shows asks the reader to say that they are 18 or older, and no story, room, or form is requested until they do. An answer of "under 18" is not stored and opens nothing. Creating an account needs the same declaration, and the server refuses an account without it.
+Licio is for people aged 18 or older and is not directed to children. The first screen a browser shows asks the reader to say that they are 18 or older, and no story, room, or form is requested until they do. An answer of "under 18" is not stored and opens nothing. One thing is readable before the question: the document at a story's address carries the story's headline, as the browser tab's title and as the preview that a chat app or a search engine shows for the link. It carries no summary, image, author, or room name. A story shows no headline there while it carries a content warning or has not been checked for one, is kept in its room, belongs to a private room, or was hidden, and its document is then the same as that of an address where there is no story. Creating an account needs the same declaration, and the server refuses an account without it.
 
 A reader can report a user who seems to be under 18. The report goes to a safety reviewer, with a four-hour target, changes nothing by itself, and is separate from the reasons for child sexual exploitation. The reviewer decides on what the person has said or posted, and never asks for a date of birth or a document. A suspended user can appeal (`docs/policy/MODERATION_TAXONOMY.md`, `MOD_IMPERS_004`).
 
@@ -1437,7 +1437,7 @@ Because no store vouches for the code, Licio assumes the integrity role explicit
 
 ## 20.3 Discovery, onboarding, and age assurance
 
-Without store search: invest in web discovery (the Licio site; shareable story/thread links that render as installable pages); first-run guidance on installing safely and enabling notifications, with explicit "this is the official source" cues; and Licio's own first-entry 18+ gate (Section 19.4) plus a self-declared content rating, since no store supplies one.
+Without store search: invest in web discovery (the Licio site; shareable story/thread links that show the story's headline (Section 19.4) and render as installable pages); first-run guidance on installing safely and enabling notifications, with explicit "this is the official source" cues; and Licio's own first-entry 18+ gate (Section 19.4) plus a self-declared content rating, since no store supplies one.
 
 ## 20.4 Licensing posture
 

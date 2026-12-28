@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { checkA11y } from '../../test/axe.js';
 import { RouteAnnouncer } from './RouteAnnouncer.js';
 import { SkipToContent } from './SkipToContent.js';
-import { focusMainHeading, useSpaFocus } from './useSpaFocus.js';
+import { focusMainHeading, usePageTitle, useSpaFocus } from './useSpaFocus.js';
 
 describe('SkipToContent', () => {
   it('is a link targeting the main landmark, hidden until focused', () => {
@@ -51,6 +51,12 @@ function RouteView({ routeKey, title }: { routeKey: string; title: string }) {
   );
 }
 
+function NamedView({ routeKey, name }: { routeKey: string; name?: string }) {
+  useSpaFocus(routeKey, 'Room');
+  usePageTitle(name);
+  return null;
+}
+
 function RouterHarness() {
   const [route, setRoute] = useState({ key: '/', title: 'Front Page' });
   return (
@@ -81,5 +87,20 @@ describe('useSpaFocus + RouteAnnouncer (WS-B.1.6)', () => {
     await waitFor(() => {
       expect(liveRegion).toHaveTextContent('Rooms');
     });
+  });
+});
+
+describe('the browser tab', () => {
+  it('takes the name of the page, then of what the page has loaded', () => {
+    const { rerender } = render(<NamedView routeKey="/rooms/1" />);
+    expect(document.title).toBe('Room · Licio');
+    rerender(<NamedView routeKey="/rooms/1" name="Harbor" />);
+    expect(document.title).toBe('Harbor · Licio');
+    // Another room, not loaded yet, does not keep the first one's name.
+    rerender(<NamedView routeKey="/rooms/2" />);
+    expect(document.title).toBe('Room · Licio');
+    // Both at once, as when the room is already cached.
+    rerender(<NamedView routeKey="/rooms/1" name="Harbor" />);
+    expect(document.title).toBe('Harbor · Licio');
   });
 });

@@ -311,6 +311,8 @@ jobs:
         run: |
           docker compose stop --timeout 25 api
           test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps --all --quiet api)")" = 0
+          # A story's page still opens while the API is away.
+          curl --fail --silent --show-error --insecure "https://localhost:$HTTPS_PORT/stories/00000000-0000-4000-8000-000000000000" | grep '<title>Licio</title>'
           docker compose down
           docker compose up -d --wait --wait-timeout 180
           deploy/smoke.sh "https://localhost:$HTTPS_PORT"

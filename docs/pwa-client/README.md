@@ -278,7 +278,10 @@ version mismatch is discarded and the store falls back to its defaults.
 `components/adult-gate/AdultGate.tsx` wraps the router in `main.tsx`. Until the
 reader says they are 18 or older no route renders, so no feed, story or form is
 requested, at whichever address they arrived. The address is left alone, and a
-shared link opens where it pointed once they answer. Answering "under 18" shows a
+shared link opens where it pointed once they answer. The one thing they can read
+before that is the headline of a shared public story, in the browser tab: it is in
+the document itself, for link previews (`apps/api/src/routes/story-page.ts`), and
+never for a story with a content warning. Answering "under 18" shows a
 page that opens nothing.
 
 The gate asks once per browser and is self-declared: it stores no date of birth.
@@ -286,7 +289,11 @@ It is a question put to the reader and not an access control on the API, whose
 public reads answer without it. The one place the server enforces the declaration
 is account creation. After the gate the app has no teen mode of any kind.
 
-`e2e/adult-gate.spec.ts` checks it in a browser; the other suites start from
+`useSpaFocus` names the browser tab after each page, and `usePageTitle` after the
+story or room once it has loaded. A story behind its warning is not named.
+
+`e2e/adult-gate.spec.ts` checks the gate in a browser, and
+`e2e/story-link.bff.spec.ts` the headline; the other suites start from
 `e2e/declared-adult.ts`, a browser that has already answered.
 
 ## Type-safe data path (WS-C.1.2, WS-C.3.1)

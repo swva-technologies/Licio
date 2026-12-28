@@ -21,6 +21,10 @@ check() { # what, expected, actual
 check 'Postgres and Redis answer through the edge' 200 "$(status "$origin/health/ready")"
 check 'the home page loads' 200 "$(status "$origin/")"
 check 'a page address gets the app' 200 "$(status "$origin/settings/privacy")"
+story="$origin/stories/00000000-0000-4000-8000-000000000000"
+check 'an unknown story gets the plain page' "$(fetch "$origin/" | sha256sum)" "$(fetch "$story" | sha256sum)"
+# Only the API sends Report-To, so this tells its answer from the fallback.
+check 'and the API is what answered' yes "$([ -n "$(header "$story" report-to)" ] && echo yes)"
 check 'an unknown API path is not given the app' 404 "$(status "$origin/v1/no-such-route")"
 check 'a missing asset is a 404' 404 "$(status "$origin/assets/none-00000000.js")"
 
