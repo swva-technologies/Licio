@@ -52,6 +52,11 @@ function feedItem(over: Partial<FeedItem>): FeedItem {
   } as FeedItem;
 }
 
+vi.mock('../../../lib/api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/api.js')>()),
+  fetchStory: async () => ({ ...feedItem({}), body_summary: 'Summary.', thread_id: null }),
+}));
+
 function renderItem(item: FeedItem) {
   // StoryFeedLink renders an <li>; a <ul> parent keeps the markup valid.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

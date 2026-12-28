@@ -84,9 +84,19 @@ test.describe('touch shortcuts on a feed card', () => {
   async function touch(page: Page, dx: number, holdMs = 0): Promise<void> {
     const card = page.getByRole('link', { name: STORY }).first();
     // Raw input goes to a point on the screen, so the card has to be there, and
-    // the pictures above it have to have taken their space.
+    // the pictures above it have to have taken their space: a card that is still
+    // moving would leave the touch on its neighbour.
     await page.waitForLoadState('networkidle');
     await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const place = await card.elementHandle();
+    await page.waitForFunction(async (el) => {
+      const top = () => el?.getBoundingClientRect().top;
+      const before = top();
+      for (let frame = 0; frame < 20; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return before !== undefined && before === top();
+    }, place);
     const box = await card.boundingBox();
     if (!box) throw new Error('the card is not on the page');
     const from = { x: box.x + box.width - 60, y: box.y + box.height / 2 };
@@ -120,6 +130,30 @@ test.describe('touch shortcuts on a feed card', () => {
       'true',
     );
     await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('a story saved from its card opens with no network', async ({ page, context }) => {
+    // The list of saved stories is on the profile, which needs an account.
+    const login = await page.request.post('/v1/test-auth/login', { data: {} });
+    expect(login.ok()).toBe(true);
+    await feedLoaded(page);
+    await page.waitForFunction(() => localStorage.getItem('licio:auth') !== null);
+    // The app itself must come from the device too (see offline.spec.ts).
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await feedLoaded(page);
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    await touch(page, -160);
+    await expect(page.getByText('Saved for offline.')).toBeVisible();
+    // Only the saved copy may answer: the worker's own cache lasts a day.
+    await page.evaluate(() => caches.delete('licio-api'));
+    await context.setOffline(true);
+    try {
+      await page.goto('/profile/saved');
+      await page.getByRole('link', { name: STORY }).first().click();
+      await expect(page.getByRole('heading', { level: 1, name: STORY })).toBeVisible();
+    } finally {
+      await context.setOffline(false);
+    }
   });
 
   test('holding opens the report form and stays on the page', async ({ page }) => {

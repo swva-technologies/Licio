@@ -18,6 +18,7 @@ import type {
   RoomJoinModel,
   RoomPostingPolicy,
   SignalLedgerResponse,
+  StoryDetail,
   UserSettings,
 } from '@licio/shared';
 import { PAYMENT_INTENT_RESTING_STATES } from '@licio/shared';
@@ -37,7 +38,8 @@ import {
   isStorySaved,
   listSavedStories,
   readCachedSignalLedger,
-  type SaveableStory,
+  readSavedStory,
+  refreshSavedStory,
   saveStory,
   unsaveStory,
 } from '../offline/read-through.js';
@@ -146,7 +148,22 @@ export function useFeatureFlagsRefresh(): void {
 export function useStoryQuery(storyId: string) {
   return useQuery({
     queryKey: queryKeys.story(storyId),
-    queryFn: () => api.fetchStory(storyId),
+    // Network-first; a saved story is read from its copy when no answer comes back.
+    // An answer that refuses the story (removed, or no longer yours to read) stands.
+    queryFn: async (): Promise<StoryDetail> => {
+      try {
+        const story = await api.fetchStory(storyId);
+        await refreshSavedStory(story);
+        return story;
+      } catch (error) {
+        const refused = error instanceof api.ApiClientError && error.status !== undefined;
+        const copy = refused ? null : await readSavedStory(storyId);
+        if (copy !== null) return copy;
+        throw error;
+      }
+    },
+    // Ask even when the browser says it is offline: the copy answers then.
+    networkMode: 'offlineFirst',
     ...cachePolicy.feed,
   });
 }
@@ -663,9 +680,12 @@ export function useUpdateSettingsMutation() {
   });
 }
 
-/** Save or unsave input: saving needs the story; unsaving needs only its id. */
+/**
+ * Save or unsave input. The story page passes the story it is showing; a feed card
+ * has only a part of it, so without `story` the save fetches the rest.
+ */
 export type SaveStoryInput =
-  { action: 'save'; story: SaveableStory } | { action: 'unsave'; storyId: string };
+  { action: 'save'; storyId: string; story?: StoryDetail } | { action: 'unsave'; storyId: string };
 
 /**
  * Save/unsave a story for offline reading. Writes through to IndexedDB and
@@ -679,11 +699,13 @@ export function useToggleSavedStoryMutation() {
   return useMutation({
     mutationFn: async (input: SaveStoryInput): Promise<void> => {
       if (input.action === 'unsave') return unsaveStory(input.storyId);
-      await saveStory(input.story);
+      await saveStory(input.story ?? (await api.fetchStory(input.storyId)));
       // The store never throws (a full or blocked IndexedDB must not break the
       // page), so ask it: "saved" is only said of a story that is there.
-      if (!(await isStorySaved(input.story.story_id))) throw new Error('story was not saved');
+      if (!(await isStorySaved(input.storyId))) throw new Error('story was not saved');
     },
+    // A story already on the page can be saved offline; a paused save would hang.
+    networkMode: 'always',
     onSuccess: (_data, input) => {
       // §5.3 "Save for later": emit the low-weight save SIGNAL only after the
       // local save succeeded, only on SAVE (never unsave), and ONLY when
@@ -701,7 +723,7 @@ export function useToggleSavedStoryMutation() {
           // minimum-privacy save folds under the same actor key as their
           // attention (never a distinct pseudonymous UUID).
           void emitContentSaved(
-            input.story.story_id,
+            input.storyId,
             collectionUserId,
             processor.collectionPrivacyLevel(),
           ).catch(() => {});

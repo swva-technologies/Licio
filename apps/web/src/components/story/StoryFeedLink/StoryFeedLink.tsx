@@ -53,7 +53,7 @@ export function StoryFeedLink({ item }: { item: FeedItem }): React.ReactElement 
   const saveBySwipe = (): void => {
     if (isSaved || toggle.isPending) return;
     toggle.mutate(
-      { action: 'save', story: item },
+      { action: 'save', storyId: item.story_id },
       {
         onSuccess: () =>
           toast({
@@ -90,7 +90,7 @@ export function StoryFeedLink({ item }: { item: FeedItem }): React.ReactElement 
             toggle.mutate(
               isSaved
                 ? { action: 'unsave', storyId: item.story_id }
-                : { action: 'save', story: item },
+                : { action: 'save', storyId: item.story_id },
               { onError: saveFailed },
             )
           }

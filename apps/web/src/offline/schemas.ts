@@ -31,6 +31,10 @@ export const savedStoryRecordSchema = z.object({
   // readable (gracefully widened) rather than being quarantined on read.
   roomId: z.string().uuid().nullish(),
   savedAt: z.number().int().nonnegative(),
+  // The story page's own data, which is what makes the save readable offline.
+  // Checked by the reader and not here: a copy that an update has made unreadable
+  // must not cost the reader the bookmark.  Absent on a record saved before it.
+  detail: z.unknown().optional(),
 });
 export type SavedStoryRecord = z.infer<typeof savedStoryRecordSchema>;
 

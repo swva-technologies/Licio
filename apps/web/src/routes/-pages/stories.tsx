@@ -81,7 +81,9 @@ function SaveStoryButton({ story }: { story: StoryDetail }): React.ReactElement 
         disabled={toggle.isPending}
         onClick={() =>
           toggle.mutate(
-            isSaved ? { action: 'unsave', storyId: story.story_id } : { action: 'save', story },
+            isSaved
+              ? { action: 'unsave', storyId: story.story_id }
+              : { action: 'save', storyId: story.story_id, story },
           )
         }
       >

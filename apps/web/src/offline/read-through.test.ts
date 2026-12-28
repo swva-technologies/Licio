@@ -13,13 +13,16 @@ import {
   cacheStoryCommentsSnapshot,
   cacheThreadSnapshot,
   expireOldSnapshots,
+  forgetRestrictedCopies,
   isStorySaved,
   listSavedStories,
   MAX_STORY_COMMENT_SNAPSHOTS,
   MAX_THREAD_SNAPSHOTS,
   readCachedSignalLedger,
+  readSavedStory,
   readStoryCommentsSnapshot,
   readThreadSnapshot,
+  refreshSavedStory,
   SNAPSHOT_MAX_AGE_MS,
   SNAPSHOT_TRIM_RATIO,
   saveStory,
@@ -333,5 +336,36 @@ describe('snapshot expiry (unbounded-growth control)', () => {
 
     await expireOldSnapshots(Date.now() + SNAPSHOT_MAX_AGE_MS + 1_000);
     expect(await storyComments.count()).toBe(0);
+  });
+});
+
+describe('the copy of a saved story', () => {
+  it('is brought up to date in place, and only for a saved story', async () => {
+    await refreshSavedStory(STORY);
+    expect(await savedStories.count()).toBe(0);
+    await saveStory(STORY);
+    const before = await savedStories.get(STORY.story_id);
+    await refreshSavedStory({ ...STORY, body_summary: 'Corrected.', is_owner: true });
+    expect(await readSavedStory(STORY.story_id)).toEqual({ ...STORY, body_summary: 'Corrected.' });
+    expect((await savedStories.get(STORY.story_id))?.savedAt).toBe(before?.savedAt);
+  });
+
+  it('that this version cannot read costs the reader only the copy', async () => {
+    await saveStory(STORY);
+    const saved = await savedStories.get(STORY.story_id);
+    if (!saved) throw new Error('not saved');
+    await savedStories.put({ ...saved, detail: { from: 'another version' } });
+    expect(await readSavedStory(STORY.story_id)).toBeNull();
+    expect(await listSavedStories()).toHaveLength(1);
+  });
+
+  it('is dropped at sign-out when only a room could read it', async () => {
+    const restricted = { ...STORY, story_id: '55555555-5555-4555-8555-555555555555' };
+    await saveStory(STORY);
+    await saveStory({ ...restricted, visibility: 'room_only' });
+    await forgetRestrictedCopies();
+    expect(await readSavedStory(STORY.story_id)).toEqual(STORY);
+    expect(await readSavedStory(restricted.story_id)).toBeNull();
+    expect(await listSavedStories()).toHaveLength(2);
   });
 });

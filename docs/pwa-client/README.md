@@ -311,9 +311,13 @@ is account creation. After the gate the app has no teen mode of any kind.
   an offline fetch reads it back. The private Signal Ledger round-trips losslessly
   (served from cache when offline); threads cache a title+summary snapshot (the
   thread page renders a degraded "you're offline" summary on failure); and stories
-  can be explicitly **saved for offline** (a story-page toggle + a `/profile/saved`
-  list). All cache writes are best-effort — a missing/full IndexedDB never breaks
-  the network path.
+  can be explicitly **saved for offline** (a story-page toggle, a button or left
+  swipe on each feed card, and a `/profile/saved` list). A save keeps the story
+  page's own data, fetching it first when the card has only a part, so the page
+  opens from that copy when no answer comes back; an answer that refuses the story
+  still stands. Signing out drops the copies that only a room's members may read.
+  All cache writes are best-effort — a missing/full IndexedDB never breaks the
+  network path.
 
 ## Service worker and PWA (WS-C.2.1)
 

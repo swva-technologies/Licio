@@ -7,11 +7,12 @@
 // caching can only ever HELP — the network result is returned regardless. The
 // orchestration that prefers network then falls back to cache lives in the query
 // layer (lib/queries.ts); this module is the pure cache mapping.
-import type {
-  SignalLedgerEntry,
-  StoryCommentsResponse,
-  StoryDetail,
-  ThreadDetail,
+import {
+  type SignalLedgerEntry,
+  type StoryCommentsResponse,
+  type StoryDetail,
+  storyDetailSchema,
+  type ThreadDetail,
 } from '@licio/shared';
 import type {
   SavedStoryRecord,
@@ -284,24 +285,61 @@ export async function expireOldSnapshots(now: number = Date.now()): Promise<void
 
 // --- Saved stories (explicit save for offline reading) --------------------
 
-/** What a save keeps: a story page has all of it, a feed card all but the room. */
-export type SaveableStory = Pick<StoryDetail, 'story_id' | 'title' | 'source' | 'url' | 'room_id'>;
+async function putSavedStory(story: StoryDetail, savedAt: number): Promise<void> {
+  // Whose story it is belongs to the session, not to the copy.
+  const { is_owner: _isOwner, ...detail } = story;
+  await savedStories.put({
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    storyId: story.story_id,
+    title: story.title,
+    source: story.source,
+    url: story.url ?? null,
+    // Persist the real room so the savedStories `roomId` index is populated
+    // (it was hardcoded null, leaving the index permanently empty).
+    roomId: story.room_id ?? null,
+    savedAt,
+    detail,
+  });
+}
 
 /** Save a story for offline reading (idempotent; re-saving refreshes savedAt). */
-export async function saveStory(story: SaveableStory): Promise<void> {
-  await bestEffort(() =>
-    savedStories.put({
-      schemaVersion: RECORD_SCHEMA_VERSION,
-      storyId: story.story_id,
-      title: story.title,
-      source: story.source,
-      url: story.url ?? null,
-      // Persist the real room so the savedStories `roomId` index is populated
-      // (it was hardcoded null, leaving the index permanently empty).
-      roomId: story.room_id ?? null,
-      savedAt: Date.now(),
-    }),
-  );
+export async function saveStory(story: StoryDetail): Promise<void> {
+  await bestEffort(() => putSavedStory(story, Date.now()));
+}
+
+/** Bring a saved story's copy up to date. A story that is not saved stays unsaved. */
+export async function refreshSavedStory(story: StoryDetail): Promise<void> {
+  await bestEffort(async () => {
+    const saved = await savedStories.get(story.story_id);
+    if (saved !== undefined) await putSavedStory(story, saved.savedAt);
+  });
+}
+
+/** The saved copy of a story, or null when there is none this version can read. */
+export async function readSavedStory(storyId: string): Promise<StoryDetail | null> {
+  try {
+    const saved = await savedStories.get(storyId);
+    return storyDetailSchema.safeParse(saved?.detail).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Drop the copies of stories that only a room's members may read, keeping the
+ * bookmarks. For sign-out: the next person at a shared browser is not a member.
+ */
+export async function forgetRestrictedCopies(): Promise<void> {
+  await bestEffort(async () => {
+    for (const { detail, ...bookmark } of await savedStories.getAll()) {
+      const story = storyDetailSchema.safeParse(detail).data;
+      const open =
+        story !== undefined &&
+        story.visibility !== 'room_only' &&
+        story.room_visibility !== 'private';
+      if (detail !== undefined && !open) await savedStories.put(bookmark);
+    }
+  });
 }
 
 /** Remove a saved story. */
