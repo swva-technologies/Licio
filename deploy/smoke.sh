@@ -28,6 +28,11 @@ check 'and the API is what answered' yes "$([ -n "$(header "$story" report-to)" 
 check 'an unknown API path is not given the app' 404 "$(status "$origin/v1/no-such-route")"
 check 'a missing asset is a 404' 404 "$(status "$origin/assets/none-00000000.js")"
 
+# Sign-up's puzzle: a POST that is refused unless it comes from the site itself.
+post_from() { fetch --output /dev/null --write-out '%{http_code}' --request POST --header "Origin: $1" "$origin/v1/auth/captcha/challenge"; }
+check 'the API accepts a request from the site' 200 "$(post_from "$origin")"
+check 'and refuses one from another site' 403 "$(post_from https://other.example)"
+
 asset="$(fetch "$origin/" | grep -oE '/assets/[A-Za-z0-9_.-]+\.js' | head -1)"
 check 'a hashed asset is cached for good' 'public, max-age=31536000, immutable' "$(header "$origin$asset" cache-control)"
 check 'the service worker is not' no-cache "$(header "$origin/sw.js" cache-control)"
