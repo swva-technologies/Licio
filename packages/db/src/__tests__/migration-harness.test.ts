@@ -146,14 +146,15 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     );
     const meta = `'{"submission_type":"original_brief","body":"seed"}'::jsonb`;
     const topics = `ARRAY['${randomUUID()}']::uuid[]`;
-    const story = (id: string, url: string | null, title: string) =>
-      `('${id}', ${url === null ? 'NULL' : `'${url}'`}, '${title}', 'h-${id.slice(0, 8)}', '${userId}', ${topics}, 'original_brief', ${meta})`;
+    const spacedOut = `jsonb_build_object('submission_type', 'original_brief', 'body', E'  two\\twords\\n')`;
+    const story = (id: string, url: string | null, title: string, body = meta) =>
+      `('${id}', ${url === null ? 'NULL' : `'${url}'`}, '${title}', 'h-${id.slice(0, 8)}', '${userId}', ${topics}, 'original_brief', ${body})`;
     await client.unsafe(
       `INSERT INTO stories (story_id, canonical_url, title, title_hash, submitted_by, topic_ids, submission_type, submission_metadata) VALUES
         ${story(storyInPublic, 'https://ex.com/pub', 'In public room')},
         ${story(storyInRestricted, null, 'In restricted room')},
         ${story(storyInExpert, null, 'In expert room')},
-        ${story(storyRoomless, null, 'Room-less story')},
+        ${story(storyRoomless, null, 'Room-less story', spacedOut)},
         ${story(storyNearA, 'https://ex.com/near-a', 'Near dup A')},
         ${story(storyNearB, 'https://ex.com/near-b', 'Near dup B')}`,
     );
@@ -288,6 +289,14 @@ describe.skipIf(!DB_URL)('WS-Q.6.1 migration validation harness', () => {
     );
     // Both halts stay on record; the match after them leaves nothing open.
     expect(results.map((r) => r['outcome'])).toEqual(['mismatch', 'mismatch', 'match']);
+  });
+
+  it('counts the words of the text posts that already exist', async () => {
+    const rows = await client.unsafe(
+      `SELECT word_count FROM stories WHERE story_id IN ('${storyInPublic}', '${storyRoomless}')`,
+    );
+    // "seed", and two words with white space between and around them.
+    expect(rows.map((row) => row['word_count']).sort()).toEqual([1, 2]);
   });
 
   it('suspends every account that is not known to be an adult', async () => {

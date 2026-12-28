@@ -57,14 +57,14 @@ vi.mock('../../../lib/api.js', async (importOriginal) => ({
   fetchStory: async () => ({ ...feedItem({}), body_summary: 'Summary.', thread_id: null }),
 }));
 
-function renderItem(item: FeedItem) {
+function renderItem(item: FeedItem, namesRoom = true) {
   // StoryFeedLink renders an <li>; a <ul> parent keeps the markup valid.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
         <ul className="flex flex-col gap-3">
-          <StoryFeedLink item={item} />
+          <StoryFeedLink item={item} namesRoom={namesRoom} />
         </ul>
       </ToastProvider>
     </QueryClientProvider>,
@@ -72,6 +72,14 @@ function renderItem(item: FeedItem) {
 }
 
 describe('StoryFeedLink', () => {
+  it('names the room, except on the room’s own page', () => {
+    const item = feedItem({ room_name: 'Riverside' });
+    renderItem(item, false);
+    expect(screen.queryByText('Riverside')).not.toBeInTheDocument();
+    renderItem(item);
+    expect(screen.getByText('Riverside')).toBeInTheDocument();
+  });
+
   it('opens the discussion for the whole card without wrapping it (no <a> in <a>)', () => {
     const { container } = renderItem(
       feedItem({ url: 'https://example.org/health/readmissions-q1' }),

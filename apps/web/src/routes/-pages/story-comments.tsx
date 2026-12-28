@@ -261,9 +261,10 @@ function StoryCommentsContent({
   const room = useRoomQuery(roomId ?? '', roomId !== undefined && roomId !== null);
   const roomLenses = room.data?.lenses ?? [];
   const postingLens =
-    roomLenses.length > 0
+    room.data !== undefined && roomLenses.length > 0
       ? {
-          id: room.data?.my_lens_id ?? null,
+          roomId: room.data.room_id,
+          id: room.data.my_lens_id ?? null,
           name: lensDisplayName(room.data?.my_lens_id ?? null, roomLenses),
         }
       : null;

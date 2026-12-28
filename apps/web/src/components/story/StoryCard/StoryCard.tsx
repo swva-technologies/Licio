@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useId } from 'react';
-import { formatReadingEstimate, useI18n } from '../../../i18n/index.js';
+import { useT } from '../../../i18n/index.js';
 import { cn } from '../../../lib/cn.js';
 import { Icon } from '../../ui/Icon/index.js';
+import { ReadingEstimate } from '../../ui/ReadingEstimate/index.js';
+import { RelativeTime } from '../../ui/RelativeTime/index.js';
 import { ContentWarningNotice } from '../ContentWarning/index.js';
 import { DisputeBadge, disputeBorderClass } from '../DisputeBadge/index.js';
 import { StoryMedia } from '../StoryMedia/index.js';
@@ -42,17 +44,13 @@ export function StoryCard({
   headingLevel = 3,
   className,
 }: StoryCardProps): React.ReactElement {
-  const { locale, t } = useI18n();
+  const t = useT();
   const titleId = useId();
   const Heading = `h${headingLevel}` as 'h2' | 'h3' | 'h4';
 
   // Drop any lens-count chip at the boundary (see isLensCountChip) so the
   // removed "N lenses" affordance can never render, whatever the producer.
   const visibleChips = contextChips?.filter((chip) => !isLensCountChip(chip));
-
-  const readingEstimate = formatReadingEstimate(story.readingMinutes, locale, (m) =>
-    t('reading.estimate', '{minutes} min read', { minutes: m }),
-  );
 
   // WS-T — a disputed story wears its posture on the card EDGE, in the same hue
   // as the state's chip below, so a challenged / corrected / validated / settled
@@ -86,7 +84,7 @@ export function StoryCard({
         {story.title}
       </Heading>
 
-      {/* 2. Source (+ the WS-Q.5.3b in-room chip on non-public items in a room
+      {/* 2. Source, home room and posting date (+ the WS-Q.5.3b in-room chip on non-public items in a room
           feed; public items carry no chip). The source-provenance origin badge
           (and the wire `origin` field behind it) was removed — it was a
           hardcoded placeholder (never a real derived signal), so a card
@@ -94,6 +92,21 @@ export function StoryCard({
           informative. */}
       <p className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
         <span>{story.source}</span>
+        {story.roomName !== undefined ? (
+          // Text, not a link: the whole card is one link already, and the story
+          // page carries the way into the room.
+          <span className="inline-flex items-center gap-1">
+            <Icon name="grid" className="size-3.5" aria-hidden />
+            <span className="sr-only">{t('storycard.room', 'Room:')} </span>
+            {story.roomName}
+          </span>
+        ) : null}
+        {story.postedAt !== undefined ? (
+          <span>
+            <span className="sr-only">{t('storycard.posted', 'Posted')} </span>
+            <RelativeTime iso={story.postedAt} ago />
+          </span>
+        ) : null}
         {inRoom ? (
           <span className="inline-flex items-center rounded-full bg-surface-strong px-2 py-0.5 text-xs font-medium text-ink-muted">
             {t('storycard.inRoom', 'In room')}
@@ -146,7 +159,7 @@ export function StoryCard({
         </div>
       ) : null}
 
-      {/* 4. Context chips (lenses, primary sources, coordination-risk band).
+      {/* 4. Context chips (primary sources, more on this story).
           Secondary metadata: hidden in focus mode for a calmer layout. */}
       {visibleChips && visibleChips.length > 0 ? (
         <ul className="flex flex-wrap gap-2" data-focus-hide>
@@ -163,7 +176,9 @@ export function StoryCard({
       ) : null}
 
       {/* 5. Reading estimate (a cognitive-accessibility aid; never a score) */}
-      <p className="text-xs text-ink-muted">{readingEstimate}</p>
+      {story.readingMinutes !== undefined ? (
+        <ReadingEstimate minutes={story.readingMinutes} hideIcon />
+      ) : null}
 
       {/* 6. Thread-branch preview (secondary: hidden in focus mode) */}
       {branchPreview && branchPreview.length > 0 ? (

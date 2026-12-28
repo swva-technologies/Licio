@@ -72,6 +72,41 @@ test.describe('WS-T comment flow (BFF-in-the-loop)', () => {
     await expect(page.getByRole('region', { name: 'Conversation' })).toBeVisible();
   });
 
+  test('a signed-out reader is asked to sign in, and finds the comment again', async ({ page }) => {
+    const body = `Written before signing in ${Date.now()}`;
+    await page.goto(`/stories/${PUBLIC_STORY_ID}`);
+    await page.getByLabel('Write a comment').fill(body);
+    await expect(page.getByRole('button', { name: 'Comment', exact: true })).toHaveCount(0);
+    await expectAccessible(page);
+    await page.getByRole('button', { name: 'Sign in to comment' }).click();
+    await expect(page).toHaveURL(new RegExp(`/login\\?redirect=.*${PUBLIC_STORY_ID}`));
+
+    // Back without signing in: the text is in its box.
+    await page.goBack();
+    await expect(page.getByLabel('Write a comment')).toHaveValue(body);
+    await page.getByRole('button', { name: 'Sign in to comment' }).click();
+    await expect(page).toHaveURL(/\/login/);
+
+    // The test session arrives with a reload, which only the saved draft survives.
+    const login = await page.request.post('/v1/test-auth/login', {
+      data: { userId: VERIFIED_MEMBER_ID },
+    });
+    expect(login.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page).toHaveURL(new RegExp(`/stories/${PUBLIC_STORY_ID}$`), { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Resume' }).click();
+    await expect(page.getByLabel('Write a comment')).toHaveValue(body);
+    await page.getByRole('button', { name: 'Comment', exact: true }).click();
+    const conversation = page.getByRole('region', { name: 'Conversation' });
+    await expect(conversation.locator('article').getByText(body)).toBeVisible();
+  });
+
+  test('a story names its room and links to it', async ({ page }) => {
+    await page.goto(`/stories/${PUBLIC_STORY_ID}`);
+    await page.getByRole('link', { name: /^Room:/ }).click();
+    await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]+$/);
+  });
+
   test('an authenticated member posts a comment that survives a reload', async ({ page }) => {
     // A nonce per run: the in-memory server is reused across a local re-run, so
     // a fixed body would match an earlier run's comment and prove nothing.

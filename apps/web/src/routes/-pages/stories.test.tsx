@@ -127,6 +127,33 @@ describe('StoryDetailPage conversation link (WS-G.3.3)', () => {
     expect(screen.queryByRole('button', { name: 'Read source' })).not.toBeInTheDocument();
   });
 
+  it('says where and when the story was posted, and links to the room', async () => {
+    const roomId = '55555555-5555-4555-8555-555555555555';
+    vi.mocked(fetchStory).mockResolvedValueOnce({
+      ...STORY,
+      room_id: roomId,
+      room_name: 'Riverside',
+      posted_at: '2026-06-09T13:00:00.000Z',
+    });
+    renderWithThreadRoute();
+    const room = await screen.findByRole('link', { name: /Room:\s*Riverside/ });
+    expect(room).toHaveAttribute('href', `/rooms/${roomId}`);
+    expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-06-09T13:00:00.000Z');
+    expect(screen.getByText('6 min read')).toBeInTheDocument();
+  });
+
+  it('shows a text post in full, with its formatting, and claims no unknown length', async () => {
+    vi.mocked(fetchStory).mockResolvedValueOnce({
+      ...STORY,
+      reading_minutes: 0,
+      body: 'The board met **twice** and published nothing.',
+    });
+    renderWithThreadRoute();
+    expect((await screen.findByText('twice')).tagName).toBe('STRONG');
+    expect(screen.queryByText(STORY.body_summary)).not.toBeInTheDocument();
+    expect(screen.queryByText(/min read/)).not.toBeInTheDocument();
+  });
+
   it('counts the visit to the source when the reader comes back from it', async () => {
     vi.stubGlobal('open', vi.fn().mockReturnValue({ opener: 'parent' }));
     const opened = vi.spyOn(getSignalProcessor(), 'recordSourceOpen');

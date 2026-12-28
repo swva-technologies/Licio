@@ -63,6 +63,7 @@ import {
 } from '../forum/card-signals.js';
 import { roomContentVisibleToUser, storyReadableByUser } from '../forum/rooms.js';
 import { getForumServices } from '../forum/services.js';
+import type { RoomRecord } from '../forum/stores.js';
 import { accountRef, sha256Hex } from '../identity/crypto.js';
 import { getIdentityServices } from '../identity/services.js';
 import { readSessionToken, validateSession } from '../identity/sessions.js';
@@ -83,6 +84,7 @@ import {
   setPreferences,
 } from '../lib/push-service.js';
 import { rateLimit } from '../lib/rate-limit.js';
+import { readingMinutes } from '../lib/reading-time.js';
 import { replyNotifications } from '../lib/reply-notifications.js';
 import { feedMediaOf } from '../lib/story-media.js';
 import { getUserSettingsStore } from '../lib/user-settings.js';
@@ -200,11 +202,11 @@ async function assembleStoryReadSignals(
 function realStoryToDetail(
   story: StoryRecord,
   thread: { threadId: string } | null,
-  viewer: { isOwner: boolean; roomVisibility: 'public' | 'private' },
+  viewer: { isOwner: boolean },
+  room: Pick<RoomRecord, 'name' | 'visibility'>,
   signals: StoryReadSignals,
   cardSignals: StoryCardSignals,
 ) {
-  const excerptWords = story.excerpt === null ? 0 : story.excerpt.split(/\s+/).length;
   return {
     story_id: story.storyId,
     title: story.title,
@@ -212,9 +214,7 @@ function realStoryToDetail(
     ...(story.canonicalUrl !== null ? { url: story.canonicalUrl } : {}),
     visibility: story.visibility,
     media: feedMediaOf(story, makeMediaUrlMinter()),
-    // Best-effort estimate from the bounded excerpt (the full body is never
-    // stored, WS-F.1.4f) — a floor, not a measurement.
-    reading_minutes: Math.max(1, Math.ceil(excerptWords / 200)),
+    reading_minutes: readingMinutes(story.wordCount),
     // SPEC §5.6 — the compact card signals (shared derivation with the feed):
     // the sourced-comment count and the WS-T corrections tally.
     sources_count: cardSignals.sourced,
@@ -241,10 +241,16 @@ function realStoryToDetail(
     ...(story.settledAt != null ? { dispute_settled: true } : {}),
     ...contentWarningsField(story),
     body_summary: story.excerpt ?? '',
+    // The excerpt is cut short, and a text post has no other page to read it on.
+    ...(story.submissionMetadata.submission_type === 'original_brief'
+      ? { body: story.submissionMetadata.body }
+      : {}),
     thread_id: thread?.threadId ?? null,
     // The home room (WS-G.2.2): powers the client's lens composer + conversation
     // filter (the interpretation lenses are per-room).
     room_id: story.roomId,
+    room_name: room.name,
+    posted_at: story.createdAt,
     // A freshly submitted story carries the UNCLASSIFIED sentinel until the WS-K
     // validator runs; it is NOT a subject topic, so strip it from the wire (parity
     // with the routes/stories.ts detail projection) — never let a client/offline
@@ -252,7 +258,7 @@ function realStoryToDetail(
     topic_ids: story.topicIds.filter((id) => !isSentinelTopicId(id)).slice(0, 8),
     // WS-Q.5.4a — the owner-only author visibility control + widen eligibility.
     is_owner: viewer.isOwner,
-    room_visibility: viewer.roomVisibility,
+    room_visibility: room.visibility,
   };
 }
 
@@ -458,10 +464,8 @@ export function createV1Routes() {
                 realStoryToDetail(
                   real,
                   linkThread,
-                  {
-                    isOwner: userId !== null && userId === real.submittedBy,
-                    roomVisibility: room.visibility,
-                  },
+                  { isOwner: userId !== null && userId === real.submittedBy },
+                  room,
                   signals,
                   cardSignalsByStory.get(storyId) ?? EMPTY_CARD_SIGNALS,
                 ),

@@ -53,6 +53,7 @@ import type { ModerationServices } from '../moderation/services.js';
 import { windowStartMs } from '../pwatt/aggregation.js';
 import { runPwattWindow } from '../pwatt/scoring.js';
 import { DEMO_IDS } from './demo-data.js';
+import { countWords } from './reading-time.js';
 
 export const SEED_USER = {
   userId: '5f5e0000-0000-4000-8000-000000000001',
@@ -357,6 +358,7 @@ export async function seedForumDemoData(
         submissionType: 'original_brief',
         submissionMetadata: { submission_type: 'original_brief', body: story.body },
         excerpt: story.body,
+        wordCount: countWords(story.body),
         publisher: null,
         author: null,
         publishedAt: null,
@@ -679,6 +681,12 @@ export async function seedForumDemoData(
         submissionType: spec.submissionType,
         submissionMetadata: spec.submissionMetadata,
         excerpt: spec.excerpt,
+        // As the pipeline would: a text post by its body, a link unknown,
+        // because nothing here fetches one.
+        wordCount:
+          spec.submissionMetadata.submission_type === 'original_brief'
+            ? countWords(spec.submissionMetadata.body)
+            : null,
         publisher: null,
         author: null,
         publishedAt: null,

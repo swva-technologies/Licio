@@ -36,13 +36,22 @@ import { StoryCard } from '../StoryCard/index.js';
 import { SwipeableStoryCard } from '../SwipeableStoryCard/index.js';
 import { TopicRepeatsButton } from '../TopicRepeatsButton/index.js';
 
-export function StoryFeedLink({ item }: { item: FeedItem }): React.ReactElement {
+export function StoryFeedLink({
+  item,
+  namesRoom = true,
+}: {
+  item: FeedItem;
+  /** False on a room's own page, where every card would name the same room. */
+  namesRoom?: boolean;
+}): React.ReactElement {
   const t = useT();
   const [reportOpen, setReportOpen] = useState(false);
   const saved = useSavedStoriesQuery();
   const toggle = useToggleSavedStoryMutation();
   const isSaved = saved.data?.some((record) => record.storyId === item.story_id) ?? false;
   const { toast } = useToast();
+  const card = feedItemToCard(item);
+  if (!namesRoom) delete card.story.roomName;
   const saveFailed = (): void =>
     toast({
       tone: 'error',
@@ -107,7 +116,7 @@ export function StoryFeedLink({ item }: { item: FeedItem }): React.ReactElement 
         >
           <Icon name="flag" />
         </button>
-        <StoryCard {...feedItemToCard(item)} />
+        <StoryCard {...card} />
         {/* WS-H.2.3c — the per-topic "repeats" preference, stacked above the
           overlay (z-10) in the card's bottom-right corner so it is independently
           operable. Renders only for a signed-in reader on a topic-tagged story. */}

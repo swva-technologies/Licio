@@ -12,12 +12,14 @@ const sample: StoryCardData = {
     source: 'Delta Observer',
     url: 'https://example.org/story',
     readingMinutes: 4,
+    roomName: 'Riverside',
+    postedAt: '2026-06-09T13:00:00.000Z',
   },
   sourcesCount: 3,
   corrections: { active: 1, validated: 1, incorrect: 0 },
   contextChips: [
     { id: 'c2', label: '2 primary sources' },
-    { id: 'c3', label: 'low coordination risk' },
+    { id: 'c3', label: '+2 more on this story' },
   ],
   branchPreview: [
     { id: 'b1', title: 'What changed upstream?' },
@@ -44,6 +46,8 @@ describe('StoryCard layout (WS-B.2.1a)', () => {
     expect(screen.getByText('1 comment challenged and validated')).toBeInTheDocument();
     expect(screen.getByText('2 primary sources')).toBeInTheDocument();
     expect(screen.getByText('4 min read')).toBeInTheDocument();
+    expect(screen.getByText('Riverside')).toBeInTheDocument();
+    expect(container.querySelector('time')).toHaveAttribute('datetime', sample.story.postedAt);
     expect(screen.getByText('What changed upstream?')).toBeInTheDocument();
   });
 
@@ -58,7 +62,6 @@ describe('StoryCard layout (WS-B.2.1a)', () => {
         id: 's2',
         title: 'Quiet update',
         source: 'Wire Co',
-        readingMinutes: 1,
       },
       sourcesCount: 0,
       corrections: { active: 0, validated: 0, incorrect: 0 },
@@ -66,7 +69,9 @@ describe('StoryCard layout (WS-B.2.1a)', () => {
     const { container } = render(<StoryCard {...minimal} />);
     expect(screen.getByRole('heading', { name: 'Quiet update' })).toBeInTheDocument();
     expect(screen.queryByText('lenses')).toBeNull();
-    expect(screen.getByText('1 min read')).toBeInTheDocument();
+    // A story of unknown length claims none, and an unknown room is not guessed.
+    expect(screen.queryByText(/min read/)).toBeNull();
+    expect(screen.queryByText('Room:')).toBeNull();
     // A story with all-neutral signals renders NO chip row at all — the honest
     // neutral floor is empty, never a fabricated label.
     expect(container.querySelectorAll('svg').length).toBe(0);

@@ -93,9 +93,10 @@ export function CommentSection({
   // comment written here joins. Shown to the composer for transparency; changed
   // ONLY on the room page, never here. Offered only when the room has lenses.
   const postingLens =
-    roomLenses.length > 0
+    room.data !== undefined && roomLenses.length > 0
       ? {
-          id: room.data?.my_lens_id ?? null,
+          roomId: room.data.room_id,
+          id: room.data.my_lens_id ?? null,
           name: lensDisplayName(room.data?.my_lens_id ?? null, roomLenses),
         }
       : null;

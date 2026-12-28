@@ -388,6 +388,11 @@ through the same `applyLifecycleTrigger` seam.
   longest rule, Allow wins ties, `*`/`$` patterns), TTL cache, crawl-delay
   deferral.  An UNREACHABLE robots.txt fails CLOSED (nothing fetched; retry
   scheduled); a 4xx means no restrictions per the RFC.
+- **Length (SPEC §6.3):** `stories.word_count` is counted while the article is
+  in memory: the words in its paragraphs, outside navigation, header, footer,
+  sidebars and forms (`extraction.ts`).  Fewer than 100 is not an article, and
+  is stored as unknown, like an image, a video or a link that was not fetched.
+  A text post is counted whole.  "N min read" comes from this column only.
 - **Copyright (WS-F.1.4f):** only a bounded excerpt (default 500 chars,
   publisher-tightenable, `noarchive` ⇒ none) plus attribution and the
   canonical link-out are ever persisted — the fetched body is shingled and

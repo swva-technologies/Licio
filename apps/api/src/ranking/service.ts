@@ -77,6 +77,7 @@ import type { ThreadShellRecord } from '../ingestion/stores.js';
 import { mapBounded } from '../lib/concurrency.js';
 import { contentWarningsField } from '../lib/content-warnings.js';
 import { makeMediaUrlMinter } from '../lib/media-urls.js';
+import { readingMinutes } from '../lib/reading-time.js';
 import { feedMediaOf } from '../lib/story-media.js';
 import { killSwitchDecision } from './killswitch.js';
 import { assembleCandidatePool } from './orchestrator.js';
@@ -232,20 +233,21 @@ async function buildFeedItems(
     // WS-H integrity signal (not PWAtt), so surfacing it degraded is §30.5-safe.
     services.invariants.mfciRiskStates.getMany(ids),
   ]);
+  const rooms = await services.forum.rooms.getByIds([...stories.values()].map((s) => s.roomId));
   const items: FeedItem[] = [];
   for (const entry of entries) {
     const story = stories.get(entry.itemId);
     if (story === undefined) continue;
+    const room = rooms.get(story.roomId);
     const thread = threads.get(entry.itemId);
     // Prefer the durable (current) risk state; fall back to the ranking
     // feature's cached copy when the durable store has no row yet.
     const mfciRiskState: MfciRiskLevel | undefined =
       mfciRisks.get(entry.itemId)?.state ?? entry.features?.mfci_risk_state;
-    const excerptWords = story.excerpt === null ? 0 : story.excerpt.split(/\s+/).length;
+    // A normal MFCI state gets no chip.  Saying "low coordination risk" vouches
+    // for a measure nobody has validated yet (CL-28); a raised state still shows,
+    // through `safety_state`, because that only asks for a review.
     const chips: Array<{ id: string; label: string }> = [];
-    if (mfciRiskState === 'normal') {
-      chips.push({ id: 'coordination', label: 'low coordination risk' });
-    }
     if (entry.moreOnThisStory.length > 0) {
       chips.push({
         id: 'more-on-this-story',
@@ -265,7 +267,10 @@ async function buildFeedItems(
         ...(story.canonicalUrl !== null ? { url: story.canonicalUrl } : {}),
         visibility: story.visibility,
         media: feedMediaOf(story, makeMediaUrlMinter()),
-        reading_minutes: Math.max(1, Math.ceil(excerptWords / 200)),
+        reading_minutes: readingMinutes(story.wordCount),
+        room_id: story.roomId,
+        ...(room !== undefined ? { room_name: room.name } : {}),
+        posted_at: story.createdAt,
         // SPEC §5.6 — the compact card signals that replaced the rating label:
         // the sourced-comment count (matches the comment section's "Sources"
         // view) and the WS-T corrections tally for the comment section.

@@ -22,13 +22,17 @@ export interface Story {
   source: string;
   /** Canonical URL (opened in a new tab); optional for offline drafts. */
   url?: string;
-  /** Estimated active reading time in minutes (a cognitive-accessibility aid). */
-  readingMinutes: number;
+  /** Minutes to read the story itself, never its summary.  Absent when its
+   *  length is unknown: no estimate is shown. */
+  readingMinutes?: number;
+  /** Name of the room it was posted in.  Left out on that room's own page. */
+  roomName?: string;
+  /** When it was posted to Licio (ISO 8601). */
+  postedAt?: string;
 }
 
 /**
- * A context chip — e.g. "3 lenses", "2 primary sources", "low coordination
- * risk". A descriptive, human-readable signal of conversation context. It is
+ * A context chip — e.g. "2 primary sources", "+2 more on this story". A descriptive, human-readable signal of conversation context. It is
  * NOT a popularity count.
  */
 export interface ContextChip {

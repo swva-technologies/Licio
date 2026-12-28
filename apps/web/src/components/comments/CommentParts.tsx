@@ -11,13 +11,12 @@ import {
   type ContributionWriteCreate,
   deriveCitationsFromBody,
 } from '@licio/shared';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ZodError } from 'zod';
 import { ApiClientError, uploadMedia } from '../../lib/api.js';
 import { cn } from '../../lib/cn.js';
 import { useChallengeStandingQuery, useCreateCommentMutation } from '../../lib/queries.js';
-import { relativeTimeShort } from '../../lib/time.js';
 import {
   type DraftContributionRecord,
   deleteDraft,
@@ -31,6 +30,7 @@ import { ReportSheet } from '../safety/ReportSheet.js';
 import { DisputeBadge } from '../story/DisputeBadge/index.js';
 import { Button } from '../ui/Button/index.js';
 import { Icon } from '../ui/Icon/index.js';
+import { RelativeTime } from '../ui/RelativeTime/index.js';
 import { type CommentImage, CommentImageField, commentImageMaxBytes } from './CommentImageField.js';
 import {
   challengeRejectionCopy,
@@ -456,13 +456,7 @@ export function CommentHeader({
       <span className="text-ink-muted" aria-hidden>
         ·
       </span>
-      <time
-        dateTime={comment.created_at}
-        title={new Date(comment.created_at).toLocaleString()}
-        className="text-ink-muted"
-      >
-        {relativeTimeShort(comment.created_at)}
-      </time>
+      <RelativeTime iso={comment.created_at} className="text-ink-muted" />
       {typeTag ? (
         <span className={cn(badgeBase, 'border-line text-ink-muted')}>{typeTag}</span>
       ) : null}
@@ -554,7 +548,7 @@ export function CommentComposer({
    *  selector's reading/filter lens, so a member never accidentally posts as a
    *  lens they were only viewing. Shown here purely for transparency. Replies
    *  stay untagged. */
-  postingLens?: { id: string | null; name: string };
+  postingLens?: { id: string | null; name: string; roomId: string };
   /** Node rendered on the LEFT of the action row, opposing the Comment button —
    *  the conversation "view" (sort + reading-filter) selector (top-level only). */
   leadingAction?: ReactNode;
@@ -758,12 +752,20 @@ export function CommentComposer({
             : `${derivedSources.length} sources linked in this comment.`}
         </p>
       ) : null}
-      {!isReply && postingLens ? (
+      {!isReply && !signedOut && postingLens ? (
         // WS-G.2.2 — transparency only: the lens this comment will post as is the
         // member's chosen membership lens, changed on the room page (never here).
         <p className="text-ink-muted text-xs">
           Posting as <strong className="font-medium text-ink">{postingLens.name}</strong>. Change
-          your lens on the room page.
+          your lens on the{' '}
+          <Link
+            to="/rooms/$roomId"
+            params={{ roomId: postingLens.roomId }}
+            className="text-primary-on-soft underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            room page
+          </Link>
+          .
         </p>
       ) : null}
       <div
