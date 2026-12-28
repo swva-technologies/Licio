@@ -23,7 +23,8 @@ Two constraints govern everything here (SPEC §30.4, the M2 gate):
    (`selectRankingInputs`) independently rejects shadow rows.
 2. **Confidence, coverage, reason codes, fallback on every output.** The
    `invariant_outputs` table carries the full WS-H.1.1c envelope; reason
-   codes validate against the versioned registry in `@licio/invariants`;
+   codes validate against the versioned registry in `@licio/invariants`, and each
+   row records that version (`version_metadata.reason_code_registry_version`);
    `fallback_used` derives from the codes; score vectors validate against
    per-type zod schemas BEFORE insert (an invalid vector never lands).
 

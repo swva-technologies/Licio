@@ -205,7 +205,7 @@ licio/
 │   │   └── src/
 │   │       ├── components/      -- UI primitives + feature components (ai, a11y,
 │   │       │                       composer, comments, feed, rooms, story, safety,
-│   │       │                       moderation, ugc, reader, profile, governance,
+│   │       │                       moderation, ugc, profile, governance,
 │   │       │                       treasury, wallet, compliance, security, i18n,
 │   │       │                       wellbeing, migration, DEV-only simulator panel)
 │   │       ├── routes/          -- TanStack Router file-based routes (+ -pages/)
@@ -754,9 +754,9 @@ fails when a citation is gone or `README.md` states another status.
 | WS-0 | Repository foundation | Real | `scripts/gate-fixtures.test.ts`, `.github/workflows/ci.yml`; nothing is deployed yet (DEC-007) |
 | WS-A | Doctrine and policy | Real | `check:policy` |
 | WS-B | Design system | Real | `apps/web/e2e/design-system.spec.ts`, `check:a11y-hue-usage` |
-| WS-C | PWA client application | Real | `apps/web/e2e/smoke.test.ts`, `apps/web/e2e/offline.spec.ts`, `apps/web/e2e/csp.test.ts`; some components are not mounted (JUL-114 to JUL-117) |
-| WS-D | Identity and privacy | Real; Fake: email, object storage | `apps/api/src/identity/__tests__/drizzle-store.integration.test.ts`, `apps/api/src/identity/__tests__/redis-stores.integration.test.ts`; DEC-005, JUL-068 |
-| WS-E | Event pipeline and PWAtt scoring | Real | `apps/api/src/events/__tests__/drizzle-event-stores.integration.test.ts`, `apps/api/src/events/__tests__/redis-event-stores.integration.test.ts`; the scoring has never been validated (DEC-001, DEC-002, DEC-004, DEC-010) |
+| WS-C | PWA client application | Real | `apps/web/e2e/smoke.test.ts`, `apps/web/e2e/offline.spec.ts`, `apps/web/e2e/csp.test.ts` |
+| WS-D | Identity and privacy | Real; Fake: email, object storage | `apps/api/src/identity/__tests__/drizzle-store.integration.test.ts`, `apps/api/src/identity/__tests__/redis-stores.integration.test.ts`; DEC-005 |
+| WS-E | Event pipeline and PWAtt scoring | Real | `apps/api/src/events/__tests__/drizzle-event-stores.integration.test.ts`, `apps/api/src/events/__tests__/redis-event-stores.integration.test.ts`; the scoring has never been validated (DEC-001, DEC-002, DEC-004) |
 | WS-F | Ingestion, source model, and search | Real; Fake: publisher sites, embedding server | `apps/api/src/__tests__/ingestion-integration.test.ts`, `apps/api/src/__tests__/ingestion-robots-fetch.test.ts`; JUL-050 |
 | WS-G | Forum and conversation | Real; Fake: object storage | `apps/api/src/__tests__/forum-integration.test.ts`; JUL-043 |
 | WS-H | Invariant services (MERI, MFCI, SCOI, GWEI, PHI) | Real: MERI; Shadow: every other invariant | `apps/api/src/invariants/__tests__/drizzle-invariant-stores.integration.test.ts`; DEC-002, JUL-112 |

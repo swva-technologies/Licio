@@ -111,12 +111,12 @@ describe('StoryDetailPage conversation link (WS-G.3.3)', () => {
   });
 
   // The story is ONE card — headline, summary, source — and for a link story
-  // the card itself is the control that opens the in-app reader. The old
+  // the card itself is the link to the publisher's page. The old
   // full-width "Read source" button is gone with it.
   it('makes the article card the affordance that opens the source', async () => {
     vi.mocked(fetchStory).mockResolvedValueOnce({ ...STORY, thread_id: null });
     renderWithThreadRoute();
-    const card = await screen.findByRole('button', {
+    const card = await screen.findByRole('link', {
       name: `Read the source for ${STORY.title}`,
     });
     // The heading and the summary live INSIDE that card, not as loose sections.
@@ -125,6 +125,20 @@ describe('StoryDetailPage conversation link (WS-G.3.3)', () => {
     expect(within(article).getByText(STORY.body_summary)).toBeVisible();
     // No wide text button duplicating what the card now does.
     expect(screen.queryByRole('button', { name: 'Read source' })).not.toBeInTheDocument();
+  });
+
+  it('counts the visit to the source when the reader comes back from it', async () => {
+    vi.stubGlobal('open', vi.fn().mockReturnValue({ opener: 'parent' }));
+    const opened = vi.spyOn(getSignalProcessor(), 'recordSourceOpen');
+    const closed = vi.spyOn(getSignalProcessor(), 'recordSourceClose');
+    vi.mocked(fetchStory).mockResolvedValueOnce({ ...STORY, thread_id: null });
+    renderWithThreadRoute();
+    fireEvent.click(await screen.findByRole('link', { name: /^Read the source for/ }));
+    await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.any(String), STORY.story_id));
+    expect(closed).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(closed).toHaveBeenCalledWith(opened.mock.calls[0]?.[0]);
+    vi.unstubAllGlobals();
   });
 
   it('reduces the action row to named icon-only controls', async () => {

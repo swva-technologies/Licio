@@ -120,8 +120,8 @@ the SW-update / eviction toasts, and emits a navigation breadcrumb (route PATTER
   session.  Operator consoles are online-only by design.
 - **Story surface (`components/story/StoryArticleCard`):** the headline, the
   dispute notice, the media and the summary are ONE raised card, and for a link
-  story that whole card is the control that opens the in-app reader — a
-  stretched overlay `<button>` named "Read the source for <title>" (the feed
+  story that whole card is the link to the publisher's page, opened in a new
+  tab after the link-safety check — a stretched overlay link named "Read the source for <title>" (the feed
   card's pattern), with the media raised into its own stacking layer so a
   `<video controls>` stays operable under it. A story with no `url` renders the
   same card with nothing pressable. The `<h1>` lives INSIDE that card, so
@@ -311,9 +311,13 @@ is account creation. After the gate the app has no teen mode of any kind.
   an offline fetch reads it back. The private Signal Ledger round-trips losslessly
   (served from cache when offline); threads cache a title+summary snapshot (the
   thread page renders a degraded "you're offline" summary on failure); and stories
-  can be explicitly **saved for offline** (a story-page toggle + a `/profile/saved`
-  list). All cache writes are best-effort — a missing/full IndexedDB never breaks
-  the network path.
+  can be explicitly **saved for offline** (a story-page toggle, a button or left
+  swipe on each feed card, and a `/profile/saved` list). A save keeps the story
+  page's own data, fetching it first when the card has only a part, so the page
+  opens from that copy when no answer comes back; an answer that refuses the story
+  still stands. A copy that only a room's members may read opens only for the
+  account it was made for, and signing out drops it. All cache writes are
+  best-effort — a missing/full IndexedDB never breaks the network path.
 
 ## Service worker and PWA (WS-C.2.1)
 

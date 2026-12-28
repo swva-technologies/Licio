@@ -5,7 +5,7 @@
 // It is no-applause BY CONSTRUCTION: there is deliberately no like/vote/score/
 // reaction/follower field — only descriptive conversation-state signals.
 import { z } from 'zod';
-import { cursorSchema, httpUrlSchema, paginatedSchema, uuidSchema } from './common.js';
+import { httpUrlSchema, paginatedSchema, uuidSchema } from './common.js';
 import { contributionDisputeStatusSchema } from './contribution.js';
 import { CONTENT_WARNINGS } from './story.js';
 
@@ -288,7 +288,8 @@ export type FeedResponse = z.infer<typeof feedResponseSchema>;
  *  value carries extra out-of-band semantics. */
 export const feedQuerySchema = z.object({
   mode: feedModeCompatSchema.optional(),
-  cursor: cursorSchema.optional(),
+  /** The previous page's request id. */
+  cursor: uuidSchema.optional(),
   topic: z.string().min(1).max(128).optional(),
 });
 export type FeedQuery = z.infer<typeof feedQuerySchema>;

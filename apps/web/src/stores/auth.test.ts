@@ -89,6 +89,24 @@ describe('auth store transitions', () => {
   });
 });
 
+describe('another account signing in after a lapsed session', () => {
+  it('drops the previous account’s caches, and the same account keeps them', async () => {
+    const { registerQueryCachePurge, useAuthStore } = await import('./auth.js');
+    const purge = vi.fn();
+    registerQueryCachePurge(purge);
+    useAuthStore.getState().setAuthenticated(ACTIVE_USER);
+    purge.mockClear();
+    useAuthStore.getState().expireSession();
+    useAuthStore.getState().setAuthenticated(ACTIVE_USER);
+    expect(purge).not.toHaveBeenCalled();
+    useAuthStore.getState().expireSession();
+    useAuthStore
+      .getState()
+      .setAuthenticated({ ...ACTIVE_USER, id: '99999999-9999-4999-8999-999999999999' });
+    expect(purge).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('auth store rehydration', () => {
   it('optimistically rehydrates a valid persisted user as authenticated', async () => {
     const { useAuthStore } = await freshAuth(ACTIVE_USER);

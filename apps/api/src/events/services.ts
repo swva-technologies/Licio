@@ -7,6 +7,8 @@
 // adapters and wires the WS-D identity hooks (purgeAttention/exportAttention/
 // onPrivacyChange) to their real WS-E implementations.
 import type { IntegritySignalDetectedEvent, ModerationCaseCreatedEvent } from '@licio/shared';
+import { rollbacksOf } from '../lib/in-memory-rollback.js';
+import { InMemoryUnitOfWork } from '../lib/in-memory-unit-of-work.js';
 import { IngestRateLimiter, InMemorySlidingWindowStore } from './ingest-limiter.js';
 import { PipelineMetrics } from './metrics.js';
 import { InMemoryRealtimeAggregator, type RealtimeAggregator } from './realtime.js';
@@ -65,9 +67,22 @@ export interface RetentionPolicyConfig {
   batchSize: number;
 }
 
+/** What one ingest unit writes: the event log and the §22.1 rows made from it. */
+export interface EventIngestTx {
+  eventStore: EventStore;
+  attentionStore: AttentionAggregateStore;
+}
+
 export interface EventPipelineServices {
   eventStore: EventStore;
   attentionStore: AttentionAggregateStore;
+  /**
+   * Run `work` as ONE unit: an event and its §22.1 aggregate rows are one fact,
+   * and an event saved without them is a reading that scoring counts and the
+   * reader's own export omits.  One `db.transaction` in production; in memory,
+   * the shared unit of work over whatever stores the container holds.
+   */
+  transact<T>(work: (tx: EventIngestTx) => Promise<T>): Promise<T>;
   windowStore: AggregationWindowStore;
   invariantStore: InvariantOutputStore;
   ledgerStore: SignalLedgerStore;
@@ -147,9 +162,21 @@ export function createInMemoryEventPipelineServices(
   // The router reads its stores and the crypto flag THROUGH the container, so
   // swapping a production adapter in by assignment (index.ts) — or flipping
   // `services.cryptoFlagEnabled` — is honored without rebuilding the router.
+  const unit = new InMemoryUnitOfWork<EventIngestTx>(
+    {
+      get eventStore(): EventStore {
+        return services.eventStore;
+      },
+      get attentionStore(): AttentionAggregateStore {
+        return services.attentionStore;
+      },
+    },
+    () => rollbacksOf([services.eventStore, services.attentionStore]),
+  );
   const services: EventPipelineServices = {
     eventStore: new InMemoryEventStore(),
     attentionStore: new InMemoryAttentionAggregateStore(),
+    transact: (work) => unit.run(work),
     windowStore: new InMemoryAggregationWindowStore(),
     invariantStore: new InMemoryInvariantOutputStore(),
     ledgerStore: new InMemorySignalLedgerStore(),

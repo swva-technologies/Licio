@@ -13,7 +13,7 @@ import {
 } from '@licio/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ZodError } from 'zod';
-import { ApiClientError } from '../../lib/api.js';
+import { ApiClientError, uploadMedia } from '../../lib/api.js';
 import { cn } from '../../lib/cn.js';
 import { useChallengeStandingQuery, useCreateCommentMutation } from '../../lib/queries.js';
 import { relativeTimeShort } from '../../lib/time.js';
@@ -29,6 +29,7 @@ import { ReportSheet } from '../safety/ReportSheet.js';
 import { DisputeBadge } from '../story/DisputeBadge/index.js';
 import { Button } from '../ui/Button/index.js';
 import { Icon } from '../ui/Icon/index.js';
+import { type CommentImage, CommentImageField, commentImageMaxBytes } from './CommentImageField.js';
 import {
   challengeRejectionCopy,
   challengeStandingRefetchMs,
@@ -491,8 +492,25 @@ export function CommentComposer({
 }): React.ReactElement {
   const [body, setBody] = useState('');
   const [queued, setQueued] = useState(false);
+  const [image, setImage] = useState<CommentImage | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  // Bumped when a comment is sent, so the image field starts over with the text.
+  const [sent, setSent] = useState(0);
+  // The upload a failed post left behind, reused when the same image is retried.
+  const uploaded = useRef<{ image: CommentImage; uploadId: string } | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const mutation = useCreateCommentMutation(storyId);
   const trimmed = body.trim();
+  const latestText = useRef(trimmed);
+  latestText.current = trimmed;
+  const empty = trimmed.length === 0 && image === null;
   // Sources are the INLINE links in the body — derived, not a separate list.
   const derivedSources = useMemo(() => deriveCitationsFromBody(trimmed), [trimmed]);
   const isReply = parentContributionId !== undefined;
@@ -512,32 +530,82 @@ export function CommentComposer({
     enableRecovery: !isReply,
   });
 
+  const clear = (): void => {
+    setBody('');
+    setImage(null);
+    setImageError(null);
+    uploaded.current = null;
+    setSent((count) => count + 1);
+  };
+
   const submit = (): void => {
-    if (trimmed.length === 0 || mutation.isPending) return;
+    if (empty || uploading || mutation.isPending) return;
     setQueued(false);
-    const citations = derivedSources;
+    setImageError(null);
+    if (image === null) {
+      post(trimmed);
+      return;
+    }
+    if (image.altText.trim().length === 0) {
+      setImageError('Describe the image before you post it.');
+      return;
+    }
+    if (image.file.size > commentImageMaxBytes(image.file)) {
+      const megabytes = commentImageMaxBytes(image.file) / (1024 * 1024);
+      setImageError(`This file is too large. The limit is ${megabytes} MB.`);
+      return;
+    }
+    if (uploaded.current?.image === image) {
+      post(trimmed, uploaded.current.uploadId);
+      return;
+    }
+    setUploading(true);
+    uploadMedia(image.file, image.altText.trim())
+      .then((upload) => {
+        // Cancelled while the bytes were travelling: there is no comment to post.
+        if (!mounted.current) return;
+        uploaded.current = { image, uploadId: upload.upload_id };
+        // The text as it is NOW: it may have changed during a slow upload.
+        post(latestText.current, upload.upload_id);
+      })
+      .catch((error: unknown) => {
+        setImageError(
+          error instanceof ApiClientError && error.code === 'invalid_file'
+            ? 'This file is not the kind of image its name says it is.'
+            : 'The image could not be uploaded. Your comment is still here; try again.',
+        );
+      })
+      .finally(() => setUploading(false));
+  };
+
+  const post = (text: string, uploadId?: string): void => {
+    const citations = deriveCitationsFromBody(text);
     const payload: ContributionWriteCreate = {
       type: 'comment',
       thread_id: threadId,
       client_draft_id: draft.draftId,
-      body: trimmed,
+      body: text,
       ...(citations.length > 0 ? { citations } : {}),
+      ...(uploadId !== undefined ? { attachment_ids: [uploadId] } : {}),
       ...(parentContributionId ? { parent_contribution_id: parentContributionId } : {}),
       ...(postingLensId ? { lens_id: postingLensId } : {}),
     };
     mutation.mutate(payload, {
       onSuccess: () => {
         draft.clearDraft();
-        setBody('');
+        clear();
         onCancel?.();
       },
       onError: (error) => {
+        if (error instanceof ApiClientError && error.code === 'attachment_not_cleared') {
+          setImageError('The image is still being checked for safety. Try again in a moment.');
+        }
         // Offline / transient failure — the write is queued and replays when
         // connectivity returns; a terminal 4xx keeps the plain error text.
         void draft.queueIfTransient(payload, error).then((queued: boolean) => {
           if (queued) {
             setQueued(true);
-            setBody(''); // the queue OWNS the write now — clear the composer so a
+            clear(); // the queue OWNS the write now — clear the composer so a
             // re-submit can't post the same text again under the rotated draft id.
           }
         });
@@ -598,6 +666,16 @@ export function CommentComposer({
           enableSourceLink
         />
       )}
+      <CommentImageField
+        key={`image-${sent}`}
+        image={image}
+        onChange={(next) => {
+          setImage(next);
+          setImageError(null);
+        }}
+        error={imageError}
+        busy={uploading || mutation.isPending}
+      />
       {derivedSources.length > 0 ? (
         <p className="text-sm text-ink-muted">
           {derivedSources.length === 1
@@ -637,8 +715,8 @@ export function CommentComposer({
           <Button
             type="submit"
             variant="primary"
-            loading={mutation.isPending}
-            disabled={trimmed.length === 0}
+            loading={uploading || mutation.isPending}
+            disabled={empty}
           >
             {isReply ? 'Reply' : 'Comment'}
           </Button>

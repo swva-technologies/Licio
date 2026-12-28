@@ -4,6 +4,7 @@ import { useT } from '../../../i18n/index.js';
 import { cn } from '../../../lib/cn.js';
 import { Button } from '../Button/index.js';
 import { Icon } from '../Icon/index.js';
+import { SafeArea } from '../SafeArea/index.js';
 
 /**
  * Where the page's `<h1>` lives.
@@ -58,30 +59,35 @@ export function PageHeader({
   const t = useT();
   const titleInBody = titlePlacement === 'body';
   return (
-    <div
-      className={cn(
-        'sticky top-0 z-sticky flex min-h-touch items-center gap-2 border-b border-line bg-canvas px-4 py-2',
-        className,
-      )}
+    <SafeArea
+      sides={['top']}
+      className={cn('sticky top-0 z-sticky border-b border-line bg-canvas', className)}
     >
-      {onBack ? (
-        <Button iconOnly variant="ghost" aria-label={t('common.back', 'Go back')} onClick={onBack}>
-          <Icon name="arrow-left" />
-        </Button>
-      ) : null}
-      {titleInBody ? (
-        // A flexible spacer, so the actions stay hard against the inline-end,
-        // symmetrically opposite the back button, whatever the title's length.
-        <div className="flex-1" />
-      ) : titleReplacement !== undefined ? (
-        <>
-          <h1 className="sr-only">{title}</h1>
-          <div className="flex flex-1 items-center gap-2">{titleReplacement}</div>
-        </>
-      ) : (
-        <h1 className="flex-1 truncate text-lg font-semibold text-ink">{title}</h1>
-      )}
-      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
-    </div>
+      <div className="flex min-h-touch items-center gap-2 px-4 py-2">
+        {onBack ? (
+          <Button
+            iconOnly
+            variant="ghost"
+            aria-label={t('common.back', 'Go back')}
+            onClick={onBack}
+          >
+            <Icon name="arrow-left" />
+          </Button>
+        ) : null}
+        {titleInBody ? (
+          // A flexible spacer, so the actions stay hard against the inline-end,
+          // symmetrically opposite the back button, whatever the title's length.
+          <div className="flex-1" />
+        ) : titleReplacement !== undefined ? (
+          <>
+            <h1 className="sr-only">{title}</h1>
+            <div className="flex flex-1 items-center gap-2">{titleReplacement}</div>
+          </>
+        ) : (
+          <h1 className="flex-1 truncate text-lg font-semibold text-ink">{title}</h1>
+        )}
+        {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      </div>
+    </SafeArea>
   );
 }

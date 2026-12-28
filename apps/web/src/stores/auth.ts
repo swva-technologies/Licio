@@ -85,6 +85,12 @@ function purgeAllCaches(): void {
   queryCachePurge?.();
 }
 
+/** A session that lapsed keeps its user and its caches, so that the same person can
+ *  carry on.  When somebody else signs in instead, that is a sign-out too. */
+function purgeOnAccountChange(previous: UserContext | null, next: UserContext): void {
+  if (previous !== null && previous.id !== next.id) purgeAllCaches();
+}
+
 /**
  * Wire cross-tab auth sync. Call once at app startup. Returns a teardown so the
  * channel can be closed (tests, hot reload). A no-op where BroadcastChannel is
@@ -114,14 +120,16 @@ function initialState(): Pick<AuthState, 'status' | 'user'> {
   return { status: 'unauthenticated', user: null };
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   ...initialState(),
   beginAuthentication: () => set({ status: 'authenticating' }),
   setAuthenticated: (user) => {
+    purgeOnAccountChange(get().user, user);
     savePersisted(PERSIST, { user });
     set({ status: 'authenticated', user });
   },
   setUser: (user) => {
+    purgeOnAccountChange(get().user, user);
     savePersisted(PERSIST, { user });
     set((state) =>
       state.status === 'authenticated' ? { user } : { status: 'authenticated', user },

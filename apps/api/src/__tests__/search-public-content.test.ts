@@ -486,18 +486,17 @@ describe('type filter + pagination across the unified corpus', () => {
     expect((await search('q=polytype&type=')).status).toBe(400);
   });
 
-  it('serves page one for a malformed cursor instead of erroring (tamper hardening)', async () => {
+  it('refuses a malformed cursor (tamper hardening)', async () => {
     const storyId = await submitStory({ title: 'Cursorline stability fixture' });
     const first = await search('q=cursorline');
     expect(first.items.map((item) => item.id)).toEqual([storyId]);
     // Components after the relevance are unvalidated garbage — the decoder
-    // must reject the cursor wholesale (⇒ page one), never pass the values
+    // must reject the cursor wholesale (⇒ 400), never pass the values
     // through (the Drizzle adapter would bind them into ::timestamptz/::uuid
     // casts and 500).
     const tampered = Buffer.from('1|garbage|not-a-uuid', 'utf8').toString('base64url');
     const replayed = await search(`q=cursorline&cursor=${tampered}`);
-    expect(replayed.status).toBe(200);
-    expect(replayed.items.map((item) => item.id)).toEqual([storyId]);
+    expect(replayed.status).toBe(400);
   });
 
   it('applies date filters to comment and room results', async () => {

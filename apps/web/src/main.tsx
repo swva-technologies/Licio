@@ -11,6 +11,7 @@ import { LocalizedI18nProvider } from './i18n/index.js';
 import { startRuntime } from './lib/bootstrap.js';
 import { createAppQueryClient } from './lib/query-client.js';
 import { registerServiceWorker } from './lib/sw-register.js';
+import { forgetRestrictedCopies } from './offline/read-through.js';
 import { routeTree } from './routeTree.gen';
 import { initTrustedTypes } from './security/trusted-types.js';
 import { registerQueryCachePurge } from './stores/auth.js';
@@ -26,8 +27,12 @@ validateClientEnv(import.meta.env as unknown as Record<string, string | undefine
 const queryClient = createAppQueryClient();
 
 // Sign-out (local AND cross-tab) must drop the previous account's in-memory
-// query cache, not just the SW Cache Storage — see registerQueryCachePurge.
-registerQueryCachePurge(() => queryClient.clear());
+// query cache, not just the SW Cache Storage — see registerQueryCachePurge — and
+// the saved copies of stories that only a room's members may read.
+registerQueryCachePurge(() => {
+  queryClient.clear();
+  void forgetRestrictedCopies();
+});
 
 // The route tree is generated from the file-based routes (src/routes/) by the
 // TanStack Router plugin. The not-found component is set on the root route.

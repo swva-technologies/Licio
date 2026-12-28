@@ -601,23 +601,23 @@ Implement session rotation on privilege change and step-up (re-)authentication f
 **Ref:** Section 25.3
 
 **Description:**
-Implement **passwordless** email registration -- the fallback when WebAuthn is unavailable -- and the reusable "verify control of an email" flow. `POST /v1/auth/register` accepts handle, display_name, an optional email, and the derived age band (WS-D.1.7a), validated against `UserCreate`. **No password is collected or stored.** If an email is supplied and not already verified-registered, create the user (`account_state: active`, `user_auth.email_verified = false`), generate a single-use email **one-time code** (a high-entropy value -- the same primitive as login, WS-D.1.4b), store `sha256(code)` in Redis with a 10-minute TTL bound to the user ID and a per-code attempt counter (`emailverify:{userId}` → `{hash, attempts}`), and email the code. `POST /v1/auth/email/verify` accepts the code, hashes and constant-time-compares it, enforces a max of 5 attempts per code (then invalidates), marks `email_verified = true`, deletes the key, and rotates the session (WS-D.1.3e). The **same** verify flow is reused to *add* an email to a passkey-only or wallet-only account later (email becomes an additional fallback factor and a notification channel). Unverified-email accounts have reduced capabilities (cannot submit stories or contributions until a verified factor exists). A resend endpoint enforces a 60-second per-account cooldown.
+Implement **passwordless** email registration -- the fallback when WebAuthn is unavailable -- and the reusable "verify control of an email" flow. `POST /v1/auth/register` accepts handle, display_name, an optional email, and the derived age band (WS-D.1.7a), validated against `UserCreate`. **No password is collected or stored.** It creates no account and claims no handle: it generates a single-use email **one-time code** (a high-entropy value -- the same primitive as login, WS-D.1.4b), stores `sha256(code)` in Redis with a 10-minute TTL bound to the requesting browser's attempt cookie and a per-code attempt counter, stores the pending sign-up beside it, and emails the code. `POST /v1/auth/register/verify` redeems the code in that browser, creates the user (`account_state: active`, `user_auth.email_verified = true`) and signs them in. When the email already has an account, everything the caller can observe is the same; the owner is sent a notice and the code is sent to nobody. For an account that adds an email later, `POST /v1/auth/email/verify` accepts the code, hashes and constant-time-compares it, enforces a max of 5 attempts per code (then invalidates), marks `email_verified = true`, deletes the key, and rotates the session (WS-D.1.3e). The **same** verify flow is reused to *add* an email to a passkey-only or wallet-only account later (email becomes an additional fallback factor and a notification channel). Unverified-email accounts have reduced capabilities (cannot submit stories or contributions until a verified factor exists). A resend endpoint enforces a 60-second per-account cooldown.
 
 Registering with a passkey (the primary path, WS-D.1.2) or a wallet (WS-D.1.4c) does **not** require an email; the email factor is optional and additive. Whatever the path, registration still runs the age gate (WS-D.1.7a).
 
 **Acceptance criteria:**
-- Registration creates a user with no password material; `UserCreate` is accepted without a password field.
+- Entering the emailed code creates a verified user with no password material, and nothing exists before it; `UserCreate` is accepted without a password field.
 - When an email is supplied, a one-time code is sent; `sha256(code)` (never the raw code) is stored in Redis with a 10-minute TTL and a per-code attempt counter.
 - The code is single-use, expires after 10 minutes, and is invalidated after 5 failed attempts.
-- Verifying the code marks the email verified and rotates the session.
+- Verifying the code of an added email marks it verified and rotates the session.
 - Expired, exhausted, or already-used codes are rejected with a clear, generic message.
 - The verify flow also works to add an email factor to an existing passkey-only/wallet-only account.
 - Resend respects the 60-second cooldown (per-account Redis key).
 - Unverified accounts cannot submit stories or contributions (middleware capability check, WS-D.1.6a).
-- Registration with an already-verified email returns a generic "check your email" message (no account enumeration) and sends a "someone tried to register with your email" notice to the existing owner instead of a new code.
+- Registration with an email that has an account returns the same bytes as any other registration, at every step (no account enumeration), and sends a "someone tried to register with your email" notice to the existing owner instead of a new code.
 
 **Testing:**
-- Integration: register (no password) → hashed code in Redis → verify → verified state + session rotation. Expired code rejected; 6th attempt rejected and code invalidated. Add-email-to-passkey-account path. Resend cooldown. Duplicate-email path (generic response + owner notice).
+- Integration: register (no password) → hashed code in Redis, no user → verify → verified user + session. Expired code rejected; 6th attempt rejected and code invalidated. Add-email-to-passkey-account path. Resend cooldown. Duplicate-email path (generic response + owner notice).
 - Unit: `UserCreate` parses without a password; code generation entropy and single-use semantics.
 - E2E: full registration-to-verification flow with email interception.
 

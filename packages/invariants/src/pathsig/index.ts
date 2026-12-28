@@ -139,6 +139,14 @@ export const SESSION_ACTION_KINDS = [
 ] as const;
 export type SessionActionKind = (typeof SESSION_ACTION_KINDS)[number];
 
+/** The four axes of a session path (SPEC §12.6), in coordinate order. This list IS
+ *  the path's dimension: every point is built from it and every projection names
+ *  its axes through it, so an axis cannot be added in one place only. */
+export const SESSION_PATH_AXES = ['topic', 'action', 'time', 'engagement'] as const;
+export type SessionPathAxis = (typeof SESSION_PATH_AXES)[number];
+
+const axis = (name: SessionPathAxis): number => SESSION_PATH_AXES.indexOf(name);
+
 export interface SessionPathEvent {
   /** Action kind — a closed enum, never content. */
   kind: SessionActionKind;
@@ -161,8 +169,8 @@ const ACTION_DEPTH: Record<SessionActionKind, number> = {
 };
 
 /**
- * Map session events to path points in R⁴ (topic, action-depth, time,
- * engagement). Time is normalized to the session span so signatures are
+ * Map session events to path points, one coordinate per `SESSION_PATH_AXES`
+ * entry (action as its depth). Time is normalized to the session span so signatures are
  * comparable across sessions (signatures are reparameterization-invariant,
  * but the time AXIS still carries pacing via the other dimensions' areas).
  */
@@ -171,12 +179,15 @@ export function sessionPathPoints(events: readonly SessionPathEvent[]): number[]
   const sorted = [...events].sort((a, b) => a.atMs - b.atMs);
   const start = sorted[0]?.atMs ?? 0;
   const span = Math.max(1, (sorted[sorted.length - 1]?.atMs ?? 0) - start);
-  return sorted.map((event) => [
-    event.topicOrdinal,
-    ACTION_DEPTH[event.kind],
-    (event.atMs - start) / span,
-    Math.min(1, Math.max(0, event.engagement)),
-  ]);
+  return sorted.map((event) => {
+    const point: Record<SessionPathAxis, number> = {
+      topic: event.topicOrdinal,
+      action: ACTION_DEPTH[event.kind],
+      time: (event.atMs - start) / span,
+      engagement: Math.min(1, Math.max(0, event.engagement)),
+    };
+    return SESSION_PATH_AXES.map((name) => point[name]);
+  });
 }
 
 export const SESSION_HEALTH_CLASSES = [
@@ -241,8 +252,8 @@ export function classifySessionHealth(
 ): SessionHealthResult {
   const sorted = [...events].sort((a, b) => a.atMs - b.atMs);
   const points = sessionPathPoints(sorted);
-  const sig = points.length >= 2 ? pathSignature(points) : emptySignature(4);
-  const actionTimeArea = signedArea(sig, 1, 2);
+  const sig = points.length >= 2 ? pathSignature(points) : emptySignature(SESSION_PATH_AXES.length);
+  const actionTimeArea = signedArea(sig, axis('action'), axis('time'));
 
   const topics = sorted.map((e) => e.topicOrdinal);
   const distinctTopics = new Set(topics).size;

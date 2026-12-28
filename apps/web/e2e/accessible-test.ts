@@ -28,8 +28,14 @@ const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
  * animations (the skeleton pulse, spinners) never end and are left out.
  */
 async function settleAnimations(page: Page): Promise<void> {
-  // One frame lets a change made just now register its transitions.
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  // Two frames let a change made just now register its transitions: one for the
+  // component that starts its fade on the next frame, one for the fade itself.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
   await page.waitForFunction(() =>
     document
       .getAnimations()
@@ -44,6 +50,9 @@ async function settleAnimations(page: Page): Promise<void> {
 /** Fail on any WCAG 2.2 AA violation in the page as it stands. */
 export async function expectAccessible(page: Page) {
   await page.waitForFunction(() => document.querySelector('main')?.firstElementChild != null);
+  // Content that arrives during the check fades in under it, so wait for the
+  // page's own "still loading" mark to go first.
+  await page.waitForFunction(() => document.querySelector('main div[aria-busy="true"]') === null);
   await settleAnimations(page);
   const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
   expect(results.violations, `accessibility violations on ${page.url()}`).toEqual([]);

@@ -16,6 +16,7 @@ import {
   createInMemoryIdentityServices,
   type IdentityConfig,
   type IdentityServices,
+  type RecordingMailer,
   setIdentityServices,
 } from '../identity/services.js';
 import { signupCaptcha } from './pow-test-helpers.js';
@@ -46,6 +47,9 @@ const registerBody = (handle: string, extra: Record<string, unknown> = {}) =>
     adult_declared: true,
     ...extra,
   });
+
+/** Who has been sent a sign-up code. */
+const mailedTo = () => (services.mailer as RecordingMailer).codes.map((sent) => sent.to);
 
 async function readError(res: Response): Promise<string> {
   const body = (await res.json()) as { error?: { code?: string } };
@@ -87,7 +91,7 @@ describe('the operator opt-out (SIGNUP_POW_MAX_NUMBER=0) disables the gate clean
       body: registerBody('nogate'),
     });
     expect(res.status).toBe(200);
-    expect(await services.store.getUserByHandle('nogate')).not.toBeNull();
+    expect(mailedTo()).toEqual(['nogate@example.com']);
   });
 });
 
@@ -205,9 +209,9 @@ describe('sign-up endpoints demand the proof-of-work', () => {
       body: registerBody('solved', { captcha: solution }),
     });
     expect(first.status).toBe(200);
-    expect(await services.store.getUserByHandle('solved')).not.toBeNull();
+    expect(mailedTo()).toEqual(['solved@example.com']);
 
-    // One solve mints ONE account: the consumed challenge cannot be replayed.
+    // One solve starts ONE sign-up: the consumed challenge cannot be replayed.
     const replay = await app.request('/v1/auth/register', {
       method: 'POST',
       headers,
@@ -215,7 +219,7 @@ describe('sign-up endpoints demand the proof-of-work', () => {
     });
     expect(replay.status).toBe(403);
     expect(await readError(replay)).toBe('captcha_invalid');
-    expect(await services.store.getUserByHandle('replayer')).toBeNull();
+    expect(mailedTo()).toEqual(['solved@example.com']);
   });
 
   it('gates the passkey signup entry (/webauthn/signup/options) the same way', async () => {

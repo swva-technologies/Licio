@@ -36,24 +36,28 @@ describe.skipIf(!REDIS_URL)('Redis event-pipeline adapters integration (WS-E)', 
       if (!redis) return;
       const store = new RedisReplayNonceStore(redis, `${prefix}nonce:`);
       const key = `user:${randomUUID()}`;
-      expect(await store.putIfAbsent(key, 60_000)).toBe(true);
-      expect(await store.putIfAbsent(key, 60_000)).toBe(false);
+      expect(await store.claim(key, 'a', 60_000)).toBe(true);
+      expect(await store.claim(key, 'b', 60_000)).toBe(false);
+      expect(await store.claim(key, 'a', 60_000)).toBe(true); // a retry
+      await store.spend(key, 60_000);
+      expect(await store.claim(key, 'a', 60_000)).toBe(false);
       const short = `short:${randomUUID()}`;
-      expect(await store.putIfAbsent(short, 150)).toBe(true);
+      expect(await store.claim(short, 'a', 150)).toBe(true);
+      await store.spend(short, 150);
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(await store.putIfAbsent(short, 150)).toBe(true); // expired
+      expect(await store.claim(short, 'a', 150)).toBe(true); // expired
     });
 
-    it('admits exactly one of N concurrent claims on the same nonce (SET NX PX)', async () => {
+    it('admits exactly one of N concurrent claims on the same nonce', async () => {
       if (!redis) return;
-      // The atomicity `putIfAbsent` promises (redis-event-stores.ts) and that
+      // The atomicity `claim` promises (redis-event-stores.ts) and that
       // SPEC §25.5 replay protection rests on — asserted nowhere else: all the
       // sequential cases above pass equally well against a GET-then-SET rewrite,
       // which loses the race and admits every concurrent claim.
       const store = new RedisReplayNonceStore(redis, `${prefix}race:`);
       const key = `user:${randomUUID()}`;
       const results = await Promise.all(
-        Array.from({ length: 8 }, () => store.putIfAbsent(key, 60_000)),
+        Array.from({ length: 8 }, (_, i) => store.claim(key, `event-${i}`, 60_000)),
       );
       expect(results.filter(Boolean)).toHaveLength(1);
     });
@@ -71,11 +75,11 @@ describe.skipIf(!REDIS_URL)('Redis event-pipeline adapters integration (WS-E)', 
     it.skipIf(!PERF)('meets the WS-E.1.3b nonce-check latency budget', async () => {
       if (!redis) return;
       const store = new RedisReplayNonceStore(redis, `${prefix}noncebench:`);
-      for (let i = 0; i < 20; i += 1) await store.putIfAbsent(`warmup:${i}`, 60_000);
+      for (let i = 0; i < 20; i += 1) await store.claim(`warmup:${i}`, 'a', 60_000);
       const samples: number[] = [];
       for (let i = 0; i < 200; i += 1) {
         const startedAt = process.hrtime.bigint();
-        await store.putIfAbsent(`bench:${i}`, 60_000);
+        await store.claim(`bench:${i}`, 'a', 60_000);
         samples.push(Number(process.hrtime.bigint() - startedAt) / 1e6);
       }
       samples.sort((a, b) => a - b);

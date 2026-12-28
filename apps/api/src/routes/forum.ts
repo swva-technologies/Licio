@@ -328,10 +328,9 @@ export function createForumRoutes() {
       // through their room), exactly like the front-page feed.
       .get(
         '/threads',
-        // The cursor is an opaque thread id we minted; a non-UUID value (a
-        // malformed/forged request) coerces to undefined → restart from the top,
-        // never a Postgres uuid-cast 500 (defensive cursor semantics).
-        zValidator('query', z.object({ cursor: uuidSchema.optional().catch(undefined) })),
+        // The cursor is a thread id we minted. Anything else is a 400: it can be
+        // neither a Postgres uuid-cast 500 nor a silent restart from the top.
+        zValidator('query', z.object({ cursor: uuidSchema.optional() })),
         async (c) => {
           const { cursor } = c.req.valid('query');
           const bundle = bundles();
@@ -526,7 +525,7 @@ export function createForumRoutes() {
         zValidator(
           'query',
           z.object({
-            cursor: z.string().min(1).max(512).optional(),
+            cursor: uuidSchema.optional(),
             order: z.enum(['newest', 'oldest']).optional().default('oldest'),
             root: uuidSchema.optional(),
             filter: z.enum(['sources', 'corrections']).optional(),
@@ -663,10 +662,7 @@ export function createForumRoutes() {
       .get(
         '/threads/:threadId/contributions',
         zValidator('param', z.object({ threadId: uuidSchema })),
-        zValidator(
-          'query',
-          z.object({ root: uuidSchema, cursor: z.string().min(1).max(512).optional() }),
-        ),
+        zValidator('query', z.object({ root: uuidSchema, cursor: uuidSchema.optional() })),
         async (c) => {
           const { threadId } = c.req.valid('param');
           const { root, cursor } = c.req.valid('query');

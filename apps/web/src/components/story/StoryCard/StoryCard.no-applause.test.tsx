@@ -66,14 +66,7 @@ const noApplauseData: Extract<keyof StoryCardData, ForbiddenCountKey> extends ne
 
 describe('StoryCard no-applause guarantee (WS-B.2.1b)', () => {
   it('renders zero applause affordances (text matrix)', () => {
-    const { container } = render(
-      <StoryCard
-        {...sample}
-        onSave={() => undefined}
-        onOpenContext={() => undefined}
-        onMore={() => undefined}
-      />,
-    );
+    const { container } = render(<StoryCard {...sample} />);
     expect(container.textContent ?? '').not.toMatch(FORBIDDEN_TEXT);
   });
 

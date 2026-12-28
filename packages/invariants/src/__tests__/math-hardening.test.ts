@@ -19,6 +19,7 @@ import {
   classifySessionHealth,
   h1Diagnostic,
   pathSignature,
+  SESSION_PATH_AXES,
   type SessionActionKind,
   type SheafStructure,
   sessionPathPoints,
@@ -102,7 +103,11 @@ describe('PHI path-signature Lévy area — documented semantics', () => {
       atMs: i * 60_000,
       engagement: 0.5,
     }));
-    return signedArea(pathSignature(sessionPathPoints(events)), 1, 2);
+    return signedArea(
+      pathSignature(sessionPathPoints(events)),
+      SESSION_PATH_AXES.indexOf('action'),
+      SESSION_PATH_AXES.indexOf('time'),
+    );
   };
 
   it('the (action, time) area is the SIGNED circulation about the start→end chord', () => {

@@ -29,7 +29,6 @@ vi.mock('../../lib/auth-api.js', async (importOriginal) => ({
   addEmail,
   verifyEmail,
   resendEmailCode,
-  devVerifyAccount: vi.fn(),
 }));
 vi.mock('../../lib/queries.js', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

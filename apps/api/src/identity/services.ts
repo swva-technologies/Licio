@@ -73,13 +73,9 @@ export function createLoggingMailer(
  * A DEVELOPMENT-ONLY mailer that SURFACES one-time codes and notice payloads to
  * the local server log instead of delivering email.  Without it, a `pnpm dev`
  * machine has no mail provider, so the passwordless email flows are dead ends:
- * an email registration logs the account in with a REDUCED-capability,
- * unconfirmed-email session (WS-D.1.1a) that can never become verified, and an
- * email sign-in code can never be redeemed.  Surfacing the code lets the
+ * neither a sign-up code nor a sign-in code could ever be redeemed.  Surfacing the code lets the
  * developer read it from the API terminal and complete the SAME real,
- * rate-limited, attempt-bound verify flow production uses (`/profile/security`
- * "Verify", or the sign-in code panel) — no special-case verification bypass,
- * so dev exercises the production path exactly.
+ * rate-limited, attempt-bound verify flow production uses.
  *
  * SECURITY: reachable ONLY through {@link selectMailer} under
  * NODE_ENV=development with no SES binding and no `ALLOW_INSECURE_NULL_MAILER`

@@ -17,6 +17,7 @@ import type { ActorBehaviorWindow } from '@licio/invariants';
 import type { PrivacyClassification, RetentionTier } from '@licio/shared';
 import { PRIVACY_BUCKET } from '@licio/shared';
 import { type InMemoryRollback, mapRollback } from '../lib/in-memory-rollback.js';
+import { parseKeysetPosition } from '../lib/keyset-cursor.js';
 
 /** A stored event row (ISO timestamps; mirrors packages/db `events`). */
 export interface StoredEvent {
@@ -103,8 +104,14 @@ export interface EventStore {
   clear(): Promise<void>;
 }
 
-export class InMemoryEventStore implements EventStore {
+export class InMemoryEventStore implements EventStore, InMemoryRollback {
   readonly #rows = new Map<string, StoredEvent>();
+
+  /** The ingest unit's undo: an event and its §22.1 rows commit together.  Every
+   *  write below REPLACES its row, which is what makes the shallow snapshot sound. */
+  beginRollback(): () => void {
+    return mapRollback(this.#rows);
+  }
 
   async insertMany(
     events: readonly NewStoredEvent[],
@@ -164,12 +171,16 @@ export class InMemoryEventStore implements EventStore {
 
   async anonymizeOwner(userId: string): Promise<number> {
     let changed = 0;
-    for (const row of this.#rows.values()) {
+    for (const [id, row] of this.#rows) {
       if (row.ownerUserId !== userId) continue;
-      row.ownerUserId = null;
-      if ('user_id' in row.payload) {
-        row.payload = { ...row.payload, user_id: PSEUDONYMOUS_USER_ID };
-      }
+      this.#rows.set(id, {
+        ...row,
+        ownerUserId: null,
+        payload:
+          'user_id' in row.payload
+            ? { ...row.payload, user_id: PSEUDONYMOUS_USER_ID }
+            : row.payload,
+      });
       changed += 1;
     }
     return changed;
@@ -221,12 +232,12 @@ export class InMemoryEventStore implements EventStore {
   ): Promise<number> {
     const next = Date.parse(purgeAfterIso);
     let updated = 0;
-    for (const row of this.#rows.values()) {
+    for (const [id, row] of this.#rows) {
       if (row.ownerUserId !== userId || row.retentionTier !== tier) continue;
       const current =
         row.purgeAfter === null ? Number.POSITIVE_INFINITY : Date.parse(row.purgeAfter);
       if (next < current) {
-        row.purgeAfter = purgeAfterIso;
+        this.#rows.set(id, { ...row, purgeAfter: purgeAfterIso });
         updated += 1;
       }
     }
@@ -236,14 +247,14 @@ export class InMemoryEventStore implements EventStore {
   async flagModerationForReview(cutoffIso: string, limit: number): Promise<number> {
     const cutoff = Date.parse(cutoffIso);
     let flagged = 0;
-    for (const row of this.#rows.values()) {
+    for (const [id, row] of this.#rows) {
       if (flagged >= limit) break;
       if (
         row.retentionTier === 'moderation_legal' &&
         row.reviewFlaggedAt === null &&
         Date.parse(row.timestamp) < cutoff
       ) {
-        row.reviewFlaggedAt = new Date().toISOString();
+        this.#rows.set(id, { ...row, reviewFlaggedAt: new Date().toISOString() });
         flagged += 1;
       }
     }
@@ -353,8 +364,13 @@ export interface AttentionAggregateStore {
   clear(): Promise<void>;
 }
 
-export class InMemoryAttentionAggregateStore implements AttentionAggregateStore {
+export class InMemoryAttentionAggregateStore implements AttentionAggregateStore, InMemoryRollback {
   readonly #rows = new Map<string, AttentionAggregateRecord>();
+
+  /** The ingest unit's undo (see `InMemoryEventStore.beginRollback`). */
+  beginRollback(): () => void {
+    return mapRollback(this.#rows);
+  }
 
   async listByUserSince(userId: string, sinceIso: string): Promise<AttentionAggregateRecord[]> {
     return [...this.#rows.values()].filter(
@@ -414,10 +430,13 @@ export class InMemoryAttentionAggregateStore implements AttentionAggregateStore 
     const cutoff = Date.parse(cutoffIso);
     const wanted = new Set(owners);
     let changed = 0;
-    for (const row of this.#rows.values()) {
+    for (const [id, row] of this.#rows) {
       if (wanted.has(row.user_id_or_privacy_bucket) && Date.parse(row.created_at) < cutoff) {
-        row.user_id_or_privacy_bucket = PRIVACY_BUCKET;
-        row.privacy_level = 'minimum';
+        this.#rows.set(id, {
+          ...row,
+          user_id_or_privacy_bucket: PRIVACY_BUCKET,
+          privacy_level: 'minimum',
+        });
         changed += 1;
       }
     }
@@ -952,18 +971,17 @@ export class InMemorySignalLedgerStore implements SignalLedgerStore {
           Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.entryId.localeCompare(a.entryId),
       );
     let start = 0;
-    if (cursor) {
-      const [cursorRecordedAt, cursorEntryId] = cursor.split('|');
+    const at = cursor ? parseKeysetPosition(cursor) : null;
+    if (at !== null) {
       // Keyset (range) resolution matching the Drizzle store: the first row that
       // sorts strictly AFTER the cursor in the (recordedAt DESC, entryId DESC)
       // order (row-value `(recordedAt, entryId) < cursor`).  Resolving by range
       // (not an exact row match) degrades gracefully if the cursor's row was
       // purged — pagination resumes at the right place instead of resetting.
-      const cursorMs = Date.parse(cursorRecordedAt ?? '');
+      const cursorMs = Date.parse(at.time);
       const found = sorted.findIndex(
         (r) =>
-          Date.parse(r.recordedAt) < cursorMs ||
-          (r.recordedAt === cursorRecordedAt && r.entryId < (cursorEntryId ?? '')),
+          Date.parse(r.recordedAt) < cursorMs || (r.recordedAt === at.time && r.entryId < at.id),
       );
       start = found === -1 ? sorted.length : found;
     }

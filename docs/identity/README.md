@@ -138,15 +138,24 @@ interfaces.
   account state, and **fails closed** (a store error → 503, never pass-through).
 - Capability guards: `requireVerifiedAccount`, `requireStepUp`, `requireSteward`
   (role **and** active MFA).
-  A freshly **email-registered** account is `active` but unverified, so
-  `requireVerifiedAccount` surfaces (e.g. `GET /v1/privacy/settings`) answer 403
-  until the email is confirmed. For local development a dev-only shortcut,
-  `POST /v1/auth/dev/verify`, flips the signed-in account to verified without the
-  OTP so the verified-only capabilities are testable; it is **fail-closed** — an
+  An account whose only sign-in method is an email it never confirmed is `active`
+  but unverified, so `requireVerifiedAccount` surfaces (e.g.
+  `GET /v1/privacy/settings`) answer 403 until it is. Registration no longer makes
+  such accounts: an email account exists only once its code is entered.
+- **Email registration** is two requests. `POST /v1/auth/register` creates nothing
+  and claims nothing; it stores the pending sign-up under an attempt cookie and
+  mails a code. `POST /v1/auth/register/verify` redeems the code in the same
+  browser, creates the account verified, and signs it in. If the address already
+  has an account, its owner is mailed a notice and the code goes to nobody, and the
+  caller sees the same bytes at every step (`identity-routes.test.ts`). Sign-in and
+  adding an email hold to the same rule: an unknown address runs into the same
+  lockout as a known one, and a taken address is staged like a free one.
+  For local development, `POST /v1/auth/dev/verify` finishes the browser's pending
+  sign-up without its code; it is **fail-closed** — an
   allowlist that answers only when `NODE_ENV` is `development`/`test` and 404s on
   any other value (production, a staging/preview env, or unset) — and the calling
   control is gated to `import.meta.env.DEV`.
-- `/v1/auth/*`: status, registration (needs the 18+ declaration), email-OTP start/verify,
+- `/v1/auth/*`: status, registration (needs the 18+ declaration) and its verify step, email-OTP start/verify,
   WebAuthn register/authenticate, wallet nonce/verify, session list/revoke,
   security-activity.
 - `/v1/privacy/*`: settings get/patch (audited, propagated

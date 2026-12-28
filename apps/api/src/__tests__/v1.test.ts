@@ -145,6 +145,10 @@ describe('v1 read models', () => {
     expect(res.status).toBe(200);
     const body = signalLedgerResponseSchema.parse(await res.json());
     expect(body).toEqual({ items: [], nextCursor: null });
+    const malformed = await app().request(
+      new Request('http://local/v1/signal-ledger?cursor=garbage', { headers: { cookie } }),
+    );
+    expect(malformed.status).toBe(400);
   });
 
   it('returns 404 for a valid-but-unknown story id', async () => {

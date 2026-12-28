@@ -71,6 +71,7 @@ import type {
   ProposalVoteStore,
 } from '../knomosis/stores.js';
 import { mapBounded } from '../lib/concurrency.js';
+import { parseKeysetPosition } from '../lib/keyset-cursor.js';
 import { zValidator } from '../lib/validate.js';
 import {
   type AuthEnv,
@@ -94,16 +95,8 @@ const notFound = { error: { code: 'not_found', message: 'Resource not found' } }
  *  null ⇒ malformed (the handler answers 400 rather than silently paging from
  *  the top, which would loop a client) (WS-L.4.1f). */
 function parseAuditCursor(raw: string): AuditLogCursor | null {
-  const sep = raw.indexOf('|');
-  if (sep <= 0) return null;
-  const createdAt = raw.slice(0, sep);
-  const entryId = raw.slice(sep + 1);
-  const shape = z.object({
-    createdAt: z.string().datetime(),
-    entryId: z.string().uuid(),
-  });
-  const parsed = shape.safeParse({ createdAt, entryId });
-  return parsed.success ? parsed.data : null;
+  const at = parseKeysetPosition(raw);
+  return at === null ? null : { createdAt: at.time, entryId: at.id };
 }
 
 function readinessDeps(services: KnomosisServices): ReadinessDeps | null {

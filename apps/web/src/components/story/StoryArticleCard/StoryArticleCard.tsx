@@ -2,15 +2,15 @@
 //
 // The story detail page's ARTICLE CARD (WS-C.1.1b): the headline, the story's
 // own posture notice, its media, and its summary as ONE tactile surface — and,
-// when the story is a link, that whole surface is the affordance that opens the
-// source in the in-app reader.  It replaces a stack of loose page sections
+// when the story is a link, that whole surface is the link to the publisher's page,
+// opened in a new tab after the same unsafe-link check as every other outside link.  It replaces a stack of loose page sections
 // followed by a wide "Read source" button: the reader now presses the thing
 // they are reading, and the button row below the card is icon-only.
 //
 // WHY A STRETCHED OVERLAY, not an <article onClick> or a wrapping <button>:
-//   1. A real, focusable control — the card is operable by keyboard and carries
-//      one concise accessible name ("Read the source for <title>"), instead of
-//      a div with a click handler (WCAG 2.1.1 / 4.1.2).
+//   1. A real, focusable link — the card is operable by keyboard and carries one
+//      concise accessible name ("Read the source for <title>"), instead of a
+//      div with a click handler (WCAG 2.1.1 / 4.1.2).
 //   2. Nothing interactive is ever NESTED inside it. A native post's
 //      `<video controls>` (or any future in-card control) would be invalid and
 //      unusable inside a <button>; here the media sits in its own stacking
@@ -28,6 +28,7 @@ import { useT } from '../../../i18n/index.js';
 import { cn } from '../../../lib/cn.js';
 import { formatSourceUrl } from '../../../lib/format-source-url.js';
 import { raisedInteractive, raisedSurface } from '../../../lib/surfaces.js';
+import { SafeExternalLink } from '../../ugc/SafeExternalLink.js';
 import { Icon } from '../../ui/Icon/index.js';
 import { PageTitle } from '../../ui/PageHeader/index.js';
 import { StoryMedia } from '../StoryMedia/index.js';
@@ -46,8 +47,7 @@ export interface StoryArticleCardProps {
   media?: StoryMediaData | undefined;
   /** A non-interactive notice pinned under the headline (the dispute banner). */
   notice?: React.ReactNode;
-  /** Opens the in-app reader. Required to make the card pressable; called only
-   *  when `url` is set (the caller also records the §5.3 source-open signal). */
+  /** Called when the source has opened (the caller records the §5.3 signal). */
   onOpenSource?: (() => void) | undefined;
 }
 
@@ -76,7 +76,7 @@ export function StoryArticleCard({
   onOpenSource,
 }: StoryArticleCardProps): React.ReactElement {
   const t = useT();
-  const pressable = url !== undefined && url.length > 0 && onOpenSource !== undefined;
+  const pressable = url !== undefined && url.length > 0;
   const link = url !== undefined && url.length > 0 ? formatSourceUrl(url) : null;
   const publisher = publisherLabel(source, link);
 
@@ -133,10 +133,10 @@ export function StoryArticleCard({
           before the control that acts on it. Absolutely positioned, so it still
           covers the whole card visually. */}
       {pressable ? (
-        <button
-          type="button"
-          onClick={onOpenSource}
-          aria-label={t('story.readSourceFor', 'Read the source for {title}', { title })}
+        <SafeExternalLink
+          href={url}
+          label={t('story.readSourceFor', 'Read the source for {title}', { title })}
+          onOpen={onOpenSource}
           className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         />
       ) : null}

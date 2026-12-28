@@ -38,6 +38,7 @@ import {
   buildAttemptCookie,
   clearAttemptCookie,
   contractVerifierFor,
+  deliverMail,
   err,
   readAttempt,
 } from './auth-support.js';
@@ -347,7 +348,9 @@ export function createCredentialRoutes(resolve: () => IdentityServices) {
           return c.json(err('cooldown', 'Please wait before requesting another code.'), 429);
         }
         const { code } = await startEmailStepUp(services.otp, auth.userId, user.email);
-        await services.mailer.sendCode(user.email, code, 'verify');
+        // Detached like every other send: a provider fault must not 500 a request
+        // whose cooldown is already armed.
+        deliverMail(services.mailer.sendCode(user.email, code, 'verify'), 'step_up');
         return c.json({ status: 'sent' as const });
       })
 

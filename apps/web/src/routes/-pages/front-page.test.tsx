@@ -6,6 +6,7 @@
 import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../../components/ui/Toast/index.js';
 import { FrontPage } from './front-page.js';
 
 const search = vi.hoisted(() => vi.fn<() => Record<string, unknown>>(() => ({})));
@@ -24,6 +25,8 @@ vi.mock('@tanstack/react-router', () => ({
 const feed = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/queries.js', () => ({
   useFeedQuery: () => feed(),
+  useSavedStoriesQuery: () => ({ data: [] }),
+  useToggleSavedStoryMutation: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateDurablePrivacyMutation: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -88,7 +91,7 @@ afterEach(() => vi.clearAllMocks());
 describe('FrontPage banner (WS-F.3.1b search affordance)', () => {
   it('replaces the visible title with the circular search button, keeping an sr-only <h1>', async () => {
     feed.mockReturnValue(infiniteFeed());
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     // The heading survives screen-reader-only (WS-B.1.6 route focus target)…
     const heading = screen.getByRole('heading', { level: 1, name: 'Front Page' });
     expect(heading.className.split(/\s+/)).toContain('sr-only');
@@ -104,7 +107,7 @@ describe('FrontPage banner (WS-F.3.1b search affordance)', () => {
 describe('FrontPage pagination (WS-B.2.8b explicit continuation)', () => {
   it('renders the flattened feed items', () => {
     feed.mockReturnValue(infiniteFeed());
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     expect(screen.getByText('Story a')).toBeInTheDocument();
     expect(screen.getByText('Story b')).toBeInTheDocument();
   });
@@ -113,7 +116,7 @@ describe('FrontPage pagination (WS-B.2.8b explicit continuation)', () => {
     const fetchNextPage = vi.fn();
     feed.mockReturnValue(infiniteFeed({ fetchNextPage }));
     const { default: userEvent } = await import('@testing-library/user-event');
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     const button = screen.getByRole('button', { name: /show lower-confidence stories/i });
     expect(button).toBeInTheDocument();
     await userEvent.setup().click(button);
@@ -127,7 +130,7 @@ describe('FrontPage pagination (WS-B.2.8b explicit continuation)', () => {
         hasNextPage: false,
       }),
     );
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     expect(
       screen.queryByRole('button', { name: /show lower-confidence stories/i }),
     ).not.toBeInTheDocument();
@@ -137,7 +140,7 @@ describe('FrontPage pagination (WS-B.2.8b explicit continuation)', () => {
     const fetchNextPage = vi.fn();
     feed.mockReturnValue(infiniteFeed({ fetchNextPage, isFetchingNextPage: true }));
     const { default: userEvent } = await import('@testing-library/user-event');
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     await userEvent.setup().click(screen.getByRole('button', { name: /loading/i }));
     expect(fetchNextPage).not.toHaveBeenCalled();
   });
@@ -148,7 +151,7 @@ describe('FrontPage PHI dampening honors the reader-chosen mode (H2)', () => {
     search.mockReturnValue({}); // ⇒ savedMode 'best'
     dampenFeed.mockImplementationOnce((items: unknown[]) => items.slice(0, 1));
     feed.mockReturnValue(infiniteFeed());
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     expect(dampenFeed).toHaveBeenCalledTimes(1);
     // The mocked dampenFeed drops the second item ⇒ 'b' is thinned out.
     expect(screen.getByText('Story a')).toBeInTheDocument();
@@ -158,7 +161,7 @@ describe('FrontPage PHI dampening honors the reader-chosen mode (H2)', () => {
   it('does NOT dampen in the `new` mode (a complete server timeline)', () => {
     search.mockReturnValue({ mode: 'new' });
     feed.mockReturnValue(infiniteFeed());
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     expect(dampenFeed).not.toHaveBeenCalled();
     // Both items survive — nothing is dropped from the cursor chain locally.
     expect(screen.getByText('Story a')).toBeInTheDocument();
@@ -168,7 +171,7 @@ describe('FrontPage PHI dampening honors the reader-chosen mode (H2)', () => {
   it('does NOT dampen in an explicit metric sort (`rising` — a complete ordering)', () => {
     search.mockReturnValue({ mode: 'rising' });
     feed.mockReturnValue(infiniteFeed());
-    render(<FrontPage />);
+    render(<FrontPage />, { wrapper: ToastProvider });
     expect(dampenFeed).not.toHaveBeenCalled();
     expect(screen.getByText('Story a')).toBeInTheDocument();
     expect(screen.getByText('Story b')).toBeInTheDocument();

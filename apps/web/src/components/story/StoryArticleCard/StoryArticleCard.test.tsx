@@ -2,10 +2,10 @@
 //
 // The story page's article card: headline + notice + media + summary as one
 // surface, and — for a LINK story — one stretched control that opens the
-// in-app reader. A native post renders the same card with nothing pressable.
-import { render, screen } from '@testing-library/react';
+// source in a new tab. A native post renders the same card with nothing pressable.
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkA11y } from '../../../test/axe.js';
 import { StoryArticleCard } from './StoryArticleCard.js';
 
@@ -14,6 +14,13 @@ const base = {
   bodySummary: 'The board released raw and processed results alongside the methodology.',
   source: 'Public Records Office',
 };
+
+beforeEach(() => {
+  vi.stubGlobal('open', vi.fn().mockReturnValue({ opener: 'parent' }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('StoryArticleCard', () => {
   it('renders the headline as the page <h1>, with the summary and the source', () => {
@@ -33,9 +40,11 @@ describe('StoryArticleCard', () => {
       />,
     );
     // ONE control — the card itself — named for what it does, not "click here".
-    const card = screen.getByRole('button', { name: `Read the source for ${base.title}` });
+    const card = screen.getByRole('link', { name: `Read the source for ${base.title}` });
+    expect(card).toHaveAttribute('href', 'https://example.org/water/testing-dataset');
     await userEvent.click(card);
-    expect(onOpenSource).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onOpenSource).toHaveBeenCalledTimes(1));
+    expect(window.open).toHaveBeenCalledWith('https://example.org/water/testing-dataset', '_blank');
     // …and the card SAYS where it goes rather than leaving the reader to guess
     // that the surface is pressable. Asserted as a plain substring of the
     // card's text: a URL-shaped regex here reads to a scanner (correctly, in
@@ -48,9 +57,20 @@ describe('StoryArticleCard', () => {
     const onOpenSource = vi.fn();
     render(<StoryArticleCard {...base} url="https://example.org/x" onOpenSource={onOpenSource} />);
     await userEvent.tab();
-    expect(screen.getByRole('button', { name: /^Read the source for/ })).toHaveFocus();
+    expect(screen.getByRole('link', { name: /^Read the source for/ })).toHaveFocus();
     await userEvent.keyboard('{Enter}');
-    expect(onOpenSource).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onOpenSource).toHaveBeenCalledTimes(1));
+  });
+
+  it('warns first, and does not count an open, when the address looks like a wallet drainer', async () => {
+    const onOpenSource = vi.fn();
+    render(
+      <StoryArticleCard {...base} url="https://metamask-claim.xyz/x" onOpenSource={onOpenSource} />,
+    );
+    await userEvent.click(screen.getByRole('link', { name: /^Read the source for/ }));
+    expect(await screen.findByRole('button', { name: /continue to site/i })).toBeInTheDocument();
+    expect(window.open).not.toHaveBeenCalled();
+    expect(onOpenSource).not.toHaveBeenCalled();
   });
 
   it('a NATIVE post is not pressable — nothing pretends to open', () => {

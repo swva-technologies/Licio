@@ -20,7 +20,7 @@ The stack is fixed by Section 6.12 and chosen so the secure path is the default 
 | App shell (routing, nav, feature-flag bootstrap, install prompt) | WS-C.1.1a, WS-C.1.3c, WS-C.2.1b |
 | Service worker (caching, background sync, push, update lifecycle) | WS-C.2.1a-d, WS-C.2.3, WS-C.2.4* |
 | Feed engine (local caching, pagination, dedup, scroll restoration) | WS-C.1.2, WS-C.1.1c |
-| Reader (sandboxed source reader) | WS-B.2.7 (UI) + WS-C.1.1b (route) |
+| Source opening (new tab, link-safety check) | WS-B.2.7 (withdrawn reader) + WS-C.1.1b (route) |
 | Thread viewer (branch nav, lazy loading, semantic anchors) | WS-B.2.12 (UI) + WS-C.1.1b (route) |
 | Composer (structured entry, drafts, citations, attachments) | WS-B.2.10/2.11 (UI) + WS-C.2.3 (draft queue) |
 | Signal processor (on-device attention extraction and caps) | WS-C.4.1*-WS-C.4.4 |
@@ -1112,7 +1112,7 @@ Ensure the signal processing pipeline meets privacy requirements:
 **ID:** WS-C.4.2
 **Ref:** Sections 5.3, 6.8
 
-Capture source-open events (user opens the original article, document, dataset, or evidence via the in-app reader or external link) and context-open events (user opens a context card). Each event type is counted once per meaningful session per item to prevent gaming through repeated open/close cycles. A "meaningful session" is defined as an open that persists for at least a configurable minimum duration (e.g., 3 seconds for source, 2 seconds for context).
+Capture source-open events (user opens the original article, document, dataset, or evidence on the publisher's site) and context-open events (user opens a context card). Each event type is counted once per meaningful session per item to prevent gaming through repeated open/close cycles. A "meaningful session" is defined as an open that persists for at least a configurable minimum duration (e.g., 3 seconds for source, 2 seconds for context).
 
 **Acceptance criteria:**
 - Source opens are captured with item and source identifiers.
@@ -1127,11 +1127,11 @@ Capture source-open events (user opens the original article, document, dataset, 
 - Duration test: open a source for 1 second, verify it is not counted.
 - Aggregate test: verify source/context open data appears in the attention aggregate.
 
-**Dependencies:** WS-C.4.1a, WS-B.2.7 (in-app reader open/close signal).
+**Dependencies:** WS-C.4.1a, WS-C.1.1b (the open, and the return to the tab).
 
 **Observability:** Only the deduped boolean/count reaches the aggregate; assert that open/close churn does not produce a stream of independent uploads.
 
-**Edge cases:** An external-link open (not the in-app reader) is still counted once per meaningful session but carries no off-app browsing history (Section 19.2 "no full browsing history outside the app"); rapid open/close below threshold counts as zero.
+**Edge cases:** A source opens in another tab, so the visit ends when the reader returns to Licio's; it is counted once per meaningful session and carries no off-app browsing history (Section 19.2 "no full browsing history outside the app"); rapid open/close below threshold counts as zero.
 
 **Accessibility/privacy notes:** Source opens upload only item/source IDs, never the user's broader browsing history (Section 19.2). Gating by meaningful-session duration is anti-gaming and reduces noise.
 

@@ -2,7 +2,7 @@
 //
 // Production Redis adapters for the event pipeline (WS-E.1.3b/c, WS-E.3.2),
 // mirroring identity/redis-stores.ts. Every key is namespaced and TTL'd:
-//   evnonce:* — single-use replay nonces (SET NX PX; WS-E.1.3b);
+//   evnonce:* — single-use replay nonces (claimed by script; WS-E.1.3b);
 //   evrate:*  — sliding-window rate-limit ZSETs (WS-E.1.3c);
 //   rt:*      — real-time per-item counters + native HyperLogLog (WS-E.3.2).
 // Real-time keys expire after REALTIME_TTL_MS, so Redis can never become a
@@ -36,10 +36,23 @@ export class RedisReplayNonceStore implements ReplayNonceStore {
     this.#prefix = prefix;
   }
 
-  async putIfAbsent(key: string, ttlMs: number): Promise<boolean> {
-    // SET NX PX is atomic: exactly one caller ever wins a given nonce.
-    const result = await this.#redis.set(`${this.#prefix}${key}`, '1', 'PX', ttlMs, 'NX');
-    return result === 'OK';
+  async claim(key: string, holder: string, ttlMs: number): Promise<boolean> {
+    // One script, so exactly one holder ever wins a given nonce.
+    const claimed = await this.#redis.eval(
+      `local held = redis.call('GET', KEYS[1])
+       if held and held ~= ARGV[1] then return 0 end
+       redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+       return 1`,
+      1,
+      `${this.#prefix}${key}`,
+      `held:${holder}`,
+      ttlMs,
+    );
+    return claimed === 1;
+  }
+
+  async spend(key: string, ttlMs: number): Promise<void> {
+    await this.#redis.set(`${this.#prefix}${key}`, 'spent', 'PX', ttlMs);
   }
 
   async clear(): Promise<void> {

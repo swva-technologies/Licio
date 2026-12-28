@@ -7,11 +7,12 @@
 // caching can only ever HELP — the network result is returned regardless. The
 // orchestration that prefers network then falls back to cache lives in the query
 // layer (lib/queries.ts); this module is the pure cache mapping.
-import type {
-  SignalLedgerEntry,
-  StoryCommentsResponse,
-  StoryDetail,
-  ThreadDetail,
+import {
+  type SignalLedgerEntry,
+  type StoryCommentsResponse,
+  type StoryDetail,
+  storyDetailSchema,
+  type ThreadDetail,
 } from '@licio/shared';
 import type {
   SavedStoryRecord,
@@ -284,21 +285,84 @@ export async function expireOldSnapshots(now: number = Date.now()): Promise<void
 
 // --- Saved stories (explicit save for offline reading) --------------------
 
-/** Save a story for offline reading (idempotent; re-saving refreshes savedAt). */
-export async function saveStory(story: StoryDetail): Promise<void> {
-  await bestEffort(() =>
-    savedStories.put({
-      schemaVersion: RECORD_SCHEMA_VERSION,
-      storyId: story.story_id,
-      title: story.title,
-      source: story.source,
-      url: story.url ?? null,
-      // Persist the real room so the savedStories `roomId` index is populated
-      // (it was hardcoded null, leaving the index permanently empty).
-      roomId: story.room_id ?? null,
-      savedAt: Date.now(),
-    }),
-  );
+/** Whether everyone may read the story, and not only the members of its room. */
+function isPublicStory(story: StoryDetail): boolean {
+  return story.visibility !== 'room_only' && story.room_visibility !== 'private';
+}
+
+async function putSavedStory(
+  story: StoryDetail,
+  savedAt: number,
+  readerId: string | null,
+): Promise<void> {
+  // Whose story it is belongs to the session, not to the copy.
+  const { is_owner: _isOwner, ...detail } = story;
+  await savedStories.put({
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    storyId: story.story_id,
+    title: story.title,
+    source: story.source,
+    url: story.url ?? null,
+    // Persist the real room so the savedStories `roomId` index is populated
+    // (it was hardcoded null, leaving the index permanently empty).
+    roomId: story.room_id ?? null,
+    savedAt,
+    detail,
+    savedBy: readerId,
+  });
+}
+
+/**
+ * Save a story for offline reading (idempotent; re-saving refreshes savedAt).
+ * `readerId` is the signed-in account that the server gave the story to.
+ */
+export async function saveStory(story: StoryDetail, readerId: string | null): Promise<void> {
+  await bestEffort(() => putSavedStory(story, Date.now(), readerId));
+}
+
+/** Bring a saved story's copy up to date. A story that is not saved stays unsaved. */
+export async function refreshSavedStory(
+  story: StoryDetail,
+  readerId: string | null,
+): Promise<void> {
+  await bestEffort(async () => {
+    const saved = await savedStories.get(story.story_id);
+    if (saved !== undefined) await putSavedStory(story, saved.savedAt, readerId);
+  });
+}
+
+/**
+ * The saved copy of a story, or null when there is none this version can read.
+ * A copy that only a room's members may read opens for the account it was made
+ * for and nobody else: a browser can change hands without a sign-out.
+ */
+export async function readSavedStory(
+  storyId: string,
+  readerId: string | null,
+): Promise<StoryDetail | null> {
+  try {
+    const saved = await savedStories.get(storyId);
+    const story = storyDetailSchema.safeParse(saved?.detail).data;
+    if (story === undefined) return null;
+    const own = readerId !== null && saved?.savedBy === readerId;
+    return own || isPublicStory(story) ? story : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Drop the copies of stories that only a room's members may read, keeping the
+ * bookmarks. For sign-out: the next person at a shared browser is not a member.
+ */
+export async function forgetRestrictedCopies(): Promise<void> {
+  await bestEffort(async () => {
+    for (const { detail, ...bookmark } of await savedStories.getAll()) {
+      const story = storyDetailSchema.safeParse(detail).data;
+      const open = story !== undefined && isPublicStory(story);
+      if (detail !== undefined && !open) await savedStories.put(bookmark);
+    }
+  });
 }
 
 /** Remove a saved story. */

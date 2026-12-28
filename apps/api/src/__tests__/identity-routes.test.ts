@@ -2,9 +2,10 @@
 import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { privateKeyToAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { SoftwareAuthenticator } from '../identity/__tests__/software-authenticator.js';
+import { InMemoryEphemeralStore } from '../identity/ephemeral-store.js';
 import {
   createInMemoryIdentityServices,
   type IdentityConfig,
@@ -13,6 +14,8 @@ import {
   setIdentityServices,
 } from '../identity/services.js';
 import { createRegistrationOptions, verifyRegistration } from '../identity/webauthn.js';
+import { accountRefForEmail } from '../routes/auth-support.js';
+import { cookieOf, redeemEmailSignup, requestEmailSignup } from './email-signup-helpers.js';
 import { signupCaptcha } from './pow-test-helpers.js';
 
 const CONFIG: IdentityConfig = {
@@ -102,46 +105,129 @@ describe('POST /v1/auth/register (18+ declaration)', () => {
     expect(await services.store.getUserByHandle('undeclared')).toBeNull();
   });
 
-  it('creates a declared account and emails a verification code', async () => {
+  it('creates the account, verified and signed in, only when the emailed code is entered', async () => {
     const app = createApp();
-    const res = await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({
-        handle: 'adult1',
-        display_name: 'Adult',
-        email: 'adult@example.com',
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
+    const mailer = services.mailer as RecordingMailer;
+    const accepted = await requestEmailSignup(app, {
+      email: 'adult@example.com',
+      handle: 'adult1',
     });
-    expect(res.status).toBe(200);
-    // The answer is the same whether or not the email had an account.
-    expect(await readJson(res)).toEqual({ status: 'accepted' });
-    expect(await services.store.getUserByHandle('adult1')).not.toBeNull();
-    expect((services.mailer as RecordingMailer).codes.some((c) => c.kind === 'verify')).toBe(true);
+    expect(accepted.status).toBe(200);
+    expect(await services.store.getUserByHandle('adult1')).toBeNull();
+
+    const wrong = await redeemEmailSignup(app, accepted, 'AAAAAAAA');
+    expect(wrong.status).toBe(400);
+    const code = mailer.codes.at(-1)?.code as string;
+    const elsewhere = await app.request('/v1/auth/register/verify', {
+      method: 'POST',
+      headers: jsonHeaders(), // the right code, in another browser
+      body: JSON.stringify({ code }),
+    });
+    expect(elsewhere.status).toBe(400);
+
+    const redeemed = await redeemEmailSignup(app, accepted, code);
+    expect(redeemed.status).toBe(200);
+    const user = await services.store.getUserByHandle('adult1');
+    expect(user?.email).toBe('adult@example.com');
+    expect((await services.store.getAuth(user?.userId as string))?.emailVerified).toBe(true);
+    const sid = cookieOf(redeemed, '__Host-sid');
+    expect((await app.request('/v1/privacy/settings', { headers: { cookie: sid } })).status).toBe(
+      200,
+    );
+    // Single use.
+    expect((await redeemEmailSignup(app, accepted, code)).status).toBe(400);
   });
 
-  it('returns a generic response on a duplicate email and notifies the owner (anti-enumeration)', async () => {
-    await seedVerifiedUser({ email: 'dup@example.com', handle: 'owner' });
+  it('leaves no account behind when the audit row cannot be written', async () => {
     const app = createApp();
-    const res = await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({
-        handle: 'attacker',
-        display_name: 'X',
-        email: 'dup@example.com',
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
-    });
-    expect(res.status).toBe(200);
-    expect(await readJson(res)).toEqual({ status: 'accepted' }); // identical to the success shape
-    expect(await services.store.getUserByHandle('attacker')).toBeNull(); // no second account
-    expect(
-      (services.mailer as RecordingMailer).notices.some((n) => n.kind === 'duplicate_registration'),
-    ).toBe(true);
+    const mailer = services.mailer as RecordingMailer;
+    const accepted = await requestEmailSignup(app, { email: 'torn@example.com', handle: 'torn' });
+    services.audit.append = async () => {
+      throw new Error('audit store down');
+    };
+    const res = await redeemEmailSignup(app, accepted, mailer.codes.at(-1)?.code as string);
+    expect(res.status).toBe(500);
+    expect(await services.store.getUserByHandle('torn')).toBeNull();
+  });
+
+  it.each([
+    ['handle_taken', { handle: 'raced', email: 'other@example.com' }],
+    ['email_taken', { handle: 'other', email: 'raced@example.com' }],
+  ])('answers %s when the name went to someone else in the meantime', async (code, winner) => {
+    const app = createApp();
+    const mailer = services.mailer as RecordingMailer;
+    const accepted = await requestEmailSignup(app, { email: 'raced@example.com', handle: 'raced' });
+    const emailed = mailer.codes.at(-1)?.code as string;
+    await seedVerifiedUser(winner);
+    const res = await redeemEmailSignup(app, accepted, emailed);
+    expect(res.status).toBe(409);
+    expect((await readJson<{ error: { code: string } }>(res)).error.code).toBe(code);
+  });
+});
+
+describe('registration does not say whether an email has an account (JUL-068)', () => {
+  const KNOWN = 'dup@example.com';
+  const UNKNOWN = 'new@example.com';
+
+  /** Everything the caller can see, with the random ids (attempt, request) blanked. */
+  async function observable(res: Response): Promise<string> {
+    const headers = [...res.headers].map(([name, value]) => `${name}: ${value}`);
+    return [res.status, ...headers, await res.text()]
+      .join('\n')
+      .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<id>');
+  }
+
+  it('gives the same bytes at every step for a known and an unknown address', async () => {
+    await seedVerifiedUser({ email: KNOWN, handle: 'owner' });
+    const app = createApp();
+    const transcript = async (email: string, handle: string) => {
+      const accepted = await requestEmailSignup(app, { email, handle });
+      const steps = [await observable(accepted.clone())];
+      // Straight away again: the cooldown must not differ either.
+      steps.push(await observable(await requestEmailSignup(app, { email, handle })));
+      // One more wrong code than the attempt cap.
+      for (let i = 0; i < 6; i += 1) {
+        steps.push(await observable(await redeemEmailSignup(app, accepted, 'AAAAAAAA')));
+      }
+      // Asking again must not find the handle claimed by the first request.
+      const other = await requestEmailSignup(app, { email: `x-${email}`, handle });
+      steps.push(await observable(other));
+      return steps;
+    };
+    const known = await transcript(KNOWN, 'probe_one');
+    expect(known).toEqual(await transcript(UNKNOWN, 'probe_two'));
+    expect(known[0]).toContain('__Host-emsignup=<id>');
+    expect(known[0]).not.toContain('__Host-sid');
+    expect(known[1]).toContain('cooldown');
+  });
+
+  it('writes the same records for both, and mails the owner instead of a code', async () => {
+    await seedVerifiedUser({ email: KNOWN, handle: 'owner' });
+    const app = createApp();
+    const writes: string[][] = [];
+    for (const [email, handle] of [
+      [KNOWN, 'probe_one'],
+      [UNKNOWN, 'probe_two'],
+    ] as const) {
+      const keys: string[] = [];
+      for (const store of [services.challenges, services.otp]) {
+        const set = InMemoryEphemeralStore.prototype.set.bind(store);
+        store.set = async (key, value, ttl) => {
+          keys.push(key.replace(/:.*/, ''));
+          return set(key, value, ttl);
+        };
+      }
+      await requestEmailSignup(app, { email, handle });
+      writes.push(keys);
+    }
+    expect(writes[0]).toEqual(writes[1]);
+    const mailer = services.mailer as RecordingMailer;
+    await vi.waitFor(() =>
+      expect(mailer.notices.map((n) => [n.to, n.kind])).toEqual([
+        [KNOWN, 'duplicate_registration'],
+      ]),
+    );
+    expect(mailer.codes.map((sent) => sent.to)).toEqual([UNKNOWN]);
   });
 });
 
@@ -196,6 +282,38 @@ describe('email-OTP login', () => {
       body: JSON.stringify({ code }),
     });
     expect(verify.status).toBe(400);
+  });
+});
+
+describe('sign-in does not say whether an email has an account', () => {
+  it('locks out wrong codes for an unknown address exactly as for a known one', async () => {
+    await seedVerifiedUser({ email: 'known@example.com', handle: 'knownuser' });
+    const app = createApp();
+    const probe = async (email: string) => {
+      const statuses: number[] = [];
+      for (let round = 0; round < 3; round += 1) {
+        const start = await app.request('/v1/auth/email/start', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ email }),
+        });
+        const attempt = extractCookie(start, '__Host-otp') as string;
+        for (let guess = 0; guess < 5; guess += 1) {
+          const res = await app.request('/v1/auth/email/verify-login', {
+            method: 'POST',
+            headers: jsonHeaders(attempt),
+            body: JSON.stringify({ code: 'AAAAAAAA' }),
+          });
+          statuses.push(res.status);
+        }
+        // Past the mailbox cooldown, inside the lockout.
+        await services.otp.delete(`emailresend:login:${accountRefForEmail(services, email)}`);
+      }
+      return statuses;
+    };
+    const known = await probe('known@example.com');
+    expect(known).toContain(429);
+    expect(await probe('unknown@example.com')).toEqual(known);
   });
 });
 

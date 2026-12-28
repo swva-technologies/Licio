@@ -11,16 +11,19 @@ import { savedStories, signalLedger } from '../offline/store.js';
 // Simulate offline for the network reads under test; the offline read-through
 // should serve the IndexedDB snapshot instead of surfacing the error.
 const emitContentSaved = vi.hoisted(() => vi.fn());
+const fetchStory = vi.hoisted(() => vi.fn());
 vi.mock('./api.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api.js')>();
   return {
     ...actual,
     fetchSignalLedger: vi.fn().mockRejectedValue(new Error('offline')),
+    fetchStory,
   };
 });
 vi.mock('./attention-egress.js', () => ({ emitContentSaved, uploadAttentionAggregates: vi.fn() }));
 
 const queries = await import('./queries.js');
+const { ApiClientError } = await import('./api.js');
 const { useAuthStore } = await import('../stores/auth.js');
 const { getSignalProcessor } = await import('../signals/runtime.js');
 
@@ -43,6 +46,8 @@ const ENTRY: SignalLedgerEntry = {
   return_visit_count_bucket: 'none',
   cap_reached: false,
 };
+
+const READER = 'reader-a';
 
 const SAVED_STORY = {
   story_id: '11111111-1111-4111-8111-111111111111',
@@ -89,10 +94,64 @@ describe('offline read-through hooks', () => {
   });
 
   it('useSavedStoriesQuery lists stories saved for offline reading', async () => {
-    await saveStory(SAVED_STORY);
+    await saveStory(SAVED_STORY, READER);
     const { result } = renderHook(() => queries.useSavedStoriesQuery(), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.[0]?.storyId).toBe(SAVED_STORY.story_id);
+  });
+
+  it('a story saved by its id alone opens with no network', async () => {
+    fetchStory.mockResolvedValueOnce(SAVED_STORY);
+    const save = renderHook(() => queries.useToggleSavedStoryMutation(), { wrapper: wrapper() });
+    save.result.current.mutate({ action: 'save', storyId: SAVED_STORY.story_id });
+    await waitFor(() => expect(save.result.current.isSuccess).toBe(true));
+
+    fetchStory.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() => queries.useStoryQuery(SAVED_STORY.story_id), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.data).toEqual(SAVED_STORY));
+  });
+
+  it('a private copy does not open for the next account on the browser', async () => {
+    const signIn = (id: string) =>
+      useAuthStore.setState({
+        status: 'authenticated',
+        user: { id, account_state: 'active' } as never,
+      });
+    const story = { ...SAVED_STORY, visibility: 'room_only' as const };
+    signIn('reader-a');
+    const save = renderHook(() => queries.useToggleSavedStoryMutation(), { wrapper: wrapper() });
+    save.result.current.mutate({ action: 'save', storyId: story.story_id, story });
+    await waitFor(() => expect(save.result.current.isSuccess).toBe(true));
+
+    fetchStory.mockRejectedValue(new TypeError('Failed to fetch'));
+    const open = () =>
+      renderHook(() => queries.useStoryQuery(story.story_id), { wrapper: wrapper() }).result;
+    const own = open();
+    await waitFor(() => expect(own.current.data).toEqual(story));
+    signIn('reader-b');
+    const other = open();
+    await waitFor(() => expect(other.current.isError).toBe(true));
+  });
+
+  it('is not saved when the story cannot be fetched', async () => {
+    fetchStory.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() => queries.useToggleSavedStoryMutation(), {
+      wrapper: wrapper(),
+    });
+    result.current.mutate({ action: 'save', storyId: SAVED_STORY.story_id });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(await savedStories.count()).toBe(0);
+  });
+
+  it('a refusal from the server stands, whatever was saved', async () => {
+    await saveStory(SAVED_STORY, READER);
+    fetchStory.mockRejectedValue(new ApiClientError('not_found', 'Story not found', 404));
+    const { result } = renderHook(() => queries.useStoryQuery(SAVED_STORY.story_id), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
   });
 
   it('emits the §5.3 content.saved signal on SAVE when authenticated, never on unsave', async () => {
@@ -105,7 +164,7 @@ describe('offline read-through hooks', () => {
     const { result } = renderHook(() => queries.useToggleSavedStoryMutation(), {
       wrapper: wrapper(),
     });
-    result.current.mutate({ action: 'save', story: SAVED_STORY });
+    result.current.mutate({ action: 'save', storyId: SAVED_STORY.story_id, story: SAVED_STORY });
     await waitFor(() =>
       // The reader's current collection privacy level is stamped on the save.
       expect(emitContentSaved).toHaveBeenCalledWith(SAVED_STORY.story_id, 'user-1', 'standard'),
@@ -123,7 +182,7 @@ describe('offline read-through hooks', () => {
     const { result } = renderHook(() => queries.useToggleSavedStoryMutation(), {
       wrapper: wrapper(),
     });
-    result.current.mutate({ action: 'save', story: SAVED_STORY });
+    result.current.mutate({ action: 'save', storyId: SAVED_STORY.story_id, story: SAVED_STORY });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(emitContentSaved).not.toHaveBeenCalled(); // private local save only
   });
@@ -141,7 +200,7 @@ describe('offline read-through hooks', () => {
     const { result } = renderHook(() => queries.useToggleSavedStoryMutation(), {
       wrapper: wrapper(),
     });
-    result.current.mutate({ action: 'save', story: SAVED_STORY });
+    result.current.mutate({ action: 'save', storyId: SAVED_STORY.story_id, story: SAVED_STORY });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(emitContentSaved).not.toHaveBeenCalled();
   });

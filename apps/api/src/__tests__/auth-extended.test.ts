@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { SoftwareAuthenticator } from '../identity/__tests__/software-authenticator.js';
 import { sha256Hex } from '../identity/crypto.js';
@@ -17,6 +17,7 @@ import {
 } from '../identity/services.js';
 import { createSession } from '../identity/sessions.js';
 import { accountRefForUser } from '../routes/auth-support.js';
+import { requestEmailSignup, signUpWithEmail } from './email-signup-helpers.js';
 import { signupCaptcha } from './pow-test-helpers.js';
 
 const CONFIG: IdentityConfig = {
@@ -165,40 +166,61 @@ describe('passkey-first signup', () => {
 });
 
 describe('email factor verify/resend gating', () => {
-  async function registerEmail(app: ReturnType<typeof createApp>, email: string, handle: string) {
-    const res = await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({
-        handle,
-        display_name: handle,
-        email,
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
-    });
-    return cookie(res, '__Host-sid');
+  const registerEmail = (app: ReturnType<typeof createApp>, email: string, handle: string) =>
+    signUpWithEmail(app, services.mailer as RecordingMailer, { email, handle });
+
+  /** An account whose email was never confirmed, as registration used to make. */
+  async function unconfirmedAccount(app: ReturnType<typeof createApp>, email: string) {
+    const sid = await registerEmail(app, email, 'unconfirmed');
+    const user = await services.store.getUserByEmail(email);
+    await services.store.setAuth(user?.userId as string, { emailVerified: false });
+    return sid;
   }
 
-  it('registers (reduced capability) then verify unlocks the privacy controls', async () => {
+  it('keeps an account with an unconfirmed email at reduced capability until it is verified', async () => {
     const app = createApp();
-    const sid = await registerEmail(app, 'reg@example.com', 'reguser');
-    // Reduced capability: privacy settings are blocked until the email is verified.
-    expect((await app.request('/v1/privacy/settings', { headers: { cookie: sid } })).status).toBe(
-      403,
-    );
-
-    const code = (services.mailer as RecordingMailer).codes.at(-1)?.code as string;
+    const sid = await unconfirmedAccount(app, 'reg@example.com');
+    const settings = (cookieHeader: string) =>
+      app.request('/v1/privacy/settings', { headers: { cookie: cookieHeader } });
+    expect((await settings(sid)).status).toBe(403);
+    await app.request('/v1/auth/email/resend', { method: 'POST', headers: headers(sid) });
     const verify = await app.request('/v1/auth/email/verify', {
       method: 'POST',
       headers: headers(sid),
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code: (services.mailer as RecordingMailer).codes.at(-1)?.code }),
     });
     expect(verify.status).toBe(200);
     // The session rotated; use the new cookie.
-    const sid2 = cookie(verify, '__Host-sid') || sid;
-    expect((await app.request('/v1/privacy/settings', { headers: { cookie: sid2 } })).status).toBe(
-      200,
+    expect((await settings(cookie(verify, '__Host-sid'))).status).toBe(200);
+  });
+
+  it('answers the same for a taken and a free address when changing an email', async () => {
+    const app = createApp();
+    await registerEmail(app, 'owner@example.com', 'owner');
+    const sid = await registerEmail(app, 'asker@example.com', 'asker');
+    const mailer = services.mailer as RecordingMailer;
+    const seen = async (email: string) => {
+      const add = await app.request('/v1/auth/email/add', {
+        method: 'POST',
+        headers: headers(sid),
+        body: JSON.stringify({ email }),
+      });
+      const credentials = await app.request('/v1/auth/credentials', { headers: { cookie: sid } });
+      const verify = await app.request('/v1/auth/email/verify', {
+        method: 'POST',
+        headers: headers(sid),
+        body: JSON.stringify({ code: 'AAAAAAAA' }),
+      });
+      return [add.status, await add.text(), await credentials.text(), verify.status];
+    };
+    const before = mailer.codes.length;
+    expect(await seen('owner@example.com')).toEqual(await seen('free@example.com'));
+    // The owner is told; the code goes only to the free address.
+    expect(mailer.codes.slice(before).map((sent) => sent.to)).toEqual(['free@example.com']);
+    await vi.waitFor(() =>
+      expect(mailer.notices.map((n) => [n.to, n.kind])).toEqual([
+        ['owner@example.com', 'duplicate_email_add'],
+      ]),
     );
   });
 
@@ -234,7 +256,7 @@ describe('email factor verify/resend gating', () => {
 
   it('enforces the 60-second resend cooldown', async () => {
     const app = createApp();
-    const sid = await registerEmail(app, 'res@example.com', 'resuser');
+    const sid = await unconfirmedAccount(app, 'res@example.com');
     expect(
       (await app.request('/v1/auth/email/resend', { method: 'POST', headers: headers(sid) }))
         .status,
@@ -540,20 +562,13 @@ describe('email issuance cooldown (anti-mail-bombing, §19.1-aligned)', () => {
       roles: ['user'],
     });
     const mailer = services.mailer as RecordingMailer;
+    const statuses: number[] = [];
     for (let i = 0; i < 4; i += 1) {
-      const res = await app.request('/v1/auth/register', {
-        method: 'POST',
-        headers: headers(),
-        body: JSON.stringify({
-          handle: `duptry${i}`,
-          display_name: 'Dup',
-          email: 'dup@example.com',
-          adult_declared: true,
-          captcha: await signupCaptcha(app),
-        }),
-      });
-      expect(res.status).toBe(200); // generic success — no enumeration
+      const res = await requestEmailSignup(app, { email: 'dup@example.com', handle: `duptry${i}` });
+      statuses.push(res.status);
     }
+    // The cooldown is the same for an address with no account.
+    expect(statuses).toEqual([200, 429, 429, 429]);
     expect(
       mailer.notices.filter(
         (n) => n.to === 'dup@example.com' && n.kind === 'duplicate_registration',
@@ -603,22 +618,14 @@ describe('step-up email send cooldown', () => {
 });
 
 describe('email account recovery + pending email change', () => {
-  it('recovers a stranded unverified signup via OTP login (verifying on success)', async () => {
+  it('verifies a still-unconfirmed email when its owner signs in with a code', async () => {
     const app = createApp();
-    // Register but NEVER verify, and discard the session (simulate a lost cookie).
-    await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({
-        handle: 'stranded',
-        display_name: 'S',
-        email: 'stranded@example.com',
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
+    await signUpWithEmail(app, services.mailer as RecordingMailer, {
+      email: 'stranded@example.com',
+      handle: 'stranded',
     });
     const userId = (await services.store.getUserByEmail('stranded@example.com'))?.userId as string;
-    expect((await services.store.getAuth(userId))?.emailVerified).toBe(false);
+    await services.store.setAuth(userId, { emailVerified: false });
 
     // email/start now sends a LOGIN code to the unverified-but-registered email.
     const start = await app.request('/v1/auth/email/start', {
@@ -644,30 +651,10 @@ describe('email account recovery + pending email change', () => {
 
   it('stages an email change as pending, keeping the current email verified until confirmed', async () => {
     const app = createApp();
-    const reg = await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({
-        handle: 'changer',
-        display_name: 'C',
-        email: 'old@example.com',
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
+    const sid = await signUpWithEmail(app, services.mailer as RecordingMailer, {
+      email: 'old@example.com',
+      handle: 'changer',
     });
-    let sid = cookie(reg, '__Host-sid');
-    const regCode = (services.mailer as RecordingMailer).codes
-      .filter((c) => c.kind === 'verify')
-      .at(-1)?.code as string;
-    sid =
-      cookie(
-        await app.request('/v1/auth/email/verify', {
-          method: 'POST',
-          headers: headers(sid),
-          body: JSON.stringify({ code: regCode }),
-        }),
-        '__Host-sid',
-      ) || sid;
     const userId = (await services.store.getUserByEmail('old@example.com'))?.userId as string;
     expect((await services.store.getAuth(userId))?.emailVerified).toBe(true);
 
@@ -698,30 +685,10 @@ describe('email account recovery + pending email change', () => {
 
   it('does not promote a pending email change with a code delivered to the OLD address (WS-D.1.4b)', async () => {
     const app = createApp();
-    const reg = await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({
-        handle: 'victim',
-        display_name: 'V',
-        email: 'a@example.com',
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
+    const sid = await signUpWithEmail(app, services.mailer as RecordingMailer, {
+      email: 'a@example.com',
+      handle: 'victim',
     });
-    let sid = cookie(reg, '__Host-sid');
-    const regCode = (services.mailer as RecordingMailer).codes
-      .filter((c) => c.to === 'a@example.com' && c.kind === 'verify')
-      .at(-1)?.code as string;
-    sid =
-      cookie(
-        await app.request('/v1/auth/email/verify', {
-          method: 'POST',
-          headers: headers(sid),
-          body: JSON.stringify({ code: regCode }),
-        }),
-        '__Host-sid',
-      ) || sid;
     const userId = (await services.store.getUserByEmail('a@example.com'))?.userId as string;
 
     // Stage a change to B (the fresh session satisfies step-up).
@@ -777,52 +744,50 @@ describe('mail delivery is best-effort, never a 500 on the response path', () =>
     return mailer;
   }
 
-  it('completes /v1/auth/register with a session when the verification mail throws', async () => {
-    services.mailer = failingMailer();
+  it('answers /v1/auth/register the same, for a known and an unknown address', async () => {
     const app = createApp();
-    const res = await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({
-        handle: 'sesdown',
-        display_name: 'S',
-        email: 'sesdown@example.com',
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
+    await signUpWithEmail(app, services.mailer as RecordingMailer, {
+      email: 'known@example.com',
+      handle: 'known',
     });
-    // The user row is committed BEFORE the send, so a throwing mailer must not
-    // turn the request into a 500 that strands a real account with no session:
-    // the user is signed in and can pull a fresh code from /email/resend.
-    expect(res.status).toBe(200);
-    expect(cookie(res, '__Host-sid').startsWith('__Host-sid=')).toBe(true);
-    const user = await services.store.getUserByHandle('sesdown');
-    expect(user).not.toBeNull();
-    expect(await services.sessions.listForUser(user?.userId as string)).toHaveLength(1);
+    await services.otp.clear(); // past the mailbox cooldown
+    services.mailer = failingMailer();
+    for (const email of ['known@example.com', 'sesdown@example.com']) {
+      expect((await requestEmailSignup(app, { email, handle: 'sesdown' })).status).toBe(200);
+    }
   });
 
-  it('answers /v1/auth/email/resend 200 when the mail throws', async () => {
-    const app = createApp();
-    const res = await app.request('/v1/auth/register', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({
-        handle: 'resenddown',
-        display_name: 'R',
+  it.each(['/v1/auth/email/resend', '/v1/auth/step-up/email/start'])(
+    'answers %s 200 when the mail throws',
+    async (path) => {
+      const app = createApp();
+      const sid = await signUpWithEmail(app, services.mailer as RecordingMailer, {
         email: 'resenddown@example.com',
-        adult_declared: true,
-        captcha: await signupCaptcha(app),
-      }),
+        handle: 'resenddown',
+      });
+      const user = await services.store.getUserByHandle('resenddown');
+      await services.store.setAuth(user?.userId as string, {
+        pendingEmail: 'next@example.com',
+      });
+      services.mailer = failingMailer();
+      // The cooldown is already armed, so a 500 would make the caller wait it out
+      // to learn nothing.
+      expect((await app.request(path, { method: 'POST', headers: headers(sid) })).status).toBe(200);
+    },
+  );
+
+  it('answers the step-up route before the provider does', async () => {
+    const app = createApp();
+    const sid = await signUpWithEmail(app, services.mailer as RecordingMailer, {
+      email: 'slow@example.com',
+      handle: 'slowmail',
     });
-    const sid = cookie(res, '__Host-sid');
-    services.mailer = failingMailer();
-    // The cooldown is the real bound on this route; delivery is best-effort, so
-    // an SES fault must not 500 a resend the caller then has to wait out.
-    const resend = await app.request('/v1/auth/email/resend', {
+    services.mailer.sendCode = () => new Promise<void>(() => {}); // never settles
+    const res = await app.request('/v1/auth/step-up/email/start', {
       method: 'POST',
       headers: headers(sid),
     });
-    expect(resend.status).toBe(200);
+    expect(res.status).toBe(200);
   });
 });
 

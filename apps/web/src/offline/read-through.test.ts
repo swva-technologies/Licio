@@ -13,13 +13,16 @@ import {
   cacheStoryCommentsSnapshot,
   cacheThreadSnapshot,
   expireOldSnapshots,
+  forgetRestrictedCopies,
   isStorySaved,
   listSavedStories,
   MAX_STORY_COMMENT_SNAPSHOTS,
   MAX_THREAD_SNAPSHOTS,
   readCachedSignalLedger,
+  readSavedStory,
   readStoryCommentsSnapshot,
   readThreadSnapshot,
+  refreshSavedStory,
   SNAPSHOT_MAX_AGE_MS,
   SNAPSHOT_TRIM_RATIO,
   saveStory,
@@ -32,6 +35,8 @@ import {
   storyComments,
   threadSnapshots,
 } from './store.js';
+
+const READER = 'reader-a';
 
 const STORY: StoryDetail = {
   story_id: '11111111-1111-4111-8111-111111111111',
@@ -107,7 +112,7 @@ afterEach(() => {
 describe('saved stories', () => {
   it('saves, reports saved, lists, and unsaves a story', async () => {
     expect(await isStorySaved(STORY.story_id)).toBe(false);
-    await saveStory(STORY);
+    await saveStory(STORY, READER);
     expect(await isStorySaved(STORY.story_id)).toBe(true);
 
     const list = await listSavedStories();
@@ -121,16 +126,16 @@ describe('saved stories', () => {
   });
 
   it('orders saved stories most-recently-saved first', async () => {
-    await saveStory({ ...STORY, story_id: '44444444-4444-4444-8444-444444444444' });
+    await saveStory({ ...STORY, story_id: '44444444-4444-4444-8444-444444444444' }, READER);
     await new Promise((r) => setTimeout(r, 2));
-    await saveStory(STORY); // saved later
+    await saveStory(STORY, READER); // saved later
     const list = await listSavedStories();
     expect(list[0]?.storyId).toBe(STORY.story_id);
   });
 
   it('is best-effort: a storage error never throws', async () => {
     vi.spyOn(savedStories, 'put').mockRejectedValueOnce(new Error('quota'));
-    await expect(saveStory(STORY)).resolves.toBeUndefined();
+    await expect(saveStory(STORY, READER)).resolves.toBeUndefined();
   });
 });
 
@@ -251,7 +256,7 @@ describe('snapshot expiry (unbounded-growth control)', () => {
     // Snapshots + unrelated durable user data, all cached "now".
     await cacheThreadSnapshot(THREAD);
     await cacheStoryCommentsSnapshot(STORY.story_id, {}, COMMENTS);
-    await saveStory(STORY);
+    await saveStory(STORY, READER);
     await cacheSignalLedger([LEDGER_ENTRY]);
 
     // Sweep from a point past the max age: every snapshot is now stale.
@@ -333,5 +338,50 @@ describe('snapshot expiry (unbounded-growth control)', () => {
 
     await expireOldSnapshots(Date.now() + SNAPSHOT_MAX_AGE_MS + 1_000);
     expect(await storyComments.count()).toBe(0);
+  });
+});
+
+describe('the copy of a saved story', () => {
+  it('is brought up to date in place, and only for a saved story', async () => {
+    await refreshSavedStory(STORY, READER);
+    expect(await savedStories.count()).toBe(0);
+    await saveStory(STORY, READER);
+    const before = await savedStories.get(STORY.story_id);
+    await refreshSavedStory({ ...STORY, body_summary: 'Corrected.', is_owner: true }, READER);
+    expect(await readSavedStory(STORY.story_id, READER)).toEqual({
+      ...STORY,
+      body_summary: 'Corrected.',
+    });
+    expect((await savedStories.get(STORY.story_id))?.savedAt).toBe(before?.savedAt);
+  });
+
+  it('that this version cannot read costs the reader only the copy', async () => {
+    await saveStory(STORY, READER);
+    const saved = await savedStories.get(STORY.story_id);
+    if (!saved) throw new Error('not saved');
+    await savedStories.put({ ...saved, detail: { from: 'another version' } });
+    expect(await readSavedStory(STORY.story_id, READER)).toBeNull();
+    expect(await listSavedStories()).toHaveLength(1);
+  });
+
+  it('opens for nobody but its account when only a room could read it', async () => {
+    for (const limit of [{ visibility: 'room_only' }, { room_visibility: 'private' }] as const) {
+      await saveStory({ ...STORY, ...limit }, READER);
+      expect(await readSavedStory(STORY.story_id, READER)).toEqual({ ...STORY, ...limit });
+      expect(await readSavedStory(STORY.story_id, 'reader-b')).toBeNull();
+      expect(await readSavedStory(STORY.story_id, null)).toBeNull();
+    }
+    await saveStory(STORY, READER);
+    expect(await readSavedStory(STORY.story_id, 'reader-b')).toEqual(STORY);
+  });
+
+  it('is dropped at sign-out when only a room could read it', async () => {
+    const restricted = { ...STORY, story_id: '55555555-5555-4555-8555-555555555555' };
+    await saveStory(STORY, READER);
+    await saveStory({ ...restricted, visibility: 'room_only' }, READER);
+    await forgetRestrictedCopies();
+    expect(await readSavedStory(STORY.story_id, READER)).toEqual(STORY);
+    expect(await readSavedStory(restricted.story_id, READER)).toBeNull();
+    expect(await listSavedStories()).toHaveLength(2);
   });
 });

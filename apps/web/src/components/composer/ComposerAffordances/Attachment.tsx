@@ -17,6 +17,10 @@ export interface AttachmentProps {
   onFilesChange?: (files: File[]) => void;
   /** `accept` attribute forwarded to the native input (e.g. "image/*"). */
   accept?: string;
+  /** Field label (default "Attach a file"). */
+  label?: string;
+  /** Marks the input invalid and describes it by this element. */
+  errorId?: string | undefined;
   /** Allow selecting more than one file at a time. */
   multiple?: boolean;
   className?: string;
@@ -25,6 +29,8 @@ export interface AttachmentProps {
 export function Attachment({
   onFilesChange,
   accept,
+  label,
+  errorId,
   multiple = false,
   className,
 }: AttachmentProps): React.ReactElement {
@@ -44,7 +50,8 @@ export function Attachment({
     if (!selected || selected.length === 0) {
       return;
     }
-    update([...files, ...Array.from(selected)]);
+    // One file at a time means the new choice REPLACES the old one.
+    update(multiple ? [...files, ...Array.from(selected)] : Array.from(selected).slice(0, 1));
     // Reset the native input so re-selecting the same file still fires `change`.
     if (inputRef.current) {
       inputRef.current.value = '';
@@ -66,7 +73,7 @@ export function Attachment({
 
       <div className="flex flex-col gap-1">
         <label htmlFor={inputId} className="text-sm font-medium text-ink">
-          {t('composer.attach.label', 'Attach a file')}
+          {label ?? t('composer.attach.label', 'Attach a file')}
         </label>
         <input
           ref={inputRef}
@@ -76,6 +83,7 @@ export function Attachment({
           multiple={multiple}
           onChange={handleChange}
           className={fileInputClasses}
+          {...(errorId !== undefined ? { 'aria-invalid': true, 'aria-describedby': errorId } : {})}
         />
       </div>
 

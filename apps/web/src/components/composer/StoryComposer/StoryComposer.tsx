@@ -41,7 +41,7 @@ import { MultiSelect, type MultiSelectOption } from '../../ui/MultiSelect/index.
 import { RadioGroup } from '../../ui/RadioGroup/index.js';
 import { Select } from '../../ui/Select/index.js';
 import { TextArea } from '../../ui/TextArea/index.js';
-import { VoiceDictation } from '../ComposerAffordances/index.js';
+import { Attachment, VoiceDictation } from '../ComposerAffordances/index.js';
 import { MarkdownEditor } from '../MarkdownEditor/index.js';
 
 /** The composer modes are exactly the persisted story-draft modes (one SSOT). */
@@ -668,18 +668,18 @@ export function StoryComposer({ onSubmitted, share }: StoryComposerProps): React
 
       {isMedia ? (
         <div className="flex flex-col gap-1">
-          <label htmlFor={`${formId}-file`} className="font-medium text-ink text-sm">
-            {mode === 'image_post'
-              ? t('storyComposer.file.image', 'Image file')
-              : t('storyComposer.file.video', 'Video file')}
-          </label>
-          <input
-            id={`${formId}-file`}
-            type="file"
+          {/* Keyed by mode: an image chosen for an image post is not the file of
+              a video post. */}
+          <Attachment
+            key={mode}
+            label={
+              mode === 'image_post'
+                ? t('storyComposer.file.image', 'Image file')
+                : t('storyComposer.file.video', 'Video file')
+            }
             accept={acceptTypes}
-            onChange={(e) => onPickFile(e.target.files?.[0] ?? null)}
-            className={fileInputClasses}
-            {...(errors['file'] ? { 'aria-invalid': true } : {})}
+            onFilesChange={([picked]) => onPickFile(picked ?? null)}
+            errorId={errors['file'] ? `${formId}-file-error` : undefined}
           />
           {/* WS-Q.5.2a — client-side image preview before upload. The src is
               sanitized AT THE SINK: sanitizeBlobUrl validates the `blob:` scheme
@@ -691,7 +691,11 @@ export function StoryComposer({ onSubmitted, share }: StoryComposerProps): React
               className="max-h-48 w-auto rounded-md object-contain"
             />
           ) : null}
-          {errors['file'] ? <p className="text-error-on-soft text-sm">{errors['file']}</p> : null}
+          {errors['file'] ? (
+            <p id={`${formId}-file-error`} className="text-error-on-soft text-sm">
+              {errors['file']}
+            </p>
+          ) : null}
         </div>
       ) : null}
 

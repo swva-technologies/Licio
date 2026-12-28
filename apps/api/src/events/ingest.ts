@@ -14,9 +14,11 @@
 //                                    days later, §6.9 — bounded by the 7-day
 //                                    attention_raw ceiling).
 //
-// Guard order per event: ownership → timestamp window → replay nonce →
+// Guard order per event: ownership → timestamp window → claim the replay nonce →
 // privacy gate → durable insert (event_id-unique: the durable replay
-// backstop) → publish. Rate limiting runs once per REQUEST before the
+// backstop) → spend the nonce → publish.  The event rows and their §22.1
+// aggregate rows commit in one unit, and the nonce is spent only after it: a
+// failed save leaves it held by the same event, so the client's retry is accepted. Rate limiting runs once per REQUEST before the
 // pipeline (routes). Logs carry event ids and the user id ONLY — never an
 // attention value (asserted by a log-redaction test).
 
@@ -127,6 +129,9 @@ export async function ingestAttentionEvents(
   const aggregateRowsByEvent: Array<{ eventId: string; row: AttentionAggregateRecord }> = [];
   const toPublish: AttentionIngestEvent[] = [];
   const storeIndexByEventId = new Map<string, number>();
+  // Nonces to spend once the batch is saved.  Also what catches a nonce used
+  // twice WITHIN the batch, which the store cannot know about yet.
+  const nonceKeys = new Set<string>();
 
   // The privacy gate reads the user's CURRENT durable settings once per
   // request — a mid-session change applies to the next request (WS-E.1.3d).
@@ -174,15 +179,23 @@ export async function ingestAttentionEvents(
     // 3. Replay nonce — fast layer (user-scoped key; non-reversible ref),
     //    sized to the acceptance window so it rejects a replay for the FULL
     //    window even after the durable event row is retention-purged.
-    const fresh = await events.replay.putIfAbsent(
-      `evnonce:${userRef}:${event.nonce}`,
-      replayNonceTtlMs,
-      now,
-    );
-    if (!fresh) {
+    const nonceKey = `evnonce:${userRef}:${event.nonce}`;
+    if (
+      nonceKeys.has(nonceKey) ||
+      storeIndexByEventId.has(event.event_id) ||
+      // The holder is a keyed reference: a nonce key names the account, and a
+      // pseudonymous event id must never sit beside it.
+      !(await events.replay.claim(
+        nonceKey,
+        accountRef(identity.config.masterSecret, event.event_id),
+        replayNonceTtlMs,
+        now,
+      ))
+    ) {
       outcomes.push('replay');
       continue;
     }
+    nonceKeys.add(nonceKey);
     // 4. Privacy gate (server-side enforcement, WS-E.1.3d).
     if (!decision || decision.action === 'discard') {
       events.log('events.attention.privacy_enforced', {
@@ -302,20 +315,37 @@ export async function ingestAttentionEvents(
   //    nonce TTL — re-classify it (the durable backstop, WS-E.1.3b). Its §22.1
   //    aggregate rows are dropped with it: a replayed batch must never add
   //    fresh aggregate rows (they would double-count in retention/export).
-  const { duplicateIds } = await events.eventStore.insertMany(toStore);
-  for (const duplicateId of duplicateIds) {
+  const duplicateSet =
+    toStore.length === 0
+      ? new Set<string>()
+      : await events.transact(async (tx) => {
+          const duplicates = new Set((await tx.eventStore.insertMany(toStore)).duplicateIds);
+          await tx.attentionStore.insertMany(
+            aggregateRowsByEvent
+              .filter(({ eventId }) => !duplicates.has(eventId))
+              .map(({ row }) => row),
+          );
+          return duplicates;
+        });
+  for (const duplicateId of duplicateSet) {
     const index = storeIndexByEventId.get(duplicateId);
     if (index !== undefined) outcomes[index] = 'replay';
   }
-  const duplicateSet = new Set(duplicateIds);
-  const aggregateRows = aggregateRowsByEvent
-    .filter(({ eventId }) => !duplicateSet.has(eventId))
-    .map(({ row }) => row);
-  if (aggregateRows.length > 0) {
-    await events.attentionStore.insertMany(aggregateRows);
+
+  // 7. Spend the nonces.  The batch is saved, so a failure here must not fail the
+  //    request: the event_id still rejects a replay for as long as the row lives.
+  try {
+    for (const nonceKey of nonceKeys) {
+      await events.replay.spend(nonceKey, replayNonceTtlMs, now);
+    }
+  } catch (error) {
+    events.metrics.increment('events_attention_nonce_record_failed', 1);
+    events.log('events.attention.nonce_record_failed', {
+      reason: error instanceof Error ? error.message : 'unknown',
+    });
   }
 
-  // 7. Publish accepted events to the router (real-time aggregation etc.).
+  // 8. Publish accepted events to the router (real-time aggregation etc.).
   let accepted = 0;
   for (const event of toPublish) {
     if (duplicateSet.has(event.event_id)) continue;

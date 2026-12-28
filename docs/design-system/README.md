@@ -28,7 +28,6 @@ apps/web/src/
     feed/            SectionEndpoint, DiminishingReturnsPrompt, FeedMode     (WS-B.2.8–9)
     wellbeing/       FocusModeToggle, QuietHoursSetting, NotificationBudget  (WS-B.2.8c)
     profile/         SignalLedger                                           (WS-B.2.6)
-    reader/          SourceReader (sandboxed iframe)                        (WS-B.2.7)
     comments/        Inline CommentSection + comment composer/media         (WS-T)
     composer/        StoryComposer + reusable input affordances           (WS-B.2.10–11)
     cognitive/       ProgressiveDisclosure, DefinedTerm, ExplainLikeNewLens (WS-B.2.13)
@@ -181,10 +180,8 @@ app icons.
   physical). `I18nProvider` reflects `dir`/`lang` onto `<html>`.
 - **Strict TS / security.** No `any`, `exactOptionalPropertyTypes`; no inline
   styles, no `dangerouslySetInnerHTML`, no `innerHTML`/`eval`. The build asserts
-  zero inline scripts/styles (strict CSP). The in-app reader (WS-B.2.7) layers
-  defenses: an empty `sandbox`, an http(s)-only `src` guard, DOMPurify on the
-  source before extraction, an input-size cap, and rendering extracted content
-  as React-escaped text — never as markup.
+  zero inline scripts/styles (strict CSP). No outside page is ever framed: a source opens
+  in a new tab through `SafeExternalLink`.
 - **Touch & focus.** 48×48 minimum targets; a visible 2px offset focus ring
   (`focus-visible:outline-focus`, WCAG 2.4.13) on every interactive element.
 
@@ -267,12 +264,12 @@ and in the e2e suite, which is the stronger guarantee.
 | 1.5 | `AppShell`, `BottomNav`, `PageHeader`, `ScrollArea`, `SafeArea`, `VirtualList` | `VirtualList` windows long lists with arrow-key roving + focus retention |
 | 1.6 | `SkipToContent`, `RouteAnnouncer`, `useSpaFocus` | router integration for WS-C |
 | 2.1a–c | `StoryCard` + no-applause + SR-order suites | |
-| 2.2 | `SwipeableStoryCard`, `useStoryCardSwipe` | gesture layer over StoryCard |
+| 2.2 | `SwipeableStoryCard` | the touch surface around each feed card: swipe left to save, hold to report; both have a visible button |
 | 2.3 | `StorySignals` | the §5.6 signal row (sources count, corrections tally, safety chip): icon + count/text + sr-only expansion; same-hue solid/soft pair ≥3:1 distinct. Replaced the seven-label `RatingLabel` |
 | 2.4a–b | `ContextCard` | seven sections in a `Sheet`, horizontal swipe + pager |
 | 2.5 | `EmptyState`, `LoadingState`, `ErrorState`, `OfflineState`, `RestrictedState` | |
 | 2.6 | `SignalLedger` | private, read-only, no numeric score |
-| 2.7 | `SourceReader` + `readability.ts`/`.worker.ts` | `sandbox=""` iframe restricted to http(s) `src`; DOMPurify-sanitized, worker-extracted readable text (input-capped); framing remote sources needs a deployment `frame-src` (WS-C) |
+| 2.7 | `SafeExternalLink` (`components/ugc/`) | a source opens in a new tab after the link-safety check; the in-app reader is withdrawn |
 | 2.8a–c | `SectionEndpoint`, `DiminishingReturnsPrompt`, wellbeing controls | |
 | 2.9 | `FeedModeSwitcher` | |
 | 2.10–11 | `StoryComposer`, composer/comment affordances | story submission plus reusable voice/citation/attachment controls |

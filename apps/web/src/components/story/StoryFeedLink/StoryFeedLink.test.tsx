@@ -4,12 +4,16 @@
 // the title's source link stays clickable — WITHOUT nesting <a> inside <a>
 // (invalid HTML that React reports as a hydration error). These tests pin that
 // structural invariant and the two-distinct-links behaviour.
+import 'fake-indexeddb/auto';
 import type { FeedItem } from '@licio/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { listSavedStories } from '../../../offline/read-through.js';
 import { checkA11y } from '../../../test/axe.js';
+import { ToastProvider } from '../../ui/Toast/index.js';
 import { StoryFeedLink } from './StoryFeedLink.js';
 
 // Render the router Link as a real anchor whose href reflects `to`, forwarding
@@ -48,12 +52,22 @@ function feedItem(over: Partial<FeedItem>): FeedItem {
   } as FeedItem;
 }
 
+vi.mock('../../../lib/api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/api.js')>()),
+  fetchStory: async () => ({ ...feedItem({}), body_summary: 'Summary.', thread_id: null }),
+}));
+
 function renderItem(item: FeedItem) {
   // StoryFeedLink renders an <li>; a <ul> parent keeps the markup valid.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <ul className="flex flex-col gap-3">
-      <StoryFeedLink item={item} />
-    </ul>,
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <ul className="flex flex-col gap-3">
+          <StoryFeedLink item={item} />
+        </ul>
+      </ToastProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -104,17 +118,44 @@ describe('StoryFeedLink', () => {
     // anonymous reader it renders nothing, while the always-on Report
     // affordance stays present. (Its signed-in behaviour is unit-tested in
     // TopicRepeatsButton.test.tsx.)
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <ul className="flex flex-col gap-3">
-          <StoryFeedLink item={feedItem({ topic_ids: ['water-quality'] })} />
-        </ul>
-      </QueryClientProvider>,
-    );
+    renderItem(feedItem({ topic_ids: ['water-quality'] }));
     expect(screen.getByRole('button', { name: /report this story/i })).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /adjust how often this topic repeats/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it('saves and removes the story with the visible button', async () => {
+    const user = userEvent.setup();
+    renderItem(feedItem({}));
+    const save = screen.getByRole('button', { name: /save this story/i });
+    expect(save).toHaveAttribute('aria-pressed', 'false');
+    await user.click(save);
+    await waitFor(() => expect(save).toHaveAttribute('aria-pressed', 'true'));
+    expect(await listSavedStories()).toEqual([
+      expect.objectContaining({ storyId: feedItem({}).story_id, source: 'Delta Observer' }),
+    ]);
+    await user.click(save);
+    await waitFor(() => expect(save).toHaveAttribute('aria-pressed', 'false'));
+    expect(await listSavedStories()).toEqual([]);
+  });
+
+  it('saves on a swipe left, says so, and offers to undo it', async () => {
+    const user = userEvent.setup();
+    renderItem(feedItem({}));
+    const link = screen.getByRole('link', { name: /open the discussion for/i });
+    fireEvent.touchStart(link, { touches: [{ clientX: 200, clientY: 50 }] });
+    fireEvent.touchEnd(link, { changedTouches: [{ clientX: 80, clientY: 50 }] });
+    expect(await screen.findByText('Saved for offline.')).toBeInTheDocument();
+    expect(await listSavedStories()).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(async () => expect(await listSavedStories()).toEqual([]));
+  });
+
+  it('opens the report form on a hold', async () => {
+    renderItem(feedItem({}));
+    const link = screen.getByRole('link', { name: /open the discussion for/i });
+    fireEvent.touchStart(link, { touches: [{ clientX: 200, clientY: 50 }] });
+    expect(await screen.findByRole('dialog', {}, { timeout: 2000 })).toBeInTheDocument();
   });
 });

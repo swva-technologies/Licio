@@ -2,8 +2,8 @@
 //
 // Story detail (WS-C.1.1b). Type-safe `storyId` param (invalid UUIDs render an
 // error state rather than fetching). Mounting the story marks it the active item
-// for the signal processor; opening the in-app reader records a source-open
-// (WS-C.4.2). Source content is rendered by the sandboxed WS-B.2.7 reader.
+// for the signal processor; opening the source records a source-open
+// (WS-C.4.2). The source itself opens on the publisher's site, in a new tab.
 //
 // The banner carries NAVIGATION ONLY — back at the inline-start, and
 // symmetrically opposite it the two circular actions: story-scoped search
@@ -21,7 +21,6 @@ import {
   useOpenDebate,
 } from '../../components/debate/open-debate.js';
 import { StoryGovernanceControl } from '../../components/governance/StoryGovernanceControl.js';
-import { SourceReader } from '../../components/reader/SourceReader/index.js';
 import { ReportButton } from '../../components/safety/ReportSheet.js';
 import { SearchButton } from '../../components/search/SearchButton/index.js';
 import { AuthorVisibilityControl } from '../../components/story/AuthorVisibilityControl/index.js';
@@ -82,7 +81,9 @@ function SaveStoryButton({ story }: { story: StoryDetail }): React.ReactElement 
         disabled={toggle.isPending}
         onClick={() =>
           toggle.mutate(
-            isSaved ? { action: 'unsave', storyId: story.story_id } : { action: 'save', story },
+            isSaved
+              ? { action: 'unsave', storyId: story.story_id }
+              : { action: 'save', storyId: story.story_id, story },
           )
         }
       >
@@ -151,7 +152,6 @@ function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElemen
   const story = useStoryQuery(storyId);
   const warnings = useContentWarning(story.data);
   const onScreen = story.data !== undefined && warnings.length === 0;
-  const [readerOpen, setReaderOpen] = useState(false);
   const openId = useRef(`source-${storyId}`);
   const navigate = useNavigate();
   // WS-T — two nested debate surfaces open over this page from search params:
@@ -204,14 +204,20 @@ function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElemen
     }
   }, [primaryTopic]);
 
-  const openReader = (): void => {
+  // The source opens in another tab, so what ends the visit is the reader coming
+  // BACK to this one. The time away decides whether the open counts (WS-C.4.1c);
+  // nothing about the other site is seen or recorded.
+  const recordSourceOpen = (): void => {
     getSignalProcessor().recordSourceOpen(openId.current, storyId);
-    setReaderOpen(true);
   };
-  const closeReader = (): void => {
-    getSignalProcessor().recordSourceClose(openId.current);
-    setReaderOpen(false);
-  };
+  useEffect(() => {
+    const id = openId.current;
+    const onReturn = (): void => {
+      if (document.visibilityState === 'visible') getSignalProcessor().recordSourceClose(id);
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    return () => document.removeEventListener('visibilitychange', onReturn);
+  }, []);
 
   // Banner actions (WS-B.1.5): story-scoped search (WS-T.7.3 — the conversation
   // on THIS story) and the governing room's governance modal (WS-U §24.6), both
@@ -257,18 +263,16 @@ function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElemen
             <PageTitle>{data.title}</PageTitle>
             <ContentWarningScreen storyId={storyId} warnings={warnings} onLeave={goBack} />
           </div>
-        ) : readerOpen && data.url ? (
-          <SourceReader url={data.url} title={data.title} onClose={closeReader} />
         ) : (
           <div className="flex flex-col gap-4">
             {/* The story itself is ONE card: headline, posture notice, media,
-                summary — and, when it is a link, the whole card opens the
-                in-app reader (so no wide "Read source" button is needed). */}
+                summary — and, when it is a link, the whole card opens
+                the source (so no wide "Read source" button is needed). */}
             <StoryArticleCard
               title={data.title}
               bodySummary={data.body_summary}
               source={data.source}
-              {...(data.url ? { url: data.url, onOpenSource: openReader } : {})}
+              {...(data.url ? { url: data.url, onOpenSource: recordSourceOpen } : {})}
               {...(data.media
                 ? {
                     media: {

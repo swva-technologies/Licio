@@ -813,17 +813,18 @@ entries:
   - id: JUL-068
     source: 2026-07-28 deep audit
     severity: medium
-    status: open
+    status: closed
     owner: CR.3
     title: "POST /v1/auth/register is an account-existence oracle: the duplicate-email branch returns the same body but omits the session cookie the new-account branch sets"
     location: apps/api/src/routes/auth-register.ts:281
     evidence:
-      - path: apps/api/src/routes/auth-register.ts
-        contains: |-
-          return c.json(registrationAcceptedSchema.parse({ status: 'accepted' }));
-                  }
-                  if (await services.store.getUserByHandle(body.handle))
-    note: The body and the timing match. Only a new account receives a session cookie, so the two answers still differ.
+      - path: apps/api/src/__tests__/identity-routes.test.ts
+        contains: gives the same bytes at every step for a known and an unknown address
+      - path: apps/api/src/__tests__/identity-routes.test.ts
+        contains: locks out wrong codes for an unknown address exactly as for a known one
+      - path: apps/api/src/__tests__/auth-extended.test.ts
+        contains: answers the same for a taken and a free address when changing an email
+    note: Registration creates the account only when the emailed code is entered. The sign-in lockout and the add-an-email route told the same thing in other ways and are fixed too.
 
   - id: JUL-069
     source: 2026-07-28 deep audit
@@ -847,7 +848,7 @@ entries:
     location: apps/api/src/ingestion/search.ts:65
     evidence:
       - path: apps/api/src/ingestion/search.ts
-        contains: if (!isoTimestampSchema.safeParse(createdAt).success) return null;
+        contains: if (!isCursorInstant(createdAt) || !isCursorUuid(id)) return null;
 
   - id: JUL-071
     source: 2026-07-28 deep audit
@@ -1117,16 +1118,15 @@ entries:
   - id: JUL-095
     source: 2026-07-28 deep audit
     severity: medium
-    status: partial
+    status: closed
     owner: CR
     title: "`await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created"
     location: apps/api/src/routes/auth-register.ts:299
     evidence:
-      - path: apps/api/src/__tests__/auth-extended.test.ts
-        contains: completes /v1/auth/register with a session when the verification mail throws
       - path: apps/api/src/routes/auth-credentials.ts
-        contains: await services.mailer.sendCode(user.email, code, 'verify');
-    note: The registration, resend and add-address routes are guarded. The step-up email route still awaits the send.
+        contains: deliverMail(services.mailer.sendCode(user.email, code, 'verify'), 'step_up');
+      - path: apps/api/src/__tests__/auth-extended.test.ts
+        contains: answers the step-up route before the provider does
 
   - id: JUL-096
     source: 2026-07-28 deep audit
@@ -1252,24 +1252,28 @@ entries:
   - id: JUL-107
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: The reason-code registry is called versioned but carries no version
+    location: packages/invariants/src/schemas/reason-codes.ts
     evidence:
-      - path: docs/invariants/README.md
-        contains: versioned registry
-    note: Decide whether an `InvariantOutput` carries the registry version it was validated against.
+      - path: packages/invariants/src/schemas/reason-codes.ts
+        contains: export const REASON_CODE_REGISTRY_VERSION
+      - path: packages/invariants/src/__tests__/reason-codes.test.ts
+        contains: so a changed list needs a new version
+    note: Every stored output records the version in its version metadata.
 
   - id: JUL-108
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: The session-path axes (topic, action, time, engagement) are a specification vocabulary the runtime does not use
+    location: packages/invariants/src/pathsig/index.ts
     evidence:
       - path: packages/invariants/src/pathsig/index.ts
-        contains: "dimension: number;"
-    note: Decide whether the axes are the source of the dimension count.
+        contains: emptySignature(SESSION_PATH_AXES.length)
+    note: The axis list is now the source of the path's dimension and of the projection the classifier reads.
 
   - id: JUL-109
     source: 2026-07 register
@@ -1330,42 +1334,58 @@ entries:
   - id: JUL-114
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`SourceReader` has no extracted source text to show, so reader mode is not mounted"
+    location: apps/web/src/components/story/StoryArticleCard/StoryArticleCard.tsx
     evidence:
-      - path: apps/web/src/components/reader/SourceReader/SourceReader.tsx
-        contains: SourceReader
+      - path: apps/web/src/components/story/StoryArticleCard/StoryArticleCard.tsx
+        contains: "<SafeExternalLink"
+      - path: docs/planning/23-remediation-plan.md
+        contains: "| 20 | Reading a source |"
+    note: The reader is withdrawn by the owner's decision; its frame was blocked by the security policy. A source opens on the publisher's site.
 
   - id: JUL-115
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`Attachment` and `CitationCapture` are not used by the composers"
+    location: apps/web/src/components/comments/CommentImageField.tsx
     evidence:
-      - path: apps/web/src/components/composer/ComposerAffordances/CitationCapture.tsx
-        contains: CitationCapture
+      - path: apps/web/src/components/comments/CommentImageField.tsx
+        contains: "<Attachment"
+      - path: apps/web/e2e/comments.bff.spec.ts
+        contains: "a member posts an image with a description"
+    note: Both composers use `Attachment`. `CitationCapture` is deleted, because a source is a link in the comment text.
 
   - id: JUL-116
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`SwipeableStoryCard` is not mounted in the feed"
+    location: apps/web/src/components/story/StoryFeedLink/StoryFeedLink.tsx
     evidence:
-      - path: apps/web/src/components/story/SwipeableStoryCard/SwipeableStoryCard.tsx
-        contains: SwipeableStoryCard
+      - path: apps/web/src/components/story/StoryFeedLink/StoryFeedLink.tsx
+        contains: "<SwipeableStoryCard"
+      - path: apps/web/e2e/front-page.bff.spec.ts
+        contains: "swiping left saves the story and stays on the page"
+    note: Swiping left saves and holding reports; the card has a visible button for each.
 
   - id: JUL-117
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`ScrollArea` and `SafeArea` are not mounted"
+    location: apps/web/src/components/ui/AppShell/AppShell.tsx
     evidence:
-      - path: apps/web/src/components/ui/SafeArea/SafeArea.tsx
-        contains: SafeArea
+      - path: apps/web/src/components/ui/AppShell/AppShell.tsx
+        contains: "<SafeArea"
+      - path: apps/web/src/components/moderation/ModerationConsole.tsx
+        contains: "<ScrollArea"
+    note: The app shell keeps content clear of a notch, and quoted text in the moderation console scrolls by keyboard.
 
   - id: JUL-118
     source: 2026-07 register
@@ -1380,15 +1400,16 @@ entries:
   - id: JUL-119
     source: 2026-07 register
     severity: medium
-    status: open
+    status: closed
     owner: CR
     title: Some cursor parameters accept any string, so a malformed cursor silently restarts pagination
+    location: apps/api/src/routes/forum.ts
     evidence:
-      - path: apps/api/src/routes/forum.ts
-        contains: "cursor: z.string().min(1).max(512).optional()"
-      - path: apps/api/src/routes/rooms.ts
-        contains: "cursor: z.string().min(1).max(512).optional()"
-    note: Each decoder needs its grammar written as a schema first.
+      - path: apps/api/src/lib/keyset-cursor.ts
+        contains: readableCursorSchema
+      - path: apps/api/src/__tests__/keyset-cursor-validation.test.ts
+        contains: every public list refuses a cursor it cannot read
+    note: Every list builds its cursor schema from its own decoder and answers 400. A well-formed cursor whose row has gone still restarts.
 
   - id: DEC-001
     source: 2026-12-11 audit
@@ -1495,12 +1516,15 @@ entries:
   - id: DEC-010
     source: 2026-12-11 audit
     severity: medium
-    status: open
+    status: closed
     owner: CR.1
     title: "Ingest is not atomic: an event row can exist with no aggregate row"
     evidence:
       - path: apps/api/src/events/ingest.ts
-        contains: const { duplicateIds } = await events.eventStore.insertMany(toStore);
+        contains: await events.transact(async (tx) => {
+      - path: apps/api/src/__tests__/events-ingest.test.ts
+        contains: a save is all or nothing
+    note: The replay nonce was also spent before the save, so a retry after a failure was refused and the reading was lost. The nonce is now held for its event before the save and spent after it.
 
   - id: DEC-011
     source: 2026-12-11 audit
@@ -1650,7 +1674,7 @@ entries:
         contains: Report impact conditioned by MFCI and reporter reputation.
       - path: apps/api/src/moderation/config.ts
         contains: coordinationNewAccountDays
-    note: The coordination half is built. A wave of reports from new accounts delays enforcement.
+    note: The coordination half is built. A wave of reports from new accounts delays enforcement. The other half needs the outcomes of real cases, so it follows the beta.
 
   - id: CLM-005
     source: TB.2, 2026-12-24

@@ -2,7 +2,6 @@
 import { useId } from 'react';
 import { formatReadingEstimate, useI18n } from '../../../i18n/index.js';
 import { cn } from '../../../lib/cn.js';
-import { Button } from '../../ui/Button/index.js';
 import { Icon } from '../../ui/Icon/index.js';
 import { ContentWarningNotice } from '../ContentWarning/index.js';
 import { DisputeBadge, disputeBorderClass } from '../DisputeBadge/index.js';
@@ -13,12 +12,6 @@ import type { StoryCardData } from '../types.js';
 export interface StoryCardProps extends StoryCardData {
   /** Heading level for the title so the card fits its surrounding hierarchy. */
   headingLevel?: 2 | 3 | 4;
-  /** Open the context card (the Sheet). Also the right-swipe target (WS-B.2.2). */
-  onOpenContext?: () => void;
-  /** Save for later. Also the left-swipe target (WS-B.2.2). */
-  onSave?: () => void;
-  /** Open the context menu (signal problem, mute source, adjust topic). */
-  onMore?: () => void;
   className?: string;
 }
 
@@ -47,9 +40,6 @@ export function StoryCard({
   media,
   contentWarnings = [],
   headingLevel = 3,
-  onOpenContext,
-  onSave,
-  onMore,
   className,
 }: StoryCardProps): React.ReactElement {
   const { locale, t } = useI18n();
@@ -86,13 +76,13 @@ export function StoryCard({
     >
       {/* 1. Title (heading, plain text). The whole feed card — title included —
           opens the discussion through the StoryFeedLink overlay; the source is
-          reached from the story page's in-app reader. Keeping the title as text
+          reached from the story page's article card. Keeping the title as text
           (never a nested <a>) is what prevents the "<a> cannot be a descendant
           of <a>" hydration error when the card sits inside a route link. */}
-      {/* `pe-12` reserves the top-right corner for the feed wrapper's overlaid
+      {/* `pe-24` reserves the top-right corner for the feed wrapper's overlaid
           Report control (StoryFeedLink renders an h-12 w-12 button at end-2/top-2
           above this card), so a long title can never run underneath it. */}
-      <Heading id={titleId} className="pe-12 text-xl font-semibold text-ink">
+      <Heading id={titleId} className="pe-24 text-xl font-semibold text-ink">
         {story.title}
       </Heading>
 
@@ -188,38 +178,6 @@ export function StoryCard({
               </li>
             ))}
           </ul>
-        </div>
-      ) : null}
-
-      {/* Interactive actions LAST in the DOM (announced after content), revealed
-          on hover/keyboard focus. Rendered ONLY when the host wires at least one
-          handler: the feed wrapper (StoryFeedLink) wires none, so feed cards
-          carry no empty action row; SwipeableStoryCard (WS-B.2.2) supplies these
-          as the keyboard-accessible alternative to its gestures. */}
-      {onSave || onOpenContext || onMore ? (
-        <div className="flex flex-wrap gap-2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-          {onSave ? (
-            <Button variant="ghost" onClick={onSave}>
-              <Icon name="bookmark" className="size-4" />
-              {t('common.save', 'Save')}
-            </Button>
-          ) : null}
-          {onOpenContext ? (
-            <Button variant="ghost" onClick={onOpenContext}>
-              <Icon name="circle-info" className="size-4" />
-              {t('storycard.context', 'Context')}
-            </Button>
-          ) : null}
-          {onMore ? (
-            <Button
-              iconOnly
-              variant="ghost"
-              aria-label={t('common.more', 'More actions')}
-              onClick={onMore}
-            >
-              <Icon name="more-horizontal" />
-            </Button>
-          ) : null}
         </div>
       ) : null}
     </article>
