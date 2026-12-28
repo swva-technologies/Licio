@@ -448,7 +448,12 @@ export interface JurorStore {
   withdrawUser(userId: string, updatedAt: string): Promise<number>;
   /** Take a place for a row that is still wanted and has the place `from`; false
    *  when somebody left, or another sweep was first. */
-  claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean>;
+  claimPlace(
+    jurorId: string,
+    from: string | null,
+    place: string,
+    updatedAt: string,
+  ): Promise<boolean>;
   setToldOf(jurorId: string, cases: string[]): Promise<void>;
   /** Remove a row that nobody asks for any more. */
   delete(jurorId: string): Promise<void>;
@@ -1079,10 +1084,16 @@ export class InMemoryJurorStore implements JurorStore {
     return rows.length;
   }
 
-  async claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean> {
+  async claimPlace(
+    jurorId: string,
+    from: string | null,
+    place: string,
+    updatedAt: string,
+  ): Promise<boolean> {
     const row = this.#rows.get(jurorId);
     if (row === undefined || !row.wanted || row.place !== from) return false;
     row.place = place;
+    if (from !== place) row.updatedAt = updatedAt;
     return true;
   }
 

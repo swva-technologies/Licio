@@ -727,9 +727,9 @@ export async function jurorStoreContract(
   expect(first).toMatchObject({ wanted: true, place: null, toldOf: [] });
   const id = first?.jurorId ?? '';
   // A place is claimed once, and only from what the sweep has read.
-  expect(await store.claimPlace(id, null, '3')).toBe(true);
-  expect(await store.claimPlace(id, null, '4')).toBe(false);
-  expect(await store.claimPlace(id, '3', '3')).toBe(true);
+  expect(await store.claimPlace(id, null, '3', at)).toBe(true);
+  expect(await store.claimPlace(id, null, '4', at)).toBe(false);
+  expect(await store.claimPlace(id, '3', '3', at)).toBe(true);
   await store.setToldOf(id, ['one']);
   // Asking again keeps the place; another wallet, or somebody else's, is refused.
   expect(await ask(0, '7')).toMatchObject({ jurorId: id, place: '3', toldOf: ['one'] });
@@ -741,7 +741,7 @@ export async function jurorStoreContract(
   // Who leaves can come back with another wallet; the first row stays to be ended.
   await store.withdraw(deploymentId, of.users[0], at);
   expect(await store.listByUser(deploymentId, of.users[0])).toMatchObject([{ wanted: false }]);
-  expect(await store.claimPlace(id, '3', '3')).toBe(false);
+  expect(await store.claimPlace(id, '3', '3', at)).toBe(false);
   expect(await ask(0, '8')).toMatchObject({ place: null });
   expect(await store.listByUser(deploymentId, of.users[0])).toMatchObject([
     { actorId: '8', wanted: true },

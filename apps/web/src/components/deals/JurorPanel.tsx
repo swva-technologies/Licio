@@ -116,9 +116,13 @@ function Place({ juror }: { juror: JurorStatus }): React.ReactElement {
   const words = {
     none: t('juror.none', 'You are not a juror.'),
     joining: t('juror.joining', 'You are being added to the pool of jurors.'),
-    juror: t('juror.juror', 'You are a juror, and can be drawn from about {when}.', {
-      when: juror.drawn_from === null ? '' : new Date(juror.drawn_from).toLocaleDateString(),
-    }),
+    juror: t(
+      'juror.juror',
+      'You are a juror. You can be drawn for grants that are set aside after about {when}.',
+      {
+        when: juror.drawn_from === null ? '' : new Date(juror.drawn_from).toLocaleDateString(),
+      },
+    ),
     leaving: t('juror.leaving', 'You are being taken out of the pool of jurors.'),
   };
   return (

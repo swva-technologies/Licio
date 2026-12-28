@@ -9,7 +9,7 @@
 // and the ledger has the place, so a sweep that stops half-way goes on where it
 // was.
 
-import { JURY_TURNS, PLACE_FREE_TURNS, STANDING_TURNS } from '@licio/governance';
+import { JURY_TURNS, jurySize, STANDING_TURNS } from '@licio/governance';
 import type { JurorStatus } from '@licio/shared';
 import type { GatewayJuryPlace } from '../knomosis/gateway-schemas.js';
 import { KNOMOSIS_PIN, type PinnedDeployment } from '../knomosis/pin.js';
@@ -92,7 +92,7 @@ export async function withdrawJuror(deps: JurorDeps, userId: string): Promise<vo
 }
 
 const has = (place: GatewayJuryPlace | null, juror: JurorRecord): boolean =>
-  place?.juror === juror.actorId && place.left === null;
+  place?.juror === juror.actorId && place.left === null && place.removed === null;
 
 /** Where somebody stands as a juror, and what they are asked to decide. */
 export async function jurorStatus(
@@ -171,74 +171,110 @@ async function syncPlaces(
   onError: (error: unknown) => void,
 ): Promise<void> {
   const gateway = deps.gateway();
-  const { number, largest_deal, most_open } = deployment.jury_pool;
+  const { number, asset, largest_deal } = deployment.jury_pool;
   const keeper = await deps.registrar.account();
   const pool = await gateway?.getJuryPool(number);
-  const limits = await gateway?.getLimits();
   if (gateway === null || keeper === null || !pool || pool.kind === 'unavailable') return;
-  if (limits?.kind !== 'ok') return;
   if (pool.kind === 'missing') {
-    await deps.registrar.openPool({ pool: number, largestDeal: largest_deal, mostOpen: most_open });
+    const resource = deployment.resources[asset];
+    if (resource === undefined) throw new Error(`the ledger has no number for ${asset}`);
+    await deps.registrar.openPool({ pool: number, resource, largestDeal: largest_deal });
     return;
   }
+  const { places } = pool.value;
   if (pool.value.keeper !== keeper) {
     deps.alert('treasury.jury.pool_of_another', { pool: number, keeper: pool.value.keeper });
     return;
   }
-  const turn = BigInt(limits.value.turn);
   const read = async (place: string | null): Promise<GatewayJuryPlace | null> => {
     const answer = place === null ? null : await gateway.getJuryPlace(number, place);
     if (answer?.kind === 'unavailable') throw new Error('the pool of jurors could not be read');
     return answer?.kind === 'ok' ? answer.value : null;
   };
-  let next = pool.value.places;
-  const isFree = (place: GatewayJuryPlace): boolean =>
-    place.left !== null && place.left + PLACE_FREE_TURNS <= turn;
   const joining: JurorRecord[] = [];
-  /** The places that somebody else can have, as the ledger says: a row that
-   *  remembers one may be long gone.  One that was asked for already is not free. */
-  const freePlaces = async (): Promise<string[]> => {
-    const asked = new Set(joining.map((row) => row.place));
-    const found: string[] = [];
-    for (let at = 0n; at < next && found.length < joining.length; at += 1n) {
-      if (asked.has(`${at}`)) continue;
-      const place = await read(`${at}`);
-      if (place !== null && isFree(place)) found.push(`${at}`);
-    }
-    return found;
-  };
+  const ended: { row: JurorRecord; place: GatewayJuryPlace | null }[] = [];
+  let seated = 0n;
   for (const row of await deps.jurors.listAll(deployment.deployment_id)) {
     try {
       const place = await read(row.place);
       const wanted = await admitted(deps, row);
-      if (wanted && !has(place, row)) joining.push(row);
-      if (!wanted && has(place, row)) {
-        await deps.registrar.setPlace({ pool: number, place: row.place ?? '', juror: '0' });
-      }
-      if (row.wanted || has(place, row)) continue;
-      // Until somebody else can have the place, its juror may have open cases.
-      if (place?.juror === row.actorId && !isFree(place)) continue;
-      // A place that was asked for just before may still be on its way to the
-      // ledger, and only this row says whose it is.
-      if (row.place !== null && Date.parse(row.updatedAt) + SETTLED_MS > deps.now()) continue;
-      await deps.jurors.delete(row.jurorId);
+      if (has(place, row)) {
+        if (wanted) seated += 1n;
+        else await deps.registrar.setPlace({ pool: number, place: row.place ?? '', juror: '0' });
+      } else if (wanted) joining.push(row);
+      else if (!row.wanted) ended.push({ row, place });
     } catch (error) {
       onError(error);
     }
   }
-  const free = joining.length === 0 ? [] : await freePlaces();
-  for (const row of joining) {
+  // A place is one juror's for good, so a pool wears out: a draw that falls on an
+  // empty place is lost.  Then the deployment needs the next pool.
+  if (places >= jurySize(true) && 5n * (places - seated) > places) {
+    deps.alert('treasury.jury.pool_worn', {
+      pool: number,
+      places: `${places}`,
+      seated: `${seated}`,
+    });
+  }
+  await join(deps, number, places, joining, onError);
+  await forget(deps, ended, onError);
+}
+
+/** Ask for the pool's next places. */
+async function join(
+  deps: JurorDeps,
+  pool: string,
+  places: bigint,
+  joining: readonly JurorRecord[],
+  onError: (error: unknown) => void,
+): Promise<void> {
+  let next = places;
+  // A request of a sweep before may still be on its way to the ledger.  Then the
+  // row keeps the number it asked for: another would be a second place.
+  const pending = ({ place, updatedAt }: JurorRecord): bigint | null =>
+    place !== null && BigInt(place) >= places && Date.parse(updatedAt) + SETTLED_MS > deps.now()
+      ? BigInt(place)
+      : null;
+  const queue = joining.map((row) => ({ row, asked: pending(row) }));
+  const last = BigInt(Number.MAX_SAFE_INTEGER);
+  queue.sort((a, b) => Number((a.asked ?? last) - (b.asked ?? last)));
+  for (const { row, asked } of queue) {
     try {
-      // The number asked for last time, while it can still be the row's: were the
-      // first request only slow, a second number would be a second place.
-      const asked = await read(row.place);
-      const again =
-        row.place !== null && (asked === null ? BigInt(row.place) >= next : isFree(asked));
-      const place = again && row.place !== null ? row.place : (free.shift() ?? `${next}`);
-      if (!(await deps.jurors.claimPlace(row.jurorId, row.place, place))) continue;
-      const verdict = await deps.registrar.setPlace({ pool: number, place, juror: row.actorId });
+      const number = asked ?? next;
+      const place = `${number}`;
+      const now = new Date(deps.now()).toISOString();
+      if (!(await deps.jurors.claimPlace(row.jurorId, row.place, place, now))) continue;
+      const verdict = await deps.registrar.setPlace({ pool, place, juror: row.actorId });
       if (verdict === 'unavailable') return;
-      if (verdict === 'accepted' && BigInt(place) === next) next += 1n;
+      if (number >= next && (verdict === 'accepted' || asked !== null)) next = number + 1n;
+    } catch (error) {
+      onError(error);
+    }
+  }
+}
+
+/** Remove the rows of jurors who are gone.  Who had a place when a deal was opened
+ *  can be drawn for it until it is closed, and only the row says whose the account is. */
+async function forget(
+  deps: JurorDeps,
+  ended: readonly { row: JurorRecord; place: GatewayJuryPlace | null }[],
+  onError: (error: unknown) => void,
+): Promise<void> {
+  if (ended.length === 0) return;
+  let oldest: bigint | null = null;
+  for (const proposal of await deps.proposals.listOpenDeals()) {
+    const held = await readHeld(deps, proposal);
+    if (held === 'unavailable') return;
+    const opened = held?.deal?.opened;
+    if (opened !== undefined && (oldest === null || opened < oldest)) oldest = opened;
+  }
+  for (const { row, place } of ended) {
+    try {
+      const gone = place?.juror === row.actorId ? (place.removed ?? place.left) : null;
+      if (oldest !== null && (gone === null || oldest <= gone)) continue;
+      // A place that was asked for just before may still be on its way.
+      if (row.place !== null && Date.parse(row.updatedAt) + SETTLED_MS > deps.now()) continue;
+      await deps.jurors.delete(row.jurorId);
     } catch (error) {
       onError(error);
     }

@@ -86,7 +86,7 @@ const join = (who: Person) =>
 /** Every juror with a seat votes for one side, until the jury has decided. */
 async function decide(choice: 'payer' | 'payee', on: 'ruling' | 'appeal'): Promise<Person[]> {
   const voted: Person[] = [];
-  for (let day = 0; day < 6; day += 1) {
+  for (let day = 0; day < 10; day += 1) {
     for (const who of POOL) {
       const deal = await view(who);
       if (deal[on] !== null || !deal.steps.includes('deal_ballot')) continue;
@@ -94,7 +94,7 @@ async function decide(choice: 'payer' | 'payee', on: 'ruling' | 'appeal'): Promi
       voted.push(who);
     }
     if ((await view(null))[on] !== null) return voted;
-    // More jurors are drawn each day.
+    // From the seventh day on, more seats open.
     await room.pass(DAY);
   }
   throw new Error('the jury did not decide');
@@ -212,19 +212,25 @@ describe('a held grant', () => {
     expect(await balance(await accountOf(room, STEWARD))).toBe(paidIn - 35_000_000n);
     await room.pass(DAY / 2);
     const second = await decide('payee', 'appeal');
-    expect(second).toHaveLength(4);
+    expect(second).toHaveLength(8);
+    // The jurors who have not voted yet have one more day.
+    const decided = await view(PAYEE);
+    expect(decided).toMatchObject({ stage: 'voting', on_appeal: true, closing: null });
+    expect(decided.appeal).toMatchObject({ winner: 'payee', for_payee: 8, for_payer: 0 });
+    expect(Date.parse(decided.stage_ends_at ?? '') - room.knomosis.now()).toBeLessThanOrEqual(DAY);
+    await room.pass(DAY + TURN_MS);
     const done = await view(PAYEE);
     expect(done).toMatchObject({ stage: 'final', appeal: { winner: 'payee' } });
     // The steward gets the rest of the bond back, so their wallet is checked too.
     const close = await step(PAYEE, 'deal_close');
-    expect(close).toMatchObject({ toAppellant: '15000000' });
+    expect(close).toMatchObject({ toAppellant: '16333336' });
     expect(close['appellantAddress']?.toLowerCase()).toBe(STEWARD.address.toLowerCase());
     // The first jury's two ballots come out of the room's deposit, and the
-    // appeal's four out of the bond.
+    // appeal's eight out of the bond.
     expect((await view(null)).result).toEqual({
       to_payee: `${240_000_000n + DEPOSIT}`,
       to_payer: `${60_000_000n + DEPOSIT - 10_000_000n}`,
-      to_appellant: '15000000',
+      to_appellant: '16333336',
     });
     expect(await balance(treasury)).toBe(GRANT * 10n - 240_000_000n - 10_000_000n);
     expect(await room.treasury.proposals.listOpenDeals()).toEqual([]);
@@ -574,7 +580,7 @@ describe('the pool of jurors', () => {
     return read.kind === 'ok' ? read.value.places : null;
   };
 
-  it('gives one person one place, and gives it on when they leave', async () => {
+  it('gives one person one place, which nobody else gets when they leave', async () => {
     const [leaver] = POOL as [Person];
     expect(await pool()).toBe(BigInt(POOL.length));
     expect(await status(leaver)).toBe('juror');
@@ -586,18 +592,20 @@ describe('the pool of jurors', () => {
     await sweep();
     expect(await status(leaver)).toBe('none');
 
-    // The place is free after eight days; until then a new juror gets the next.
+    // A new juror gets the next place, however long the one before is empty.
     await linkWallet(room.treasury, STRANGER);
     expect(await join(STRANGER)).toEqual({ ok: true });
     expect(await status(STRANGER)).toBe('joining');
     await sweep();
     expect(await placeOf(STRANGER)).toBe(`${POOL.length}`);
-    await room.pass(Number(8n * DEAL_DAY_TURNS) * TURN_MS);
+    await room.pass(Number(60n * DEAL_DAY_TURNS) * TURN_MS);
     expect(await join(PAYEE)).toEqual({ ok: true });
     await sweep();
-    expect(await placeOf(PAYEE)).toBe(place);
+    expect(await placeOf(PAYEE)).toBe(`${POOL.length + 1}`);
     expect(await status(PAYEE)).toBe('juror');
-    expect(await pool()).toBe(BigInt(POOL.length + 1));
+    expect(await room.gateway.getJuryPlace('1', place ?? '')).toMatchObject({
+      value: { juror: await accountOf(room, leaver), left: null },
+    });
     expect(await placeOf(leaver)).toBeUndefined();
   });
 
@@ -633,21 +641,71 @@ describe('the pool of jurors', () => {
     expect(await status(STRANGER)).toBe('none');
   });
 
-  it('gives a free place on, however long nobody asked for one', async () => {
-    const [first, second] = POOL as [Person, Person];
-    const places = [await placeOf(first), await placeOf(second)];
-    for (const who of [first, second]) await withdrawJuror(room.treasury, who.userId);
+  it('remembers a juror who left for the deals that were opened before', async () => {
+    await open();
+    await step(PAYEE, 'deal_accept');
+    for (const who of POOL) await withdrawJuror(room.treasury, who.userId);
     await sweep();
-    await room.pass(Number(8n * DEAL_DAY_TURNS) * TURN_MS);
+    await room.pass(2 * DAY);
     await sweep();
-    expect(await placeOf(first)).toBeUndefined();
+    // The jury was fixed when the deal was opened, whatever the registrar does since.
+    await offer(STEWARD, 100_000_000n);
+    await offer(PAYEE, 240_000_000n);
+    await room.pass(DAY);
+    expect(await decide('payee', 'ruling')).toHaveLength(2);
+    await room.pass(DAY + TURN_MS);
+    await step(STRANGER, 'deal_close');
+    await sweep();
+    expect(await room.treasury.jurors.listAll(LOCAL_DEPLOYMENT.deployment_id)).toEqual([]);
+  });
+
+  it('asks again for the place that a slow request was for', async () => {
     await linkWallet(room.treasury, STRANGER);
-    for (const who of [STRANGER, PAYEE]) {
-      expect(await join(who)).toEqual({ ok: true });
-      await sweep();
+    const { registrar } = room.treasury;
+    const setPlace = registrar.setPlace.bind(registrar);
+    const sent: Parameters<typeof setPlace>[0][] = [];
+    registrar.setPlace = async (asked) => {
+      sent.push(asked);
+      return 'accepted';
+    };
+    for (const who of [STRANGER, PAYEE]) expect(await join(who)).toEqual({ ok: true });
+    await sweep();
+    await sweep();
+    expect(sent.slice(2)).toEqual(sent.slice(0, 2));
+    // Both arrive in the end, and nobody has two places.
+    registrar.setPlace = setPlace;
+    for (const asked of sent) await setPlace(asked);
+    await sweep();
+    expect(await pool()).toBe(BigInt(POOL.length + 2));
+    for (const who of [STRANGER, PAYEE]) expect(await status(who)).toBe('juror');
+    // A request that never arrived is given up after a day.
+    const [late] = POOL as [Person];
+    await withdrawJuror(room.treasury, late.userId);
+    await sweep();
+    expect(await join(late)).toEqual({ ok: true });
+    const { jurors } = room.treasury;
+    const [row] = await jurors.listByUser(LOCAL_DEPLOYMENT.deployment_id, late.userId);
+    await jurors.claimPlace(row?.jurorId ?? '', row?.place ?? null, '99', row?.updatedAt ?? '');
+    await sweep();
+    expect(await status(late)).toBe('joining');
+    await room.pass(DAY + TURN_MS);
+    await sweep();
+    expect(await placeOf(late)).toBe(`${POOL.length + 2}`);
+    expect(await status(late)).toBe('juror');
+  });
+
+  it('says when too many places are empty', async () => {
+    const alerts: [string, Record<string, unknown>][] = [];
+    room.treasury.alert = (event, meta) => alerts.push([event, meta]);
+    // Ten places whose jurors are none of Licio's any more.
+    for (let gone = 900; gone < 910; gone += 1) {
+      const place = `${await pool()}`;
+      await room.treasury.registrar.setPlace({ pool: '1', place, juror: `${gone}` });
     }
-    expect([await placeOf(STRANGER), await placeOf(PAYEE)].sort()).toEqual(places.sort());
-    expect(await pool()).toBe(BigInt(POOL.length));
+    await sweep();
+    expect(alerts).toEqual([
+      ['treasury.jury.pool_worn', { pool: '1', places: '22', seated: `${POOL.length}` }],
+    ]);
   });
 
   it('asks who somebody is, and ends the place of who no longer qualifies', async () => {

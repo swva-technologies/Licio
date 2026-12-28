@@ -98,8 +98,8 @@ const terms = [
   ['contestBefore', 'u64'],
   ['minJurorPay', 'amount'],
 ] as const;
-/** A deal's name, which its payer is half of, and its jury pool. */
-const deal = [payer, ['deal', 'u64'], pool] as const;
+/** A deal's name, which its payer is half of. */
+const deal = [payer, ['deal', 'u64']] as const;
 
 /** Every kind the ledger defines.  Missing tags are permanent holes: the ledger
  *  never reuses one. */
@@ -148,7 +148,7 @@ export const LEDGER_ACTION_LAYOUTS = {
     tag: 34,
     fields: [round, fromResource, ['account', 'u64'], ['amountOut', 'amount']],
   },
-  openPool: { tag: 35, fields: [pool, ['largestDeal', 'amount'], ['mostOpen', 'amount']] },
+  openPool: { tag: 35, fields: [pool, resource, ['largestDeal', 'amount']] },
   setPlace: { tag: 36, fields: [pool, ['place', 'u64'], ['juror', 'u64']] },
   openDeal: { tag: 37, fields: [['deal', 'u64'], ...terms] },
   acceptDeal: { tag: 38, fields: deal },
@@ -160,6 +160,7 @@ export const LEDGER_ACTION_LAYOUTS = {
     tag: 40,
     fields: [
       ...deal,
+      pool,
       ['onAppeal', 'bool'],
       ['seat', 'u64'],
       ['place', 'u64'],

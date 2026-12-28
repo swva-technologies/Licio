@@ -78,7 +78,7 @@ describe('JurorPanel', () => {
   it('lets a juror leave, and says why it cannot be changed', async () => {
     change.mockRejectedValue(new ApiClientError('conflict', 'Try again tomorrow.', 409));
     show({ state: 'juror', drawn_from: '2026-09-01T12:00:00.000Z' });
-    expect(screen.getByRole('status')).toHaveTextContent(/can be drawn from/i);
+    expect(screen.getByRole('status')).toHaveTextContent(/can be drawn for grants/i);
     fireEvent.click(screen.getByRole('button', { name: 'Stop being a juror' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Try again tomorrow.');
     expect(change).toHaveBeenCalledExactlyOnceWith(null);

@@ -43,10 +43,10 @@ const STAGE_NEXT: Readonly<Partial<Record<DealStage, string>>> = {
     'The room can pay it in full at any time. If nobody has made an offer by about {when}, the payee gets {fallback}.',
   answering:
     'The other side can answer until about {when}. Without an answer, the offer that was made counts.',
-  drawing: 'Three people are drawn from the pool of jurors, about {when}.',
+  drawing: 'The jurors are drawn from the pool, about {when}.',
   voting:
-    'Each juror picks one of the two offers. The side whose offer is not picked pays them. They have until about {when}.',
-  ruled: 'The side that lost can appeal until about {when}. Seven jurors then decide for good.',
+    'Each juror picks one of the two offers. The side whose offer is not picked pays them. The ones drawn first have a week; then others are asked too. It ends about {when}.',
+  ruled: 'The side that lost can appeal until about {when}. Fifteen jurors then decide for good.',
   final: 'The result is final. Anybody can have it paid out.',
 };
 
@@ -55,7 +55,7 @@ const SIDE_LABEL: Readonly<Record<LedgerSide, string>> = { payer: 'The room', pa
 const WARNING_LABEL: Readonly<Record<DealView['pool_warnings'][number], string>> = {
   small: 'The pool of jurors is small, so the same people are drawn often and may know each other.',
   young:
-    'Few people have been jurors for the four weeks it takes to be drawn, so a jury may not meet. The payee then gets the share agreed for that case.',
+    'Few people had been jurors for four weeks when this grant was set aside, and only they can decide it, so a jury may not meet. The payee then gets the share agreed for that case.',
   private: 'Only Licio knows who the jurors are. You rely on it to have checked them.',
 };
 
@@ -192,7 +192,7 @@ export function DealPanel({ deal }: { deal: DealView }): React.ReactElement {
             <Step
               text={t(
                 'deal.appeal.text',
-                'You pay the seven jurors of the appeal from a bond of {bond}, whoever wins. What is left of it comes back to you.',
+                'You pay the fifteen jurors of the appeal from a bond of {bond}, whoever wins. What is left of it comes back to you.',
                 { bond: money(deal.bond) },
               )}
               label={t('deal.appeal.button', 'Appeal')}

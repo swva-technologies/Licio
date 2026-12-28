@@ -68,8 +68,7 @@ const terms = {
   contestBefore: '900',
   minJurorPay: '1',
 };
-const deal = { ...proposal, pool: '1' };
-const dealOnLedger = { payer: LEDGER.treasuryAccount, deal: '9', pool: '1' };
+const dealOnLedger = { payer: LEDGER.treasuryAccount, deal: '9' };
 const { recipientAccount: payeeAccount } = payout;
 const termsOnLedger = {
   ...onLedger,
@@ -133,10 +132,10 @@ const ACTIONS: Record<
   },
   deal_proposal: { message: { ...proposal, ...payout, ...terms }, signed: termsOnLedger },
   deal_opening: { message: { ...proposal, ...payout, ...terms }, signed: termsOnLedger },
-  deal_accept: { message: deal, signed: dealOnLedger },
+  deal_accept: { message: proposal, signed: dealOnLedger },
   deal_offer: {
     message: {
-      ...deal,
+      ...proposal,
       payeeShare: '3',
       file: `0x${'aa'.repeat(32)}`,
       asset: 'USDC',
@@ -151,16 +150,16 @@ const ACTIONS: Record<
     },
   },
   deal_ballot: {
-    message: { ...deal, ...BALLOT, onAppeal: 'true', asset: 'USDC' },
-    signed: { ...dealOnLedger, ...BALLOT, onAppeal: true, resource: '2' },
+    message: { ...proposal, pool: '1', ...BALLOT, onAppeal: 'true', asset: 'USDC' },
+    signed: { ...dealOnLedger, pool: '1', ...BALLOT, onAppeal: true, resource: '2' },
   },
   deal_appeal: {
-    message: { ...deal, asset: 'USDC', bond: '7' },
+    message: { ...proposal, asset: 'USDC', bond: '7' },
     signed: { ...dealOnLedger, resource: '2', bond: '7' },
   },
   deal_close: {
     message: {
-      ...deal,
+      ...proposal,
       recipient: ADDR,
       recipientAccount: '5',
       appellantAddress: ADDR,

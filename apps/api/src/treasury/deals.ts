@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import {
   ANSWER_TURNS,
   APPEAL_TURNS,
+  appealBond,
   dealDeposit,
   drawTurn,
   JURY_TURNS,
@@ -144,10 +145,12 @@ function standingOf({ proposal, deal, jury }: Held): Standing {
   if (deal.appeal === null && deal.jury.decided !== null) {
     return at('ruled', deal.jury.decided.turn + APPEAL_TURNS);
   }
-  const { start } = deal.appeal ?? deal.jury;
-  return jury === null || jury.random === null
-    ? at('drawing', drawTurn(start), deal.appeal !== null)
-    : at('voting', start + JURY_TURNS, deal.appeal !== null);
+  const { start, decided } = deal.appeal ?? deal.jury;
+  if (jury?.random == null) return at('drawing', drawTurn(start), deal.appeal !== null);
+  const last = start + JURY_TURNS;
+  // Once an appeal is decided, the jurors who are left have one more day.
+  const day = decided === null ? last : decided.turn + APPEAL_TURNS;
+  return at('voting', day < last ? day : last, deal.appeal !== null);
 }
 
 /** The side whose offer the first jury rejected, while that can be appealed. */
@@ -211,7 +214,6 @@ export async function draftDealStep(
   const fields: Fields = {
     proposalId: held.proposal.proposalId,
     ledgerProposal: held.proposal.ledgerNumber ?? '',
-    pool: terms.pool,
   };
   const paying = async (amount: bigint, more: Fields): Promise<Built> => {
     const read = await deps.gateway()?.getBalances(account);
@@ -225,11 +227,7 @@ export async function draftDealStep(
     case 'deal_accept': {
       if (side !== 'payee') return NOT_YOURS;
       if (deal.accepted || deal.closing !== null) return NOT_NOW;
-      const pool = await deps.gateway()?.getJuryPool(terms.pool);
-      if (pool?.kind !== 'ok') return LEDGER_AWAY;
-      return pool.value.open + terms.amount > pool.value.mostOpen
-        ? refuse('CAP_EXCEEDED', 'The pool of jurors has as many open grants as it takes.')
-        : { ok: true, fields };
+      return { ok: true, fields };
     }
     case 'deal_offer': {
       if (side === undefined) return NOT_YOURS;
@@ -272,6 +270,7 @@ export async function draftDealStep(
         ok: true,
         fields: {
           ...fields,
+          pool: terms.pool,
           onAppeal: `${jury.onAppeal}`,
           seat: seat.seat,
           place: seat.place,
@@ -352,16 +351,18 @@ const rulingOf = (round: GatewayJuryRound | null | undefined) =>
         for_payee: Number(round.forPayee),
       };
 
-/** Pools with fewer people than this are called small: three jurors out of twenty
- *  who know each other are easily one group. */
-const SMALL_POOL = 21n;
+/** Pools with fewer people than this are called small: an appeal asks fifteen, and
+ *  a group that can buy or bring ten people should not be a large part of it. */
+const SMALL_POOL = 100n;
 
 async function poolWarnings(
   deps: DealDeps,
   deploymentId: string,
   pool: GatewayJuryPool | null,
+  openedAt: number,
 ): Promise<DealView['pool_warnings']> {
-  const ripe = deps.now() - Number(STANDING_TURNS) * LEDGER_TURN_SECONDS * 1000;
+  // Who may judge a deal is fixed when it is opened.
+  const ripe = openedAt - Number(STANDING_TURNS) * LEDGER_TURN_SECONDS * 1000;
   const standing = (await deps.jurors.listAll(deploymentId)).filter(
     (juror) => juror.wanted && juror.place !== null && Date.parse(juror.updatedAt) <= ripe,
   );
@@ -459,8 +460,8 @@ export async function dealView(
       ruling: rulingOf(deal?.jury),
       appeal: rulingOf(deal?.appeal),
       deposit: `${dealDeposit(terms.amount, terms.minJurorPay)}`,
-      juror_pay: `${bothOffered(deal) ? deal?.jurorPay : largest}`,
-      bond: `${bothOffered(deal) ? deal?.bond : jurySize(true) * largest}`,
+      juror_pay: `${read?.jury?.pay ?? (bothOffered(deal) ? deal?.jurorPay : largest)}`,
+      bond: `${bothOffered(deal) ? deal?.bond : appealBond(largest)}`,
       closing: deal?.closing == null ? null : paymentOf(deal.closing),
       gives_up: given === null ? null : paymentOf(given),
       result,
@@ -474,6 +475,7 @@ export async function dealView(
         deps,
         deploymentId,
         pool?.kind === 'ok' ? pool.value : null,
+        deal === null ? deps.now() : Date.parse(isoAt(deps, deal.turn, deal.opened)),
       ),
     },
   };

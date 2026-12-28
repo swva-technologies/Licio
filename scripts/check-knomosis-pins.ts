@@ -51,8 +51,9 @@ const deploymentSchema = z
     jury_pool: z
       .object({
         number: z.string().regex(/^[1-9]\d{0,18}$/),
+        /** The asset that its deals are paid in. */
+        asset: z.string().regex(/^[A-Z0-9-]{1,32}$/),
         largest_deal: minorUnits,
-        most_open: minorUnits,
         min_juror_pay: minorUnits,
       })
       .strict(),

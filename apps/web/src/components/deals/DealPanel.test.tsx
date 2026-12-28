@@ -99,7 +99,6 @@ const drafted = (fields: Record<string, string>) =>
     roomId: ROOM,
     proposalId: PROPOSAL,
     ledgerProposal: '12',
-    pool: '1',
     actor: ADDRESS,
     signer: '4',
     nonce: '3',
@@ -217,6 +216,7 @@ describe('DealPanel', () => {
     expect(screen.getByText('The report has no data.')).toBeInTheDocument();
     expect(screen.getByText(/shortened by a machine/i)).toBeInTheDocument();
     drafted({
+      pool: '1',
       onAppeal: 'false',
       seat: '1',
       place: '5',

@@ -1020,10 +1020,15 @@ export class DrizzleJurorStore implements JurorStore {
     return rows.length;
   }
 
-  async claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean> {
+  async claimPlace(
+    jurorId: string,
+    from: string | null,
+    place: string,
+    updatedAt: string,
+  ): Promise<boolean> {
     const rows = await this.db
       .update(jurors)
-      .set({ place })
+      .set({ place, ...(from === place ? {} : { updatedAt: new Date(updatedAt) }) })
       .where(
         and(
           eq(jurors.jurorId, jurorId),

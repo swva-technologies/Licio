@@ -165,6 +165,9 @@ async function heldEffect(
   if (fallbackShare > amount) {
     return tgErr(400, 'held_terms_invalid', 'The payee cannot get more than the grant.');
   }
+  if (paid.resource !== pinnedDeployment(treasury.deploymentId)?.resources[fixed.asset]) {
+    return tgErr(409, 'held_asset', `The pool of jurors takes only grants in ${fixed.asset}.`);
+  }
   const minJurorPay = BigInt(fixed.min_juror_pay);
   if (3n * minJurorPay > amount) {
     return tgErr(409, 'held_too_small', 'The grant is too small to pay jurors from.');

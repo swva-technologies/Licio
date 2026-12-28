@@ -125,7 +125,6 @@ const side = z.enum(LEDGER_SIDES);
 const juryRound = z.object({
   /** The turn the case was complete in. */
   start: count,
-  places: count,
   forPayer: count,
   forPayee: count,
   decided: z.object({ turn: count, winner: side }).nullable(),
@@ -148,6 +147,10 @@ export const gatewayDealSchema = z.object({
   payer: integer,
   deal: integer,
   terms: dealTerms,
+  /** The turn it was opened in, and how many places its pool had then: both say
+   *  who may ever judge it. */
+  opened: count,
+  places: count,
   accepted: z.boolean(),
   payerOffer: count.nullable(),
   payeeOffer: count.nullable(),
@@ -157,6 +160,7 @@ export const gatewayDealSchema = z.object({
   appeal: juryRound.extend({ appellant: integer }).nullable(),
   /** What the payee pays with its offer, and the payer with the deal. */
   deposit: count,
+  /** What a juror of the first jury is paid for a vote. */
   jurorPay: count,
   bond: count,
   /** What closing it pays: once its result is final, or before that if a side
@@ -186,16 +190,19 @@ export const gatewayJuryPoolSchema = z.object({
   pool: integer,
   keeper: integer,
   places: count,
+  /** What its deals are paid in. */
+  resource: integer,
   largestDeal: count,
-  mostOpen: count,
-  open: count,
 });
 export type GatewayJuryPool = z.infer<typeof gatewayJuryPoolSchema>;
 
 export const gatewayJuryPlaceSchema = z.object({
   juror: integer,
   since: count,
+  /** When its juror left, and when the keeper removed them.  Neither keeps them
+   *  from a jury of a deal that was opened before. */
   left: count.nullable(),
+  removed: count.nullable(),
   confirming: z.boolean(),
 });
 export type GatewayJuryPlace = z.infer<typeof gatewayJuryPlaceSchema>;

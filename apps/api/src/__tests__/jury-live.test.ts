@@ -119,7 +119,7 @@ describe.skipIf(L1 === undefined)('a held grant on the real ledger', () => {
       Object.assign(who, { address: await ledger.person() });
     }
     jurors = [];
-    for (let n = 10; n < 22; n += 1) {
+    for (let n = 10; n < 34; n += 1) {
       jurors.push({
         userId: `000000${n}-0000-4000-8000-000000000000`,
         walletAccountId: `000000${n}-1111-4111-8111-111111111111`,
@@ -151,19 +151,20 @@ describe.skipIf(L1 === undefined)('a held grant on the real ledger', () => {
       });
     }
     await syncJurors(room.treasury, fail);
-    const standing = room.knomosis.now() + Number(STANDING_TURNS) * LEDGER_TURN_SECONDS * 1000;
 
     const { ledgerRoom } = await openTreasury(room);
     const treasury = ledgerTreasuryAccount(ledgerRoom);
     await registerVoters(room, STEWARD, PROPOSER, VOTER);
     await pay(STEWARD, treasury, GRANT * 2n);
+    // Only who has been in the pool long enough when the deal is opened can judge it.
+    await room.pass(Number(STANDING_TURNS) * LEDGER_TURN_SECONDS * 1000);
 
     const { proposalId } = await passedProposal(room, {
       requested_amount: `${GRANT}`,
       requested_action: {
         kind: 'grant',
         held: {
-          deliver_by: new Date(standing + 10 * DAY).toISOString(),
+          deliver_by: new Date(room.knomosis.now() + 30 * DAY).toISOString(),
           fallback_share: '200000000',
         },
       },
@@ -203,8 +204,6 @@ describe.skipIf(L1 === undefined)('a held grant on the real ledger', () => {
     await step(PAYEE, 'deal_accept');
     expect(await view(PAYEE)).toMatchObject({ stage: 'running', viewer: 'payee' });
 
-    // The jurors have been in the pool long enough.
-    await room.pass(standing - room.knomosis.now());
     const paid = await balance(await accountOf(room, PAYEE));
     await offer(PAYEE, 240_000_000n);
     expect((await view(STEWARD)).stage).toBe('answering');
@@ -218,11 +217,14 @@ describe.skipIf(L1 === undefined)('a held grant on the real ledger', () => {
       steps: ['deal_appeal'],
     });
     await step(STEWARD, 'deal_appeal');
-    expect(await decide('appeal')).toHaveLength(4);
+    expect(await decide('appeal')).toHaveLength(8);
+    // The other seven have one more day.
+    expect(await view(null)).toMatchObject({ stage: 'voting', appeal: { winner: 'payee' } });
+    await room.pass(DAY);
     expect(await view(null)).toMatchObject({ stage: 'final', appeal: { winner: 'payee' } });
     await step(PAYEE, 'deal_close');
 
-    // The loser paid two ballots out of the room's deposit, and four out of the bond.
+    // The loser paid two ballots out of the room's deposit, and eight out of the bond.
     expect(await balance(await accountOf(room, PAYEE))).toBe(paid + 240_000_000n);
     expect(await balance(treasury)).toBe(GRANT * 2n - 240_000_000n - 2n * PAY);
     // Licio learns the result from the ledger's log, once L1 has it for good.
@@ -230,7 +232,10 @@ describe.skipIf(L1 === undefined)('a held grant on the real ledger', () => {
     await deliver(room);
     expect(await view(null)).toMatchObject({
       stage: 'closed',
-      result: { to_payee: `${240_000_000n + DEPOSIT}`, to_appellant: `${3n * PAY}` },
+      result: {
+        to_payee: `${240_000_000n + DEPOSIT}`,
+        to_appellant: `${7n * PAY - 8n * ((7n * PAY) / 15n)}`,
+      },
     });
   });
 });

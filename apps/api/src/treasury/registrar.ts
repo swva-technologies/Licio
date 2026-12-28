@@ -21,10 +21,10 @@ export interface Registrar {
   setRole(role: { room: string; actor: string; member: boolean }): Promise<RegistrarVerdict>;
   openPool(pool: {
     pool: string;
+    resource: string;
     largestDeal: string;
-    mostOpen: string;
   }): Promise<RegistrarVerdict>;
-  /** Give a place in the pool to an account, or end it with juror 0. */
+  /** Give the pool's next place to an account, or remove its juror with 0. */
   setPlace(place: { pool: string; place: string; juror: string }): Promise<RegistrarVerdict>;
 }
 
@@ -86,12 +86,12 @@ export class KeyRegistrar implements Registrar {
     return this.#sign({ kind: 'setRole', room: BigInt(room), actor: BigInt(actor), member });
   }
 
-  openPool({ pool, largestDeal, mostOpen }: Parameters<Registrar['openPool']>[0]) {
+  openPool({ pool, resource, largestDeal }: Parameters<Registrar['openPool']>[0]) {
     return this.#sign({
       kind: 'openPool',
       pool: BigInt(pool),
+      resource: BigInt(resource),
       largestDeal: BigInt(largestDeal),
-      mostOpen: BigInt(mostOpen),
     });
   }
 

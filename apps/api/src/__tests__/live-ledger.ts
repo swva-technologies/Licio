@@ -41,6 +41,10 @@ const TOKEN = '0123456789abcdef';
 const BLOCK_MS = 12_000;
 const TURN_BLOCKS = 30;
 const PERIOD_BLOCKS = 60 * TURN_BLOCKS;
+/** The block of a period that draws for the next one, and how long a sequencer may
+ *  wait before it tells the inbox: it lets others go first. */
+const DRAW_BLOCK = 300;
+const DRAW_WAIT = 17 * TURN_BLOCKS;
 /** Where the chain of claims has the first period that is not settled. */
 const MARKER_SLOT = 0;
 /** After so many blocks more, L1 cannot take a block back. */
@@ -143,14 +147,22 @@ async function jumpTo(target: number): Promise<void> {
 
 /** The gateway, which answers a submission once its reads have the action. */
 class SettledGateway extends HttpKnomosisGateway {
-  /** The turns whose actions L1 does not have yet. */
-  readonly unposted = new Set<number>();
+  /** The turns whose actions L1 does not have yet, with the slots that the queue
+   *  has in them already. */
+  readonly unposted = new Map<number, bigint>();
+
+  constructor(
+    config: ConstructorParameters<typeof HttpKnomosisGateway>[0],
+    private readonly slots: (turn: number) => Promise<bigint>,
+  ) {
+    super(config);
+  }
 
   override async submitAction(input: Parameters<HttpKnomosisGateway['submitAction']>[0]) {
     const turn = Math.floor((await height()) / TURN_BLOCKS);
     const verdict = await super.submitAction(input);
     if (verdict.kind !== 'accepted') return verdict;
-    this.unposted.add(turn);
+    if (!this.unposted.has(turn)) this.unposted.set(turn, await this.slots(turn));
     const { signer, nonce } = input.signedAction;
     await until('the action', async () => {
       const read = await this.getAccount(`${signer}`);
@@ -190,15 +202,18 @@ export class LiveLedger {
     writeFileSync(keyFile, sequencer.slice(2), { mode: 0o600 });
     const root = process.env['KNOMOSIS_ROOT'] ?? '';
     let stack: ChildProcess | undefined;
-    const ledger = new LiveLedger(
-      new SettledGateway({
-        baseUrl: 'http://127.0.0.1:18080',
-        bearerToken: TOKEN,
-        expected: {
-          contractVersion: KNOMOSIS_PIN.gateway_contract_version,
-          deploymentId: deploymentId.slice(2),
+    const ledger: LiveLedger = new LiveLedger(
+      new SettledGateway(
+        {
+          baseUrl: 'http://127.0.0.1:18080',
+          bearerToken: TOKEN,
+          expected: {
+            contractVersion: KNOMOSIS_PIN.gateway_contract_version,
+            deploymentId: deploymentId.slice(2),
+          },
         },
-      }),
+        (turn) => ledger.#view('KnomosisInbox', 'slots', BigInt(turn)),
+      ),
       contracts,
       join(dir, 'run'),
       async () => {
@@ -312,13 +327,13 @@ export class LiveLedger {
     const target = from + Math.ceil(ms / BLOCK_MS);
     const turns = [...this.gateway.unposted];
     if (turns.length > 0) {
-      await mineTo((Math.max(...turns) + 1) * TURN_BLOCKS);
-      for (const turn of turns) {
+      await mineTo((Math.max(...turns.map(([turn]) => turn)) + 1) * TURN_BLOCKS);
+      for (const [turn, queued] of turns) {
         await until(`turn ${turn} on L1`, async () => {
           // The poster looks once a second, and has some blocks to post in.
           await mine(1);
           await sleep(800);
-          return (await this.#view('KnomosisInbox', 'slots', BigInt(turn))) > 0n;
+          return (await this.#view('KnomosisInbox', 'slots', BigInt(turn))) > queued;
         });
       }
       this.gateway.unposted.clear();
@@ -365,16 +380,17 @@ export class LiveLedger {
   /** Go to the start of a period.  The sequencer draws for it in the one before,
    *  and has no turn in a period without a draw. */
   async #enterPeriod(period: number): Promise<void> {
-    const before = Math.floor((period - 0.5) * PERIOD_BLOCKS);
+    const draws = (period - 1) * PERIOD_BLOCKS + DRAW_BLOCK;
     await this.#caughtUp();
-    if ((await height()) < before) await this.#jumpTo(before);
+    // L1 has to make that block itself: the inbox checks its header.
+    if ((await height()) < draws) await this.#jumpTo(draws - 1);
+    if ((await height()) < draws + DRAW_WAIT) await mineTo(draws + DRAW_WAIT);
     await until(`the draw of period ${period}`, async () => {
       await mine(1);
       return (await this.#view('KnomosisInbox', 'drawOf', BigInt(period))) > 0n;
     });
     await mineTo((await height()) + FINAL_BLOCKS);
     await this.#caughtUp();
-    // The draw is of the block that opens the turn, so that one has to be there.
     await this.#jumpTo(period * PERIOD_BLOCKS - 1);
     await mine(2);
   }

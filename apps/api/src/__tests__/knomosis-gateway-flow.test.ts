@@ -176,7 +176,6 @@ async function dealClosing(h: Harness): Promise<Signed> {
     asset: asset ?? '',
     proposalId: '55555555-5555-4555-8555-555555555555',
     ledgerProposal: '0',
-    pool: '1',
     recipient: testAccount2.address,
     recipientAccount: '4',
     appellant: '4',
