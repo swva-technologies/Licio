@@ -31,7 +31,9 @@ import {
   type LensPublic,
   lensPublicSchema,
   type NotificationPreferences,
+  type NotificationsResponse,
   notificationPreferencesSchema,
+  notificationsResponseSchema,
   okAckSchema,
   type PushSubscriptionJson,
   type ReportCreatedResponse,
@@ -547,6 +549,25 @@ export async function registerPushSubscription(subscription: PushSubscriptionJso
 
 export async function removePushSubscription(endpoint: string): Promise<void> {
   const response = await client.v1.push.subscriptions.$delete({ json: { endpoint } });
+  await parseResponse(response, okAckSchema);
+}
+
+/** The replies to the member's comments, newest first. */
+export async function fetchReplies(): Promise<NotificationsResponse> {
+  const response = await client.v1.notifications.$get();
+  return parseResponse(response, notificationsResponseSchema);
+}
+
+export async function markReplyRead(notificationId: string): Promise<void> {
+  const response = await client.v1.notifications[':notificationId'].read.$post({
+    param: { notificationId },
+  });
+  await parseResponse(response, okAckSchema);
+}
+
+/** Mark every reply that arrived up to `until` read. */
+export async function markAllRepliesRead(until: string): Promise<void> {
+  const response = await client.v1.notifications['read-all'].$post({ json: { until } });
   await parseResponse(response, okAckSchema);
 }
 

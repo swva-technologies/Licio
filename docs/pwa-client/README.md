@@ -434,12 +434,18 @@ A thin typed Promise wrapper over **raw IndexedDB** (no `idb` dependency).
   re-registers an existing subscription (or silently re-creates a dropped one) when
   permission is already granted — renew-on-load, never a prompt; rotation while the
   app is closed is handled by the SW `pushsubscriptionchange` handler.
-- **Preferences (2.4c):** grouping (default on), daily digest, quiet hours
+- **What a push shows (WS-T.6.2b):** the worker asks `/v1/notifications/alert`, shows
+  who replied or how many did, and opens the reply or `/profile/replies`. A push about
+  something else, or one it cannot ask about, shows the general notice. It keeps the
+  time of the last reply alert it showed in `licio-meter`, so none is repeated.
+- **Preferences (2.4c):** reply alerts, grouping and daily digest (both default on), quiet hours
   (minutes-from-midnight with exact crosses-midnight math, shared client/server),
   **per-room mute** (a toggle per room writing `muted_topics`), and a budget
   indicator backed by a real per-UTC-day count of notifications shown
-  (`offline/notification-meter.ts`; the SW increments it on display). Enforced
-  **both** client- and server-side (`push-service.suppressionReason`).
+  (`offline/notification-meter.ts`; the SW increments it on display). The server
+  applies the first three and the room mute (`apps/api/src/lib/reply-alerts.ts`); the
+  worker applies quiet hours and the budget, on the device's own clock, by making the
+  notification silent.
 
 ## In-browser signal processing (WS-C.4)
 

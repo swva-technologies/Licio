@@ -24,6 +24,7 @@ const PUBLIC_STORY_ID = '5f5e1000-0000-4000-8000-000000000001';
 // whose extra role unlocks no console, so it is the closest thing the harness
 // has to an ordinary verified member.
 const VERIFIED_MEMBER_ID = '5f5e0000-0000-4000-8000-000000000022';
+const OTHER_VERIFIED_MEMBER_ID = '5f5e0000-0000-4000-8000-000000000021';
 
 /** Mint a session via the test-only route, then wait for the client auth store
  *  to hydrate (confirmSession persists `licio:auth` on success). */
@@ -132,6 +133,45 @@ test.describe('WS-T comment flow (BFF-in-the-loop)', () => {
     await page.reload();
     await expect(posted).toHaveCount(1, { timeout: 15_000 });
     await expect(posted).toBeVisible();
+  });
+
+  test('a member is told of a reply, opens it, and is told no more', async ({ page }) => {
+    const nonce = Date.now();
+    const write = async (body: string, parent?: string): Promise<string> => {
+      const story = await (await page.request.get(`/v1/stories/${PUBLIC_STORY_ID}`)).json();
+      const { token } = await (await page.request.get('/api/csrf-token')).json();
+      const res = await page.request.post('/v1/contributions', {
+        headers: { 'x-csrf-token': token },
+        data: {
+          type: 'comment',
+          thread_id: story.thread_id,
+          client_draft_id: `reply-${body}`,
+          body,
+          ...(parent === undefined ? {} : { parent_contribution_id: parent }),
+        },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+      return (await res.json()).contribution.contribution_id;
+    };
+    await loginAndReady(page, VERIFIED_MEMBER_ID);
+    const parent = await write(`Asked ${nonce}`);
+    await loginAndReady(page, OTHER_VERIFIED_MEMBER_ID);
+    await write(`Answered ${nonce}`, parent);
+
+    await loginAndReady(page, VERIFIED_MEMBER_ID);
+    const nav = page.getByRole('navigation', { name: 'Primary navigation' });
+    await nav.getByRole('link', { name: 'Profile (new replies)' }).click();
+    await page.getByRole('link', { name: /^Replies You have new replies/ }).click();
+    await expect(page.getByRole('heading', { name: 'Replies', level: 1 })).toBeVisible();
+    await expectAccessible(page);
+    await page
+      .getByRole('link', { name: /replied to you/ })
+      .first()
+      .click();
+    await expect(page.getByRole('article', { name: 'Focused comment' })).toContainText(
+      `Answered ${nonce}`,
+    );
+    await expect(nav.getByRole('link', { name: 'Profile', exact: true })).toBeVisible();
   });
 
   test('a member posts an image with a description, and it loads for a reader', async ({

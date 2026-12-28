@@ -24,10 +24,20 @@ export interface ReplyNotificationCreate {
 export interface StoredReplyNotification extends ReplyNotification {
   recipient_user_id: string;
   actor_user_id: string | null;
+  /** Whether a push may still announce this reply. */
+  alert_wanted: boolean;
+  /** When a push announced it; null while it waits. */
+  alerted_at: string | null;
+}
+
+/** Whether a reply is still waiting for its push. */
+export function awaitsAlert(item: StoredReplyNotification): boolean {
+  return item.alert_wanted && item.alerted_at === null && item.read_at === null;
 }
 
 /** Per-recipient inbox bound: enqueue prunes rows beyond the newest N, so the
- *  inbox stays bounded without a dedicated sweep job. */
+ *  inbox stays bounded without a dedicated sweep job.  The one reply that was
+ *  announced last is kept as well, because it says when the next digest is due. */
 export const REPLY_NOTIFICATIONS_PER_USER_CAP = 200;
 
 /** The house convention for an erased author (matches the comment-projection
@@ -36,11 +46,30 @@ export const DELETED_ACTOR_HANDLE = 'deleted-user';
 
 export interface ReplyNotificationStore {
   /** Idempotent per comment: a re-enqueue returns the existing notification. */
-  enqueue(input: ReplyNotificationCreate): Promise<ReplyNotification>;
-  listForUser(userId: string, limit?: number): Promise<ReplyNotification[]>;
-  unreadCount(userId: string): Promise<number>;
+  enqueue(input: ReplyNotificationCreate): Promise<StoredReplyNotification>;
+  /** Newest first.  Rows carry account ids: project before they leave the server. */
+  listForUser(userId: string, limit?: number): Promise<StoredReplyNotification[]>;
   /** Mark read (owner-scoped); true when the notification belongs to the user. */
   markRead(notificationId: string, userId: string): Promise<boolean>;
+  /** Mark everything that arrived up to `until` read. */
+  markAllRead(userId: string, until: Date): Promise<void>;
+  /**
+   * Take these waiting replies for one push.  Of two callers one gets them, and
+   * with `notSince` nobody does if the user was alerted after that moment.
+   * False means there is nothing to send.
+   */
+  claimAlert(
+    userId: string,
+    notificationIds: readonly string[],
+    at: Date,
+    notSince?: Date,
+  ): Promise<boolean>;
+  /** Undo the claim made at `at` for these replies: its push reached no device. */
+  releaseAlert(userId: string, notificationIds: readonly string[], at: Date): Promise<void>;
+  /** No push will announce these; they stay in the inbox. */
+  dropAlert(userId: string, notificationIds: readonly string[]): Promise<void>;
+  /** Users with a reply waiting who had no alert after `notSince`. */
+  listAwaitingAlert(notSince: Date, limit: number): Promise<string[]>;
   /** Hard-deletion purge (WS-D.2.4).  Production TOMBSTONES the users row, so
    *  the FK actions never fire — this is the explicit path: DELETE the user's
    *  own inbox rows, and ANONYMIZE rows in other inboxes where the user was
@@ -74,10 +103,10 @@ export class InMemoryReplyNotificationStore implements ReplyNotificationStore {
     this.#now = now;
   }
 
-  async enqueue(input: ReplyNotificationCreate): Promise<ReplyNotification> {
+  async enqueue(input: ReplyNotificationCreate): Promise<StoredReplyNotification> {
     const existingId = this.#byComment.get(input.commentId);
     if (existingId) {
-      return toPublicNotification(this.#items.get(existingId) as StoredReplyNotification);
+      return { ...(this.#items.get(existingId) as StoredReplyNotification) };
     }
     const item: StoredReplyNotification = {
       notification_id: randomUUID(),
@@ -91,33 +120,84 @@ export class InMemoryReplyNotificationStore implements ReplyNotificationStore {
       actor_handle: input.actorHandle,
       created_at: new Date(this.#now()).toISOString(),
       read_at: null,
+      alert_wanted: true,
+      alerted_at: null,
     };
-    const parsed = toPublicNotification(item);
     this.#items.set(item.notification_id, item);
     this.#byComment.set(item.comment_id, item.notification_id);
     // Bound the recipient's inbox to the newest N.
     const forUser = [...this.#items.values()]
       .filter((row) => row.recipient_user_id === input.recipientUserId)
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const lastAlert = forUser.reduce<string | null>(
+      (last, row) => ((row.alerted_at ?? '') > (last ?? '') ? row.alerted_at : last),
+      null,
+    );
+    const keep = forUser.find((row) => lastAlert !== null && row.alerted_at === lastAlert);
     for (const stale of forUser.slice(REPLY_NOTIFICATIONS_PER_USER_CAP)) {
+      if (stale === keep) continue;
       this.#items.delete(stale.notification_id);
       this.#byComment.delete(stale.comment_id);
     }
-    return parsed;
+    return { ...item };
   }
 
-  async listForUser(userId: string, limit = 50): Promise<ReplyNotification[]> {
+  async listForUser(userId: string, limit = 50): Promise<StoredReplyNotification[]> {
     return [...this.#items.values()]
       .filter((item) => item.recipient_user_id === userId)
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, limit)
-      .map((item) => toPublicNotification(item));
+      .map((item) => ({ ...item }));
   }
 
-  async unreadCount(userId: string): Promise<number> {
-    return [...this.#items.values()].filter(
-      (item) => item.recipient_user_id === userId && item.read_at === null,
-    ).length;
+  #ofUser(userId: string): StoredReplyNotification[] {
+    return [...this.#items.values()].filter((item) => item.recipient_user_id === userId);
+  }
+
+  #alertedSince(userId: string, since: Date): boolean {
+    const after = since.toISOString();
+    return this.#ofUser(userId).some((item) => item.alerted_at !== null && item.alerted_at > after);
+  }
+
+  async markAllRead(userId: string, until: Date): Promise<void> {
+    const readAt = new Date(this.#now()).toISOString();
+    for (const item of this.#ofUser(userId)) {
+      if (item.read_at === null && item.created_at <= until.toISOString()) item.read_at = readAt;
+    }
+  }
+
+  async claimAlert(
+    userId: string,
+    notificationIds: readonly string[],
+    at: Date,
+    notSince?: Date,
+  ): Promise<boolean> {
+    if (notSince !== undefined && this.#alertedSince(userId, notSince)) return false;
+    const waiting = this.#ofUser(userId).filter(
+      (item) => awaitsAlert(item) && notificationIds.includes(item.notification_id),
+    );
+    for (const item of waiting) item.alerted_at = at.toISOString();
+    return waiting.length > 0;
+  }
+
+  async releaseAlert(userId: string, notificationIds: readonly string[], at: Date): Promise<void> {
+    for (const item of this.#ofUser(userId)) {
+      if (item.alerted_at === at.toISOString() && notificationIds.includes(item.notification_id))
+        item.alerted_at = null;
+    }
+  }
+
+  async dropAlert(userId: string, notificationIds: readonly string[]): Promise<void> {
+    for (const item of this.#ofUser(userId)) {
+      if (notificationIds.includes(item.notification_id)) item.alert_wanted = false;
+    }
+  }
+
+  async listAwaitingAlert(notSince: Date, limit: number): Promise<string[]> {
+    const users = new Set(
+      [...this.#items.values()].filter(awaitsAlert).map((item) => item.recipient_user_id),
+    );
+    return [...users].filter((id) => !this.#alertedSince(id, notSince)).slice(0, limit);
   }
 
   async markRead(notificationId: string, userId: string): Promise<boolean> {
@@ -156,8 +236,12 @@ export function setReplyNotificationStore(next: ReplyNotificationStore): void {
 export const replyNotifications: ReplyNotificationStore = {
   enqueue: (input) => store.enqueue(input),
   listForUser: (userId, limit) => store.listForUser(userId, limit),
-  unreadCount: (userId) => store.unreadCount(userId),
   markRead: (notificationId, userId) => store.markRead(notificationId, userId),
+  markAllRead: (userId, until) => store.markAllRead(userId, until),
+  claimAlert: (userId, ids, at, notSince) => store.claimAlert(userId, ids, at, notSince),
+  releaseAlert: (userId, ids, at) => store.releaseAlert(userId, ids, at),
+  dropAlert: (userId, ids) => store.dropAlert(userId, ids),
+  listAwaitingAlert: (notSince, limit) => store.listAwaitingAlert(notSince, limit),
   purgeForUser: (userId) => store.purgeForUser(userId),
   reset: () => store.reset(),
 };

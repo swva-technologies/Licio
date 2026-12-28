@@ -447,6 +447,10 @@ The question/answer flag and the direct-experience acknowledgment are deliberate
 
 The app does not optimize for compulsive infinite scroll: section endpoints ("You are caught up on high-confidence stories"); diminishing-returns prompts ("The next items are lower confidence or more repetitive"); rage-loop dampening (repeated hostile returns do not increase PWAtt); user-set limits (focus mode, local-news-only mode, quiet hours); and notification budgeting (grouped notifications and daily digests by default).
 
+**Replies.** Every reply to a member's comment is listed on their Replies page, with or without push alerts. The Profile tab shows a dot while one is unread, never a count, and opening a reply marks it read. A reply the member may no longer read (a room they left, removed content, a blocked account) is not listed.
+
+**Alerts.** With the daily digest, which is the default, a member gets at most one reply alert in 24 hours, covering everything since the last one. An alert that reached none of the member's devices does not count, and is tried again for two days. Without it, each reply is announced as it arrives, and grouping collapses one conversation into one alert. An alert about one reply opens that reply; one about several opens the Replies page. It says who replied or how many did, never the story's title or the reply's words, because it can appear on a locked screen. Quiet hours, a spent daily budget and a circled topic (Section 11.6) make an alert silent, and so does a device that cannot reach the server to learn the first two. The device applies those itself: only it has the reader's clock, and the server is not told the reader's time zone.
+
 ## 6.8 PWA client architecture
 
 | Component | Responsibility |

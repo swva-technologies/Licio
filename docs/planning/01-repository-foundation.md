@@ -2011,6 +2011,18 @@ Configure automated dependency updates and vulnerability scanning. This ensures 
   WS-C.5.1).  `react`, `react-dom` and their `@types` are held at `~19.2`
   until either the initial payload is trimmed enough to absorb it or the budget
   is raised by the maintainer; closure target: the WS-C.5.1 trim.
+- **Held update — jsdom 30.1 and later (tracked debt, 2026-12-28).**  Dependabot
+  #262 moved `jsdom` to `^31.3.0`.  Vitest 4 reads the bytes of a jsdom `Blob`
+  through an internal symbol that jsdom stopped exposing after 30.0, so
+  `URL.createObjectURL` throws in every test that picks an image.  4.1.12 is the
+  last Vitest 4; the lookup is fixed in Vitest 5.  Held at `~30.0.1` (a caret
+  range resolves to 30.1, which fails the same way); closure target: the
+  Vitest 5 upgrade, landed as its own PR.
+- **Held update — Capacitor 9 (tracked debt, 2026-12-28).**  Dependabot #258
+  moved `@capacitor/cli` to `^9.2.1`, which refuses to run on Node below 24, and
+  left `@capacitor/android` and `@capacitor/core` on 8.  The three move together
+  and stay at `^8.7.1`; closure target: the move from Node 22 to Node 24
+  (`.nvmrc`, `engines`, CI).
 - Alert on known CVEs immediately (not just on schedule), via the security advisory integration
 - Respect the dependency budget (Section 6.12.12): new direct dependencies require human review and re-run the dep-budget check
 

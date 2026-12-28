@@ -12,6 +12,9 @@ export interface NavItem {
   href: string;
   /** Centered, visually prominent contribution entry point (the Submit tab). */
   prominent?: boolean;
+  /** Something unseen is behind this tab, in words: a dot for the eye, the words
+   *  for a screen reader.  Never a count (SPEC §6.7). */
+  notice?: string;
 }
 
 /** Args passed to a custom link renderer so WS-C can inject a client-side link. */
@@ -77,8 +80,19 @@ export function BottomNav({
             );
             const content = (
               <>
-                <Icon name={item.icon} className={cn('size-6', item.prominent && 'size-7')} />
-                <span>{item.label}</span>
+                <span className="relative">
+                  <Icon name={item.icon} className={cn('size-6', item.prominent && 'size-7')} />
+                  {item.notice ? (
+                    <span
+                      aria-hidden
+                      className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border border-canvas bg-primary"
+                    />
+                  ) : null}
+                </span>
+                <span>
+                  {item.label}
+                  {item.notice ? <span className="sr-only"> ({item.notice})</span> : null}
+                </span>
               </>
             );
             return (

@@ -20,6 +20,7 @@ import { useSearchHotkey } from '../hooks/useSearchHotkey.js';
 import { useT } from '../i18n/index.js';
 import { EVICTION_EVENT } from '../lib/bootstrap.js';
 import { useFeatureFlagsRefresh } from '../lib/queries.js';
+import { useRepliesQuery } from '../lib/replies.js';
 import { SW_UPDATE_EVENT } from '../lib/sw-register.js';
 import { track } from '../lib/telemetry.js';
 import type { ProbeResult } from '../offline/eviction.js';
@@ -131,13 +132,18 @@ function RootLayout(): React.ReactElement {
   });
   useNavigationBreadcrumb(routeId);
   const online = useOnlineStatus();
+  const unseenReplies = (useRepliesQuery().data?.unread_count ?? 0) > 0;
 
   // The component workbench renders its own AppShell; never double-wrap it.
   if (pathname.startsWith('/styleguide')) {
     return <Outlet />;
   }
 
-  const items = defaultNavItems(t);
+  const items = defaultNavItems(t).map((item) =>
+    item.id === 'profile' && unseenReplies
+      ? { ...item, notice: t('replies.unseen', 'new replies') }
+      : item,
+  );
   const activeId = activeTabId(pathname);
   return (
     <AppShell

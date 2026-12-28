@@ -201,6 +201,8 @@ export interface ContributionStore {
     >,
   ): Promise<ContributionInsertOutcome>;
   getById(contributionId: string): Promise<ContributionRecord | null>;
+  /** Batched `getById`, keyed by id; an unknown id is absent. */
+  getByIds(contributionIds: readonly string[]): Promise<Map<string, ContributionRecord>>;
   getByDraft(userId: string, clientDraftId: string): Promise<ContributionRecord | null>;
   /** All contributions of a thread matching `types`/`states`, `(created_at,
    *  id)` ascending — the tree assembly input (bounded by `limit`). */
@@ -751,6 +753,15 @@ export class InMemoryContributionStore implements ContributionStore {
 
   async getById(contributionId: string): Promise<ContributionRecord | null> {
     return this.#rows.get(contributionId) ?? null;
+  }
+
+  async getByIds(contributionIds: readonly string[]): Promise<Map<string, ContributionRecord>> {
+    const out = new Map<string, ContributionRecord>();
+    for (const id of contributionIds) {
+      const row = this.#rows.get(id);
+      if (row !== undefined) out.set(id, row);
+    }
+    return out;
   }
 
   async getByDraft(userId: string, clientDraftId: string): Promise<ContributionRecord | null> {

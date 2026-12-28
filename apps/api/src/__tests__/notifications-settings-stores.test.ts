@@ -16,6 +16,7 @@ import {
   DELETED_ACTOR_HANDLE,
   InMemoryReplyNotificationStore,
   REPLY_NOTIFICATIONS_PER_USER_CAP,
+  type ReplyNotificationStore,
   replyNotifications,
   setReplyNotificationStore,
 } from '../lib/reply-notifications.js';
@@ -40,6 +41,66 @@ const enqueueInput = (over: Record<string, string> = {}) => ({
   ...over,
 });
 
+const unread = async (store: ReplyNotificationStore, userId: string): Promise<number> =>
+  (await store.listForUser(userId, REPLY_NOTIFICATIONS_PER_USER_CAP)).filter(
+    (reply) => reply.read_at === null,
+  ).length;
+
+/** What both adapters must do with alerts, over an empty inbox of `userId`. */
+async function checkAlerts(store: ReplyNotificationStore, userId: string): Promise<void> {
+  const long = new Date(0);
+  const at = new Date('2026-12-28T12:00:00.000Z');
+  const next = new Date('2026-12-29T12:00:01.000Z');
+  const [a, b, c] = [
+    await store.enqueue(enqueueInput({ recipientUserId: userId })),
+    await store.enqueue(enqueueInput({ recipientUserId: userId })),
+    await store.enqueue(enqueueInput({ recipientUserId: userId })),
+  ].map((reply) => reply.notification_id) as [string, string, string];
+  expect(await store.listAwaitingAlert(long, 1000)).toContain(userId);
+
+  // Of several callers with different replies, one sends today's alert.
+  const claims = await Promise.all([a, b].map((id) => store.claimAlert(userId, [id], at, long)));
+  expect(claims.filter(Boolean)).toHaveLength(1);
+  expect(await store.listAwaitingAlert(long, 1000)).not.toContain(userId);
+  expect(await store.claimAlert(userId, [a, b, c], next, at)).toBe(true);
+  // Nothing is left to claim, and each reply keeps the time of its own alert.
+  expect(await store.claimAlert(userId, [a, b, c], next)).toBe(false);
+  const times = (await store.listForUser(userId)).map((reply) => reply.alerted_at).sort();
+  expect(times).toEqual([at, next, next].map((time) => time.toISOString()));
+
+  // Somebody else's id claims nothing, and a dropped or read reply stops waiting.
+  const later = new Date('2026-12-31T00:00:00.000Z');
+  const d = (await store.enqueue(enqueueInput({ recipientUserId: userId }))).notification_id;
+  const e = (await store.enqueue(enqueueInput({ recipientUserId: userId }))).notification_id;
+  expect(await store.claimAlert(randomUUID(), [d], later)).toBe(false);
+  await store.dropAlert(userId, [d]);
+  expect(await store.listAwaitingAlert(later, 1000)).toContain(userId);
+  await store.markAllRead(userId, new Date(Date.now() + 60_000));
+  expect(await store.listAwaitingAlert(later, 1000)).not.toContain(userId);
+  expect(await store.claimAlert(userId, [d, e], later)).toBe(false);
+  expect(await store.claimAlert(userId, [], later)).toBe(false);
+  await store.dropAlert(userId, []);
+  expect(await unread(store, userId)).toBe(0);
+
+  // A claim whose push failed is undone, and only that claim.
+  const f = (await store.enqueue(enqueueInput({ recipientUserId: userId }))).notification_id;
+  expect(await store.claimAlert(userId, [f], later)).toBe(true);
+  await store.releaseAlert(userId, [a, f], next);
+  await store.releaseAlert(userId, [], later);
+  expect(await store.claimAlert(userId, [f], later)).toBe(false);
+  await store.releaseAlert(userId, [f], later);
+  expect(await store.claimAlert(userId, [f], later, next)).toBe(true);
+
+  // A full inbox does not forget when the last digest went out.
+  for (let i = 0; i < REPLY_NOTIFICATIONS_PER_USER_CAP + 5; i += 1) {
+    await store.enqueue(enqueueInput({ recipientUserId: userId }));
+  }
+  expect(await store.listAwaitingAlert(next, 1000)).not.toContain(userId);
+  const kept = await store.listForUser(userId, 1000);
+  expect(kept.map((reply) => reply.notification_id)).toContain(f);
+  expect(kept.length).toBeLessThanOrEqual(REPLY_NOTIFICATIONS_PER_USER_CAP + 1);
+}
+
 describe('InMemoryReplyNotificationStore contract', () => {
   beforeEach(() => {
     setReplyNotificationStore(new InMemoryReplyNotificationStore());
@@ -50,14 +111,18 @@ describe('InMemoryReplyNotificationStore contract', () => {
     const first = await replyNotifications.enqueue(enqueueInput({ commentId }));
     const second = await replyNotifications.enqueue(enqueueInput({ commentId }));
     expect(second.notification_id).toBe(first.notification_id);
-    expect(await replyNotifications.unreadCount(enqueueInput().recipientUserId)).toBe(1);
+    expect(await unread(replyNotifications, enqueueInput().recipientUserId)).toBe(1);
 
     // Another user cannot mark it read (IDOR); the owner can, idempotently.
     expect(await replyNotifications.markRead(first.notification_id, randomUUID())).toBe(false);
     const owner = enqueueInput().recipientUserId;
     expect(await replyNotifications.markRead(first.notification_id, owner)).toBe(true);
     expect(await replyNotifications.markRead(first.notification_id, owner)).toBe(true);
-    expect(await replyNotifications.unreadCount(owner)).toBe(0);
+    expect(await unread(replyNotifications, owner)).toBe(0);
+  });
+
+  it('hands each reply to one alert, and a digest one a day', async () => {
+    await checkAlerts(new InMemoryReplyNotificationStore(), randomUUID());
   });
 
   it('bounds the recipient inbox to the newest N rows', async () => {
@@ -180,16 +245,19 @@ describe.skipIf(!DB_URL)('Drizzle notification + settings stores (live Postgres)
         .returning();
       userId = (inserted[0] as { userId: string }).userId;
 
+      await checkAlerts(store, userId);
+      await db.delete(replyTable).where(eq(replyTable.recipientUserId, userId));
+
       const commentId = randomUUID();
       const first = await store.enqueue(enqueueInput({ recipientUserId: userId, commentId }));
       const dup = await store.enqueue(enqueueInput({ recipientUserId: userId, commentId }));
       expect(dup.notification_id).toBe(first.notification_id); // unique(comment_id)
       await store.enqueue(enqueueInput({ recipientUserId: userId }));
       expect(await store.listForUser(userId)).toHaveLength(2);
-      expect(await store.unreadCount(userId)).toBe(2);
+      expect(await unread(store, userId)).toBe(2);
       expect(await store.markRead(first.notification_id, randomUUID())).toBe(false); // IDOR
       expect(await store.markRead(first.notification_id, userId)).toBe(true);
-      expect(await store.unreadCount(userId)).toBe(1);
+      expect(await unread(store, userId)).toBe(1);
 
       // Explicit deletion-path purge (WS-D.2.4): production TOMBSTONES the
       // users row, so the FK actions on this table never fire there —

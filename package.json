@@ -1,6 +1,6 @@
 {
   "name": "licio",
-  "version": "0.10.54",
+  "version": "0.10.56",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "packageManager": "pnpm@11.15.1",
@@ -67,12 +67,12 @@
     "dev:stop": "tsx scripts/free-dev-ports.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^4.1.12",
     "lefthook": "^2.3.3",
-    "libpg-query": "^17.7.4",
-    "node-html-parser": "^9.0.22",
+    "libpg-query": "^18.3.0",
+    "node-html-parser": "^9.0.23",
     "parse5": "^8.1.1",
     "tailwindcss": "4.3.5",
     "tsx": "^4.23.16",

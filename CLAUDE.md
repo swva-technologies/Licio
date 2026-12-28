@@ -143,8 +143,8 @@ in `package.json` `packageManager`; engines require pnpm >= 11 — the
 security overrides live in `pnpm-workspace.yaml`, which pnpm 9 would
 silently ignore), TypeScript 7.0.2 (held at `~7.0.2`: 7.1 retires the
 `typescript/unstable/*` API the compiler-backed gates use — tracked in
-`docs/planning/01-repository-foundation.md` WS-0.6.2), Vite 8.4.4, Biome
-2.6.11, React 19.2 (held at `~19.2`: 19.3 overruns the initial-JS budget,
+`docs/planning/01-repository-foundation.md` WS-0.6.2), Vite 8.4.6, Biome
+2.6.12, React 19.2 (held at `~19.2`: 19.3 overruns the initial-JS budget,
 same section).  pnpm 11's
 default supply-chain gate (24h `minimumReleaseAge`) vets every
 resolution: a version published less than 24 hours ago is held back
@@ -702,14 +702,14 @@ finer than the line below would be stale before it was reviewed.
 | `zustand` 5.x | web | client-state (4 stores: auth, ui, feature-flags, adult-declaration) |
 | `zod` 4.x | shared, web, api | schema validation at every trust boundary |
 | `dompurify` 3.x | shared, web | HTML sanitization (Trusted Types integration; the WS-G `licio-ugc` UGC sanitizer lives in `@licio/shared`) |
-| `hono` 4.x | web, api | typed RPC client (web) / BFF server (api) |
+| `hono` 5.x | web, api | typed RPC client (web) / BFF server (api) |
 | `tailwindcss` 4.x | web (dev) | utility-first CSS (static, zero JS runtime) |
 | `drizzle-orm` 0.45.x | db | type-safe SQL (parameterized queries only) |
 | `pino` 10.x | api | structured logging (redaction-aware) |
 | `ioredis` 6.x | api | Redis client (CSRF token store, sessions) |
 | `@simplewebauthn/server` 14.x | api | WebAuthn attestation/assertion verification (WS-D) |
 | `viem` 2.x | api | EIP-4361 / SIWE signature verification (WS-D wallet sign-in) |
-| `@anthropic-ai/sdk` 0.122.x | api | WS-U ADR-9 governance LLM provider, Anthropic backend (explicit operator opt-in; production DEFAULTS to the loopback-local backend instead, which uses plain fetch; every governed surface fails closed per call to its deterministic path) |
+| `@anthropic-ai/sdk` 1.x | api | WS-U ADR-9 governance LLM provider, Anthropic backend (explicit operator opt-in; production DEFAULTS to the loopback-local backend instead, which uses plain fetch; every governed surface fails closed per call to its deterministic path) |
 
 No Lean or Rust toolchains.  This is a pure TypeScript monorepo.
 
