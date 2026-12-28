@@ -1,6 +1,6 @@
 # Licio remediation workstream plan
 
-**Written:** 2026-12-11, last revised 2026-12-23\
+**Written:** 2026-12-11, last revised 2026-12-28\
 **Audited commit:** `3cb697b502ed1f5453af18fe407c06f64fc370de` (version 0.10.5), which TB.0 tags `v0.10.5-audit`\
 **This copy:** the owner edits the plan in a document outside the repository, and this file follows it by pull request (decision 13)\
 **Relation to the other planning documents:** this plan orders the work from here to the public launch. `00-index.md` and the per-workstream documents (WS-0 to WS-U) remain the record of what was designed and built. The two-letter codes below (TB, SG, CR and so on) are this plan's workstreams and are separate from the `WS-` codes.
@@ -16,13 +16,13 @@ The plan has 21 workstreams in six phases and about 58 weeks of focused effort f
 The plan fixes six things, in this order:
 
 1. **Truth.** The status table and the gates say what is true (Phase 0).
-2. **Operability.** The product is correct under concurrency, fast enough, deployed, observable and measurable, and a few hundred invited people use it (Phase 1).
+2. **Operability.** The product is correct under concurrency, deployed, fast enough on its real server, observable and measurable, and a few hundred invited people from one community use it (Phase 1).
 3. **Signal integrity and privacy.** An attention report cannot be forged in volume and cannot be linked to an account by the server (Phase 2).
 4. **Governance and assurance.** AI-governed rooms run on evaluated models with human escalation, and the ranking rule has proved properties tied to the shipped code (Phase 3).
 5. **The public bar.** Legal duties in both jurisdictions are met, outside parties have tested security, cryptography and accessibility, and a staged rollout has been rehearsed (Phase 4).
 6. **Real money.** A few approved rooms hold real funds under low caps, once Knomosis is audited and counsel has signed off (Phase 5).
 
-The premise that participation-weighted attention orders a feed better than newest first is still untested. It is tested on beta traffic by the XP workstream, against a chronological arm, with the decision rule written before the data is read. If PWAtt does not earn its place by the end of Phase 3, the public launch falls back to chronological order with the MERI diversity constraint, and the launch does not slip.
+The premise that participation-weighted attention orders a feed better than newest first is still untested. It is tested on beta traffic by the XP workstream: each reader's feed mixes the two orders, what they choose to read is counted for each, and the decision rule is written before the data is read. If PWAtt does not earn its place by the end of Phase 3, the public launch falls back to chronological order with the MERI diversity constraint, and the launch does not slip.
 
 Private P2P rooms and the Android courier stay frozen and outside the launch bar. Room treasuries and the crypto flags are inside it. They launch on test funds, and real money follows in approved rooms.
 
@@ -53,6 +53,9 @@ The owner took these decisions between 2026-12-11 and 2026-12-28, by card, in a 
 | 19 | Minors | Licio is for adults only. A reader declares once, on first entry, that they are 18 or older, and everything after treats them as an adult (2026-12-26) | Dates of birth, age bands and every rule that depended on them are gone, and so is the promise to vary ranking weights by age group. CLM-008 closes. LR.0 asks counsel whether a self-declaration is enough for the public launch |
 | 20 | Reading a source | A source opens on the publisher's own site, in a new tab, after the link-safety check (2026-12-28) | The in-app reader is withdrawn: the security policy blocks every outside frame, and most publishers refuse to be framed. JUL-114 closes |
 | 21 | Gestures on feed cards | Swiping left saves a story and holding reports it, each with a visible button on the card (2026-12-28) | WS-B.2.2 is built in this smaller form. The right swipe and the hold menu are dropped. JUL-116 closes |
+| 22 | The ranking experiment | PWAtt and newest first are mixed within each reader's feed, in place of three separate groups of readers. Return rate stays as a secondary measure (2026-12-28) | XP.1 and XP.3 are rewritten. Three groups of about 100 could only have shown a change of about 19 points in a 30% return rate |
+| 23 | Who fills the beta | One community first, with room hosts recruited before invitations go out (2026-12-28) | BC is new, about half a week of effort plus the hosts' own time. Which community is still open |
+| 24 | Hosting before speed | The hosted environment (OB.1, OB.6) is built before the load targets are set (2026-12-28) | PF.1 and PF.8 measure the real server. The hosting provider is the next choice needed |
 
 ### Ground rules for every workstream
 
@@ -67,16 +70,17 @@ The owner took these decisions between 2026-12-11 and 2026-12-28, by card, in a 
 
 ## Workstream map
 
-The 20 workstreams, with effort in focused weeks. Nineteen are on the road to the public launch, and LM is the real-money stage after it.
+The 21 workstreams, with effort in focused weeks. Twenty are on the road to the public launch, and LM is the real-money stage after it.
 
 | ID | Workstream | Phase | Weeks | Needs | Done when |
 | --- | --- | --- | --- | --- | --- |
 | TB | Truthful baseline | 0 | 1 | none | Every status row carries evidence; the residual register is the single list of debt |
 | SG | Supply chain and gates | 0 | 1 | none | The advisory gate is green and every gate can fail |
 | CR | Correctness under concurrency | 1 | 0.75 | TB | No read-then-write or change-then-audit path is left in the unfrozen product |
-| PF | Serving performance | 1 | 2 | TB | p95 targets met under load and recorded in `docs/` |
-| OB | Operations | 1 | 3 | SG | One hosted environment built from code, with dashboards, alerts, backups and a runbook |
-| XP | Experimentation and measurement | 1 | 2 | OB | Holdout arms run in the beta and a ranking ruling is signed at L3 |
+| PF | Serving performance | 1 | 2 | TB, OB.1, OB.6 | p95 targets met under load on the hosted environment and recorded in `docs/` |
+| OB | Operations | 1 | 3 | SG, PF.6 | One hosted environment built from code, with dashboards, alerts, backups and a runbook |
+| XP | Experimentation and measurement | 1 | 2 | OB | The ranking comparison runs in the beta and a ranking ruling is signed at L3 |
+| BC | Beta community | 1 | 0.5 | OB.6, LR.1 | One community's rooms have hosts and a steady supply of stories before general invitations go out |
 | AB | Abuse at sign-up | 1 | 1 | CR | Sign-up cost is measured and invite-gated |
 | AM | Adversary model and influence bound | 1 | 1 | TB | The bound is stated, reviewed and reproduced by test |
 | RT | Red team | 2 | 1.5 | AM, OB | A measured cost per rank position for a planted item, from a fleet the detector authors did not write |
@@ -92,7 +96,7 @@ The 20 workstreams, with effort in focused weeks. Nineteen are on the road to th
 | **TM** | Room treasuries | 4 | 7 | KI, GV, Knomosis M4 | A room's AI spends and invests test funds inside voted limits, and people can stop it |
 | **LM** | Live money | 5 | 3 | TM, LR, RL, Knomosis M5 | Approved rooms hold real funds under low caps, with every gate in SPEC §17.11 signed |
 
-Critical path to the beta: TB and SG, then CR, PF and OB, then XP, AB and AM, with beta terms from counsel (LR.1). Critical path from the beta to the public launch: AT, then GV, then TM, then SR and RL, with LR running beside all of them because counsel works in calendar time. TM also waits on Knomosis milestone M4, its Sepolia testnet, with the governance laws and the new spending and investing laws in it. RM and DT gate the public launch and nothing else waits on them. Real money waits on Knomosis M5 and on a mainnet deployment, which the Knomosis plan leaves to the owner.
+Critical path to the beta: TB and SG, then CR, then the hosted environment (PF.6, OB.1, OB.6), then the rest of PF and OB, then XP, AB and AM, with beta terms from counsel (LR.1). Recruiting hosts (BC.1) runs beside all of it. Critical path from the beta to the public launch: AT, then GV, then TM, then SR and RL, with LR running beside all of them because counsel works in calendar time. TM also waits on Knomosis milestone M4, its Sepolia testnet, with the governance laws and the new spending and investing laws in it. RM and DT gate the public launch and nothing else waits on them. Real money waits on Knomosis M5 and on a mainnet deployment, which the Knomosis plan leaves to the owner.
 
 ## Phase 0: truth and gates
 
@@ -153,18 +157,18 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 
 ### PF: serving performance
 
-**Problem.** A feed request issues about 1,500 sequential queries by the register's estimate. The threads directory can issue 15,000. Thirteen schedulers run inside the API process, and no load figure has ever been measured.
+**Problem.** A feed request issues about 1,500 sequential queries by the register's estimate. The threads directory can issue 15,000. Thirteen schedulers run inside the API process, and no load figure has ever been measured. PF.6 comes first, because the worker image in OB.1 needs it, and the other units wait for the hosted environment (decision 24): a target met on a laptop or a CI runner says little about the server that readers will use.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
-| PF.1 | A load harness and a stated target: a production-shaped dataset of a stated size, a request mix, and p95 targets for `/v1/feed`, `/v1/threads` and the comments page | Baseline numbers recorded before any fix |
+| PF.1 | A load harness and a stated target: a production-shaped dataset of a stated size, a request mix, and p95 targets for `/v1/feed`, `/v1/threads` and the comments page. It runs against the OB.6 environment, with generated data that is wiped before the beta | Baseline numbers from the hosted environment recorded before any fix |
 | PF.2 | Feed path: batch the four retrievers, read `listRecent` once per request without the tsvector column, read the user's attention history once, add the supporting composite indexes | A query-count test bounds `/v1/feed` by a constant independent of candidate count |
 | PF.3 | `invariant_outputs`: an index for `latest()`, a bounded read for `attentionVelocity`, paged admin dashboards | Done on main. No query sorts or loads a story's full history |
 | PF.4 | Forum: the threads directory and the comment reply forest fetched in a bounded number of queries; author resolution batched | The comments page is done on main; the threads directory is open. Query-count tests on both routes |
 | PF.5 | Unbounded work: a `LIMIT` on MinHash candidate retrieval, a cap on LCAP `/exchange` probes, batched retention and treasury sweeps that survive one room's failure | The sweeps and the exchange cap are done on main; MinHash retrieval and the join-request queue remain. Each has a test at the bound |
 | PF.6 | Schedulers out of the request process: a worker entry point runs the thirteen schedulers under their existing leases | The API process starts no timer; two workers never double-run a job |
 | PF.7 | Client budget: initial JavaScript was 209.6 KB at the audit, and the budget has since been raised from 216 to 224 KB. Measure it again, then find 15 KB of headroom or re-justify the budget | `check-bundle-size` passes with stated margin |
-| PF.8 | Re-measure against PF.1 | p95 targets met and published in `docs/` |
+| PF.8 | Re-measure against PF.1, on the same server | p95 targets met and published in `docs/` |
 
 ### AB: abuse and availability
 
@@ -179,7 +183,7 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 
 ### OB: operations
 
-**Problem.** There is no application image, no infrastructure definition, no metrics and no runbook. Migrations are hand-authored against lagging snapshots, and drift is caught only by suites that self-skip without a database.
+**Problem.** There is no application image, no infrastructure definition, no metrics and no runbook. Migrations are hand-authored against lagging snapshots, and drift is caught only by suites that self-skip without a database. OB.1 and OB.6 are built first, before the PF targets are set; the other units follow PF.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
@@ -188,22 +192,55 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 | OB.3 | Observability: metrics and traces through one vendored interface, with the same redaction discipline as pino. Dashboards for ingest, scoring lag, feed latency and scheduler health | An induced scheduler stall raises an alert |
 | OB.4 | Backup and restore for Postgres and the object store, rehearsed | A restore to a fresh stack passes the gated suites |
 | OB.5 | Runbook: deploy, roll back, rotate secrets, kill switches, incident contacts | A second person follows it without help |
-| OB.6 | Infrastructure definition for one small hosted environment | Reproducible from the repository; costs stated |
+| OB.6 | Infrastructure definition for one small hosted environment | Reproducible from the repository; costs stated; its size is recorded beside the PF.1 targets |
 
 ### XP: experimentation and measurement
 
 **Problem.** No ranking experiment has ever run, and the product has no way to run one. The premise that participation-weighted attention orders a feed better than newest first is untested, and with no paper planned the beta is where it gets tested. Three of the five invariants are computed and never checked against anything. XP replaces the offline studies of the earlier draft (EV and IV) with measurement on real traffic.
 
+**Why the feeds are mixed.** The first design gave three groups of readers three different feeds and compared how many came back. With about 100 readers in each group, two groups can only be told apart when a 30% return rate moves by about 19 points, which no change of order is likely to do. Mixing both orders into every reader's feed makes each reader their own comparison, so the differences between people drop out. This is team-draft interleaving, and it is the usual way to compare rankings when traffic is small.
+
 | Unit | Work | Done when |
 | --- | --- | --- |
 | XP.0 | Metric definitions, fixed before the beta opens: return rate at 1, 7 and 28 days; reading depth; share of sessions that open the source; contribution rate; reports per thousand impressions; and a short "was this worth your time" prompt shown to a sample each week. None of these is an applause signal and none feeds ranking | `docs/metrics.md` merged; each metric has a query; `check:no-applause` covers the prompt |
-| XP.1 | Assignment. Deterministic per-account bucketing from a salted hash, done on the server, with an exposure record that commits with the feed response | Assignment is stable across sessions and auditable; `check:neutrality` proves the bucket is not a ranking feature |
+| XP.1 | The mixer and its record. For each pair of places in the default feed, a coin decides which order picks first, and each order then adds its best story not yet shown. Both orders start from the same candidates, after the same safety filter, and the MERI limit on near-duplicates applies to the mixed page. A record of which order supplied each story commits with the feed response. It also covers the per-account split for the return-rate stage, from a salted hash | Replaying a record rebuilds the page. Neither order wins on simulated readers with no preference. `check:neutrality` proves the supplier is not a ranking feature, and the feed response does not reveal it. Records are deleted once each reader's weekly totals are computed, and `docs/TRUST_MODEL.md` and the beta privacy notice describe them |
 | XP.2 | Replay harness. The recorded aggregate stream is replayed through the ranking pipeline offline with alternative weights | A weight change can be scored against last week's traffic before it ships |
-| XP.3 | Holdout arms in the beta: chronological; baseline only, with the PWAtt weights at zero; and full PWAtt. Arm size and run length come from a power calculation done first | The decision rule is written and committed before any outcome data is read |
+| XP.3 | The comparison, in three stages set out below: PWAtt against newest first; PWAtt against its own baseline with the PWAtt weights at zero; then whole feeds for return rate. Its three outstanding parts are built here: newest first with the MERI limit, which is the launch fallback and does not exist yet; the measure that CLM-002 lacks; and a rollback switch | The decision rule, the sample size and the analysis script are committed before any outcome data is read |
 | XP.4 | Invariant checks on beta data. MFCI alerts against the RT fleets and moderator-confirmed incidents. SCOI, GWEI and PHI each against its stated baseline | Each of the three passes or is demoted to a diagnostic by L3 (decision 10) |
-| XP.5 | Ranking review at L3. A memo with the arm results and one of three rulings: keep PWAtt as the default, retune it, or launch on chronological order with MERI | Signed by the owner before Phase 4 starts |
+| XP.5 | Ranking review at L3. A memo with the arm results and one of three rulings: keep PWAtt as the default, retune it, or launch on chronological order with MERI. A result that shows no advantage is a ruling for chronological order | Signed by the owner before Phase 4 starts |
 
-XP.0 to XP.3 are about 2 weeks of build. The arms then run in calendar time through Phases 2 and 3. If the beta is too small for the power calculation, XP.5 says so and the ruling is made on the evidence there is.
+#### The comparison in XP.3
+
+| Stage | What readers see | What it answers | Length |
+| --- | --- | --- | --- |
+| 1 | PWAtt and newest first, mixed | Do readers choose more of what PWAtt puts forward? | Up to 8 weeks, from when BC.3's story floor is met |
+| 2 | PWAtt and its baseline, mixed | Does attention add anything beyond freshness and topic? Run only if PWAtt wins stage 1 | Up to 6 weeks |
+| 3 | Half the readers get PWAtt alone, half newest first alone | Does either order drive people away? Return rate at 7 and 28 days | 8 weeks |
+
+- **What counts.** A story counts once for a reader when they read it for at least 30 seconds or open its source. Each reader gives one number, the share of their counted stories that PWAtt supplied, so heavy readers do not outvote the rest. Hosts and Licio's own accounts are left out, and nobody's own stories count for them.
+- **How many readers.** About 120 readers with about 20 counted stories each are enough to detect a 55 to 45 preference four times in five, at the usual 5% error rate. That assumes a typical reader's true preference differs from the average by 10 points, which is a guess until the first weeks are in. XP.3 repeats the calculation with the observed spread, without looking at which order is ahead.
+- **Decision rule, to be approved in XP.3.** PWAtt stays the default if the whole 95% interval for the average share is above 50%, and neither check shows harm: reports per thousand shown, and answers to the "worth your time" prompt. A check shows harm when its own 95% interval lies wholly on the worse side. Otherwise the feed falls back to newest first with MERI. The result is read once, at the end of the stage.
+- **What return rate can show.** With 150 readers in each half, stage 3 can only detect a change of about 15 points. It is a check against serious harm, reported with its interval, and it does not decide the ranking.
+- **Who is left out.** Readers at the `minimum` privacy level send no account with their reading, so they are not measured. Readers who pick another sort order are not measured while they use it.
+- **When it must finish.** The comparison needs each account's reading joined to what it was shown. AT.8 removes that link for good, at about week 43 on the estimates, so stages 1 to 3 finish before AT.8 cuts over. If they run late, AT.8 does not wait: XP.5 rules on what there is.
+- **What it cannot show.** Choosing to read is not proof that a story was worth reading, which is why the prompt is part of the rule. The result also describes one community, and is stated that way.
+
+SPEC §28.2 applies: readers are told that the beta compares two orders, and the comparison reports the safety and invariant metrics beside its result.
+
+XP.0 to XP.3 are about 2 weeks of build. The comparison then runs in calendar time through Phase 2. If the beta is too small for the power calculation, XP.5 says so and the ruling is made on the evidence there is.
+
+### BC: beta community
+
+**Problem.** The plan opened a beta without saying where its first stories and conversations come from. An invited person who finds empty rooms does not come back, and two rankings cannot be told apart when a reader can see every story on one page. A few hundred people drawn from everywhere would spread too thin to fill anything, so the beta starts with one community.
+
+| Unit | Deliverable | Acceptance |
+| --- | --- | --- |
+| BC.0 | The community, chosen by the owner, and up to six rooms named for what its members already discuss | One page: who they are, where they talk today, and why they would come |
+| BC.1 | About eight room hosts, recruited by the owner while Phase 1 is built. Each agrees to bring about five stories a week and answer newcomers for the first eight weeks. Drafts of the invitations and a one-page host guide come with it | Eight people have said yes before the beta opens. If fewer than five have, the owner decides whether to wait or change community |
+| BC.2 | Hosts are the first invited wave, after the beta terms are published (LR.1). They fill the rooms and report what gets in their way. Every story and comment is from a real person under their own account: no invented members, and the traffic simulator stays out of the hosted environment | Each room has two weeks of real stories and conversation before anyone else is invited |
+| BC.3 | General invitations in waves, sized to reach the readers XP.3 needs. A wave goes out only while the story floor holds: at least 60 new stories a week across the beta, which is two pages of the feed, and most questions answered within a day | A weekly count of stories, answered questions and returning members; a wave is held when the floor is missed |
+
+BC is about half a week of focused effort. The hosts' time and the owner's outreach are on top and run in calendar time, so BC.1 starts as soon as BC.0 is settled. If about a third of invited people become regular readers, the 120 that XP.3 needs means about 360 invitations.
 
 ### AM: adversary model and influence bound
 
@@ -227,7 +264,7 @@ For version 1 the formula reproduces the audit's measured table: with τ = 0.5, 
 | AM.5 | Cost model: attack cost per rank position as a function of sign-up cost, account age, credential issuance and honest volume | A formula and a spreadsheet; RT measures against it |
 | AM.6 | What is not claimed. Payment non-interference is a typing fact in any model whose ranking input has no financial field. It stays a tested gate (`check:neutrality`) and is not a headline theorem | Stated in the plan for RM |
 
-**Phase 1 exit (L1, beta open).** No open HIGH entry in the register outside frozen workstreams; PF.8 targets met; one hosted environment running from OB.6 with a tested restore; XP.0 to XP.3 merged and the arms assigned; AM statements approved; sign-up is invite-only; beta terms and a privacy notice from counsel are published (LR.1).
+**Phase 1 exit (L1, beta open).** No open HIGH entry in the register outside frozen workstreams; PF.8 targets met; one hosted environment running from OB.6 with a tested restore; XP.0 to XP.3 merged, with the decision rule approved; the room hosts recruited (BC.1); AM statements approved; sign-up is invite-only; beta terms and a privacy notice from counsel are published (LR.1).
 
 ## Phase 2: signal integrity and privacy
 
@@ -449,13 +486,15 @@ The plan has six milestones. The effort column is Licio's own focused weeks. The
 | Milestone | Workstreams | Licio effort week | Combined week | Exit |
 | --- | --- | --- | --- | --- |
 | L0 Truthful baseline | TB, SG, LR.0 | 2 | 2 | Nine CI jobs green; advisory gate green; every status row carries evidence; `v0.10.5-audit` tagged; counsel engaged |
-| L1 Beta open | CR, PF, OB, XP, AB, AM, LR.1 | 12.25 | 12 | The Phase 1 exit: invited users on a hosted, observable, measured product |
+| L1 Beta open | CR, PF, OB, XP, BC, AB, AM, LR.1 | 12.25 | 12 | The Phase 1 exit: invited users on a hosted, observable, measured product |
 | L2 Private, forgery-resistant signal | RT, AT, PV | 23.75 | 47 | The Phase 2 exit: credentials are the only path for attention |
 | L3 Governed and assured | GV, RM, DT, XP.4, XP.5 | 36.75 | 86 | The Phase 3 exit: pilot passed, proofs tied to code, ranking ruling signed |
 | L4 Public-launch ready | KI, TM, LR, SR, RL | 55.25 | 116 | The Phase 4 exit: treasuries work on test funds; go or no-go signed (about March 2029) |
 | L5 Real money | LM | 58.25 | 129 | The Phase 5 exit: approved rooms hold real funds under low caps (about June 2029) |
 
-The beta is open from L1 onward, so users have the product about 104 weeks before the public launch on this split. Phases 2 to 4 are delivered into the running beta. The beta opens with the crypto flags off, and its rooms try treasuries on test funds once the Knomosis testnet exists.
+BC was added on 2026-12-28 and its half week is not in the effort column. TB, SG and CR were estimated at 2.75 weeks and their engineering was finished on 2026-12-28, in the first week, which more than covers it. The dates stay as they are until the forecast at L1.
+
+The beta is open from L1 onward, starting with the room hosts, so users have the product about 104 weeks before the public launch on this split. Phases 2 to 4 are delivered into the running beta. The beta opens with the crypto flags off, and its rooms try treasuries on test funds once the Knomosis testnet exists.
 
 ### Against the Knomosis plan
 
@@ -489,13 +528,13 @@ Three things change the date of the public launch:
 ### Ordering to the beta and after
 
 1. Weeks 0 to 2: TB and SG. Engage counsel (LR.0) in the first week, because it is the longest lead time in the plan.
-2. Week 2 to nearly week 3: what is left of CR.
-3. To about week 5: PF, with the first OB units (environment from code) as background agent work.
-4. Weeks 5 to 8: OB. The hosting provider is chosen before this starts.
+2. Week 2 to nearly week 3: what is left of CR. Finished on 2026-12-28. The owner chooses the hosting provider and the beta community now, because the next two steps wait on them.
+3. Next: PF.6, then OB.1 and OB.6, so the hosted environment exists before anything is measured. BC.1 starts beside it and runs until the beta opens.
+4. To about week 8: the rest of PF, measured on that environment, then the rest of OB.
 5. Weeks 8 to 10: XP.0 to XP.3. Send AM.3 to the reviewer.
 6. Weeks 10 to 11: AB, ending with invite-only sign-up.
-7. From week 11 to just past week 12: finish AM, publish the beta terms (LR.1), run a beta readiness review, and open the beta.
-8. After the beta opens, at one third: RT, then AT, then PV. Commission SR.1 and SR.2 when AT.0 is approved, so the reviewers are booked.
+7. From week 11 to just past week 12: finish AM, publish the beta terms (LR.1), run a beta readiness review, and open the beta to the room hosts (BC.2). General invitations follow about two weeks later, when BC.3's floor holds.
+8. After the beta opens, at one third: RT, then AT, then PV. The XP.3 comparison runs beside them and finishes before AT.8. Commission SR.1 and SR.2 when AT.0 is approved, so the reviewers are booked.
 9. Then GV, with RM and DT filling the time GV spends waiting on hardware, the identity provider or the pilot. Order the GPU capacity and choose the identity provider at the start of AT, not the start of GV.
 10. Then TM as soon as the Knomosis testnet is up, then LR.2 to LR.8, SR and RL. KI.0 to KI.5 fit any gap from Phase 0 onward. TM.0 is written early, together with the Knomosis design note for the governance laws, because a late change to those laws reopens its step verifier.
 11. After the launch: Knomosis M5, then LM. The external auditor is booked when Knomosis reaches M3, because the audit starts at M4.
@@ -513,7 +552,10 @@ Three things change the date of the public launch:
 | Risk | Effect | Response |
 | --- | --- | --- |
 | The beta shows PWAtt is no better than chronological order, or easier to game | The premise of the ranking fails in public | XP.5 rules before Phase 4. The fallback is chronological order with MERI, and the launch does not slip. The README's description of the ranking changes to match (TB) |
-| The beta is too small for XP's power calculation | No statistical ruling | XP.5 says so and rules on what there is; invite waves (RL.3) are sized to the calculation |
+| The beta is too small for XP's power calculation | No statistical ruling | Mixing the orders within each feed cuts the readers needed to about 120; invite waves (BC.3) are sized to that; if it still falls short, XP.5 says so and rules on what there is |
+| The first rooms stay empty, or too few hosts agree | Invited people leave, and the ranking comparison has nothing to compare | Hosts are recruited before the beta opens (BC.1); a wave is held while the story floor is missed (BC.3); the owner can change community while only hosts have been invited |
+| The comparison runs past the switch to anonymous reports | Reading can no longer be joined to what was shown, and the test ends early | Stage 1 decides and runs first; AT.8 does not wait for the rest |
+| One community's taste is taken for everyone's | The public feed is ruled on by an unusual audience | XP.5 names the community in its result; the public rollout (RL.3) watches the same measures |
 | The nullifier construction rests on a draft with no audited library | AT slips or ships weak cryptography | AT.0 chooses on evidence; SR.2 reviews; the fallback is plain rate-limited tokens without per-item deduplication, which the owner declined once and would have to accept |
 | A SNARK prover conflicts with the content security policy | The alternative construction is unavailable | AT.0 tests it first; BBS pseudonyms need no WebAssembly evaluation |
 | Timing links issuance to presentation | The anonymity is weaker than claimed | AT.6 measures and states the residual; PV words the claim to match |
@@ -552,8 +594,9 @@ None of these blocks Phase 0. Each is owned by the unit named and takes the defa
 | Decision | Owned by | Default if not decided |
 | --- | --- | --- |
 | Counsel for the US and the EU | LR.0 | One firm for both, engaged by the owner by the end of Phase 0 |
-| Hosting provider and region | OB | A dedicated-server host in the EU; the owner picks from priced options before OB starts |
-| Beta size and invite policy | XP.3, RL.3 | A few hundred invited people, in waves sized by the power calculation |
+| Hosting provider and region | OB.1 and OB.6, which are next | A dedicated-server host in the EU; the owner picks from priced options before OB.1 starts |
+| Which community the beta starts with | BC.0, needed now | Verified and systems software: Lean, Rust and operating systems |
+| Beta size and invite policy | XP.3, BC.3 | About 360 invited people in waves, hosts first |
 | Age floor | LR.1 | 18 for the beta; counsel advises for the public launch |
 | Nullifier construction | AT.0 | BBS pseudonyms; SNARK only if BBS fails AT.0 |
 | Budget for the penetration test, the cryptographic review and the accessibility audit | SR.1 to SR.3 | Quotes gathered at L1, commissioned at AT.0 |
