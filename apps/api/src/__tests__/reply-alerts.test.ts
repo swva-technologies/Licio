@@ -245,7 +245,7 @@ describe('when a push announces them', () => {
     await fixture.ingestion.stories.update(storyId, { hiddenState: 'takedown' });
     await runReplyAlertTick(bundle(), VAPID);
     expect(sendWebPush).not.toHaveBeenCalled();
-    expect(await replyNotifications.listAwaitingAlert(new Date(0), 10)).toEqual([]);
+    expect(await replyNotifications.listAwaitingAlert(10)).toEqual([]);
   });
 
   it('tries again after a push that reached no device, for two days', async () => {
@@ -270,6 +270,18 @@ describe('when a push announces them', () => {
     expect(sendWebPush).toHaveBeenCalledTimes(4);
   });
 
+  it('does not hold a failed alert for a day when there is no digest', async () => {
+    await replied();
+    await runReplyAlertTick(bundle(), VAPID, undefined, NOW);
+    await replied();
+    sendWebPush.mockResolvedValueOnce({ ok: false, gone: false });
+    await runReplyAlertTick(bundle(), VAPID, undefined, later(1000));
+    await runReplyAlertTick(bundle(), VAPID, undefined, later(2000));
+    expect(sendWebPush).toHaveBeenCalledTimes(3);
+    await runReplyAlertTick(bundle(), VAPID, undefined, later(3000));
+    expect(sendWebPush).toHaveBeenCalledTimes(3);
+  });
+
   it('counts a push that one of two devices got', async () => {
     await registerSubscription(
       { endpoint: 'https://push.example/ada-2', keys: { p256dh: 'p', auth: 'a' } },
@@ -286,7 +298,7 @@ describe('when a push announces them', () => {
     await resetPushState();
     await replied();
     await runReplyAlertTick(bundle(), VAPID);
-    expect(await replyNotifications.listAwaitingAlert(new Date(0), 10)).toEqual([]);
+    expect(await replyNotifications.listAwaitingAlert(10)).toEqual([]);
     expect((await inbox()).unread_count).toBe(1);
   });
 
@@ -355,10 +367,29 @@ describe('what an alert says', () => {
       tag: `licio-story-${storyId}`,
     });
     await prefer({ grouping: false });
+    // One push stood for both, so neither is left out.
+    expect((await alert()).alert).toMatchObject({ title: '2 new replies' });
+    expect(replies).toContain((await alert()).alert?.tag.replace('licio-reply-', ''));
+
+    await comment(bo.cookie, other.threadId, other.parent);
+    await announceReplies(bundle(), ada.userId, VAPID, later(2000));
     const single = (await alert()).alert;
-    expect(replies).toContain(single?.tag.replace('licio-reply-', ''));
-    expect(single?.path).toContain(storyId);
-    expect(single?.path).not.toContain(other.storyId);
+    expect(single?.title).toMatch(/replied to you$/);
+    expect(single?.path).toContain(other.storyId);
+  });
+
+  it('covers every conversation that one push stood for', async () => {
+    await replied();
+    await replied();
+    await announceReplies(bundle(), ada.userId, VAPID, NOW);
+    for (const grouping of [true, false]) {
+      await prefer({ grouping });
+      expect((await alert()).alert).toMatchObject({
+        title: '2 new replies',
+        body: 'In several conversations.',
+        path: '/profile/replies',
+      });
+    }
   });
 
   it('says nothing about replies already read', async () => {
