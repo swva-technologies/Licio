@@ -98,4 +98,32 @@ test.describe('WS-T comment flow (BFF-in-the-loop)', () => {
     await expect(posted).toHaveCount(1, { timeout: 15_000 });
     await expect(posted).toBeVisible();
   });
+
+  test('a member posts an image with a description, and it loads for a reader', async ({
+    page,
+  }) => {
+    const description = `The gauge at low water ${Date.now()}`;
+    await loginAndReady(page, VERIFIED_MEMBER_ID);
+    await page.goto(`/stories/${PUBLIC_STORY_ID}`);
+
+    await page.getByRole('button', { name: 'Add an image' }).first().click();
+    await page.getByLabel('Image or GIF').setInputFiles({
+      name: 'gauge.gif',
+      mimeType: 'image/gif',
+      // A real 1x1 GIF: the server reads the bytes, not the name.
+      buffer: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
+    });
+    await page.getByLabel(/describe the image/i).fill(description);
+    await expectAccessible(page);
+    await page.getByRole('button', { name: 'Comment', exact: true }).click();
+
+    const image = page.getByRole('article').getByRole('img', { name: description });
+    await expect(image).toHaveCount(1, { timeout: 15_000 });
+    await page.reload();
+    await image.scrollIntoViewIfNeeded();
+    // Decoded, not merely present: a refused or missing file has no width.
+    await expect
+      .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+  });
 });
