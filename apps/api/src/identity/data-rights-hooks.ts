@@ -105,9 +105,11 @@ export function installDataRightsHooks(identity: IdentityServices, deps: DataRig
   identity.exportClientState = async (userId) => ({
     settings: await getUserSettingsStore().get(userId),
     notification_preferences: await getPreferences(userId),
-    reply_notifications: (
-      await replyNotifications.listForUser(userId, REPLY_NOTIFICATIONS_PER_USER_CAP)
-    ).map(toPublicNotification),
+    reply_notifications:
+      // One over: the reply announced last may be kept past the bound.
+      (await replyNotifications.listForUser(userId, REPLY_NOTIFICATIONS_PER_USER_CAP + 1)).map(
+        toPublicNotification,
+      ),
   });
 
   // WS-S §21.4 — the private-room DIRECTORY record dies with its creator's

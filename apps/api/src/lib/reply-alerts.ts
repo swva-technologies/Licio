@@ -15,7 +15,7 @@ import { threadReadableToUser } from '../forum/contributions.js';
 import { viewerHideSet } from '../forum/threads.js';
 import type { JobLeaseStore } from '../identity/job-lease.js';
 import type { StoryRecord } from '../ingestion/stores.js';
-import { getPreferences, sendBodylessWakeToUser } from './push-service.js';
+import { getPreferences, sendBodylessWakeToUser, subscriptionsForUser } from './push-service.js';
 import {
   awaitsAlert,
   REPLY_NOTIFICATIONS_PER_USER_CAP,
@@ -28,6 +28,8 @@ type Bundle = Parameters<typeof viewerHideSet>[0] & Parameters<typeof threadRead
 
 /** A daily digest sends at most one alert in this long. */
 export const DIGEST_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** How old a reply may be and still be tried again after a push that failed. */
+const ALERT_RETRY_MS = 2 * DIGEST_INTERVAL_MS;
 export const REPLY_ALERT_SCHEDULER_INTERVAL_MS = 15 * 60 * 1000;
 const REPLY_ALERT_JOB_LEASE = 'reply_alerts';
 /** Users handled in one sweep; the rest are first in line at the next. */
@@ -77,7 +79,8 @@ export async function readableReplies(
 }
 
 /** Announce the user's waiting replies, unless their settings say not to or not
- *  yet.  True when a push was sent. */
+ *  yet.  True when a push reached a device.  One that reached none is tried again at
+ *  the next sweep. */
 export async function announceReplies(
   bundle: Bundle,
   userId: string,
@@ -88,11 +91,14 @@ export async function announceReplies(
   const waiting = inbox.filter(awaitsAlert);
   if (waiting.length === 0) return false;
   const prefs = await getPreferences(userId);
-  const wanted = prefs.reply_notifications
-    ? (await readableReplies(bundle, userId, waiting)).filter(
-        ({ story }) => story.roomId === null || !prefs.muted_topics.includes(story.roomId),
-      )
-    : [];
+  // Without a device there is nobody to tell, now or when one is added.
+  const reachable = (await subscriptionsForUser(userId)).length > 0;
+  const wanted =
+    prefs.reply_notifications && reachable
+      ? (await readableReplies(bundle, userId, waiting)).filter(
+          ({ story }) => story.roomId === null || !prefs.muted_topics.includes(story.roomId),
+        )
+      : [];
   const ids = new Set(wanted.map(({ reply }) => reply.notification_id));
   await replyNotifications.dropAlert(
     userId,
@@ -100,8 +106,20 @@ export async function announceReplies(
   );
   const notSince = prefs.daily_digest ? new Date(now.getTime() - DIGEST_INTERVAL_MS) : undefined;
   if (!(await replyNotifications.claimAlert(userId, [...ids], now, notSince))) return false;
-  await sendBodylessWakeToUser(userId, vapid);
-  return true;
+  let reached = 0;
+  try {
+    reached = await sendBodylessWakeToUser(userId, vapid);
+  } finally {
+    if (reached === 0) {
+      const recent = (reply: StoredReplyNotification): boolean =>
+        now.getTime() - Date.parse(reply.created_at) < ALERT_RETRY_MS;
+      const claimed = wanted.map(({ reply }) => reply);
+      const idsOf = (replies: StoredReplyNotification[]) => replies.map((r) => r.notification_id);
+      await replyNotifications.releaseAlert(userId, idsOf(claimed), now);
+      await replyNotifications.dropAlert(userId, idsOf(claimed.filter((reply) => !recent(reply))));
+    }
+  }
+  return reached > 0;
 }
 
 /**
@@ -128,7 +146,7 @@ export async function replyAlertFor(
   if (latest === null || latest.reply.alerted_at === null) return null;
   const { reply } = latest;
   const covered = prefs.daily_digest
-    ? announced
+    ? announced.filter((item) => item.reply.alerted_at === reply.alerted_at)
     : prefs.grouping
       ? announced.filter((item) => item.reply.story_id === reply.story_id)
       : [latest];

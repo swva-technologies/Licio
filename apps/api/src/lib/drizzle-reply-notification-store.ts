@@ -8,7 +8,7 @@
 // N rows, so growth stays bounded without a sweep job.
 import { randomUUID } from 'node:crypto';
 import { type createDbClient, replyNotifications as replyNotificationsTable } from '@licio/db';
-import { and, desc, eq, gt, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, notInArray, sql } from 'drizzle-orm';
 import {
   DELETED_ACTOR_HANDLE,
   REPLY_NOTIFICATIONS_PER_USER_CAP,
@@ -82,7 +82,7 @@ export class DrizzleReplyNotificationStore implements ReplyNotificationStore {
       if (!found) throw new Error('reply notification vanished during idempotent enqueue');
       return this.#toStored(found);
     }
-    // Bound the recipient's inbox to the newest N rows.
+    // Bound the recipient's inbox to the newest N rows, and the one announced last.
     const keep = this.#db
       .select({ id: replyNotificationsTable.notificationId })
       .from(replyNotificationsTable)
@@ -92,12 +92,28 @@ export class DrizzleReplyNotificationStore implements ReplyNotificationStore {
         desc(replyNotificationsTable.notificationId),
       )
       .limit(REPLY_NOTIFICATIONS_PER_USER_CAP);
+    const lastAlerted = this.#db
+      .select({ id: replyNotificationsTable.notificationId })
+      .from(replyNotificationsTable)
+      .where(
+        and(
+          eq(replyNotificationsTable.recipientUserId, input.recipientUserId),
+          isNotNull(replyNotificationsTable.alertedAt),
+        ),
+      )
+      .orderBy(
+        desc(replyNotificationsTable.alertedAt),
+        desc(replyNotificationsTable.createdAt),
+        desc(replyNotificationsTable.notificationId),
+      )
+      .limit(1);
     await this.#db
       .delete(replyNotificationsTable)
       .where(
         and(
           eq(replyNotificationsTable.recipientUserId, input.recipientUserId),
           notInArray(replyNotificationsTable.notificationId, keep),
+          notInArray(replyNotificationsTable.notificationId, lastAlerted),
         ),
       );
     return this.#toStored(row);
@@ -181,6 +197,20 @@ export class DrizzleReplyNotificationStore implements ReplyNotificationStore {
         .returning({ id: replyNotificationsTable.notificationId });
       return claimed.length > 0;
     });
+  }
+
+  async releaseAlert(userId: string, notificationIds: readonly string[], at: Date): Promise<void> {
+    if (notificationIds.length === 0) return;
+    await this.#db
+      .update(replyNotificationsTable)
+      .set({ alertedAt: null })
+      .where(
+        and(
+          eq(replyNotificationsTable.recipientUserId, userId),
+          inArray(replyNotificationsTable.notificationId, [...notificationIds]),
+          eq(replyNotificationsTable.alertedAt, at),
+        ),
+      );
   }
 
   async dropAlert(userId: string, notificationIds: readonly string[]): Promise<void> {

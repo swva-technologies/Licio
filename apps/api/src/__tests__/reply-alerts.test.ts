@@ -139,6 +139,24 @@ describe('the replies a member is shown', () => {
     expect((await inbox()).unread_count).toBe(0);
   });
 
+  it('counts an unread reply that is older than fifty read ones', async () => {
+    const { threadId, parent, replies } = await replied();
+    // Several people, because one may not post this many in a row.
+    for (let person = 0; person < 6; person += 1) {
+      const { cookie } = await seedUserWithSession(fixture.identity);
+      for (let i = 0; i < 9; i += 1) await comment(cookie, threadId, parent);
+    }
+    const oldest = (await inbox()).notifications.find((item) => item.comment_id === replies[0]);
+    for (const reply of await replyNotifications.listForUser(ada.userId, 200)) {
+      if (reply.comment_id !== replies[0]) {
+        await replyNotifications.markRead(reply.notification_id, ada.userId);
+      }
+    }
+    const answer = await inbox();
+    expect(answer.unread_count).toBe(1);
+    expect(answer.notifications).toContainEqual(oldest);
+  });
+
   it('marks all read up to a moment, and not what came after it', async () => {
     await replied(2);
     const newest = (await inbox()).notifications[0]?.created_at as string;
@@ -201,7 +219,8 @@ describe('when a push announces them', () => {
     await runReplyAlertTick(bundle(), VAPID, undefined, later(DIGEST_INTERVAL_MS + 1000));
     expect(sendWebPush).toHaveBeenCalledTimes(2);
     expect(await replyAlertFor(bundle(), ada.userId, prefs)).toMatchObject({
-      title: '3 new replies',
+      // Not the reply of the first digest, though it is still unread.
+      title: '2 new replies',
       path: '/profile/replies',
     });
   });
@@ -227,6 +246,48 @@ describe('when a push announces them', () => {
     await runReplyAlertTick(bundle(), VAPID);
     expect(sendWebPush).not.toHaveBeenCalled();
     expect(await replyNotifications.listAwaitingAlert(new Date(0), 10)).toEqual([]);
+  });
+
+  it('tries again after a push that reached no device, for two days', async () => {
+    await prefer({ daily_digest: true });
+    await replied();
+    const at = Date.now();
+    const sweep = (ms: number) => runReplyAlertTick(bundle(), VAPID, () => {}, new Date(at + ms));
+    sendWebPush.mockResolvedValueOnce({ ok: false, gone: false });
+    await sweep(1000);
+    sendWebPush.mockRejectedValueOnce(new Error('transport'));
+    await sweep(2000);
+    // Neither failure counts as today's digest.
+    await sweep(3000);
+    expect(sendWebPush).toHaveBeenCalledTimes(3);
+    await sweep(4000);
+    expect(sendWebPush).toHaveBeenCalledTimes(3);
+
+    await replied();
+    sendWebPush.mockResolvedValue({ ok: false, gone: false });
+    await sweep(3 * DIGEST_INTERVAL_MS);
+    await sweep(4 * DIGEST_INTERVAL_MS);
+    expect(sendWebPush).toHaveBeenCalledTimes(4);
+  });
+
+  it('counts a push that one of two devices got', async () => {
+    await registerSubscription(
+      { endpoint: 'https://push.example/ada-2', keys: { p256dh: 'p', auth: 'a' } },
+      'session-2',
+      ada.userId,
+    );
+    await replied();
+    sendWebPush.mockRejectedValueOnce(new Error('transport'));
+    expect(await announceReplies(bundle(), ada.userId, VAPID)).toBe(true);
+    expect(await announceReplies(bundle(), ada.userId, VAPID)).toBe(false);
+  });
+
+  it('keeps nothing waiting for a member without a device', async () => {
+    await resetPushState();
+    await replied();
+    await runReplyAlertTick(bundle(), VAPID);
+    expect(await replyNotifications.listAwaitingAlert(new Date(0), 10)).toEqual([]);
+    expect((await inbox()).unread_count).toBe(1);
   });
 
   it('goes on to the next member when one fails', async () => {

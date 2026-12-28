@@ -88,7 +88,11 @@ import {
 import { rateLimit } from '../lib/rate-limit.js';
 import { readingMinutes } from '../lib/reading-time.js';
 import { readableReplies, replyAlertFor } from '../lib/reply-alerts.js';
-import { replyNotifications, toPublicNotification } from '../lib/reply-notifications.js';
+import {
+  REPLY_NOTIFICATIONS_PER_USER_CAP,
+  replyNotifications,
+  toPublicNotification,
+} from '../lib/reply-notifications.js';
 import { feedMediaOf } from '../lib/story-media.js';
 import { getUserSettingsStore } from '../lib/user-settings.js';
 import { zValidator } from '../lib/validate.js';
@@ -836,7 +840,7 @@ export function createV1Routes() {
         const replies = await readableReplies(
           notificationBundle(),
           auth.userId,
-          await replyNotifications.listForUser(auth.userId),
+          await replyNotifications.listForUser(auth.userId, REPLY_NOTIFICATIONS_PER_USER_CAP),
         );
         return c.json(
           notificationsResponseSchema.parse({

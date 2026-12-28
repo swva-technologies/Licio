@@ -152,13 +152,15 @@ export async function subscriptionsForUser(userId: string): Promise<StoredSubscr
   return store.listForUser(userId);
 }
 
+/** Wake every device of a user, and count the ones that were reached.  Throws only
+ *  when a device could not be tried and no other was reached. */
 export async function sendBodylessWakeToUser(
   userId: string,
   config: VapidConfig,
   fetchImpl?: typeof fetch,
 ): Promise<number> {
   const targets = await store.listForUser(userId);
-  const deliveries = await Promise.all(
+  const deliveries = await Promise.allSettled(
     targets.map(async (stored) => {
       const result = await sendWebPush(stored.subscription, config, {
         ...(fetchImpl ? { fetchImpl } : {}),
@@ -167,7 +169,10 @@ export async function sendBodylessWakeToUser(
       return result.ok ? 1 : 0;
     }),
   );
-  return deliveries.reduce<number>((sum, value) => sum + value, 0);
+  const reached = deliveries.filter((d) => d.status === 'fulfilled' && d.value === 1).length;
+  const failed = deliveries.find((d) => d.status === 'rejected');
+  if (reached === 0 && failed !== undefined) throw failed.reason;
+  return reached;
 }
 
 /** Read a state key's notification preferences, or the privacy-safe defaults. */
