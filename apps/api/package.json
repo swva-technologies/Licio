@@ -12,9 +12,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.122.0",
-    "@hono/node-server": "^2.1.13",
-    "@hono/zod-validator": "^0.9.1",
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@hono/node-server": "^2.2.0",
+    "@hono/zod-validator": "^0.9.2",
     "@licio/ai-governance": "workspace:*",
     "@licio/db": "workspace:*",
     "@licio/governance": "workspace:*",
@@ -25,16 +25,16 @@
     "@licio/shared": "workspace:*",
     "@simplewebauthn/server": "^14.0.0",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.27",
+    "hono": "^5.0.5",
     "ioredis": "^6.2.0",
     "pino": "^10.4.0",
-    "viem": "^2.58.14",
+    "viem": "^2.58.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "pino-pretty": "^13.2.0",
-    "postgres": "^3.4.9",
+    "postgres": "^4.3.0",
     "tsx": "^4.23.16",
     "typescript": "~7.0.2"
   }
