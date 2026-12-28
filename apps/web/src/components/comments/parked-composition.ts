@@ -10,6 +10,7 @@
 // only one that can carry an image, which is never written to the draft store.
 import type { DraftContributionRecord } from '../../offline/index.js';
 import type { CommentImage } from './CommentImageField.js';
+import type { CommentViewMode } from './CommentViewSelector.js';
 
 /** What a composer writes to: the thread, and the comment it answers or
  *  corrects (`null` for a top-level comment or a correction of the story). */
@@ -28,6 +29,9 @@ export interface ParkedComposition extends CompositionTarget {
 }
 
 let parked: ParkedComposition | null = null;
+
+/** How the conversation on screen was last sorted and filtered. */
+let shown: { threadId: string; view: CommentViewMode } | null = null;
 
 /** Set a composition aside.  There is one place: a reader signs in from one
  *  composer at a time, and any other text is still in its own draft. */
@@ -49,4 +53,16 @@ export function peekParked(target: CompositionTarget): ParkedComposition | null 
 /** Forget the composition once the composer that picked it up is on screen. */
 export function releaseParked(composition: ParkedComposition): void {
   if (parked === composition) parked = null;
+}
+
+/** Note how a thread is being read, in case its reader leaves to sign in. */
+export function noteCommentView(threadId: string, view: CommentViewMode): void {
+  shown = { threadId, view };
+}
+
+/** The view to come back to while something written in this thread is waiting.
+ *  A comment can be on the first page of one order and pages away in another, and
+ *  its reply box is only there to pick the text up when the comment is. */
+export function parkedCommentView(threadId: string): CommentViewMode | null {
+  return parked?.threadId === threadId && shown?.threadId === threadId ? shown.view : null;
 }

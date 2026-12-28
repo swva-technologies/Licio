@@ -14,7 +14,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { signInMember } from '../../test/session.js';
+import { signInMember, signOutMember } from '../../test/session.js';
 import { CommentSection } from './CommentSection.js';
 
 const mutate = vi.fn();
@@ -1061,5 +1061,34 @@ describe('CommentSection', () => {
     expect(
       screen.queryByRole('heading', { name: /where interpretations differ/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it('comes back from a sign-in in the order the reader was replying in', async () => {
+    signOutMember();
+    const second = '33333333-3333-4333-8333-333333333334';
+    queryState.data = {
+      comments: [comment(), comment({ contribution_id: second, body: 'A later comment.' })],
+      next_cursor: null,
+      anchor: null,
+      overview: { comment_count: 2, sources_count: 0, corrections_count: 0 },
+    };
+    const newest = { name: /sort and filter comments — newest first/i };
+    const user = userEvent.setup();
+    const first = render(<CommentSection storyId={storyId} threadId={threadId} />);
+    await pickView(user, 'Newest first');
+    await user.click(screen.getAllByRole('button', { name: 'Reply' })[0] as HTMLElement);
+    await user.type(screen.getByLabelText('Write a reply'), 'To the later one.');
+    await user.click(screen.getByRole('button', { name: 'Sign in to reply' }));
+    first.unmount();
+    signInMember();
+
+    const back = render(<CommentSection storyId={storyId} threadId={threadId} />);
+    expect(screen.getByRole('button', newest)).toBeInTheDocument();
+    expect(screen.getByLabelText('Write a reply')).toHaveValue('To the later one.');
+    back.unmount();
+
+    // Only for the way back: any other visit starts in the default order.
+    render(<CommentSection storyId={storyId} threadId={threadId} />);
+    expect(screen.queryByRole('button', newest)).not.toBeInTheDocument();
   });
 });
