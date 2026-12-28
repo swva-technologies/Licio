@@ -28,7 +28,7 @@ defense-in-depth pipeline; the server stores raw Markdown-lite only.
 | `packages/shared/src/schemas/contribution.ts` | The contribution create union (comment + correction live writes; legacy read types), citation schema, update/public projections, anchors |
 | `packages/shared/src/schemas/thread.ts` | Conversation/safety state machines + thread wire contracts |
 | `packages/shared/src/schemas/room.ts`, `forum-api.ts` | Room/lens/steward/subscription + endpoint wire contracts |
-| `packages/shared/src/constants/moderation.ts` | The 51 ratified WS-A.1.2 reason codes (pinned by test) |
+| `packages/shared/src/constants/moderation.ts` | The 52 ratified WS-A.1.2 reason codes (pinned by test) |
 | `packages/shared/src/ugc/` | The WS-G.4 pipeline: Markdown-lite parser → serializer → DOMPurify (`licio-ugc`) → `renderUGC`; drainer-link detection |
 | `packages/db/src/schema/` | `contribution.ts`, `room.ts`, `upload.ts`, the WS-G-owned `thread.ts` |
 | `packages/db/drizzle/0008_ws_g_forum.sql` | The WS-G migration (validated against live Postgres 16) |

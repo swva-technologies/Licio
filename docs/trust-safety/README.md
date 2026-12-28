@@ -193,6 +193,11 @@ apps/web/src/
   `key_material_blocked`; the scan gates a NEW row only.
 - **Support contact (`GET /v1/support-contact`, WS-J.1.1e).** Unauthenticated,
   jurisdiction-aware emergency resources with a safe default set.
+- **A user who seems to be under 18 (SPEC §19.4).** `MOD_IMPERS_004` is its own
+  report reason, beside "Child safety" in the sheet: severe (4 hours), standard
+  queue, appealable.  The report is filed on the content that suggests the age, so
+  the reviewer sees the evidence, and `suspend` from that case acts on its author.
+  The review rules are in `docs/policy/MODERATION_TAXONOMY.md`.
 - **Notices (WS-J.1.3d).** Every significant action emits a durable
   statement-of-reasons notice (the in-app inbox) with the reason code and, where
   appealable, the appeal path — **no silent sanctions**.

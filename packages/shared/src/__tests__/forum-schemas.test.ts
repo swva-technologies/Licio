@@ -455,11 +455,11 @@ describe('WS-G.1.1 thread safety state machine', () => {
 });
 
 describe('WS-A.1.2 reason-code pinning (policy-document mirror)', () => {
-  it('carries exactly 51 codes: 12 categories × 3 + 15 crypto modes', () => {
+  it('carries exactly 52 codes: 12 categories × 3, the apparent-minor code and 15 crypto modes', () => {
     expect(MODERATION_CATEGORIES).toHaveLength(12);
     expect(MODERATION_CRYPTO_MODES).toHaveLength(15);
-    expect(MODERATION_REASON_CODES).toHaveLength(51);
-    expect(new Set(MODERATION_REASON_CODES).size).toBe(51);
+    expect(MODERATION_REASON_CODES).toHaveLength(52);
+    expect(new Set(MODERATION_REASON_CODES).size).toBe(52);
   });
 
   it('recognizes ratified codes and rejects fabrications', () => {

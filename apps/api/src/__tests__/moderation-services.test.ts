@@ -1030,6 +1030,34 @@ describe('action palette + revert', () => {
     expect(actions.map((a) => a.caseId)).toEqual([null]);
   });
 
+  it('a report that the author seems under 18 ends in a reversible, appealable suspension', async () => {
+    const port = recordingContentPort();
+    services = createInMemoryModerationServices({
+      content: port,
+      users: userPort({ [AUTHOR]: 100 }),
+      alerts: { pageOnCall: (i) => alerts.push(i) },
+    });
+    const filed = await submitReport(services, REPORTER, report({ reason_code: 'MOD_IMPERS_004' }));
+    if (!filed.ok) throw new Error('the report was refused');
+    expect(filed.response).toMatchObject({ severity: 'severe', routed_to: 'standard' });
+    // Nobody is paged, and the report alone touches neither the post nor the account.
+    expect(alerts).toEqual([]);
+    expect(port.accountStates).toEqual([]);
+    expect(port.contentStates).toEqual([]);
+
+    const out = await applyAction(services, safetyActor(), {
+      target_type: 'content',
+      target_id: TARGET,
+      action: 'suspend',
+      reason_code: 'MOD_IMPERS_004',
+      case_id: filed.caseId,
+    });
+    expect(out.ok && out.response).toMatchObject({ reversible: true, appealable: true });
+    expect(port.accountStates).toEqual([
+      expect.objectContaining({ userId: AUTHOR, state: 'suspended' }),
+    ]);
+  });
+
   it('a CSAM removal is non-reversible and non-appealable (lawful basis)', async () => {
     const out = await applyAction(services, safetyActor(), {
       target_type: 'content',

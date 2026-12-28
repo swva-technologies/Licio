@@ -85,7 +85,7 @@ export const contributionDisputeStatusSchema = z.enum(CONTRIBUTION_DISPUTE_STATE
 export const MAX_CONTRIBUTION_DEPTH = 10;
 
 /**
- * WS-A.1.2 reason codes — EXACT membership in the 51 ratified codes (incl.
+ * WS-A.1.2 reason codes — EXACT membership in the 52 ratified codes (incl.
  * the 15 crypto-abuse codes).  Stricter than the events-pipeline
  * `moderationReasonCodeSchema`, which validates shape + core-category
  * namespace only.

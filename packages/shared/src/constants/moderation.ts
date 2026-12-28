@@ -2,8 +2,8 @@
 //
 // Moderation reason codes (WS-A.1.2, `docs/policy/MODERATION_TAXONOMY.md`).
 // This constant MIRRORS the policy document's canonical machine-readable
-// enumeration — 36 core reason codes across 12 categories plus 15
-// crypto-abuse codes (51 total).  WS-J reports and steward actions carry
+// enumeration — 37 core reason codes across 12 categories plus 15
+// crypto-abuse codes (52 total).  WS-J reports and steward actions carry
 // these codes; a unit test pins the counts and namespaces against the
 // ratified taxonomy so silent drift fails CI.
 
@@ -43,13 +43,22 @@ export const MODERATION_CRYPTO_MODES = [
   'MOD_CRYPTO_DAOREVEAL',
 ] as const;
 
-/** All 51 ratified reason codes (36 core — 3 per category — + 15 crypto). */
+/**
+ * Reported when a person seems to be under 18 (SPEC §19.4).  Its own code rather
+ * than a `MOD_CSE_*` one: those mean sexual exploitation, cannot be appealed and
+ * page on-call, while this is a doubt about an 18+ declaration that an adult must
+ * be able to contest.
+ */
+export const APPARENT_MINOR_REASON_CODE = 'MOD_IMPERS_004';
+
+/** All 52 ratified reason codes (37 core — 3 per category and the one above — + 15 crypto). */
 export const MODERATION_REASON_CODES = [
   ...MODERATION_CATEGORIES.flatMap((category) => [
     `${category}_001` as const,
     `${category}_002` as const,
     `${category}_003` as const,
   ]),
+  APPARENT_MINOR_REASON_CODE,
   ...MODERATION_CRYPTO_MODES.map((mode) => `${mode}_001` as const),
 ] as const;
 export type ModerationReasonCode = (typeof MODERATION_REASON_CODES)[number];
@@ -128,6 +137,7 @@ export const REASON_CODE_METADATA: Readonly<Record<ModerationReasonCode, ReasonC
   MOD_IMPERS_001: { severity: 'moderate', appealable: true },
   MOD_IMPERS_002: { severity: 'severe', appealable: true },
   MOD_IMPERS_003: { severity: 'moderate', appealable: true },
+  MOD_IMPERS_004: { severity: 'severe', appealable: true },
   MOD_SPAM_001: { severity: 'minor', appealable: true },
   MOD_SPAM_002: { severity: 'moderate', appealable: true },
   MOD_SPAM_003: { severity: 'severe', appealable: true },

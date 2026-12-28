@@ -8,6 +8,7 @@
 // on.
 import { describe, expect, it } from 'vitest';
 import {
+  APPARENT_MINOR_REASON_CODE,
   EMERGENCY_REASON_CODES,
   IMMINENT_RISK_REASON_CODES,
   isEmergencyReasonCode,
@@ -72,6 +73,16 @@ describe('reason-code severity / SLA / appealability', () => {
     expect(reasonCodeAppealable('MOD_THREAT_001')).toBe(false);
     expect(reasonCodeAppealable('MOD_HATE_003')).toBe(false);
     expect(reasonCodeAppealable('MOD_HARASS_001')).toBe(true);
+  });
+
+  it('an apparent minor gets a prompt review, never the emergency path, and can appeal', () => {
+    expect(reasonCodeSeverity(APPARENT_MINOR_REASON_CODE)).toBe('severe');
+    expect(isEmergencyReasonCode(APPARENT_MINOR_REASON_CODE)).toBe(false);
+    for (const action of ['remove', 'suspend'] as const) {
+      expect(appealEligibility(action, { reasonCode: APPARENT_MINOR_REASON_CODE }).appealable).toBe(
+        true,
+      );
+    }
   });
 
   it('the emergency set is the critical codes plus the imminent-risk additions', () => {
