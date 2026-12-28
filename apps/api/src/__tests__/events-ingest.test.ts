@@ -274,13 +274,26 @@ describe('a save is all or nothing (SPEC §25.5)', () => {
   it('still accepts a saved batch when its nonces cannot be recorded', async () => {
     const { userId, cookie } = await seedUserWithSession(fixture.identity);
     const event = attentionEvent(userId);
-    fixture.events.replay.putIfAbsent = async () => {
+    fixture.events.replay.spend = async () => {
       throw new Error('redis down');
     };
     expect((await app().request(post('/v1/events/attention', event, cookie))).status).toBe(202);
     expect(fixture.events.metrics.counter('events_attention_nonce_record_failed')).toBe(1);
     // The event id is the backstop, so the replay is refused all the same.
     expect((await app().request(post('/v1/events/attention', event, cookie))).status).toBe(409);
+  });
+
+  it('accepts one of two different events that race on one nonce', async () => {
+    const { userId } = await seedUserWithSession(fixture.identity);
+    const first = attentionEvent(userId);
+    const second = attentionEvent(userId, { nonce: first.nonce });
+    const results = await Promise.all(
+      [first, second].map((event) =>
+        ingestAttentionEvents(fixture.events, fixture.identity, userId, [event], ONLINE_ACCEPTANCE),
+      ),
+    );
+    expect(results.flatMap((result) => result.outcomes).sort()).toEqual(['accepted', 'replay']);
+    expect(await fixture.events.eventStore.listByOwner(userId)).toHaveLength(1);
   });
 
   it('counts an event or a nonce once when a batch repeats it', async () => {

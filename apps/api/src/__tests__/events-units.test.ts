@@ -371,9 +371,12 @@ describe('store edge cases (WS-E.3.1)', () => {
   it('replay store prunes expired nonces and re-admits after expiry', async () => {
     const store = new InMemoryReplayNonceStore();
     const t0 = Date.now();
-    expect(await store.putIfAbsent('k', 1_000, t0)).toBe(true);
-    expect(await store.putIfAbsent('k', 1_000, t0 + 500)).toBe(false);
-    expect(await store.putIfAbsent('k', 1_000, t0 + 1_500)).toBe(true); // expired
+    expect(await store.claim('k', 'a', 1_000, t0)).toBe(true);
+    expect(await store.claim('k', 'b', 1_000, t0)).toBe(false);
+    expect(await store.claim('k', 'a', 1_000, t0)).toBe(true); // a retry
+    await store.spend('k', 1_000, t0);
+    expect(await store.claim('k', 'a', 1_000, t0 + 500)).toBe(false);
+    expect(await store.claim('k', 'b', 1_000, t0 + 1_500)).toBe(true); // expired
   });
 });
 

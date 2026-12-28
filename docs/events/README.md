@@ -89,16 +89,16 @@ Guard order per event: session auth → per-user sliding-window rate limit
 (BEFORE body validation, on both surfaces — malformed requests consume the
 same budget as valid ones, so the JSON/schema path cannot be hammered for
 free) → schema validation → ownership (`user_id` must equal the session
-user) → timestamp window → replay nonce → server-side privacy gate → durable
-insert → nonce recorded → publish.
+user) → timestamp window → replay nonce claimed → server-side privacy gate →
+durable insert → nonce spent → publish.
 
 **A save is all or nothing.** An event and its §22.1 aggregate rows commit in one
-transaction (`EventPipelineServices.transact`), and its nonce is recorded only
-after that commit. A failed save therefore leaves nothing behind and the client's
-retry is accepted, where a nonce spent up front would answer it `replay` and lose
-the reading.
+transaction (`EventPipelineServices.transact`), and its nonce is claimed before the
+save and spent after the commit. A claimed nonce belongs to one event: another event
+that uses it is refused at once, even in a race, and a retry of the same event after a
+failed save is accepted instead of being answered `replay` and lost.
 
-**Replay protection** is two-layer: a single-use nonce set (Redis `SET NX PX`,
+**Replay protection** is two-layer: a single-use nonce set (one Redis script,
 held for the 7-day offline window on both surfaces, keys carry a non-reversible
 account ref) plus the event store's event-id uniqueness — the durable backstop that rejects a replayed event
 forever, even after the nonce TTL (idempotency is on the event id GLOBALLY,
@@ -420,7 +420,7 @@ Mirroring WS-D: in-memory adapters for dev/tests, swapped at boot
 - **Postgres (Drizzle)** — all nine durable stores
   (`events/drizzle-event-stores.ts`), parameterized queries only, batched
   keyed-subselect deletes.
-- **Redis** — replay nonces (`SET NX PX`), sliding-window ZSETs, real-time
+- **Redis** — replay nonces (claimed by script), sliding-window ZSETs, real-time
   counters with native HLL, every key TTL'd (`events/redis-event-stores.ts`).
 
 Both are covered by gated integration tests (`DATABASE_URL` / `REDIS_URL`)

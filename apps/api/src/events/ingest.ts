@@ -14,11 +14,11 @@
 //                                    days later, §6.9 — bounded by the 7-day
 //                                    attention_raw ceiling).
 //
-// Guard order per event: ownership → timestamp window → replay nonce →
+// Guard order per event: ownership → timestamp window → claim the replay nonce →
 // privacy gate → durable insert (event_id-unique: the durable replay
-// backstop) → record the nonce → publish.  The event rows and their §22.1
+// backstop) → spend the nonce → publish.  The event rows and their §22.1
 // aggregate rows commit in one unit, and the nonce is spent only after it: a
-// failed save leaves nothing behind, so the client's retry is accepted. Rate limiting runs once per REQUEST before the
+// failed save leaves it held by the same event, so the client's retry is accepted. Rate limiting runs once per REQUEST before the
 // pipeline (routes). Logs carry event ids and the user id ONLY — never an
 // attention value (asserted by a log-redaction test).
 
@@ -183,7 +183,14 @@ export async function ingestAttentionEvents(
     if (
       nonceKeys.has(nonceKey) ||
       storeIndexByEventId.has(event.event_id) ||
-      (await events.replay.has(nonceKey, now))
+      // The holder is a keyed reference: a nonce key names the account, and a
+      // pseudonymous event id must never sit beside it.
+      !(await events.replay.claim(
+        nonceKey,
+        accountRef(identity.config.masterSecret, event.event_id),
+        replayNonceTtlMs,
+        now,
+      ))
     ) {
       outcomes.push('replay');
       continue;
@@ -329,7 +336,7 @@ export async function ingestAttentionEvents(
   //    request: the event_id still rejects a replay for as long as the row lives.
   try {
     for (const nonceKey of nonceKeys) {
-      await events.replay.putIfAbsent(nonceKey, replayNonceTtlMs, now);
+      await events.replay.spend(nonceKey, replayNonceTtlMs, now);
     }
   } catch (error) {
     events.metrics.increment('events_attention_nonce_record_failed', 1);

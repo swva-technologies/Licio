@@ -1524,7 +1524,7 @@ entries:
         contains: await events.transact(async (tx) => {
       - path: apps/api/src/__tests__/events-ingest.test.ts
         contains: a save is all or nothing
-    note: The replay nonce was also spent before the save, so a retry after a failure was refused and the reading was lost. It is now recorded after the commit.
+    note: The replay nonce was also spent before the save, so a retry after a failure was refused and the reading was lost. The nonce is now held for its event before the save and spent after it.
 
   - id: DEC-011
     source: 2026-12-11 audit
