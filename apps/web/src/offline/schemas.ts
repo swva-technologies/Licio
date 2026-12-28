@@ -35,6 +35,8 @@ export const savedStoryRecordSchema = z.object({
   // Checked by the reader and not here: a copy that an update has made unreadable
   // must not cost the reader the bookmark.  Absent on a record saved before it.
   detail: z.unknown().optional(),
+  // The account the copy was made for, or null when nobody was signed in.
+  savedBy: z.string().nullish(),
 });
 export type SavedStoryRecord = z.infer<typeof savedStoryRecordSchema>;
 

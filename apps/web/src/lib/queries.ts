@@ -151,13 +151,14 @@ export function useStoryQuery(storyId: string) {
     // Network-first; a saved story is read from its copy when no answer comes back.
     // An answer that refuses the story (removed, or no longer yours to read) stands.
     queryFn: async (): Promise<StoryDetail> => {
+      const readerId = selectCollectionUserId(useAuthStore.getState());
       try {
         const story = await api.fetchStory(storyId);
-        await refreshSavedStory(story);
+        await refreshSavedStory(story, readerId);
         return story;
       } catch (error) {
         const refused = error instanceof api.ApiClientError && error.status !== undefined;
-        const copy = refused ? null : await readSavedStory(storyId);
+        const copy = refused ? null : await readSavedStory(storyId, readerId);
         if (copy !== null) return copy;
         throw error;
       }
@@ -699,7 +700,7 @@ export function useToggleSavedStoryMutation() {
   return useMutation({
     mutationFn: async (input: SaveStoryInput): Promise<void> => {
       if (input.action === 'unsave') return unsaveStory(input.storyId);
-      await saveStory(input.story ?? (await api.fetchStory(input.storyId)));
+      await saveStory(input.story ?? (await api.fetchStory(input.storyId)), collectionUserId);
       // The store never throws (a full or blocked IndexedDB must not break the
       // page), so ask it: "saved" is only said of a story that is there.
       if (!(await isStorySaved(input.storyId))) throw new Error('story was not saved');

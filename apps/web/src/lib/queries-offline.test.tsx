@@ -47,6 +47,8 @@ const ENTRY: SignalLedgerEntry = {
   cap_reached: false,
 };
 
+const READER = 'reader-a';
+
 const SAVED_STORY = {
   story_id: '11111111-1111-4111-8111-111111111111',
   title: 'Saved offline',
@@ -92,7 +94,7 @@ describe('offline read-through hooks', () => {
   });
 
   it('useSavedStoriesQuery lists stories saved for offline reading', async () => {
-    await saveStory(SAVED_STORY);
+    await saveStory(SAVED_STORY, READER);
     const { result } = renderHook(() => queries.useSavedStoriesQuery(), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.[0]?.storyId).toBe(SAVED_STORY.story_id);
@@ -111,6 +113,28 @@ describe('offline read-through hooks', () => {
     await waitFor(() => expect(result.current.data).toEqual(SAVED_STORY));
   });
 
+  it('a private copy does not open for the next account on the browser', async () => {
+    const signIn = (id: string) =>
+      useAuthStore.setState({
+        status: 'authenticated',
+        user: { id, account_state: 'active' } as never,
+      });
+    const story = { ...SAVED_STORY, visibility: 'room_only' as const };
+    signIn('reader-a');
+    const save = renderHook(() => queries.useToggleSavedStoryMutation(), { wrapper: wrapper() });
+    save.result.current.mutate({ action: 'save', storyId: story.story_id, story });
+    await waitFor(() => expect(save.result.current.isSuccess).toBe(true));
+
+    fetchStory.mockRejectedValue(new TypeError('Failed to fetch'));
+    const open = () =>
+      renderHook(() => queries.useStoryQuery(story.story_id), { wrapper: wrapper() }).result;
+    const own = open();
+    await waitFor(() => expect(own.current.data).toEqual(story));
+    signIn('reader-b');
+    const other = open();
+    await waitFor(() => expect(other.current.isError).toBe(true));
+  });
+
   it('is not saved when the story cannot be fetched', async () => {
     fetchStory.mockRejectedValue(new TypeError('Failed to fetch'));
     const { result } = renderHook(() => queries.useToggleSavedStoryMutation(), {
@@ -122,7 +146,7 @@ describe('offline read-through hooks', () => {
   });
 
   it('a refusal from the server stands, whatever was saved', async () => {
-    await saveStory(SAVED_STORY);
+    await saveStory(SAVED_STORY, READER);
     fetchStory.mockRejectedValue(new ApiClientError('not_found', 'Story not found', 404));
     const { result } = renderHook(() => queries.useStoryQuery(SAVED_STORY.story_id), {
       wrapper: wrapper(),

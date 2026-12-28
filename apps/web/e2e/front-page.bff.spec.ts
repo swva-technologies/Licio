@@ -87,15 +87,22 @@ test.describe('touch shortcuts on a feed card', () => {
     // the pictures above it have to have taken their space: a card that is still
     // moving would leave the touch on its neighbour.
     await page.waitForLoadState('networkidle');
-    await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const place = await card.elementHandle();
     await page.waitForFunction(async (el) => {
+      // Centred again on every try: a picture that loads moves it off the screen.
       const top = () => el?.getBoundingClientRect().top;
+      el?.scrollIntoView({ block: 'center' });
       const before = top();
       for (let frame = 0; frame < 20; frame += 1) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
       }
-      return before !== undefined && before === top();
+      const loading = [...document.images].some(
+        (img) =>
+          !img.complete &&
+          img.getBoundingClientRect().bottom > 0 &&
+          img.getBoundingClientRect().top < innerHeight,
+      );
+      return !loading && before !== undefined && before === top();
     }, place);
     const box = await card.boundingBox();
     if (!box) throw new Error('the card is not on the page');
