@@ -114,12 +114,10 @@ export function createWsJContributionSafety(
       );
       // Record this submission for future velocity/flood, keyed by the real
       // home room (NOT the thread) so cross-room counting is accurate.
-      services.submissions.record({
-        userId: context.userId,
-        signature,
-        roomId: context.roomId,
-        atMs: nowMs,
-      });
+      services.submissions.record(
+        { userId: context.userId, signature, roomId: context.roomId, atMs: nowMs },
+        Math.max(windowMs, config.duplicateFloodWindowSeconds * 1000),
+      );
       if (spam.disposition === 'block') {
         services.metrics.increment('prechecks.spam_block');
         return {

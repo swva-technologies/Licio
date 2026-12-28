@@ -5,7 +5,9 @@
 // and hook closures registered.
 import { randomUUID } from 'node:crypto';
 import { COMMONS_ROOM_ID, type SensitivityLabel } from '@licio/shared';
+import type { InvariantOutputRecord } from '../events/stores.js';
 import { InMemoryStoryStore } from '../ingestion/stores.js';
+import { hourWindow } from '../invariants/runner.js';
 import {
   createInMemoryInvariantServices,
   type InvariantPlatformServices,
@@ -101,4 +103,47 @@ export async function seedStory(
   );
   if (!created.ok) throw new Error(`seedStory failed: ${created.reason}`);
   return { storyId, threadId };
+}
+
+/**
+ * The shadow evidence a promotion is judged on (WS-H.1.2e): a first run that long
+ * ago, and one stored output of good quality.
+ */
+export async function seedShadowEvidence(
+  fixture: ReturnType<typeof freshInvariantServices>,
+  invariantType: string,
+  daysAgo: number,
+): Promise<void> {
+  await fixture.invariants.runMetadata.append({
+    invariantType,
+    tier: 'batch',
+    targetCount: 1,
+    durationMs: 1,
+    success: true,
+    failureReason: null,
+    startedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+  });
+  await fixture.events.invariantStore.upsert(
+    invariantOutput({ invariantType, coverage: 0.95, confidence: 0.9 }),
+  );
+}
+
+export function invariantOutput(over: Partial<InvariantOutputRecord>): InvariantOutputRecord {
+  return {
+    invariantType: 'MERI',
+    targetType: 'feed',
+    targetId: randomUUID(),
+    timeWindow: hourWindow(Date.now()),
+    version: '1',
+    scoreVector: {},
+    explanationSummary: null,
+    confidence: 1,
+    coverage: 1,
+    reasonCodes: [],
+    fallbackUsed: false,
+    versionMetadata: null,
+    shadowMode: true,
+    createdAt: new Date().toISOString(),
+    ...over,
+  };
 }

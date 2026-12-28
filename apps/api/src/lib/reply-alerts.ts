@@ -9,12 +9,12 @@
 // carries no content: the device wakes, asks `replyAlertFor` what to show, and
 // applies quiet hours and its daily budget itself, because only it has the
 // reader's clock and knows what it has shown.
-import { hostname } from 'node:os';
 import type { NotificationAlertResponse, NotificationPreferences } from '@licio/shared';
 import { threadReadableToUser } from '../forum/contributions.js';
 import { viewerHideSet } from '../forum/threads.js';
 import type { JobLeaseStore } from '../identity/job-lease.js';
 import type { StoryRecord } from '../ingestion/stores.js';
+import { type StopJob, startLeasedInterval } from './leased-interval.js';
 import { getPreferences, sendBodylessWakeToUser, subscriptionsForUser } from './push-service.js';
 import {
   awaitsAlert,
@@ -200,20 +200,13 @@ export function startReplyAlertScheduler(
   onError: (err: unknown) => void,
   lease: JobLeaseStore,
   intervalMs: number = REPLY_ALERT_SCHEDULER_INTERVAL_MS,
-): () => void {
-  const tick = async (): Promise<void> => {
-    try {
-      const held = await lease.tryAcquire(
-        REPLY_ALERT_JOB_LEASE,
-        Math.ceil(intervalMs * 0.9),
-        hostname(),
-      );
-      if (held) await runReplyAlertTick(bundle(), vapid, onError);
-    } catch (err) {
-      onError(err);
-    }
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  timer.unref();
-  return () => clearInterval(timer);
+): StopJob {
+  return startLeasedInterval({
+    jobName: REPLY_ALERT_JOB_LEASE,
+    intervalMs,
+    runner: { lease },
+    runAtStart: false,
+    run: () => runReplyAlertTick(bundle(), vapid, onError),
+    onError,
+  });
 }

@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// WS-N scheduler (the house lease-guarded pattern): the hourly tick reloads
-// the fail-closed config and runs the retention sweep on its own (daily by
-// default) cadence.  The config reload runs on EVERY worker (no lease): a
-// replica that loses the lease must still pick up an admin's runtime change for
-// its own request-path checks (velocity limits, screening cache TTLs), not stay
-// on boot-time config until it wins the lease or restarts.  The lease guards
-// only the retention SWEEP (at most one executor per window), and retention is
-// ALSO enforced at read time by `listExpired`, so a missed sweep never extends
-// retention.
-import { hostname } from 'node:os';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+// WS-N scheduler: the hourly tick reloads the fail-closed config and runs the
+// retention sweep on its own (daily by default) cadence.  Retention is also
+// enforced at read time by `listExpired`, so a missed sweep never extends it.
+// The processes that do not run this job get config changes from
+// lib/settings-refresh.ts.
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { runRetentionSweep } from './retention.js';
 import { buildCaseDeps, type ComplianceServices } from './services.js';
 
@@ -22,23 +17,7 @@ const COMPLIANCE_JOB_LEASE = 'scheduler:compliance';
 /** The last sweep boundary this process observed (lease-holder local). */
 let lastSweepAtMs = 0;
 
-/** Reload the fail-closed runtime config — runs on EVERY worker, no lease — then
- *  re-project any config that other subsystems cache (`afterConfigReload`), so a
- *  losing replica does not keep serving those from stale boot-time values. */
-async function reloadComplianceConfig(
-  services: ComplianceServices,
-  onError: (err: unknown, task: ComplianceSchedulerTask) => void,
-  afterConfigReload?: () => void | Promise<void>,
-): Promise<void> {
-  try {
-    await services.reloadConfig();
-    await afterConfigReload?.();
-  } catch (err) {
-    onError(err, 'config_reload');
-  }
-}
-
-/** The retention sweep on its own cadence — lease-guarded (single executor). */
+/** The retention sweep, when its own cadence says it is due. */
 async function runRetentionSweepTick(
   services: ComplianceServices,
   onError: (err: unknown, task: ComplianceSchedulerTask) => void,
@@ -73,15 +52,15 @@ async function runRetentionSweepTick(
   }
 }
 
-/** A full tick (config reload + retention sweep) for a DIRECT / no-lease caller.
- *  The lease scheduler runs the two separately — reload on every worker, sweep
- *  under the lease — so a losing replica never runs on stale config. */
 export async function runComplianceTick(
   services: ComplianceServices,
   onError: (err: unknown, task: ComplianceSchedulerTask) => void = () => {},
-  afterConfigReload?: () => void | Promise<void>,
 ): Promise<void> {
-  await reloadComplianceConfig(services, onError, afterConfigReload);
+  try {
+    await services.reloadConfig();
+  } catch (err) {
+    onError(err, 'config_reload');
+  }
   await runRetentionSweepTick(services, onError);
 }
 
@@ -89,33 +68,16 @@ export function startComplianceScheduler(
   services: ComplianceServices,
   onError: (err: unknown, task: ComplianceSchedulerTask) => void = () => {},
   intervalMs: number = COMPLIANCE_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-  /** Re-project config that other subsystems cache (e.g. the event-pipeline
-   *  retention overrides) — runs on EVERY worker after each reload, so a losing
-   *  replica does not keep a stale projection until it wins the lease. */
-  afterConfigReload?: () => void | Promise<void>,
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-  const tick = async (): Promise<void> => {
-    // Config reload on EVERY worker, BEFORE the lease: a replica that loses the
-    // lease must still pick up a runtime config change for its request-path
-    // checks, not stay on boot-time config until it wins the lease or restarts.
-    await reloadComplianceConfig(services, onError, afterConfigReload);
-    if (runner) {
-      try {
-        if (!(await runner.lease.tryAcquire(COMPLIANCE_JOB_LEASE, leaseTtlMs, holder))) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return;
-      }
-    }
-    await runRetentionSweepTick(services, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-  void tick();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: COMPLIANCE_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runComplianceTick(services, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }
 
 /** Test hook: reset the per-process sweep boundary. */

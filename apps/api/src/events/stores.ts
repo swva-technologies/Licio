@@ -737,10 +737,20 @@ export interface InvariantOutputStore {
     limit: number,
     untilIso?: string,
   ): Promise<{ rows: InvariantOutputRecord[]; total: number }>;
+  /** The mean quality of a type's outputs created since then (WS-H.1.2g). */
+  qualitySince(invariantType: string, sinceIso: string): Promise<InvariantOutputQuality>;
   listAll(): Promise<InvariantOutputRecord[]>;
   deleteOlderThan(cutoffIso: string): Promise<number>;
   countOlderThan(cutoffIso: string): Promise<number>;
   clear(): Promise<void>;
+}
+
+/** All zero when there are no outputs. */
+export interface InvariantOutputQuality {
+  readonly count: number;
+  readonly meanCoverage: number;
+  readonly meanConfidence: number;
+  readonly fallbackRate: number;
 }
 
 export class InMemoryInvariantOutputStore implements InvariantOutputStore {
@@ -835,6 +845,20 @@ export class InMemoryInvariantOutputStore implements InvariantOutputStore {
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return { rows: matching.slice(0, Math.max(0, limit)), total: matching.length };
+  }
+
+  async qualitySince(invariantType: string, sinceIso: string): Promise<InvariantOutputQuality> {
+    const rows = [...this.#rows.values()].filter(
+      (r) => r.invariantType === invariantType && r.createdAt >= sinceIso,
+    );
+    const mean = (of: (row: InvariantOutputRecord) => number): number =>
+      rows.reduce((sum, row) => sum + of(row), 0) / Math.max(1, rows.length);
+    return {
+      count: rows.length,
+      meanCoverage: mean((r) => r.coverage),
+      meanConfidence: mean((r) => r.confidence),
+      fallbackRate: mean((r) => (r.fallbackUsed ? 1 : 0)),
+    };
   }
 
   async latest(invariantType: string, targetId: string): Promise<InvariantOutputRecord | null> {

@@ -499,7 +499,8 @@ async function toExportStatus(
     job.status === 'completed' && (!job.expiresAt || Date.parse(job.expiresAt) > now);
   return exportJobStatusSchema.parse({
     job_id: job.jobId,
-    status: job.status,
+    // Past its expiry a finished export is gone, swept or not.
+    status: job.status === 'completed' && !available ? 'expired' : job.status,
     progress_pct: job.progressPct,
     created_at: job.createdAt,
     completed_at: job.completedAt,

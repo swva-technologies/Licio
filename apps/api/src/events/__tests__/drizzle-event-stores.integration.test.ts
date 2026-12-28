@@ -486,6 +486,47 @@ describe.skipIf(!DB_URL)('Drizzle event-pipeline stores integration (WS-E.3.1)',
     expect(fromMemory.rows.map((r) => r.createdAt)).toEqual(page.rows.map((r) => r.createdAt));
   });
 
+  it('qualitySince: means over a type since a moment, the same in both adapters', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2126, 6, 3, 0, minute)).toISOString();
+    const memory = new InMemoryInvariantOutputStore();
+    // Dated far ahead, so that no other test's rows are averaged in.
+    const invariantType = 'braid_dynamics';
+    const rows = [
+      { coverage: 0, confidence: 0, fallbackUsed: false, createdAt: at(0) }, // before
+      { coverage: 1, confidence: 0.5, fallbackUsed: true, createdAt: at(10) },
+      { coverage: 0.5, confidence: 0.25, fallbackUsed: false, createdAt: at(20) },
+    ];
+    for (const store of [invariants, memory]) {
+      for (const row of rows) {
+        await store.upsert({
+          ...row,
+          invariantType,
+          targetType: 'cohort',
+          targetId: randomUUID(),
+          timeWindow: { start: at(0), end: at(59) },
+          version: '1.0.0',
+          scoreVector: {},
+          explanationSummary: null,
+          reasonCodes: [],
+          versionMetadata: null,
+          shadowMode: true,
+        });
+      }
+      expect(await store.qualitySince(invariantType, at(10))).toEqual({
+        count: 2,
+        meanCoverage: 0.75,
+        meanConfidence: 0.375,
+        fallbackRate: 0.5,
+      });
+      expect(await store.qualitySince(invariantType, at(30))).toEqual({
+        count: 0,
+        meanCoverage: 0,
+        meanConfidence: 0,
+        fallbackRate: 0,
+      });
+    }
+  });
+
   it('signal ledger: owner-scoped keyset pagination and purge coupling', async () => {
     const mk = (i: number) => ({
       entryId: randomUUID(),

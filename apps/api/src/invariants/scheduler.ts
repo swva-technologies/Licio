@@ -17,8 +17,8 @@ import {
   targetConcentrationScore,
 } from '@licio/invariants';
 import type { EventPipelineServices } from '../events/services.js';
-import { AlwaysGrantJobLeaseStore, type JobLeaseStore } from '../identity/job-lease.js';
 import type { IngestionServices } from '../ingestion/services.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import type { InvariantsRuntimeConfig } from './config.js';
 import { hourWindow, mapBounded, persistComputations, runGuarded } from './runner.js';
 import type { InvariantPlatformServices } from './services.js';
@@ -430,7 +430,7 @@ export async function runBatchTier(
   }
   const feedTarget = { targetType: 'feed' as const, targetId: GLOBAL_FEED_TARGET_ID };
 
-  // One uniform job runner: guard → observe health → persist with the
+  // One uniform job runner: guard (which records the run) → persist with the
   // invariant's CONFIG SNAPSHOT in version_metadata (WS-H.1.1b: version
   // comparisons can tell algorithm drift from configuration drift).
   type AnyService = ReturnType<InvariantPlatformServices['all']>[number];
@@ -451,7 +451,6 @@ export async function runBatchTier(
       work,
     );
     if (run.ok) {
-      service.health.observe(run.durationMs, run.outputs);
       await persistComputations(
         events.invariantStore,
         deps,
@@ -459,7 +458,7 @@ export async function runBatchTier(
         configSnapshotFor(service.invariantType, config),
       );
       await afterPersist?.(run.outputs);
-    } else service.health.observeError();
+    }
   };
 
   const jobs: Array<() => Promise<void>> = [
@@ -576,11 +575,7 @@ export async function runRealtimeTier(
     config.realtimeLatencyBudgetMs,
     async () => [await service.computeRealtime(target)],
   );
-  if (!run.ok) {
-    service.health.observeError();
-    return { ok: false, reasonCodes: run.degraded.reason_codes };
-  }
-  service.health.observe(run.durationMs, run.outputs);
+  if (!run.ok) return { ok: false, reasonCodes: run.degraded.reason_codes };
   const output = run.outputs[0];
   if (!output) return { ok: false, reasonCodes: ['COMPUTE_ERROR'] };
   return { ok: true, output };
@@ -593,23 +588,14 @@ export function startInvariantsScheduler(
   ingestion: IngestionServices,
   onError: (err: unknown, task: InvariantsSchedulerTask | 'lease') => void = () => {},
   intervalMs: number = INVARIANTS_SCHEDULER_INTERVAL_MS,
-  runner: { lease: JobLeaseStore; holder?: string } = { lease: new AlwaysGrantJobLeaseStore() },
-): () => void {
-  const holder = runner.holder ?? `invariants-${Math.random().toString(36).slice(2, 10)}`;
-  const timer = setInterval(async () => {
-    try {
-      const granted = await runner.lease.tryAcquire(
-        INVARIANTS_JOB_LEASE,
-        Math.floor(intervalMs * 0.9),
-        holder,
-      );
-      if (!granted) return;
-    } catch (err) {
-      onError(err, 'lease');
-      return; // fail closed: no lease, no tick
-    }
-    await runInvariantsTick(invariants, events, ingestion, onError);
-  }, intervalMs);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: INVARIANTS_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: false,
+    run: () => runInvariantsTick(invariants, events, ingestion, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

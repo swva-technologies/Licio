@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { createServer as createHttpsServer } from 'node:https';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { serve } from '@hono/node-server';
+import { readFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { DbExecutor } from '@licio/db';
 import { createDbClient, pingDatabase } from '@licio/db';
 import type { PrivacyClassification, RetentionTier } from '@licio/shared';
@@ -49,17 +48,13 @@ import {
 import { createRoomModelResolver } from './ai-governance/llm/room-models.js';
 import { createRuntimeCatalog, probeLaneRuntime } from './ai-governance/llm/runtime-catalog.js';
 import { HttpModelHubClient } from './ai-governance/model-hub.js';
-import {
-  AI_GOVERNANCE_SCHEDULER_INTERVAL_MS,
-  startAiGovernanceScheduler,
-} from './ai-governance/scheduler.js';
 import { seedAiGovernance } from './ai-governance/seed.js';
 import {
   createInMemoryAiGovernanceServices,
   setAiGovernanceServices,
 } from './ai-governance/services.js';
 import { registerAiGovernanceConsumers } from './ai-governance/wiring.js';
-import { createApp } from './app.js';
+import { startBackgroundJobs } from './background-jobs.js';
 import { createDrizzleComplianceStores } from './compliance/drizzle-compliance-stores.js';
 import { bindPolicyInvalidation } from './compliance/policy.js';
 import {
@@ -68,10 +63,6 @@ import {
   RedisVelocityStore,
 } from './compliance/redis-compliance-stores.js';
 import { buildEventRetentionOverrides } from './compliance/retention.js';
-import {
-  COMPLIANCE_SCHEDULER_INTERVAL_MS,
-  startComplianceScheduler,
-} from './compliance/scheduler.js';
 import { HttpSanctionsProvider } from './compliance/screening.js';
 import {
   buildComplianceExport,
@@ -110,11 +101,7 @@ import {
 } from './events/services.js';
 import type { ItemSafetyStateStore } from './events/stores.js';
 import { ContributionRateLimiter, threadReadableToUser } from './forum/contributions.js';
-import {
-  buildDebateJudgeRunner,
-  DEBATE_SCHEDULER_INTERVAL_MS,
-  startDebateScheduler,
-} from './forum/debate-scheduler.js';
+import { buildDebateJudgeRunner } from './forum/debate-scheduler.js';
 import { DrizzleDebateStore } from './forum/drizzle-debate-store.js';
 import {
   DrizzleContributionStore,
@@ -137,18 +124,9 @@ import {
 import type { ContributionStore } from './forum/stores.js';
 import { toContributionPublic } from './forum/threads.js';
 import { createDrizzleGovernanceStores } from './governance/drizzle-governance-stores.js';
-import {
-  buildAuthorHistoryReader,
-  buildDeferredRemoderationApplier,
-  buildModerationContextLoader,
-  createRoomAgentModerator,
-} from './governance/forum-agent.js';
+import { buildAuthorHistoryReader, createRoomAgentModerator } from './governance/forum-agent.js';
 import type { ModerationProposer } from './governance/moderation-proposer.js';
 import type { GovernanceNlProvider } from './governance/nl-provider.js';
-import {
-  GOVERNANCE_SCHEDULER_INTERVAL_MS,
-  startGovernanceScheduler,
-} from './governance/scheduler.js';
 import {
   createGovernanceService,
   getGovernanceService,
@@ -165,7 +143,6 @@ import {
 import { InMemoryJobLeaseStore } from './identity/job-lease.js';
 import { sesConfigFromEnv } from './identity/mailer-ses.js';
 import { S3ObjectStore, s3ConfigFromEnv } from './identity/object-store-s3.js';
-import { PRIVACY_SCHEDULER_INTERVAL_MS, startPrivacyScheduler } from './identity/privacy-jobs.js';
 import { AuthRateLimiter } from './identity/rate-limit-auth.js';
 import {
   RedisAuthRateLimitStore,
@@ -196,7 +173,6 @@ import {
 import { HttpEmbeddingProvider } from './ingestion/embeddings.js';
 import { SubmissionRateLimiter } from './ingestion/prechecks.js';
 import { safeFetch } from './ingestion/safe-fetch.js';
-import { INGESTION_SCHEDULER_INTERVAL_MS, startIngestionScheduler } from './ingestion/scheduler.js';
 import {
   createInMemoryIngestionServices,
   type IngestionServices,
@@ -215,10 +191,6 @@ import {
 } from './invariants/drizzle-invariant-stores.js';
 import { RedisSessionTopicSequenceStore } from './invariants/redis-session-store.js';
 import {
-  INVARIANTS_SCHEDULER_INTERVAL_MS,
-  startInvariantsScheduler,
-} from './invariants/scheduler.js';
-import {
   createInMemoryInvariantServices,
   registerInvariantConsumers,
   setInvariantServices,
@@ -230,7 +202,6 @@ import { createDrizzleKnomosisStores } from './knomosis/drizzle-knomosis-stores.
 import { FakeKnomosisGateway, HttpKnomosisGateway } from './knomosis/gateway.js';
 import { KNOMOSIS_PIN } from './knomosis/pin.js';
 import { RedisWalletAbuseLimiter } from './knomosis/redis-stores.js';
-import { KNOMOSIS_SCHEDULER_INTERVAL_MS, startKnomosisScheduler } from './knomosis/scheduler.js';
 import {
   createInMemoryKnomosisServices,
   setKnomosisServices,
@@ -246,7 +217,6 @@ import {
   gatewayDeployment,
   syncPinnedDeployments,
 } from './knomosis/wiring.js';
-import { LCAP_SCHEDULER_INTERVAL_MS, startLcapScheduler } from './lcap/scheduler.js';
 import { getLcapIngestServer } from './lcap/service.js';
 import { demoStory } from './lib/demo-data.js';
 import {
@@ -261,7 +231,6 @@ import { DrizzleReplyNotificationStore } from './lib/drizzle-reply-notification-
 import { DrizzleUserSettingsStore } from './lib/drizzle-settings-store.js';
 import { createShutdownHandler } from './lib/graceful-shutdown.js';
 import { installStores } from './lib/install-stores.js';
-import { describeListenFailure, systemErrorCode } from './lib/listen-diagnostics.js';
 import { createLogger } from './lib/logger.js';
 import { assertProductionParity } from './lib/parity-guard.js';
 import { isTierUniqueViolation, TIER_COLLISION_RETRIES } from './lib/pg-errors.js';
@@ -272,11 +241,10 @@ import {
   setPushStateStore,
   subscriptionsForUser,
 } from './lib/push-service.js';
-import { startReplyAlertScheduler } from './lib/reply-alerts.js';
 import { setReplyNotificationStore } from './lib/reply-notifications.js';
+import { startSettingsRefresh } from './lib/settings-refresh.js';
 import { setUserSettingsStore } from './lib/user-settings.js';
 import { getTokenStore, RedisTokenStore, setTokenStore } from './middleware/csrf.js';
-import { notFoundHandler } from './middleware/error-handler.js';
 import { actorQueues } from './moderation/authz.js';
 import {
   createDrizzleModerationStores,
@@ -297,15 +265,7 @@ import {
   createProductionUserPort,
 } from './moderation/production-ports.js';
 import { createRelationshipReader } from './moderation/relations.js';
-import {
-  MODERATION_SCHEDULER_INTERVAL_MS,
-  startModerationScheduler,
-} from './moderation/scheduler.js';
 import { createInMemoryModerationServices, setModerationServices } from './moderation/services.js';
-import {
-  RENDEZVOUS_SCHEDULER_INTERVAL_MS,
-  startRendezvousScheduler,
-} from './private-rendezvous/scheduler.js';
 import { getRendezvousService } from './private-rendezvous/service.js';
 import { DrizzlePrivateRoomStubStore } from './private-rooms/drizzle-store.js';
 import {
@@ -315,14 +275,9 @@ import {
   setPrivateRoomStubService,
 } from './private-rooms/service.js';
 import { loadPwattRuntimeConfig, loadTriggerThreshold } from './pwatt/config.js';
-import {
-  EVENT_PIPELINE_SCHEDULER_INTERVAL_MS,
-  startEventPipelineScheduler,
-} from './pwatt/scheduler.js';
 import { runTriggeredPwattWindow } from './pwatt/scoring.js';
 import { DrizzleDecisionLogStore, DrizzleFeatureStore } from './ranking/drizzle-ranking-stores.js';
 import { createDefaultModerationStateProvider } from './ranking/safety-filter.js';
-import { RANKING_SCHEDULER_INTERVAL_MS, startRankingScheduler } from './ranking/scheduler.js';
 import {
   createInMemoryRankingServices,
   refreshStoryFeatures,
@@ -334,7 +289,6 @@ import {
   DrizzleWebVitalAggregateStore,
   DrizzleWebVitalSampleStore,
 } from './telemetry/drizzle-telemetry-stores.js';
-import { startTelemetryScheduler, TELEMETRY_SCHEDULER_INTERVAL_MS } from './telemetry/scheduler.js';
 import { createInMemoryTelemetryServices, setTelemetryServices } from './telemetry/service.js';
 import { eraseTreasuryData, exportTreasuryData } from './treasury/data-rights.js';
 import { createDrizzleTreasuryStores } from './treasury/drizzle-treasury-stores.js';
@@ -846,7 +800,7 @@ if (s3Config) {
   identityServices.objectStore = new S3ObjectStore(identityServices.secretBox, s3Config);
 } else if (env.NODE_ENV === 'production') {
   logger.warn(
-    'S3 is not configured (S3_* env group): DSAR export archives are in-memory and will NOT survive a restart.',
+    'S3 is not configured (S3_* env group): DSAR export archives are in memory. They do NOT survive a restart, and one made just before an account is deleted stays, sealed and unreachable, until it expires (72 h).',
   );
 }
 // WS-D.1.4d out-of-band security alerts: deliver on the REAL channels — email
@@ -2332,220 +2286,12 @@ if (env.NODE_ENV !== 'production') {
   }
 }
 
-// Hourly privacy jobs: the 72h export sweep and the 30-day deletion purge
-// (WS-D.2.2c / WS-D.2.4a).  Expiry is ALSO enforced at read time, so a missed
-// tick can never extend retention.  The Postgres job lease makes this the
-// durable distributed runner: every instance ticks, at most one executes per
-// window, and a crashed holder's lease expires for the next claimant.
-startPrivacyScheduler(
-  identityServices,
-  (err, task) => logger.error({ err, task }, 'privacy scheduler task failed'),
-  PRIVACY_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
+// `LICIO_ROLE` (packages/shared/src/env/server.ts): production runs the API and
+// the worker as two processes, so a long tick never delays a request.  The
+// default does both in one, which the in-memory development stores need.
+const servesRequests = env.LICIO_ROLE !== 'worker';
+const runsJobs = env.LICIO_ROLE !== 'api';
 
-// Startup recovery (WS-E.1.5 at-least-once): replay durable consumers from
-// their checkpoints and rebuild the real-time windows from the durable log —
-// closes the crash window between store-insert and in-process delivery.
-try {
-  const recovered = await recoverEventPipeline(eventServices);
-  logger.info(recovered, 'event pipeline recovery complete');
-} catch (err) {
-  logger.error({ err }, 'event pipeline recovery failed (idempotent; next boot retries)');
-}
-
-// Hourly WS-F maintenance (lifecycle/freshness sweeps, extraction retries,
-// embedding backfill, config reload) under its own Postgres job lease.
-startIngestionScheduler(
-  ingestionServices,
-  eventServices,
-  (err, task) => logger.error({ err, task }, 'ingestion scheduler task failed'),
-  INGESTION_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// Hourly WS-H batch tier: all twelve invariants, guarded + shadow-persisted,
-// with the nightly regression drift report at 00 UTC (WS-H.1.2d-2).
-startInvariantsScheduler(
-  invariantServices,
-  eventServices,
-  ingestionServices,
-  (err, task) => logger.error({ err, task }, 'invariants scheduler task failed'),
-  INVARIANTS_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// Hourly WS-E pipeline: aggregation windows + PWAtt scoring (WS-E.2.1, a
-// bounded ranking input since the WS-I §30.5 lift), retention/anonymization
-// sweeps (WS-E.1.4), and real-time reconciliation (WS-E.3.2) — under its own
-// Postgres job lease, same distributed-runner semantics as the privacy
-// scheduler.
-startEventPipelineScheduler(
-  eventServices,
-  identityServices,
-  (err, task) => logger.error({ err, task }, 'event pipeline scheduler task failed'),
-  EVENT_PIPELINE_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// Hourly WS-I maintenance: feature-store batch refresh, the §22.4
-// decision-log retention sweep, and the replay-regression sample — under its
-// own Postgres job lease.
-startRankingScheduler(
-  rankingServices,
-  (err, task) => logger.error({ err, task }, 'ranking scheduler task failed'),
-  RANKING_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// WS-T debate arenas: judge every arena past its 12h edit window (through the
-// governed adjudicator) and finalize every arena past its 24h steward-override
-// window (tagging the loser `incorrect`) — under its own Postgres job lease.
-startDebateScheduler(
-  (err) => logger.error({ err }, 'debate scheduler task failed'),
-  DEBATE_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// Hourly WS-J maintenance: config reload, expired-mute lift, ephemeral
-// submission-window prune, and queue/SLA gauges — under its own job lease.
-startModerationScheduler(
-  moderationServices,
-  (err, task) => logger.error({ err, task }, 'moderation scheduler task failed'),
-  MODERATION_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// Hourly WS-K maintenance: config reload, runtime monitoring (drift/report-rate
-// alerts + human-approved rollback recommendations), and accuracy recompute from
-// steward corrections — under its own job lease.
-startAiGovernanceScheduler(
-  aiGovernanceServices,
-  (err, task) => logger.error({ err, task }, 'ai-governance scheduler task failed'),
-  AI_GOVERNANCE_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// Hourly WS-U maintenance: the steward-election lifecycle (open elections for
-// elapsed terms; settle closed elections, kernel-tallied + fail-safe) — under its
-// own job lease. The eligible-voter count is a soft cross-context read of room
-// membership (no FK; the pay-to-rank isolation boundary holds).
-startGovernanceScheduler(
-  {
-    service: getGovernanceService(),
-    // The election quorum/turnout denominator is the SAME electorate that may vote
-    // (active subscribers ∪ stewards, matching isRoomMember) — not just active
-    // subscriptions — so a steward-role voter is counted.
-    // The SETTLE fallback: a count AS OF the election's already-recorded open, which
-    // is a different question from the freeze below and rightly a different read.
-    eligibleVoterCount: (roomId, asOf) => forumServices.rooms.countEligibleVoters(roomId, asOf),
-    // The FREEZE: the count and the instant it was measured at, together.
-    measureElectorate: (roomId) => forumServices.rooms.measureEligibleVoters(roomId),
-    // Re-validate an election winner is still a room member before seating them
-    // (active subscription OR steward role — mirrors the ratification/vote gate).
-    isRoomMember: async (roomId, userId) => {
-      const subscription = await forumServices.rooms.getSubscription(roomId, userId);
-      if (subscription?.status === 'active') return true;
-      return (await forumServices.rooms.stewardRolesFor(roomId, userId)).length > 0;
-    },
-    // WS-U ADR-9 deferred re-moderation: reconstruct each outage-deferred
-    // contribution's context from the live stores (the queue holds no content),
-    // then raise an already-published contribution whose model judgment finally
-    // decided a restriction, over the REAL forum + ingestion stores (floor-dominant;
-    // routes to human review).
-    loadModerationContext: buildModerationContextLoader({
-      forum: forumServices,
-      readAuthorHistory: authorHistoryReader,
-    }),
-    applyDeferredRemoderation: buildDeferredRemoderationApplier({
-      forum: forumServices,
-      ingestion: ingestionServices,
-    }),
-    log: (event, meta) => logger.info(meta, event),
-    now: () => Date.now(),
-  },
-  (err, task) => logger.error({ err, task }, 'governance scheduler task failed'),
-  GOVERNANCE_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// WS-L knomosis maintenance: unlink cooling-off finalization, gateway event
-// ingestion + idempotent re-submission, the periodic three-source
-// reconciliation, and the simulated timelock-execution sweep.
-startKnomosisScheduler(
-  knomosisServices,
-  (err, task) => logger.error({ err, task }, 'knomosis scheduler task failed'),
-  KNOMOSIS_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// Hourly WS-N compliance maintenance: the fail-closed config reload plus the
-// counsel-scheduled retention sweep (daily by default; legal holds skip and
-// log; a SAR-referenced case can never delete).  Lease-guarded like every
-// other distributed runner.
-startComplianceScheduler(
-  complianceServices,
-  (err, task) => logger.error({ err, task }, 'compliance scheduler task failed'),
-  COMPLIANCE_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-  // Re-project the WS-E.1.4 retention override on EVERY worker after each config
-  // reload — the config PUT only updates the worker that handled it, so a losing
-  // lease worker's event-retention sweep would otherwise keep applying the
-  // boot-time window until it wins the lease or restarts (WS-N config staleness).
-  () => {
-    eventServices.retention.overrides = buildEventRetentionOverrides(complianceServices.config);
-  },
-);
-
-// Hourly WS-R LCAP maintenance: §24.1 checkpoint issuance — issue a fresh
-// authority-signed `room_checkpoint` for every room whose log grew (WS-R.9.2b /
-// WS-R.12.1c "checkpoint trigger"), under its own job lease.  A node holding no
-// room-authority signing keys ticks as a harmless no-op (nothing to issue).
-startLcapScheduler(
-  getLcapIngestServer(),
-  (err, task) => logger.error({ err, task }, 'lcap scheduler task failed'),
-  LCAP_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// WS-S.6.6 server-blind rendezvous: reap expired presence rows + transient
-// signals on a sub-window cadence so they cannot accumulate past the advertised
-// short rendezvous window (§15.3.2), under its own job lease.
-startRendezvousScheduler(
-  getRendezvousService(),
-  (err, task) => logger.error({ err, task }, 'rendezvous scheduler task failed'),
-  RENDEZVOUS_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// WS-T.6.2: the daily digests whose day has passed, under their own job lease.
-if (alertVapidConfig !== null) {
-  startReplyAlertScheduler(
-    () => ({ forum: forumServices, ingestion: ingestionServices, events: eventServices }),
-    alertVapidConfig,
-    (err) => logger.error({ err }, 'reply alert scheduler failed'),
-    makeJobLease(),
-  );
-}
-
-// Hourly WS-P.1.1d telemetry maintenance: rolling-24h p75 aggregation per
-// (metric, device class, connection, route) bucket, the target-regression
-// alert, and the two retention sweeps — under its own job lease.
-startTelemetryScheduler(
-  telemetryServices,
-  (err, task) => logger.error({ err, task }, 'telemetry scheduler task failed'),
-  TELEMETRY_SCHEDULER_INTERVAL_MS,
-  { lease: makeJobLease() },
-);
-
-// DEV ONLY: the continuous traffic simulator. It drives the REAL pipelines with
-// deterministic, persona-shaped synthetic activity so a local tester can watch
-// the feed react to new posts, live discussion, and reading signals. NEVER
-// constructed in production (guarded by NODE_ENV) — the control routes are
-// mounted IN FRONT of the CSRF-protected app, exactly like the E2E test-auth
-// route, and are never part of the production AppType. Set LICIO_SIM=off (or 0)
-// to boot dev without it; LICIO_SIM=<scenario> selects the opening scenario
-// (default 'steady'); LICIO_SIM=idle boots it stopped for manual control.
 // RUNTIME parity guard (belt-and-braces for the static `check:prod-parity`
 // gate): a production boot REFUSES TO SERVE if any container field still holds
 // an un-allowlisted in-memory adapter after the wiring above — a wiring
@@ -2568,126 +2314,107 @@ if (env.NODE_ENV === 'production') {
   });
 }
 
-const baseApp = createApp({ readinessProbes });
-// `serve` needs only the fetch handler; capturing it (rather than the app
-// object) sidesteps typing the two differently-shaped Hono instances.
-let appFetch: typeof baseApp.fetch = baseApp.fetch;
-if (
-  env.NODE_ENV === 'development' &&
-  process.env['LICIO_SIM'] !== 'off' &&
-  process.env['LICIO_SIM'] !== '0'
-) {
-  try {
-    const { DevTrafficSimulator } = await import('./simulator/runtime.js');
-    const { createSimulatorRoutes } = await import('./simulator/routes.js');
-    const { SIMULATOR_SCENARIO_IDS } = await import('@licio/shared');
-    const { Hono } = await import('hono');
-    const requested = process.env['LICIO_SIM'];
-    const scenario =
-      requested !== undefined && (SIMULATOR_SCENARIO_IDS as readonly string[]).includes(requested)
-        ? (requested as (typeof SIMULATOR_SCENARIO_IDS)[number])
-        : 'steady';
-    const simulator = new DevTrafficSimulator({
-      graph: {
-        identity: identityServices,
-        events: eventServices,
-        ingestion: ingestionServices,
-        forum: forumServices,
-        invariants: invariantServices,
-        ranking: rankingServices,
-        moderation: moderationServices,
-        // WS-U: governed-room awareness (the demo-governed room is weighted up
-        // for story placement so the in-room moderation model sees traffic).
-        governance: getGovernanceService(),
-      },
-      scenario,
-      seed: process.env['LICIO_SIM_SEED'] ?? 'licio-sim',
-      log: (event, meta) => logger.info(meta, event),
-    });
-    // Mount the control routes ahead of the CSRF-protected app (sessionless),
-    // the same placement the E2E test-auth route uses.
-    // `notFound` on the WRAPPER too: `route()` copies the child's routes up, so a
-    // path matching neither reaches THIS instance's handler, and Hono's default is
-    // plain text — off the `apiErrorSchema` contract every client parses.
-    appFetch = new Hono()
-      .notFound(notFoundHandler)
-      .route('/v1/dev/simulator', createSimulatorRoutes(simulator))
-      .route('/', baseApp).fetch;
-    if (requested !== 'idle') {
-      // Autostart best-effort so `pnpm dev` shows live traffic immediately.
-      void simulator
-        .start({ scenario })
-        .catch((err) => logger.warn({ err }, 'dev traffic simulator failed to start'));
-    }
-    logger.warn(
-      { scenario, autostart: requested !== 'idle' },
-      'DEV traffic simulator mounted at /v1/dev/simulator (development only; never in production).',
-    );
-  } catch (err) {
-    logger.warn({ err }, 'dev traffic simulator wiring skipped (non-fatal)');
-  }
+// Startup recovery (WS-E.1.5 at-least-once): replay durable consumers from
+// their checkpoints and rebuild the real-time windows from the durable log —
+// closes the crash window between store-insert and in-process delivery.
+try {
+  const recovered = await recoverEventPipeline(eventServices, eventServices.now(), servesRequests);
+  logger.info(recovered, 'event pipeline recovery complete');
+} catch (err) {
+  logger.error({ err }, 'event pipeline recovery failed (idempotent; next boot retries)');
 }
 
-const currentDir = resolve(fileURLToPath(import.meta.url), '..');
-
-function getHttpsOptions(): { key: Buffer; cert: Buffer } | undefined {
-  if (process.env['DEV_HTTPS'] !== 'true') return undefined;
-  const keyPath = resolve(currentDir, '../../../localhost-key.pem');
-  const certPath = resolve(currentDir, '../../../localhost.pem');
-  if (!existsSync(keyPath) || !existsSync(certPath)) return undefined;
-  return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
-}
-
-const httpsOptions = getHttpsOptions();
-
-/** Grace for pino's worker-thread transport to write the fatal line before the
- *  process exits (see the listen-error handler below). */
-const FATAL_FLUSH_MS = 100;
-
-const server = serve(
+const stopRefreshingSettings = startSettingsRefresh(
   {
-    fetch: appFetch,
-    port: env.PORT,
-    ...(httpsOptions !== undefined
-      ? { createServer: createHttpsServer, serverOptions: httpsOptions }
-      : {}),
+    ingestion: () => ingestionServices.reloadConfig(),
+    forum: () => forumServices.reloadConfig(),
+    invariants: () => invariantServices.reloadConfig(),
+    ranking: () => rankingServices.reloadConfig(),
+    moderation: () => moderationServices.reloadConfig(),
+    aiGovernance: () => aiGovernanceServices.reloadConfig(),
+    knomosis: () => knomosisServices.reloadConfig(),
+    compliance: async () => {
+      await complianceServices.reloadConfig();
+      // The WS-E.1.4 retention override is derived from it.
+      eventServices.retention.overrides = buildEventRetentionOverrides(complianceServices.config);
+    },
   },
-  (info) => {
-    logger.info({ port: info.port, https: httpsOptions !== undefined }, 'Server started');
-  },
+  (err, source) => logger.error({ err, source }, 'settings refresh failed; keeping the old ones'),
 );
 
-/**
- * Listen failures are DIAGNOSED, not thrown raw.
- *
- * Without this handler the server emits an unhandled `'error'` event, which Node
- * turns into an uncaught exception: the operator gets a `node:net` stack ending
- * in `EADDRINUSE` / `address: '::'`, which states what the kernel refused but
- * nothing about what to do — and `pnpm dev` interleaves it with the web server's
- * output, so it reads as a crash of unknown origin. `describeListenFailure`
- * turns each known cause into one actionable sentence.
- *
- * Every path exits NON-ZERO: a server that cannot listen must never linger as a
- * half-booted process that a supervisor, a health check, or CI reads as healthy.
- */
-server.on('error', (error: Error) => {
-  const code = systemErrorCode(error);
-  logger.fatal({ err: error, port: env.PORT, code }, describeListenFailure(code, env.PORT));
-  // pino's development transport (`pino-pretty`) writes on a worker thread, so
-  // an immediate exit can truncate the very message this handler exists to
-  // deliver. Flush, then exit on the next macrotask — and do NOT `unref` the
-  // timer: with the listen failed the event loop may otherwise drain and exit 0,
-  // reporting success for a server that never started.
-  logger.flush();
-  setTimeout(() => process.exit(1), FATAL_FLUSH_MS);
-});
+const stopJobs = runsJobs
+  ? startBackgroundJobs({
+      identity: identityServices,
+      events: eventServices,
+      ingestion: ingestionServices,
+      forum: forumServices,
+      invariants: invariantServices,
+      ranking: rankingServices,
+      moderation: moderationServices,
+      aiGovernance: aiGovernanceServices,
+      governance: getGovernanceService(),
+      knomosis: knomosisServices,
+      compliance: complianceServices,
+      telemetry: telemetryServices,
+      lcap: getLcapIngestServer(),
+      rendezvous: getRendezvousService(),
+      vapid: alertVapidConfig,
+      readAuthorHistory: authorHistoryReader,
+      lease: makeJobLease(),
+      logger,
+    })
+  : null;
 
-/** Shorter than the 30 s the production stack waits before it kills the API. */
+const stopServing = servesRequests
+  ? await (await import('./serve-api.js')).serveApi({
+      port: env.PORT,
+      simulatorGraph:
+        env.NODE_ENV === 'development'
+          ? {
+              identity: identityServices,
+              events: eventServices,
+              ingestion: ingestionServices,
+              forum: forumServices,
+              invariants: invariantServices,
+              ranking: rankingServices,
+              moderation: moderationServices,
+              // WS-U: governed-room awareness (the demo-governed room is weighted up
+              // for story placement so the in-room moderation model sees traffic).
+              governance: getGovernanceService(),
+            }
+          : null,
+      readinessProbes,
+      logger,
+    })
+  : null;
+
+// A worker has no socket: this timer holds the process open, and the file's age
+// tells the production stack that the event loop still turns (deploy/compose.yml).
+const WORKER_ALIVE_FILE = join(tmpdir(), 'licio-worker-alive');
+const WORKER_ALIVE_INTERVAL_MS = 30_000;
+const touchAliveFile = (): Promise<void> =>
+  writeFile(WORKER_ALIVE_FILE, '').catch((err: unknown) =>
+    logger.error({ err }, 'worker health file not written'),
+  );
+let aliveTimer: NodeJS.Timeout | undefined;
+if (env.LICIO_ROLE === 'worker') {
+  await touchAliveFile();
+  aliveTimer = setInterval(touchAliveFile, WORKER_ALIVE_INTERVAL_MS);
+  logger.info('Worker started');
+}
+
+/** Shorter than the 30 s the production stack waits before it kills a process. */
 const SHUTDOWN_GRACE_MS = 20_000;
-const shutDown = createShutdownHandler(server, {
-  graceMs: SHUTDOWN_GRACE_MS,
-  exit: (code) => process.exit(code),
-  log: (event, meta) => logger.info(meta, event),
-});
+const shutDown = createShutdownHandler(
+  async () => {
+    clearInterval(aliveTimer);
+    await Promise.all([stopServing?.(), stopJobs?.(), stopRefreshingSettings()]);
+  },
+  {
+    graceMs: SHUTDOWN_GRACE_MS,
+    exit: (code) => process.exit(code),
+    log: (event, meta) => logger.info(meta, event),
+  },
+);
 process.once('SIGTERM', shutDown);
 process.once('SIGINT', shutDown);

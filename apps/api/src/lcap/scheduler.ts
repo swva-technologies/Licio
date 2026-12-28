@@ -9,8 +9,7 @@
 //     fresh authority-signed `room_checkpoint` for every room whose log grew since its
 //     last one.  A room this node holds no room-authority SIGNING key for is skipped
 //     (no churn), so a node with no signers configured ticks as a harmless no-op.
-import { hostname } from 'node:os';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import type { LcapIngestServer } from './server-ingest.js';
 
 export const LCAP_JOB_LEASE = 'lcap_checkpoints_hourly';
@@ -36,23 +35,14 @@ export function startLcapScheduler(
   server: LcapIngestServer,
   onError: (err: unknown, task: LcapSchedulerTask) => void = () => {},
   intervalMs: number = LCAP_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        if (!(await runner.lease.tryAcquire(LCAP_JOB_LEASE, leaseTtlMs, holder))) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return; // fail closed: skip the tick; idempotent issuance catches up next time
-      }
-    }
-    await runLcapTick(server, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-  void tick();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: LCAP_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runLcapTick(server, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

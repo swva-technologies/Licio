@@ -7,7 +7,7 @@
 // recomputes the per-use-case accuracy metrics from accumulated steward
 // corrections (WS-K.1.3c). Rollback is only ever RECOMMENDED, never executed.
 import { ALL_USE_CASE_IDS } from '@licio/ai-governance';
-import { AlwaysGrantJobLeaseStore, type JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { accuracyMetrics } from './correction.js';
 import { runtimeMonitorTick } from './runtime-monitor.js';
 import type { AiGovernanceServices } from './services.js';
@@ -230,23 +230,14 @@ export function startAiGovernanceScheduler(
   ai: AiGovernanceServices,
   onError: (err: unknown, task: AiGovernanceSchedulerTask | 'lease') => void = () => {},
   intervalMs: number = AI_GOVERNANCE_SCHEDULER_INTERVAL_MS,
-  runner: { lease: JobLeaseStore; holder?: string } = { lease: new AlwaysGrantJobLeaseStore() },
-): () => void {
-  const holder = runner.holder ?? `ai-governance-${Math.random().toString(36).slice(2, 10)}`;
-  const timer = setInterval(async () => {
-    try {
-      const granted = await runner.lease.tryAcquire(
-        AI_GOVERNANCE_JOB_LEASE,
-        Math.floor(intervalMs * 0.9),
-        holder,
-      );
-      if (!granted) return;
-    } catch (err) {
-      onError(err, 'lease');
-      return; // fail closed: no lease, no tick
-    }
-    await runAiGovernanceTick(ai, onError);
-  }, intervalMs);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: AI_GOVERNANCE_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: false,
+    run: () => runAiGovernanceTick(ai, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

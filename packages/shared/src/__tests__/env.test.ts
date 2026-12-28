@@ -31,6 +31,16 @@ describe('validateServerEnv', () => {
     expect(result.REDIS_URL).toBeUndefined();
   });
 
+  it('runs everything in one process unless told otherwise; a split needs shared stores', () => {
+    expect(validateServerEnv(validEnv).LICIO_ROLE).toBe('all');
+    for (const LICIO_ROLE of ['api', 'worker']) {
+      expect(validateServerEnv({ ...validEnv, LICIO_ROLE }).LICIO_ROLE).toBe(LICIO_ROLE);
+      const { REDIS_URL: _r, ...noRedis } = validEnv;
+      expect(() => validateServerEnv({ ...noRedis, LICIO_ROLE })).toThrow('LICIO_ROLE');
+    }
+    expect(() => validateServerEnv({ ...validEnv, LICIO_ROLE: 'jobs' })).toThrow('LICIO_ROLE');
+  });
+
   it('requires the full infra + secret in production', () => {
     const prod = { ...validEnv, NODE_ENV: 'production' };
     // The complete production env validates …

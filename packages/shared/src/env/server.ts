@@ -87,6 +87,11 @@ export const serverEnvSchema = z.object({
   // missing NODE_ENV can never silently select the relaxed dev posture below.
   // The dev script sets NODE_ENV=development.
   NODE_ENV: z.enum(['development', 'production', 'test']),
+  // What this process does: answer requests (`api`), run the background jobs
+  // (`worker`), or both.  The production stack runs one of each, so that a long
+  // job never delays a request.  `all` is the default because leaving the
+  // variable out must not leave the jobs unrun.
+  LICIO_ROLE: z.enum(['all', 'api', 'worker']).default('all'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   // Required in production; in dev/test a localhost default is filled below.
   CORS_ORIGIN: z.string().url({ message: 'CORS_ORIGIN must be a valid URL' }).optional(),
@@ -540,6 +545,14 @@ export const serverEnvSchemaRefined = serverEnvSchema
           path: ['ANTHROPIC_API_KEY'],
         });
       }
+    }
+    // Two processes share nothing but the durable stores.
+    if (env.LICIO_ROLE !== 'all' && (!env.DATABASE_URL || !env.REDIS_URL)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `LICIO_ROLE=${env.LICIO_ROLE} requires DATABASE_URL and REDIS_URL: in-memory stores cannot be shared between processes`,
+        path: ['LICIO_ROLE'],
+      });
     }
     if (env.NODE_ENV === 'production') {
       for (const key of PRODUCTION_REQUIRED_KEYS) {

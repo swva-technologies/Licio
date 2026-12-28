@@ -22,6 +22,7 @@ const composeSchema = z.object({
       networks: z.array(z.string()),
       cap_drop: z.array(z.string()),
       security_opt: z.array(z.string()),
+      environment: z.record(z.string(), z.string()).optional(),
     }),
   ),
   networks: z.record(z.string(), z.object({ internal: z.boolean().optional() }).nullable()),
@@ -54,6 +55,14 @@ describe('the production stack', () => {
       ['443', '443'],
       ['443', '443/udp'],
     ]);
+  });
+
+  it('runs the background jobs in the worker and not in the API', () => {
+    const { api, worker } = production.services;
+    expect(api?.environment?.['LICIO_ROLE']).toBe('api');
+    // Any other difference would be a setting that only one of them has.
+    expect(worker?.environment).toEqual({ ...api?.environment, LICIO_ROLE: 'worker' });
+    expect(worker?.image).toBe(api?.image);
   });
 
   it('gives no service a privilege it does not name', () => {

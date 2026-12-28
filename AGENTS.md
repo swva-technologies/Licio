@@ -226,6 +226,8 @@ licio/
 │   │       ├── i18n/, hooks/, perf/, push/, routing/, styles/, styleguide/
 │   │       └── test/, e2e/      -- Vitest utils + Playwright specs
 │   ├── api/                 -- Hono BFF (app.ts middleware stack, index.ts prod boot,
+│   │   │                       which LICIO_ROLE makes the API (serve-api.ts), the
+│   │   │                       worker (background-jobs.ts) or both;
 │   │   │                       e2e-server.ts gated in-memory harness)
 │   │   └── src/
 │   │       ├── routes/          -- /v1/* surfaces (auth, privacy, events, stories,
@@ -502,6 +504,12 @@ write for a file the foreground agent may also touch.
   with no record; audit-then-act records a change that failed; a compensating
   write is itself best-effort.  `check:audited-writes` enforces this for route
   handlers.
+
+- **The API and the worker are two processes.**  In production background jobs
+  run only in the worker, so memory one of them fills is invisible to the other:
+  anything a job computes for a request goes through Postgres or Redis.  A new job
+  uses `startLeasedInterval` (`apps/api/src/lib/leased-interval.ts`) and is started
+  in `background-jobs.ts`; `process-roles.test.ts` fails otherwise.
 
 - **Durable stores go in through `installStores`** (`apps/api/src/lib/install-stores.ts`),
   never `Object.assign`, which checks nothing: a store named `config` once replaced

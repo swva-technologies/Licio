@@ -46,11 +46,7 @@ export async function recomputeScoiFor(
     config.wrapperTimeoutMs,
     () => invariants.scoi.computeBatch([target], window),
   );
-  if (!run.ok) {
-    invariants.scoi.health.observeError();
-    return null;
-  }
-  invariants.scoi.health.observe(run.durationMs, run.outputs);
+  if (!run.ok) return null;
   await persistComputations(
     events.invariantStore,
     { log: invariants.log, metrics: events.metrics },

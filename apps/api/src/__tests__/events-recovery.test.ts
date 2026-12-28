@@ -168,6 +168,20 @@ describe('durable-consumer recovery (WS-E.1.5 at-least-once)', () => {
     expect(snapshot?.contributions).toBeGreaterThan(0);
   });
 
+  it('leaves the real-time counters alone in a worker: the API rebuilds them', async () => {
+    const storyId = randomUUID();
+    const now = Date.now();
+    await fixture.events.realtime.recordContribution(
+      storyId,
+      'someone',
+      new Date(now).toISOString(),
+    );
+    const report = await recoverEventPipeline(fixture.events, now, false);
+    expect(report.realtimeRebuilt).toBe(0);
+    const snapshot = await fixture.events.realtime.snapshot(storyId, realtimeWindowStart(now));
+    expect(snapshot?.contributions).toBe(1);
+  });
+
   it('clears stale real-time counters even when the durable log holds nothing', async () => {
     // Phantom counters with no durable backing (e.g. Redis outliving a
     // `none`-preference purge) must not survive recovery as fake volume.
