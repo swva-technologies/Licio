@@ -1334,42 +1334,58 @@ entries:
   - id: JUL-114
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`SourceReader` has no extracted source text to show, so reader mode is not mounted"
+    location: apps/web/src/components/story/StoryArticleCard/StoryArticleCard.tsx
     evidence:
-      - path: apps/web/src/components/reader/SourceReader/SourceReader.tsx
-        contains: SourceReader
+      - path: apps/web/src/components/story/StoryArticleCard/StoryArticleCard.tsx
+        contains: "<SafeExternalLink"
+      - path: docs/planning/23-remediation-plan.md
+        contains: "| 20 | Reading a source |"
+    note: The reader is withdrawn by the owner's decision; its frame was blocked by the security policy. A source opens on the publisher's site.
 
   - id: JUL-115
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`Attachment` and `CitationCapture` are not used by the composers"
+    location: apps/web/src/components/comments/CommentImageField.tsx
     evidence:
-      - path: apps/web/src/components/composer/ComposerAffordances/CitationCapture.tsx
-        contains: CitationCapture
+      - path: apps/web/src/components/comments/CommentImageField.tsx
+        contains: "<Attachment"
+      - path: apps/web/e2e/comments.bff.spec.ts
+        contains: "a member posts an image with a description"
+    note: Both composers use `Attachment`. `CitationCapture` is deleted, because a source is a link in the comment text.
 
   - id: JUL-116
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`SwipeableStoryCard` is not mounted in the feed"
+    location: apps/web/src/components/story/StoryFeedLink/StoryFeedLink.tsx
     evidence:
-      - path: apps/web/src/components/story/SwipeableStoryCard/SwipeableStoryCard.tsx
-        contains: SwipeableStoryCard
+      - path: apps/web/src/components/story/StoryFeedLink/StoryFeedLink.tsx
+        contains: "<SwipeableStoryCard"
+      - path: apps/web/e2e/front-page.bff.spec.ts
+        contains: "swiping left saves the story and stays on the page"
+    note: Swiping left saves and holding reports; the card has a visible button for each.
 
   - id: JUL-117
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: "`ScrollArea` and `SafeArea` are not mounted"
+    location: apps/web/src/components/ui/AppShell/AppShell.tsx
     evidence:
-      - path: apps/web/src/components/ui/SafeArea/SafeArea.tsx
-        contains: SafeArea
+      - path: apps/web/src/components/ui/AppShell/AppShell.tsx
+        contains: "<SafeArea"
+      - path: apps/web/src/components/moderation/ModerationConsole.tsx
+        contains: "<ScrollArea"
+    note: The app shell keeps content clear of a notch, and quoted text in the moderation console scrolls by keyboard.
 
   - id: JUL-118
     source: 2026-07 register
@@ -1658,7 +1674,7 @@ entries:
         contains: Report impact conditioned by MFCI and reporter reputation.
       - path: apps/api/src/moderation/config.ts
         contains: coordinationNewAccountDays
-    note: The coordination half is built. A wave of reports from new accounts delays enforcement.
+    note: The coordination half is built. A wave of reports from new accounts delays enforcement. The other half needs the outcomes of real cases, so it follows the beta.
 
   - id: CLM-005
     source: TB.2, 2026-12-24

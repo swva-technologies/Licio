@@ -796,22 +796,21 @@ Ensure the StoryCard has a logical screen reader reading order that matches the 
 **ID:** WS-B.2.2
 **Ref:** Sections 6.3, 26.2
 
-Touch gesture layer for `StoryCard`: left swipe (save-for-later), right swipe (open context card), long-press (context menu with options: signal problem, mute source, adjust topic). All gestures have non-gesture alternatives: action buttons that become visible on keyboard focus or pointer hover. Gestures respect `prefers-reduced-motion` -- swipe animations are replaced with instant transitions. Swipe threshold is tuned to avoid accidental activation during normal scrolling.
+Touch gesture layer for a feed card: swiping left saves the story, and holding the card opens the report form. The card carries a visible button for each. The planned right swipe (context card) and the hold menu (mute source, adjust topic) were dropped by the owner's choice of 2026-12-28 (decision 21 in `23-remediation-plan.md`): the context card has no surface in the feed any more, and the per-topic control is already on the card. Gestures respect `prefers-reduced-motion`: the card does not follow the finger, and the action still happens. The swipe threshold avoids activation during normal scrolling.
 
 **Gesture-to-alternative map (WCAG 2.5.1 Pointer Gestures):**
 
 | Gesture | Result | Keyboard/pointer alternative |
 |---|---|---|
-| Swipe left | Save for later | "Save" button (focus/hover visible) |
-| Swipe right | Open context card | "Context" button → opens Sheet |
-| Long-press | Context menu | "More actions" menu button |
+| Swipe left | Save for offline, with an undo | "Save this story for offline" button, always visible |
+| Hold | Report form | "Report this story" button, always visible |
 
 **Acceptance criteria:**
-- Left swipe saves the story; right swipe opens context card; long-press opens menu.
-- Non-gesture button alternatives exist and are visible on focus/hover.
-- Gestures are disabled or simplified under `prefers-reduced-motion`.
+- Swiping left saves the story; holding opens the report form; neither also opens the story.
+- The button alternatives are always visible.
+- The card does not move under `prefers-reduced-motion`.
 - Swipe threshold prevents accidental activation during vertical scrolling.
-- Keyboard users can access all actions via the visible buttons.
+- Keyboard users can do everything a gesture does.
 
 **Testing:**
 - Touch gesture test on physical devices (iOS Safari, Android Chrome).
@@ -819,7 +818,7 @@ Touch gesture layer for `StoryCard`: left swipe (save-for-later), right swipe (o
 - `prefers-reduced-motion` toggle: verify swipe animations are removed.
 - axe-core: verify all interactive elements have accessible names.
 
-**Dependencies:** WS-B.2.1a, WS-B.1.3b (context card opens in a Sheet).
+**Dependencies:** WS-B.2.1a, WS-J.1.1 (the report form).
 
 **Accessibility/privacy notes:** Every path-based/multipoint gesture has a single-pointer alternative (WCAG 2.5.1) and a keyboard alternative (WCAG 2.1.1). "Signal problem" routes to the safety report flow (WS-J), not a public downvote -- consistent with no-applause.
 

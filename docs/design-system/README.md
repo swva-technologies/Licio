@@ -264,7 +264,7 @@ and in the e2e suite, which is the stronger guarantee.
 | 1.5 | `AppShell`, `BottomNav`, `PageHeader`, `ScrollArea`, `SafeArea`, `VirtualList` | `VirtualList` windows long lists with arrow-key roving + focus retention |
 | 1.6 | `SkipToContent`, `RouteAnnouncer`, `useSpaFocus` | router integration for WS-C |
 | 2.1a–c | `StoryCard` + no-applause + SR-order suites | |
-| 2.2 | `SwipeableStoryCard`, `useStoryCardSwipe` | gesture layer over StoryCard |
+| 2.2 | `SwipeableStoryCard` | the touch surface around each feed card: swipe left to save, hold to report; both have a visible button |
 | 2.3 | `StorySignals` | the §5.6 signal row (sources count, corrections tally, safety chip): icon + count/text + sr-only expansion; same-hue solid/soft pair ≥3:1 distinct. Replaced the seven-label `RatingLabel` |
 | 2.4a–b | `ContextCard` | seven sections in a `Sheet`, horizontal swipe + pager |
 | 2.5 | `EmptyState`, `LoadingState`, `ErrorState`, `OfflineState`, `RestrictedState` | |

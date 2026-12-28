@@ -409,22 +409,12 @@ REMAINING (each needs more than a trivial mount — do as a focused follow-up):
 
 REMAINING — each blocked on a server change, a design pass, or a content audit
 (NOT a client mount), so tracked with its closure path:
-- **SourceReader reader-mode**: needs a SERVER change — the story payload carries
-  no extracted source HTML, so reader/readability mode can't be enabled from the
-  client. Closure: expose the ingestion-extracted readability HTML (already
-  produced in WS-F extraction) on the story detail, then pass it to `SourceReader`.
-- **ComposerAffordances (Attachment / CitationCapture / PrivacyWarning)**: the
-  story composer uses dedicated image/video MODES (not inline attachments), and
-  the comment composer (`comments/CommentParts`) already has its own citation
-  capture. Wiring these is a UI-consistency REFACTOR of the existing citation flow
-  + a composer attachment data-model, not a mount. Closure: unify the comment
-  composer onto `CitationCapture` in a dedicated PR with the citation-flow tests.
-- **SwipeableStoryCard** + `useStoryCardSwipe` (WS-B.2.2): a touch-gesture layer
-  over the primary feed card; needs `onSave`/`onOpenContext`/`onMore` handlers
-  wired at `StoryFeedLink` and is gesture-only (not unit-testable via RTL).
-  Closure: a focused PR with Playwright touch-emulation coverage.
-- **ScrollArea / SafeArea** primitives: layout primitives with no single obvious
-  mount — placing them (app shell insets, modal scroll regions) is a design pass.
+- **SourceReader, ComposerAffordances, SwipeableStoryCard, ScrollArea / SafeArea**:
+  settled 2026-12-28 (JUL-114 to JUL-117 in `residuals.md`). The reader is
+  withdrawn and a source opens on the publisher's site; comments attach an image
+  through `Attachment`, and the unused `CitationCapture` is gone; feed cards have
+  the swipe and hold shortcuts; the app shell and the moderation console use the
+  two layout parts.
 - **jargon** plain-language audit: a copy review (find/replace jargon), not a
   component wire-up.
 

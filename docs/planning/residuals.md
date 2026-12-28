@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 12 | 9 | 32 |
+| open | 2 | 9 | 12 | 5 | 28 |
 | partial | 0 | 0 | 2 | 1 | 3 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 45 | 50 | 110 |
+| closed | 0 | 15 | 45 | 54 | 114 |
 
 ## Open
 
@@ -34,7 +34,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | DEC-012 | medium | GV.6 | No identity-verification or compliance provider is configured, so governance eligibility has no real check | `CLAUDE.md` |
 | CLM-001 | medium | CR.6 | SPEC §5.3 credits a question that draws a sourced answer and a comment that closes a gap between communities, and neither outcome is recorded. *A comment scores as an explanation or as low in information, and a correction as a correction. A weight for bridge comments exists, and nothing emits one. The bridge credit rests on SCOI, so it waits for XP.4 to validate SCOI. Weights by kind of comment were withdrawn on 2026-12-25.* | `apps/api/src/forum/contributions.ts` |
 | CLM-002 | medium | CR.6 | The context-coherence weight holds 10 to 15% of the PWAtt score and has no input. *Every story loses the same share, so the order is unaffected. It closes when a context-coherence measure feeds the weight in served scoring, before the XP.3 arms run, so that the arms test the formula SPEC §5.4 states.* | `packages/invariants/src/pwatt/profiles.ts` |
-| CLM-004 | medium | CR.6 | SPEC §5.3 conditions a report's weight on its reporter's reputation, and no reporter record exists. *The coordination half is built. A wave of reports from new accounts delays enforcement.* | `docs/SPEC.md`, `apps/api/src/moderation/config.ts` |
+| CLM-004 | medium | CR.6 | SPEC §5.3 conditions a report's weight on its reporter's reputation, and no reporter record exists. *The coordination half is built. A wave of reports from new accounts delays enforcement. The other half needs the outcomes of real cases, so it follows the beta.* | `docs/SPEC.md`, `apps/api/src/moderation/config.ts` |
 | CLM-005 | medium | LR.3 | SPEC §5.4 promises readers an explanation of why a story ranks where it does, and none is shown. *The line on the card was removed as a product decision. The Digital Services Act's rules on recommender transparency bear on what replaces it.* | `packages/shared/src/schemas/feed.ts` |
 | CLM-007 | medium | XP.4 | The README and SPEC §1 say the invariants bound the feed, and only MERI does. *The rest are computed and logged. Each is promoted on evidence or demoted to a diagnostic by L3.* | `apps/api/src/lib/demo-seed.ts`, `CLAUDE.md` |
 | TRU-001 | medium | PV.2 | The operator can tie an attention event sent at the Minimum privacy level back to its account for about a week. *The stored event drops the account but keeps its nonce, and the replay key pairs that nonce with a keyed hash of the account that the operator can recompute. The accepted log line also names the account at the moment the row is stored. Closes when neither a stored key nor a log line pairs the account with a Minimum event.* | `apps/api/src/events/ingest.ts` |
@@ -42,10 +42,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-106 | low | SG | Unchanged barrel re-exports, reported by the barrel survey, need a decision per barrel | `package.json` |
 | JUL-110 | low | SG.2 | Route pages are measured by the coverage gate but several have few or no tests. *`security.tsx` first, then `privacy-data.tsx`, `profile.tsx` and `auth.tsx`.* | `vitest.config.ts` |
 | JUL-113 | low | LR.4 | Block and mute cannot be reached from a comment, because the payload carries only a handle. *Needs a block API keyed by handle. The safety settings page offers both today.* | `apps/web/src/components/safety/SafetyRelations.tsx` |
-| JUL-114 | low | CR.6 | `SourceReader` has no extracted source text to show, so reader mode is not mounted | `apps/web/src/components/reader/SourceReader/SourceReader.tsx` |
-| JUL-115 | low | CR.6 | `Attachment` and `CitationCapture` are not used by the composers | `apps/web/src/components/composer/ComposerAffordances/CitationCapture.tsx` |
-| JUL-116 | low | CR.6 | `SwipeableStoryCard` is not mounted in the feed | `apps/web/src/components/story/SwipeableStoryCard/SwipeableStoryCard.tsx` |
-| JUL-117 | low | CR.6 | `ScrollArea` and `SafeArea` are not mounted | `apps/web/src/components/ui/SafeArea/SafeArea.tsx` |
 | JUL-118 | low | LR.6 | The plain-language copy review has not been done | `docs/planning/audit-residuals-2026-07.md` |
 
 ## Partial
@@ -172,6 +168,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-104 | low | SR.0 | Middle-click (auxclick) on a UGC/citation link navigates to a blocklisted drainer domain without the §18.5 interstitial | `apps/web/src/components/ugc/UgcBody.test.tsx` |
 | JUL-107 | low | CR.6 | The reason-code registry is called versioned but carries no version. *Every stored output records the version in its version metadata.* | `packages/invariants/src/schemas/reason-codes.ts`, `packages/invariants/src/__tests__/reason-codes.test.ts` |
 | JUL-108 | low | CR.6 | The session-path axes (topic, action, time, engagement) are a specification vocabulary the runtime does not use. *The axis list is now the source of the path's dimension and of the projection the classifier reads.* | `packages/invariants/src/pathsig/index.ts` |
+| JUL-114 | low | CR.6 | `SourceReader` has no extracted source text to show, so reader mode is not mounted. *The reader is withdrawn by the owner's decision; its frame was blocked by the security policy. A source opens on the publisher's site.* | `apps/web/src/components/story/StoryArticleCard/StoryArticleCard.tsx`, `docs/planning/23-remediation-plan.md` |
+| JUL-115 | low | CR.6 | `Attachment` and `CitationCapture` are not used by the composers. *Both composers use `Attachment`. `CitationCapture` is deleted, because a source is a link in the comment text.* | `apps/web/src/components/comments/CommentImageField.tsx`, `apps/web/e2e/comments.bff.spec.ts` |
+| JUL-116 | low | CR.6 | `SwipeableStoryCard` is not mounted in the feed. *Swiping left saves and holding reports; the card has a visible button for each.* | `apps/web/src/components/story/StoryFeedLink/StoryFeedLink.tsx`, `apps/web/e2e/front-page.bff.spec.ts` |
+| JUL-117 | low | CR.6 | `ScrollArea` and `SafeArea` are not mounted. *The app shell keeps content clear of a notch, and quoted text in the moderation console scrolls by keyboard.* | `apps/web/src/components/ui/AppShell/AppShell.tsx`, `apps/web/src/components/moderation/ModerationConsole.tsx` |
 | DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. TB.7 checks the counts.* | `.claude/hooks/session-start.sh`, `scripts/gate-fixtures.test.ts` |
 | CLM-003 | low | CR.6 | SPEC §5.3 lists sharing outside the app as a low-weight signal, and nothing records it. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. Nothing ever recorded a share.* | `docs/planning/23-remediation-plan.md` |
 | CLM-006 | low | CR.6 | SPEC §3.3 lists the context patch as a core object, and no such object exists. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. No such object ever existed.* | `docs/planning/23-remediation-plan.md` |

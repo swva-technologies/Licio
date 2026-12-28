@@ -28,7 +28,7 @@ Private P2P rooms and the Android courier stay frozen and outside the launch bar
 
 ## Decisions and ground rules
 
-The owner took these decisions between 2026-12-11 and 2026-12-25, by card, in a thread or in the Knomosis plan. The plan is built on them. Choices still to be made are listed at the end.
+The owner took these decisions between 2026-12-11 and 2026-12-28, by card, in a thread or in the Knomosis plan. The plan is built on them. Choices still to be made are listed at the end.
 
 | # | Decision | Choice | Effect on the plan |
 | --- | --- | --- | --- |
@@ -51,6 +51,8 @@ The owner took these decisions between 2026-12-11 and 2026-12-25, by card, in a 
 | 17 | Counsel and hosting | One firm for both the US and the EU, engaged by the owner; a dedicated-server host in the EU (2026-12-23) | LR.0 and OB build on these. The hosting provider is chosen from priced options before OB starts |
 | 18 | Promises withdrawn from the specification | Sharing outside the app as a signal, weights by jurisdiction, context patches, a weight for each kind of comment, and the claim that attention ranks better than votes (2026-12-25) | The field study against voting (FS) is dropped. CLM-003 and CLM-006 close; CLM-001 and CLM-008 narrow. An advantage over newest-first order is claimed only if XP.3 shows one |
 | 19 | Minors | Licio is for adults only. A reader declares once, on first entry, that they are 18 or older, and everything after treats them as an adult (2026-12-26) | Dates of birth, age bands and every rule that depended on them are gone, and so is the promise to vary ranking weights by age group. CLM-008 closes. LR.0 asks counsel whether a self-declaration is enough for the public launch |
+| 20 | Reading a source | A source opens on the publisher's own site, in a new tab, after the link-safety check (2026-12-28) | The in-app reader is withdrawn: the security policy blocks every outside frame, and most publishers refuse to be framed. JUL-114 closes |
+| 21 | Gestures on feed cards | Swiping left saves a story and holding reports it, each with a visible button on the card (2026-12-28) | WS-B.2.2 is built in this smaller form. The right swipe and the hold menu are dropped. JUL-116 closes |
 
 ### Ground rules for every workstream
 
@@ -136,16 +138,16 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 
 ### CR: correctness fixes
 
-**Problem.** The register carried open correctness and security-test gaps in code that a beta would exercise. A re-check on 2026-12-23 found most of them fixed on main, by reading the code and its tests and not by breaking each fix. What is left is CR.1, CR.3, small remainders of CR.6 and CR.8, one email step that still blocks on the mail provider, and cursors that accept any string. The table keeps every unit so its acceptance line still applies.
+**Problem.** The register carried open correctness and security-test gaps in code that a beta would exercise. A re-check on 2026-12-23 found most of them fixed on main, by reading the code and its tests and not by breaking each fix. What was left then was finished on 2026-12-28: CR.1, CR.3, the remainder of CR.6, one email step that blocked on the mail provider, and cursors that accepted any string. The register keeps CLM-001, CLM-002 and CLM-004 open under CR.6, because each waits for a later workstream. The table keeps every unit so its acceptance line still applies.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
-| CR.1 | Attention ingest in one transaction: the event row and the aggregate row commit together (`events/ingest.ts:307-317`) | A fault-injection test between the two writes leaves neither |
+| CR.1 | Attention ingest in one transaction: the event row and the aggregate row commit together (`events/ingest.ts:307-317`) | Done on main. A fault-injection test between the two writes leaves neither |
 | CR.2 | Identity deny-paths that cannot currently fail: WebAuthn user verification, the production `RedisTokenStore.consume`, the per-account lockout, SIWE `notBefore` and malformed-message nonce burn | Done on main. Each has a test that fails when the check is removed |
-| CR.3 | `/register` as an account-existence oracle: uniform response and timing for existing and new identifiers | A test compares the two responses byte for byte |
+| CR.3 | `/register` as an account-existence oracle: uniform response and timing for existing and new identifiers | Done on main. A test compares the two responses byte for byte, and the difference is told only to the mailbox |
 | CR.4 | Draft encryption: assert IV uniqueness across encryptions; hostile-input tests for the UGC sanitiser's attribute and URI configuration | Done on main. A fixed nonce or a `javascript:` attribute turns the suite red |
 | CR.5 | LCAP authorisation, the two open bugs: cross-room checkpoint elevation, and an edit accepted from any author | Done on main. Fixed while frozen, because both are write-authority defects |
-| CR.6 | Unwired guarantees, under the implement-the-improvement rule: wire `canExpandTreasury` and `canExpandWsmTreasury` or record them as debt owned by TM; make the four unreachable moderation-console calls reachable; correct `pwatt/shadow.ts`'s claim about the served fallback | `check:dead-exports` stays green; each has a caller or a debt entry. These are done on main; what remains is four unmounted interface parts, the reason-code version and the session-path axes |
+| CR.6 | Unwired guarantees, under the implement-the-improvement rule: wire `canExpandTreasury` and `canExpandWsmTreasury` or record them as debt owned by TM; make the four unreachable moderation-console calls reachable; correct `pwatt/shadow.ts`'s claim about the served fallback | `check:dead-exports` stays green; each has a caller or a debt entry. Done on main, with the four unmounted interface parts, the reason-code version and the session-path axes |
 | CR.7 | Governance correctness that TM builds on: the `reputation_bounded` weight model that always resolves 0, and the grant that can never reach `paid` | Done on main: both are fixed |
 | CR.8 | End-to-end fidelity: the frontend Playwright suite asserts on product content and not loading skeletons; the comment-flow spec posts a comment; the not-found test asserts a not-found page | Done on main. Every suite checks each page it loads against WCAG 2.2 AA. Accessibility gates cover rendered content |
 
