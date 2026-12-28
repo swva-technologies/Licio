@@ -36,3 +36,16 @@ updates:
           - "github/codeql-action*"
     labels:
       - "ci"
+
+  # The base images of deploy/Dockerfile.  Postgres and Redis are not here: their
+  # digests are shared with CI and docker-compose.yml, and move together by hand.
+  - package-ecosystem: "docker"
+    directory: "/deploy"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # The Node major follows .nvmrc.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+    labels:
+      - "dependencies"

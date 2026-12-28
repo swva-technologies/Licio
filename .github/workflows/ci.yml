@@ -287,6 +287,32 @@ jobs:
           path: |
             apps/web/dist/
 
+  production-stack:
+    # OB.1: the images build, and one command brings the whole stack up on empty
+    # volumes.  Nothing else in CI starts the production server.
+    name: Production Stack
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: deploy/compose.yml
+      CURL_OPTS: --insecure # `localhost` gets a private certificate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Settings for a trial without email
+        run: |
+          deploy/init.sh localhost
+          printf 'ALLOW_INSECURE_NULL_MAILER=true\nGOVERNANCE_LLM_PROVIDER=deterministic\n' > deploy/api.env
+      - run: docker compose up -d --build --wait --wait-timeout 180
+      - run: deploy/smoke.sh https://localhost
+      - name: It starts again on the volumes it left, and stops when asked
+        run: |
+          docker compose stop --timeout 25 api
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps --all --quiet api)")" = 0
+          docker compose down
+          docker compose up -d --wait --wait-timeout 180
+          deploy/smoke.sh https://localhost
+      - if: failure()
+        run: docker compose ps --all && docker compose logs --tail 200
+
   e2e:
     name: E2E Tests
     runs-on: ubuntu-latest

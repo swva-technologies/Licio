@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The production stack on one server.  First time:
+#   deploy/init.sh your-domain
+#   (fill in deploy/api.env)
+#   docker compose -f deploy/compose.yml up -d --build --wait
+# The same command deploys a new version.  docs/DEVELOPMENT.md §17 explains it.
+#
+# Only `web` has a public port.  Postgres and Redis sit on a network with no
+# route out.  Their images are the ones CI tests on (scripts/deploy-stack.test.ts).
+name: licio
+
+x-hardened: &hardened
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-database-url: &database-url "postgresql://licio:${POSTGRES_APP_PASSWORD:?set it in deploy/.env}@postgres:5432/licio"
+
+services:
+  postgres:
+    <<: *hardened
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    # The image starts as root to prepare the volume, then becomes `postgres`.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    command: ["postgres", "-c", "shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}"]
+    environment:
+      POSTGRES_PASSWORD: "${POSTGRES_SUPERUSER_PASSWORD:?set it in deploy/.env}"
+      LICIO_DB_PASSWORD: "${POSTGRES_APP_PASSWORD:?set it in deploy/.env}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-licio.sh:ro
+    networks: [data]
+    shm_size: 256mb
+    stop_grace_period: 60s
+    healthcheck:
+      # Over TCP: while it initialises, the server answers on its socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U licio -d licio"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  redis:
+    <<: *hardened
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    user: redis
+    # `noeviction`, unlike the development file: a full store must refuse a
+    # write.  Dropping a key instead would sign somebody out, or forget a
+    # single-use code that was already spent.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - "${REDIS_MAXMEMORY:-512mb}"
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - "${REDIS_PASSWORD:?set it in deploy/.env}"
+    environment:
+      REDISCLI_AUTH: "${REDIS_PASSWORD:?set it in deploy/.env}"
+    volumes:
+      - redis-data:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Applies pending migrations and exits.  The API waits for it to succeed.
+  migrate:
+    <<: *hardened
+    image: licio-api
+    pull_policy: never # `api` builds it
+    restart: "no"
+    command: ["node", "--conditions=licio-dist", "dist/migrate.js"]
+    read_only: true
+    healthcheck: { disable: true }
+    environment:
+      DATABASE_URL: *database-url
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *hardened
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: api
+      args:
+        APP_ORIGIN: "https://${LICIO_DOMAIN:?set it in deploy/.env}"
+    image: licio-api
+    read_only: true
+    tmpfs: [/tmp]
+    env_file: [api.env]
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      DATABASE_URL: *database-url
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?set it in deploy/.env}@redis:6379"
+      CORS_ORIGIN: "https://${LICIO_DOMAIN:?set it in deploy/.env}"
+      SESSION_SECRET: "${SESSION_SECRET:?set it in deploy/.env}"
+    networks: [data, edge]
+    stop_grace_period: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  web:
+    <<: *hardened
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: web
+      args:
+        APP_ORIGIN: "https://${LICIO_DOMAIN:?set it in deploy/.env}"
+    image: licio-web
+    read_only: true
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      LICIO_DOMAIN: "${LICIO_DOMAIN:?set it in deploy/.env}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [edge]
+    depends_on:
+      api: { condition: service_healthy }
+
+networks:
+  data:
+    internal: true
+  edge:
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

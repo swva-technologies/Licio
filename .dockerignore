@@ -1,0 +1,21 @@
+# Only what the images are built from; everything else stays out of the context.
+*
+!apps/api
+!apps/web
+!packages
+!scripts
+!deploy
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig*.json
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.env*
+deploy/api.env
+deploy/api.env.*
+**/*.pem
+**/*.key
+**/test-results
+**/playwright-report

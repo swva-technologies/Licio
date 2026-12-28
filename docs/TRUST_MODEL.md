@@ -39,7 +39,7 @@ which the application never reads
 
 | Who | What | Changes with |
 |---|---|---|
-| The host and network in front of the servers | Your network address, and when you connect. Protecting against floods is their job, because routing needs the address and the application refuses to read it (`apps/api/src/__tests__/no-client-address.test.ts`) | Stays. OB.6 chooses who they are |
+| The host and network in front of the servers | Your network address, and when you connect. Protecting against floods is their job, because routing needs the address and the application refuses to read it (`apps/api/src/__tests__/no-client-address.test.ts`). Licio's own web server neither logs it nor passes it on (`deploy/Caddyfile`) | Stays. OB.6 chooses who they are |
 | The email provider | Your address and the sign-in codes sent to it (`apps/api/src/identity/mailer-ses.ts`) | Stays. A passkey avoids it |
 | The storage provider | Files you upload. Data exports are encrypted before they get there (`apps/api/src/identity/object-store-s3.ts`) | Stays |
 | Anthropic | What a room's AI is asked to judge, only if the operator chooses that backend. By default the models run on the operator's own machine (`apps/api/src/__tests__/governance-llm-config.test.ts`) | GV.3 |

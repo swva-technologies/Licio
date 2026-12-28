@@ -1481,13 +1481,15 @@ entries:
   - id: DEC-007
     source: 2026-12-11 audit
     severity: high
-    status: open
+    status: partial
     owner: OB.1
-    title: "No deployment artefacts: no application image, infrastructure definition, runbook, metrics or tracing"
+    title: Nothing is deployed, and the schedulers have no process of their own to deploy
     evidence:
-      - path: docker-compose.yml
+      - path: deploy/compose.yml
         contains: "services:"
-    note: The Compose file covers development services only.
+      - path: apps/api/src/index.ts
+        contains: startEventPipelineScheduler(
+    note: "The images and the stack exist, and CI starts them. Open: the worker's service (after PF.6), metrics and tracing (OB.3), rehearsed backups (OB.4), the operating runbook (OB.5) and the server's definition (OB.6)."
 
   - id: DEC-008
     source: 2026-12-11 audit
