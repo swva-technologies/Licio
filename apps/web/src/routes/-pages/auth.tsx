@@ -488,6 +488,8 @@ export function LoginPage(): React.ReactElement {
   const t = useT();
   usePageFocus(t('login.title', 'Sign in'));
   const { redirect, cancel_token } = useSearch({ from: '/login' });
+  // Navigated to as an `href`, never as `to`: a destination may carry a search
+  // string (`/stories/…/comments?root=…`), which `to` would read as path.
   const destination = sanitizeRedirect(redirect);
   const navigate = useNavigate();
   const status = useAuthStore((s) => s.status);
@@ -502,7 +504,7 @@ export function LoginPage(): React.ReactElement {
   // already REPLACES the guarded route with /login, so /login sits directly on
   // the pre-login entry; replacing it here lets Back reach that entry).
   useEffect(() => {
-    if (status === 'authenticated') void navigate({ to: destination, replace: true });
+    if (status === 'authenticated') void navigate({ href: destination, replace: true });
   }, [status, destination, navigate]);
 
   const onSignedIn = (user: UserContext): void => {
@@ -516,7 +518,7 @@ export function LoginPage(): React.ReactElement {
     // REPLACE (not push) so the consumed /login entry is removed: Back from the
     // destination returns to where the reader was before signing in, never onto
     // /login (which would immediately bounce forward again).
-    void navigate({ to: destination, replace: true });
+    void navigate({ href: destination, replace: true });
   };
 
   const showCancelToken = Boolean(cancel_token) && !tokenHandled;

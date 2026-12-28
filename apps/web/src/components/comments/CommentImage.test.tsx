@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '../../lib/api.js';
 import { checkA11y } from '../../test/axe.js';
+import { signInMember } from '../../test/session.js';
 
 const mocks = vi.hoisted(() => ({
   uploadMedia: vi.fn(),
@@ -54,6 +55,7 @@ async function attach(file: File, altText?: string): Promise<ReturnType<typeof u
 const postButton = () => screen.getByRole('button', { name: 'Reply' });
 
 beforeEach(() => {
+  signInMember();
   vi.clearAllMocks();
   mocks.uploadMedia.mockResolvedValue({ upload_id: UPLOAD_ID });
   mocks.enqueue.mockResolvedValue('op-id');

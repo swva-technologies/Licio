@@ -14,6 +14,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { signInMember } from '../../test/session.js';
 import { CommentSection } from './CommentSection.js';
 
 const mutate = vi.fn();
@@ -175,6 +176,7 @@ function renderSection(withRoom = false) {
 }
 
 beforeEach(() => {
+  signInMember();
   queryState = {
     data: {
       comments: [],

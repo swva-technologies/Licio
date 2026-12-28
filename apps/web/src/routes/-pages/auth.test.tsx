@@ -43,7 +43,7 @@ describe('LoginPage post-auth navigation (back-loop regression)', () => {
     render(<LoginPage />);
     // A push here is what created the /login <-> destination trap.
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith({ to: sanitizeRedirect('/submit'), replace: true });
+    expect(navigate).toHaveBeenCalledWith({ href: sanitizeRedirect('/submit'), replace: true });
   });
 
   it('does not bounce an unauthenticated reader', () => {

@@ -12,7 +12,7 @@
 import { isSentinelTopicId, type StoryDetail } from '@licio/shared';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import { CommentSection, CorrectionComposer } from '../../components/comments/index.js';
+import { CommentSection, CorrectionComposer, peekParked } from '../../components/comments/index.js';
 import { DebateArenaModal } from '../../components/debate/DebateArenaModal.js';
 import { LiveDebatesModal } from '../../components/debate/LiveDebatesModal.js';
 import {
@@ -106,7 +106,10 @@ function StoryCorrectionButton({
   threadId: string;
 }): React.ReactElement {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  // Open already when a correction written here is waiting after a sign-in.
+  const [open, setOpen] = useState(
+    () => peekParked({ threadId, contributionType: 'correction', targetId: null }) !== null,
+  );
   const openDebate = useOpenDebate();
   const label = t('story.correct', 'Correct this story');
   return (

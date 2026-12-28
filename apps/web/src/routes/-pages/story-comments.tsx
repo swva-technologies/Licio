@@ -23,6 +23,7 @@ import {
   CommentNode,
   CommentReportButton,
   commentActionClass,
+  peekParked,
 } from '../../components/comments/index.js';
 import { DebateArenaModal } from '../../components/debate/DebateArenaModal.js';
 import { LiveDebatesButton } from '../../components/debate/LiveDebatesButton.js';
@@ -77,7 +78,15 @@ function AnchorComment({
   /** This level's comments (the anchor's replies), nested inside the article. */
   children: React.ReactNode;
 }): React.ReactElement {
-  const [replying, setReplying] = useState(false);
+  // Open already when a reply written here is waiting after a sign-in.
+  const [replying, setReplying] = useState(
+    () =>
+      peekParked({
+        threadId: anchor.thread_id,
+        contributionType: 'comment',
+        targetId: anchor.contribution_id,
+      }) !== null,
+  );
   // The focused anchor is its OWN article (not a CommentNode), so it records its
   // depth here — else drilling straight to a deep comment with no rendered
   // replies would contribute no §5.3 traversal at all (visibility-gated).

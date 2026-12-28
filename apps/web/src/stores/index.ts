@@ -10,6 +10,7 @@ export {
   selectCollectionUserId,
   selectIsAuthenticated,
   selectIsRestricted,
+  selectIsSignedOut,
   useAuthStore,
 } from './auth.js';
 export { applyMotion, applyTheme } from './dom-sync.js';

@@ -209,6 +209,29 @@ describe('request interceptor', () => {
     expect(useAuthStore.getState().status).toBe('session-expired');
   });
 
+  // A write without a session is refused as a 403 for its missing CSRF token, so
+  // the token fetch is where an ended session shows.
+  it.each([
+    ['a member whose session ended', ACTIVE_USER, 'session-expired'],
+    ['a reader who never signed in', null, 'unauthenticated'],
+  ] as const)('reads the 401 of the CSRF token fetch for %s', async (_who, user, expected) => {
+    useAuthStore.setState({ status: user === null ? 'unauthenticated' : 'authenticated', user });
+    mockFetch(async (url) =>
+      url.includes('/api/csrf-token')
+        ? jsonResponse({ error: 'No session' }, 401)
+        : jsonResponse({ error: 'Forbidden' }, 403),
+    );
+    await expect(
+      createContribution({
+        thread_id: '33333333-3333-4333-8333-333333333333',
+        type: 'comment',
+        body: 'A source.',
+        client_draft_id: 'draft-1',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(useAuthStore.getState().status).toBe(expected);
+  });
+
   it('does NOT expire the session on a 401 step-up challenge (WS-D.1.3e)', async () => {
     useAuthStore.getState().setAuthenticated(ACTIVE_USER);
     mockFetch(async () =>
