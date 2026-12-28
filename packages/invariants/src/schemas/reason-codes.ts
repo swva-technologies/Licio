@@ -8,6 +8,15 @@
 // qualified — never user content, never an accusation. `fallback_used` and
 // `degraded` are DERIVED from the codes (single source of truth).
 
+/**
+ * The version of the vocabulary below. Every stored output records the version
+ * it was validated against (`version_metadata.reason_code_registry_version`), so
+ * a row written before a code existed can be told from one that chose not to use
+ * it. Adding, removing or redefining a code is a new version: the pinned list in
+ * `reason-codes.test.ts` fails until this moves with it.
+ */
+export const REASON_CODE_REGISTRY_VERSION = 1;
+
 export const REASON_CODES = [
   /** Required inputs were missing/stale; coverage below the card minimum. */
   'INSUFFICIENT_COVERAGE',
@@ -49,6 +58,14 @@ export function validateReasonCodes(codes: readonly string[]): string | null {
     if (!isReasonCode(code)) return code;
   }
   return null;
+}
+
+/** The version metadata of one output, with the registry version its reason codes
+ *  were validated against. Every writer of an output row builds it here. */
+export function withReasonCodeRegistry(
+  metadata: Readonly<Record<string, unknown>> | null,
+): Record<string, unknown> {
+  return { ...metadata, reason_code_registry_version: REASON_CODE_REGISTRY_VERSION };
 }
 
 /** Codes that imply the fallback path executed. */

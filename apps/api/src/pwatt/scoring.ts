@@ -25,6 +25,7 @@ import {
   pwattV0ScoreVectorSchema,
   pwattV1ScoreVectorSchema,
   transitionItemSafetyState,
+  withReasonCodeRegistry,
 } from '@licio/invariants';
 import {
   integritySignalDetectedEventSchema,
@@ -624,7 +625,7 @@ export async function runPwattWindow(
       coverage: 1,
       reasonCodes: [],
       fallbackUsed: false,
-      versionMetadata: { config_hash: configHash },
+      versionMetadata: withReasonCodeRegistry({ config_hash: configHash }),
       shadowMode: PWATT_V0_SHADOW_MODE,
       createdAt: nowIso,
     });
@@ -649,7 +650,7 @@ export async function runPwattWindow(
       coverage: 1,
       reasonCodes: [],
       fallbackUsed: false,
-      versionMetadata: { config_hash: configHash },
+      versionMetadata: withReasonCodeRegistry({ config_hash: configHash }),
       shadowMode: PWATT_V0_SHADOW_MODE,
       createdAt: nowIso,
     });

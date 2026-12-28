@@ -848,7 +848,7 @@ entries:
     location: apps/api/src/ingestion/search.ts:65
     evidence:
       - path: apps/api/src/ingestion/search.ts
-        contains: if (!isoTimestampSchema.safeParse(createdAt).success) return null;
+        contains: if (!isCursorInstant(createdAt) || !isCursorUuid(id)) return null;
 
   - id: JUL-071
     source: 2026-07-28 deep audit
@@ -1252,24 +1252,28 @@ entries:
   - id: JUL-107
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: The reason-code registry is called versioned but carries no version
+    location: packages/invariants/src/schemas/reason-codes.ts
     evidence:
-      - path: docs/invariants/README.md
-        contains: versioned registry
-    note: Decide whether an `InvariantOutput` carries the registry version it was validated against.
+      - path: packages/invariants/src/schemas/reason-codes.ts
+        contains: export const REASON_CODE_REGISTRY_VERSION
+      - path: packages/invariants/src/__tests__/reason-codes.test.ts
+        contains: so a changed list needs a new version
+    note: Every stored output records the version in its version metadata.
 
   - id: JUL-108
     source: 2026-07 register
     severity: low
-    status: open
+    status: closed
     owner: CR.6
     title: The session-path axes (topic, action, time, engagement) are a specification vocabulary the runtime does not use
+    location: packages/invariants/src/pathsig/index.ts
     evidence:
       - path: packages/invariants/src/pathsig/index.ts
-        contains: "dimension: number;"
-    note: Decide whether the axes are the source of the dimension count.
+        contains: emptySignature(SESSION_PATH_AXES.length)
+    note: The axis list is now the source of the path's dimension and of the projection the classifier reads.
 
   - id: JUL-109
     source: 2026-07 register

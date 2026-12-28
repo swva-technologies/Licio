@@ -6,10 +6,10 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---|---|---|---|---|
-| open | 2 | 9 | 13 | 11 | 35 |
+| open | 2 | 9 | 12 | 9 | 32 |
 | partial | 0 | 0 | 2 | 1 | 3 |
 | accepted | 0 | 0 | 0 | 1 | 1 |
-| closed | 0 | 15 | 44 | 48 | 107 |
+| closed | 0 | 15 | 45 | 50 | 110 |
 
 ## Open
 
@@ -30,7 +30,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-050 | medium | PF.5 | MinHash candidate retrieval has no LIMIT — a hot LSH band degenerates the "sub-linear" dedup screen | `apps/api/src/ingestion/drizzle-ingestion-stores.ts` |
 | JUL-063 | medium | WS-S | The §15.3.2 announce-jitter, cover-record and risk-tier discovery mitigations have no runtime consumer, so the rendezvous server sees an exact, un-decoyed, synchronized per-room online-device count. *Only the package and its own test use the mitigations. Frozen with WS-S; it closes before any other work when WS-S restarts.* | `packages/private-p2p/src/sync/rendezvous.ts` |
 | JUL-112 | medium | AM | The MFCI cheap-intake statistic is window-global but attributed to the flagged item. *Needs the MFCI definition to rule on attribution.* | `apps/api/src/invariants/services.ts` |
-| JUL-119 | medium | CR | Some cursor parameters accept any string, so a malformed cursor silently restarts pagination. *Each decoder needs its grammar written as a schema first.* | `apps/api/src/routes/forum.ts`, `apps/api/src/routes/rooms.ts` |
 | DEC-011 | medium | OB.2 | Migrations cannot be regenerated from the schema | `CLAUDE.md` |
 | DEC-012 | medium | GV.6 | No identity-verification or compliance provider is configured, so governance eligibility has no real check | `CLAUDE.md` |
 | CLM-001 | medium | CR.6 | SPEC §5.3 credits a question that draws a sourced answer and a comment that closes a gap between communities, and neither outcome is recorded. *A comment scores as an explanation or as low in information, and a correction as a correction. A weight for bridge comments exists, and nothing emits one. The bridge credit rests on SCOI, so it waits for XP.4 to validate SCOI. Weights by kind of comment were withdrawn on 2026-12-25.* | `apps/api/src/forum/contributions.ts` |
@@ -41,8 +40,6 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | TRU-001 | medium | PV.2 | The operator can tie an attention event sent at the Minimum privacy level back to its account for about a week. *The stored event drops the account but keeps its nonce, and the replay key pairs that nonce with a keyed hash of the account that the operator can recompute. The accepted log line also names the account at the moment the row is stored. Closes when neither a stored key nor a log line pairs the account with a Minimum event.* | `apps/api/src/events/ingest.ts` |
 | JUL-105 | low | SG | Exports used only inside their own file, reported by the internal-exports survey. *Run the survey for the count. Not a gate.* | `package.json` |
 | JUL-106 | low | SG | Unchanged barrel re-exports, reported by the barrel survey, need a decision per barrel | `package.json` |
-| JUL-107 | low | CR.6 | The reason-code registry is called versioned but carries no version. *Decide whether an `InvariantOutput` carries the registry version it was validated against.* | `docs/invariants/README.md` |
-| JUL-108 | low | CR.6 | The session-path axes (topic, action, time, engagement) are a specification vocabulary the runtime does not use. *Decide whether the axes are the source of the dimension count.* | `packages/invariants/src/pathsig/index.ts` |
 | JUL-110 | low | SG.2 | Route pages are measured by the coverage gate but several have few or no tests. *`security.tsx` first, then `privacy-data.tsx`, `profile.tsx` and `auth.tsx`.* | `vitest.config.ts` |
 | JUL-113 | low | LR.4 | Block and mute cannot be reached from a comment, because the payload carries only a handle. *Needs a block API keyed by handle. The safety settings page offers both today.* | `apps/web/src/components/safety/SafetyRelations.tsx` |
 | JUL-114 | low | CR.6 | `SourceReader` has no extracted source text to show, so reader mode is not mounted | `apps/web/src/components/reader/SourceReader/SourceReader.tsx` |
@@ -125,6 +122,7 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-094 | medium | CR | The shared `rateLimit` middleware returns a string-valued error body, so the sign-in and security pages' `case 'rate_limited'` branch can never match it | `apps/api/src/__tests__/rate-limit.test.ts` |
 | JUL-095 | medium | CR | `await services.mailer.sendCode(...)` is unguarded on four auth routes — asymmetric with the sibling login route that deliberately fire-and-forgets — so an SES hiccup 500s registration after the account row is already created | `apps/api/src/routes/auth-credentials.ts`, `apps/api/src/__tests__/auth-extended.test.ts` |
 | JUL-109 | medium | LR.2 | The data-subject export and erasure omitted debate data | `apps/api/src/forum/data-rights.ts` |
+| JUL-119 | medium | CR | Some cursor parameters accept any string, so a malformed cursor silently restarts pagination. *Every list builds its cursor schema from its own decoder and answers 400. A well-formed cursor whose row has gone still restarts.* | `apps/api/src/lib/keyset-cursor.ts`, `apps/api/src/__tests__/keyset-cursor-validation.test.ts` |
 | DEC-010 | medium | CR.1 | Ingest is not atomic: an event row can exist with no aggregate row. *The replay nonce was also spent before the save, so a retry after a failure was refused and the reading was lost. It is now recorded after the commit.* | `apps/api/src/events/ingest.ts`, `apps/api/src/__tests__/events-ingest.test.ts` |
 | DEC-013 | medium | TB.6 | Scope is far ahead of validation. *The freeze and what ends it are written down, and every open unit of the plan is outside it.* | `docs/planning/00-index.md` |
 | CLM-008 | medium | LR.5 | SPEC §5.5 varies the ranking weights by age group, and the shipped profiles do not. *Closed by withdrawing the promise, on the owner's decision of 2026-12-26. Every reader past the first-entry gate is treated as an adult, so there are no age groups to weigh differently.* | `docs/planning/23-remediation-plan.md` |
@@ -172,6 +170,8 @@ Every known defect and piece of debt, with the plan unit that owns it and the fi
 | JUL-102 | low | CR | `existingStoryId` is written and read on `ApiClientError` through matching casts, so a rename on either side is silent | `apps/web/src/lib/api.test.ts` |
 | JUL-103 | low | SR.0 | Workbox's generated ungated SKIP_WAITING listener nullifies the private-bundle service-worker activation gate | `apps/web/src/__tests__/sw-push.test.ts` |
 | JUL-104 | low | SR.0 | Middle-click (auxclick) on a UGC/citation link navigates to a blocklisted drainer domain without the §18.5 interstitial | `apps/web/src/components/ugc/UgcBody.test.tsx` |
+| JUL-107 | low | CR.6 | The reason-code registry is called versioned but carries no version. *Every stored output records the version in its version metadata.* | `packages/invariants/src/schemas/reason-codes.ts`, `packages/invariants/src/__tests__/reason-codes.test.ts` |
+| JUL-108 | low | CR.6 | The session-path axes (topic, action, time, engagement) are a specification vocabulary the runtime does not use. *The axis list is now the source of the path's dimension and of the projection the classifier reads.* | `packages/invariants/src/pathsig/index.ts` |
 | DEC-014 | low | TB.7 | Documentation drift: stale counts, a stale neutrality header, a pinned gateway contract, a broken session hook. *TB.8 fixed the header, the dependency rows and the hook. Pull request 226 fixed the contract pin. TB.7 checks the counts.* | `.claude/hooks/session-start.sh`, `scripts/gate-fixtures.test.ts` |
 | CLM-003 | low | CR.6 | SPEC §5.3 lists sharing outside the app as a low-weight signal, and nothing records it. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. Nothing ever recorded a share.* | `docs/planning/23-remediation-plan.md` |
 | CLM-006 | low | CR.6 | SPEC §3.3 lists the context patch as a core object, and no such object exists. *Closed by withdrawing the promise, on the owner's decision of 2026-12-25. No such object ever existed.* | `docs/planning/23-remediation-plan.md` |

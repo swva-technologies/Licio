@@ -8,7 +8,7 @@
 // runner internals (latency-buffer trim, versionMetadata persistence,
 // empty bounded maps).
 import { randomUUID } from 'node:crypto';
-import { minhashSignature } from '@licio/invariants';
+import { minhashSignature, REASON_CODE_REGISTRY_VERSION } from '@licio/invariants';
 import { UNCLASSIFIED_TOPIC_ID } from '@licio/shared';
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
@@ -454,7 +454,7 @@ describe('runner internals', () => {
     expect(snapshot.fallbackRate).toBeCloseTo(0.5, 1);
   });
 
-  it('persistComputations records versionMetadata when provided', async () => {
+  it('persistComputations records versionMetadata and the reason-code registry version', async () => {
     const fixture = freshInvariantServices();
     const targetId = randomUUID();
     await persistComputations(
@@ -483,7 +483,10 @@ describe('runner internals', () => {
       { frames: 'embedding-v1' },
     );
     const rows = await fixture.events.invariantStore.listForTarget(targetId);
-    expect(rows[0]?.versionMetadata).toEqual({ frames: 'embedding-v1' });
+    expect(rows[0]?.versionMetadata).toEqual({
+      frames: 'embedding-v1',
+      reason_code_registry_version: REASON_CODE_REGISTRY_VERSION,
+    });
   });
 
   it('mapBounded handles empty input and over-wide concurrency', async () => {

@@ -19,6 +19,7 @@ import {
   type InvariantTarget,
   type InvariantTimeWindow,
   validateScoreVector,
+  withReasonCodeRegistry,
 } from '@licio/invariants';
 import type { InvariantOutputRecord, InvariantOutputStore } from '../events/stores.js';
 import type { RunMetadataStore } from './stores.js';
@@ -211,7 +212,7 @@ export async function persistComputations(
       coverage: computation.coverage,
       reasonCodes: computation.reason_codes,
       fallbackUsed: computation.fallback_used,
-      versionMetadata,
+      versionMetadata: withReasonCodeRegistry(versionMetadata),
       // EVERY WS-H output is shadow until the WS-H.1.2e promotion gate and
       // the M3 review lift it — and lifting changes effects, not this flag:
       // shadow rows stay historically marked.

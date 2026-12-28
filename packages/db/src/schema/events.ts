@@ -280,7 +280,8 @@ export const invariantOutputs = pgTable(
     reasonCodes: jsonb('reason_codes').$type<string[]>().notNull().default([]),
     /** Derivable from reason codes; materialized for dashboard filters. */
     fallbackUsed: boolean('fallback_used').notNull().default(false),
-    /** Algorithm parameters/config snapshot for reproducibility (WS-H.1.1b). */
+    /** Algorithm parameters/config snapshot for reproducibility (WS-H.1.1b), and the
+     *  version of the reason-code registry the row was validated against. */
     versionMetadata: jsonb('version_metadata').$type<Record<string, unknown>>(),
     /**
      * True ⇒ the output has ZERO distribution power (SPEC §30.5). The ranking
