@@ -86,6 +86,7 @@ describe('a story that may not be named', () => {
     ['has a graphic warning', { sensitivityLabels: ['graphic'] }],
     ['has a crisis warning', { sensitivityLabels: ['political', 'crisis'] }],
     ['has not been checked for warnings yet', { extractionState: 'pending' }],
+    ['is waiting for another try at its source', { extractionState: 'failed' }],
     ['is kept in its room', { visibility: 'room_only' }],
     ['was taken down', { hiddenState: 'takedown' }],
     ['was hidden for safety', { hiddenState: 'safety' }],
