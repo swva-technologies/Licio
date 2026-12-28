@@ -4,7 +4,7 @@
 // taxonomy reason codes grouped by category (safety / content quality / policy)
 // with a short label and one-line description.  Every code is a ratified WS-A.1.2
 // code (the server re-validates); this is UI copy for the reason selector.
-import type { ModerationReasonCode } from '@licio/shared';
+import { APPARENT_MINOR_REASON_CODE, type ModerationReasonCode } from '@licio/shared';
 
 export interface ReportReason {
   code: ModerationReasonCode;
@@ -47,6 +47,11 @@ export const REPORT_REASON_GROUPS: ReportReasonGroup[] = [
         code: 'MOD_CSE_001',
         label: 'Child safety',
         description: 'Sexual exploitation or abuse of a minor.',
+      },
+      {
+        code: APPARENT_MINOR_REASON_CODE,
+        label: 'User seems under 18',
+        description: 'Licio is for adults only, and this person may not be one.',
       },
       {
         code: 'MOD_PRIVACY_001',

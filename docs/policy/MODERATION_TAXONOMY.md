@@ -10,10 +10,10 @@
 |---|---|
 | **Document ID** | `MODERATION_TAXONOMY` |
 | **Produced by** | WS-A.1.2a (categories), WS-A.1.2b (layers), WS-A.1.2c (appeals), WS-A.1.2d (crypto abuse) |
-| **Version** | 1.1.0 |
+| **Version** | 1.2.0 |
 | **Owner** | Licio Maintainers — Doctrine & Policy Working Group |
-| **Effective date** | 2026-06-19 |
-| **Status** | Ratified by maintainer (hatter6822) — 2026-06-08 (M0 doctrine gate); amended 2026-06-19 (AI-governed-rooms redesign) |
+| **Effective date** | 2026-12-28 |
+| **Status** | Ratified by maintainer (hatter6822) — 2026-06-08 (M0 doctrine gate); amended 2026-06-19 (AI-governed-rooms redesign) and 2026-12-28 (users who seem to be under 18) |
 | **SPEC references** | §16.3, §16.4, §16.6, §17.10, §18.1–§18.5, §24.6, §25.6, §29.3 |
 | **Primary consumers** | WS-J (T&S), WS-G.4 (UGC safety), WS-P (transparency), WS-N (compliance) |
 
@@ -50,7 +50,7 @@ severity drawn from this table and inherits that severity's SLA.
 | 5 | `MOD_CSE` | Sexual exploitation and child safety | CSAM, grooming, sextortion, non-consensual intimate imagery | critical | Reviewer confirmation under strict handling; no copies retained beyond legal need | **Immediate** external escalation (child-safety + law enforcement) | Child sexual abuse material; grooming messages; sextortion |
 | 6 | `MOD_GRAPHIC` | Graphic or shocking content | Gratuitous violence, gore, self-harm instruction or promotion | moderate – severe | The content and context (gratuitous vs. newsworthy); self-harm intent | Self-harm instruction/promotion → professional moderation + safety resources | Gratuitous gore; pro-self-harm content; self-harm method instructions |
 | 7 | `MOD_MISINFO` | Medical, civic, and crisis misinformation | Provably false claims about health, voting, emergencies causing imminent harm | moderate – severe | The false claim, the authoritative counter-source, and an imminent-harm assessment | Imminent-harm criteria met → professional moderation; crisis protocol | "Bleach cures X"; false polling-place closures during an election; fake evacuation orders |
-| 8 | `MOD_IMPERS` | Impersonation and deceptive identity | Pretending to be another person, organization, or official entity | moderate – severe | Comparison to the impersonated person/organization/official entity | Official-entity or high-risk impersonation → professional moderation | Fake "official" account; cloned journalist profile; spoofed support handle |
+| 8 | `MOD_IMPERS` | Impersonation and deceptive identity | Pretending to be another person, organization, or official entity, or declaring to be 18 or older when that seems untrue | moderate – severe | Comparison to the impersonated person/organization/official entity; for `MOD_IMPERS_004`, what the person has said or posted that indicates their age | Official-entity or high-risk impersonation → professional moderation; apparent minor → professional moderation | Fake "official" account; cloned journalist profile; spoofed support handle; a user who mentions being 15 |
 | 9 | `MOD_SPAM` | Spam and platform manipulation | Automated posting, fake engagement, coordinated inauthentic behavior | minor – severe | Volume/velocity/similarity signals; coordination evidence | Coordinated inauthentic behavior → integrity review (MFCI) | Bot-posted link floods; purchased fake activity; sock-puppet rings |
 | 10 | `MOD_PRIVACY` | Privacy violations and doxxing | Publishing private information without consent | moderate – critical | The published private information and absence of consent | Sensitive data (medical, minor, security) → severe/critical, professional moderation | Posting someone's home address; leaking medical records; non-consensual contact details |
 | 11 | `MOD_SYNTH` | Synthetic-media disclosure | AI-generated/manipulated media presented without disclosure | minor – severe | The media, the absence of disclosure, and deceptive/harmful intent | Non-consensual synthetic intimate imagery → severe, professional moderation | Undisclosed deepfake; manipulated video presented as real; synthetic "quote" |
@@ -67,11 +67,23 @@ severity drawn from this table and inherits that severity's SLA.
 | `MOD_CSE` | `MOD_CSE_001` CSAM — critical · `MOD_CSE_002` grooming — critical · `MOD_CSE_003` sextortion / non-consensual intimate imagery of a minor — critical |
 | `MOD_GRAPHIC` | `MOD_GRAPHIC_001` gratuitous gore/violence — moderate · `MOD_GRAPHIC_002` self-harm promotion — severe · `MOD_GRAPHIC_003` self-harm instruction — severe |
 | `MOD_MISINFO` | `MOD_MISINFO_001` health misinformation with imminent harm — severe · `MOD_MISINFO_002` voting/civic-process misinformation — severe · `MOD_MISINFO_003` crisis/emergency misinformation — moderate |
-| `MOD_IMPERS` | `MOD_IMPERS_001` individual impersonation — moderate · `MOD_IMPERS_002` organization/official-entity impersonation — severe · `MOD_IMPERS_003` deceptive identity / fake affiliation — moderate |
+| `MOD_IMPERS` | `MOD_IMPERS_001` individual impersonation — moderate · `MOD_IMPERS_002` organization/official-entity impersonation — severe · `MOD_IMPERS_003` deceptive identity / fake affiliation — moderate · `MOD_IMPERS_004` user who seems to be under 18 — severe |
 | `MOD_SPAM` | `MOD_SPAM_001` automated posting — minor · `MOD_SPAM_002` fake engagement — moderate · `MOD_SPAM_003` coordinated inauthentic behavior — severe |
 | `MOD_PRIVACY` | `MOD_PRIVACY_001` doxxing (contact/address) — moderate · `MOD_PRIVACY_002` publication of private information without consent — severe · `MOD_PRIVACY_003` exposure of sensitive data (medical/minor/security) — critical |
 | `MOD_SYNTH` | `MOD_SYNTH_001` undisclosed synthetic/AI media — minor · `MOD_SYNTH_002` deceptive deepfake — moderate · `MOD_SYNTH_003` non-consensual synthetic intimate imagery — severe |
 | `MOD_IP` | `MOD_IP_001` copyright infringement claim — minor · `MOD_IP_002` trademark infringement claim — minor · `MOD_IP_003` repeat/willful infringement — moderate |
+
+**A user who seems to be under 18 (`MOD_IMPERS_004`).** Licio is for adults only, by
+self-declaration (SPEC §19.4). This code is for a person whose declaration seems untrue.
+
+- A report changes nothing by itself. A `ROLE_SAFETY` reviewer decides.
+- The reviewer acts on what the person has said or posted about their age. A childish
+  tone, an opinion, or the number of reports is not enough.
+- The reviewer never asks for a date of birth, a document, or a photograph.
+- The action is `suspend`, which can be reverted, and not `ban`, which cannot. The person
+  can appeal, because an adult can be reported by mistake or out of malice.
+- Sexual content involving a minor, or an adult grooming one, is `MOD_CSE_*` and takes
+  the emergency path. This code never stands in for it.
 
 ---
 
@@ -210,7 +222,7 @@ Representative reason codes (one per mode shown; namespaces extend as needed):
 ```json
 {
   "document": "MODERATION_TAXONOMY",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "severities": [
     { "severity": "minor", "sla_target": "72h" },
     { "severity": "moderate", "sla_target": "24h" },
@@ -256,6 +268,7 @@ Representative reason codes (one per mode shown; namespaces extend as needed):
     { "category_id": "MOD_IMPERS", "reason_code": "MOD_IMPERS_001", "severity_default": "moderate", "appealable": true, "sla_target": "24h" },
     { "category_id": "MOD_IMPERS", "reason_code": "MOD_IMPERS_002", "severity_default": "severe", "appealable": true, "sla_target": "4h" },
     { "category_id": "MOD_IMPERS", "reason_code": "MOD_IMPERS_003", "severity_default": "moderate", "appealable": true, "sla_target": "24h" },
+    { "category_id": "MOD_IMPERS", "reason_code": "MOD_IMPERS_004", "severity_default": "severe", "appealable": true, "sla_target": "4h" },
     { "category_id": "MOD_SPAM", "reason_code": "MOD_SPAM_001", "severity_default": "minor", "appealable": true, "sla_target": "72h" },
     { "category_id": "MOD_SPAM", "reason_code": "MOD_SPAM_002", "severity_default": "moderate", "appealable": true, "sla_target": "24h" },
     { "category_id": "MOD_SPAM", "reason_code": "MOD_SPAM_003", "severity_default": "severe", "appealable": true, "sla_target": "4h" },
@@ -332,3 +345,4 @@ Representative reason codes (one per mode shown; namespaces extend as needed):
 |---|---|---|---|---|
 | 1.0.0 | 2026-06-08 | Doctrine & Policy WG | Initial ratified taxonomy: 12 policy categories with description/examples/severity/SLA/evidence/escalation/reason codes (WS-A.1.2a), 6 moderation layers and SPEC §29.3-aligned escalation path (WS-A.1.2b), 10-row appeal-eligibility matrix (WS-A.1.2c), 15 crypto abuse modes with the DAO-reveal privacy override (WS-A.1.2d). Machine-readable enumeration with 51 reason codes plus layers; categories, layers, and crypto modes cross-validated against SPEC §18.1/§18.2/§18.5. | Reviewed and ratified by hatter6822 (maintainer), 2026-06-08 |
 | 1.1.0 | 2026-06-19 | Doctrine & Policy WG | AI-governed-rooms redesign (SPEC §16.6, §24.6): documented **in-room AI moderation** as a per-room, member-ratified, law-pack-bounded delegation that operates *within* the existing 6 layers and *beneath* the platform legal floor — logged, explainable, and appealable to `ROLE_APPEALS`, overridable by `ROLE_SAFETY`/`ROLE_INTEGRITY`, and barred from the floor-reserved categories. The 12 categories, 6 layers, 15 crypto modes, and 51 reason codes are unchanged (gate set-equality with SPEC §18.2 preserved); the platform "never auto-remove policy-risk" rule (invariant 5) is unchanged for the floor. | Pending maintainer ratification (redesign Stage 0) |
+| 1.2.0 | 2026-12-28 | Doctrine & Policy WG | Added `MOD_IMPERS_004`, a user who seems to be under 18 (severe, 4 hours, appealable), with the rules for reviewing one. Licio became adults-only on 2026-12-26 and readers had no way to report it. There are now 52 reason codes; the 12 categories, 6 layers and 15 crypto modes are unchanged. | Adding the reason was approved by hatter6822 (maintainer), 2026-12-28; the severity and review rules await ratification |

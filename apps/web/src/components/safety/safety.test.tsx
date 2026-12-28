@@ -94,6 +94,34 @@ describe('ReportSheet (two-tap)', () => {
     });
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('reports a user who seems under 18 separately from child sexual exploitation', async () => {
+    vi.mocked(api.submitReport).mockResolvedValue({
+      report_id: '00000000-0000-4000-8000-000000000002',
+      status: 'new',
+      severity: 'severe',
+      routed_to: 'standard',
+      created_at: new Date().toISOString(),
+      idempotent: false,
+    });
+    render(
+      <ReportSheet
+        open
+        onClose={vi.fn()}
+        targetType="content"
+        targetId="00000000-0000-4000-8000-0000000000aa"
+        contentKind="contribution"
+      />,
+      { wrapper: Providers },
+    );
+    expect(screen.getByRole('button', { name: /Child safety/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /User seems under 18/ }));
+    await waitFor(() =>
+      expect(vi.mocked(api.submitReport)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ target_type: 'content', reason_code: 'MOD_IMPERS_004' }),
+      ),
+    );
+  });
 });
 
 describe('ReportButton', () => {

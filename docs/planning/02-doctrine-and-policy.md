@@ -252,7 +252,7 @@ Author the policy-category section of `docs/policy/MODERATION_TAXONOMY.md` defin
 | 5 | MOD_CSE | Sexual exploitation and child safety | CSAM, grooming, sextortion, non-consensual intimate imagery | Critical | `MOD_CSE_*` |
 | 6 | MOD_GRAPHIC | Graphic or shocking content | Gratuitous violence, gore, self-harm instruction or promotion | Moderate — Severe | `MOD_GRAPHIC_*` |
 | 7 | MOD_MISINFO | Medical, civic, and crisis misinformation | Provably false claims about health, voting, emergencies causing imminent harm | Moderate — Severe | `MOD_MISINFO_*` |
-| 8 | MOD_IMPERS | Impersonation and deceptive identity | Pretending to be another person, organization, or official entity | Moderate — Severe | `MOD_IMPERS_*` |
+| 8 | MOD_IMPERS | Impersonation and deceptive identity | Pretending to be another person, organization, or official entity, or declaring to be 18 or older when that seems untrue | Moderate — Severe | `MOD_IMPERS_*` |
 | 9 | MOD_SPAM | Spam and platform manipulation | Automated posting, fake engagement, coordinated inauthentic behavior | Minor — Severe | `MOD_SPAM_*` |
 | 10 | MOD_PRIVACY | Privacy violations and doxxing | Publishing private information without consent | Moderate — Critical | `MOD_PRIVACY_*` |
 | 11 | MOD_SYNTH | Synthetic-media disclosure | AI-generated/manipulated media presented without disclosure | Minor — Severe | `MOD_SYNTH_*` |
