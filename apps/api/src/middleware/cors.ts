@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { CSRF_REFUSED_HEADER, CSRF_TOKEN_HEADER } from '@licio/shared';
 import type { MiddlewareHandler } from 'hono';
 
 /**
@@ -64,7 +65,10 @@ export function corsMiddleware(): MiddlewareHandler {
         // bootstrap read in the cross-origin deployment, before the route saw it.
         'Content-Type, Authorization, X-Request-ID, X-CSRF-Token, X-Licio-Bootstrap-Token',
       );
-      c.res.headers.set('Access-Control-Expose-Headers', 'X-Request-ID');
+      c.res.headers.set(
+        'Access-Control-Expose-Headers',
+        `X-Request-ID, ${CSRF_TOKEN_HEADER}, ${CSRF_REFUSED_HEADER}`,
+      );
       c.res.headers.set('Access-Control-Max-Age', '86400');
     }
 

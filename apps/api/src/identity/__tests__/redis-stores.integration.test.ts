@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import IORedis from 'ioredis';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { MAX_TOKENS_PER_SESSION, RedisTokenStore } from '../../middleware/csrf.js';
 import {
   RedisAuthRateLimitStore,
   RedisEphemeralStore,
@@ -35,6 +36,7 @@ describe.skipIf(!REDIS_URL)('Redis identity adapters', () => {
   const EPH_PREFIX = `test-eph-${run}:`;
   const SESSION_PREFIX = `test-session-${run}:`;
   const AUTH_LIMIT_PREFIX = `test-authrl-${run}:`;
+  const CSRF_PREFIX = `test-csrf-${run}:`;
 
   /** Delete only what this file wrote — never a database-wide flush. */
   async function clearOwnKeys(): Promise<void> {
@@ -43,6 +45,7 @@ describe.skipIf(!REDIS_URL)('Redis identity adapters', () => {
       ...(await redis.keys(`${EPH_PREFIX}*`)),
       ...(await redis.keys(`${SESSION_PREFIX}*`)),
       ...(await redis.keys(`${AUTH_LIMIT_PREFIX}*`)),
+      ...(await redis.keys(`${CSRF_PREFIX}*`)),
     ];
     if (keys.length > 0) await redis.del(...keys);
   }
@@ -64,6 +67,46 @@ describe.skipIf(!REDIS_URL)('Redis identity adapters', () => {
     await store.set('ttl', 'x', 30);
     await new Promise((r) => setTimeout(r, 60));
     expect(await store.get('ttl')).toBeNull(); // expired
+  });
+
+  it('RedisTokenStore: several tokens per session, each good once', async () => {
+    const live = redis as IORedis;
+    const store = new RedisTokenStore(live, CSRF_PREFIX);
+    const later = Date.now() + 60_000;
+    await store.issue('session-1', 'tab-a', later);
+    await store.issue('session-1', 'tab-b', later + 1);
+    expect(await store.consume('session-2', 'tab-a')).toBe(false); // another session's
+    const replays = await Promise.all(
+      Array.from({ length: 5 }, () => store.consume('session-1', 'tab-a')),
+    );
+    expect(replays.filter(Boolean)).toHaveLength(1);
+    expect(await store.consume('session-1', 'tab-b')).toBe(true);
+
+    // Neither the bearer session token nor a usable CSRF token is readable in Redis.
+    await store.issue('session-1', 'tab-c', later);
+    const [key = ''] = await live.keys(`${CSRF_PREFIX}*`);
+    expect(key.slice(CSRF_PREFIX.length)).toMatch(/^[0-9a-f]{64}$/);
+    expect(await live.zrange(key, 0, -1)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    expect(await live.pttl(key)).toBeGreaterThan(0);
+
+    await store.clear();
+    expect(await store.consume('session-1', 'tab-c')).toBe(false);
+  });
+
+  it('RedisTokenStore: refuses an expired token beside a good one, and drops the oldest past the limit', async () => {
+    const store = new RedisTokenStore(redis as IORedis, CSRF_PREFIX);
+    const now = Date.now();
+    await store.issue('expiry', 'short', now + 30);
+    await store.issue('expiry', 'long', now + 60_000);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(await store.consume('expiry', 'short')).toBe(false);
+    expect(await store.consume('expiry', 'long')).toBe(true);
+
+    for (let i = 0; i <= MAX_TOKENS_PER_SESSION; i += 1) {
+      await store.issue('many', `t${i}`, now + 60_000 + i);
+    }
+    expect(await store.consume('many', 't0')).toBe(false);
+    expect(await store.consume('many', 't1')).toBe(true);
   });
 
   it('RedisAuthRateLimitStore: counts failures in the window, and never reads a broken count as none', async () => {

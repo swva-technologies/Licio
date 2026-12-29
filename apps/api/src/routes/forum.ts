@@ -164,6 +164,38 @@ function parseByteRange(
   return { start, end };
 }
 
+/** How much of a media file is read at a time.  A player asks for the rest of a
+ *  video (`bytes=0-`) and then stops listening, so reading it all is mostly waste. */
+const MEDIA_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * A body of `first` and then the bytes from `next` up to `end`, each part read when
+ * the reader has taken the one before.  A reader who goes away stops the reading.
+ */
+function mediaBody(
+  first: Uint8Array,
+  next: number,
+  end: number,
+  read: (from: number, to: number) => Promise<Uint8Array | null>,
+): ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer> {
+  if (next >= end) return new Uint8Array(first);
+  let position = next;
+  return new ReadableStream<Uint8Array>(
+    {
+      start: (controller) => controller.enqueue(first),
+      async pull(controller) {
+        const part = await read(position, Math.min(end, position + MEDIA_CHUNK_BYTES));
+        // Purged meanwhile: cut the answer short instead of ending it as complete.
+        if (part === null || part.byteLength === 0) throw new Error('media bytes are gone');
+        controller.enqueue(part);
+        position += part.byteLength;
+        if (position >= end) controller.close();
+      },
+    },
+    { highWaterMark: 1 },
+  );
+}
+
 /** Soft session read: user id when a valid cookie is present, else null. */
 async function softUserId(
   cookieHeader: string | undefined,
@@ -1143,8 +1175,21 @@ export function createForumRoutes() {
             }
           }
 
-          const bytes = await forum.uploads.getBytes(uploadId);
-          if (!bytes) return c.json(notFound, 404);
+          const size = record.byteSize;
+          const range = parseByteRange(c.req.header('range'), size);
+          const { start, end } =
+            range === null || range === 'unsatisfiable' ? { start: 0, end: size - 1 } : range;
+          // The first part is read before anything is sent, so that missing bytes
+          // are still a 404.
+          const first =
+            range === 'unsatisfiable'
+              ? null
+              : await forum.uploads.getByteRange(
+                  uploadId,
+                  start,
+                  Math.min(end + 1, start + MEDIA_CHUNK_BYTES),
+                );
+          if (first === null && range !== 'unsatisfiable') return c.json(notFound, 404);
           c.header('Content-Type', record.contentType);
           // A signed room_only URL is per-response + short-lived, so it must not
           // be shared-cached; public/contribution media stays immutable.
@@ -1164,19 +1209,18 @@ export function createForumRoutes() {
           // Range requests (WS-Q.2.3e): native <video> seeks via `Range`, so the
           // gated path advertises and honors single-range byte serving.
           c.header('Accept-Ranges', 'bytes');
-          const slice = (from: number, to: number): ArrayBuffer =>
-            bytes.buffer.slice(bytes.byteOffset + from, bytes.byteOffset + to) as ArrayBuffer;
-          const range = parseByteRange(c.req.header('range'), bytes.byteLength);
-          if (range === 'unsatisfiable') {
-            c.header('Content-Range', `bytes */${bytes.byteLength}`);
+          if (first === null) {
+            c.header('Content-Range', `bytes */${size}`);
             return c.body(null, 416);
           }
-          if (range !== null) {
-            c.header('Content-Range', `bytes ${range.start}-${range.end}/${bytes.byteLength}`);
-            c.header('Content-Length', String(range.end - range.start + 1));
-            return c.body(slice(range.start, range.end + 1), 206);
-          }
-          return c.body(slice(0, bytes.byteLength));
+          if (range !== null) c.header('Content-Range', `bytes ${start}-${end}/${size}`);
+          c.header('Content-Length', String(end - start + 1));
+          return c.body(
+            mediaBody(first, start + first.byteLength, end + 1, (from, to) =>
+              forum.uploads.getByteRange(uploadId, from, to),
+            ),
+            range === null ? 200 : 206,
+          );
         },
       )
 

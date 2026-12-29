@@ -16,6 +16,9 @@ import {
   type ContributionCreateResponse,
   type ContributionWriteCreate,
   type CreateReportRequest,
+  CSRF_REFUSED_HEADER,
+  CSRF_TOKEN_HEADER,
+  CSRF_TOKEN_TTL_MS,
   challengeStandingResponseSchema,
   contributionCreateResponseSchema,
   type DebateArenaResponse,
@@ -68,9 +71,7 @@ import {
   storyInterpretationsResponseSchema,
   type ThreadDetail,
   threadDetailSchema,
-  type UploadPublic,
   type UserSettings,
-  uploadPublicSchema,
   userSettingsSchema,
   vapidPublicKeyResponseSchema,
 } from '@licio/shared';
@@ -170,13 +171,28 @@ export class DuplicateStoryError extends ApiClientError {
 }
 
 // --- Anti-CSRF token (single-use; §6.12.11) -------------------------------
-// The server issues ONE single-use nonce per session (a later GET overwrites the
-// prior). So mutations must be SERIALIZED — each fetches its own fresh token and
-// uses it immediately, one at a time — otherwise two concurrent mutations would
-// share/clobber a nonce and the loser would 403. (Caching across mutations would
-// reintroduce exactly that race.)
+// Every write uses up one token.  The answer to a write carries the next one, so
+// only the first write of a page load has to ask for a token beforehand.  A session
+// may hold several unused tokens at a time, so tabs do not use up each other's.
+//
+// Writes still go out one at a time, in the order they were made: a reply cannot
+// overtake the edit before it.
 const csrfTokenResponseSchema = z.object({ token: z.string().min(1) });
 let mutationQueue: Promise<unknown> = Promise.resolve();
+let keptToken: { readonly value: string; readonly until: number } | null = null;
+
+/** Keep the token for the next write, if there is one. */
+function keepToken(value: string | null): void {
+  // Given up a minute early: the server started counting before the answer left it.
+  if (value) keptToken = { value, until: Date.now() + CSRF_TOKEN_TTL_MS - 60_000 };
+}
+
+/** The kept token, which is then nobody else's. */
+function takeToken(): string | null {
+  const kept = keptToken;
+  keptToken = null;
+  return kept !== null && Date.now() < kept.until ? kept.value : null;
+}
 
 /** Fetch a fresh single-use CSRF token, or null on any failure (fails closed).
  *
@@ -204,6 +220,40 @@ async function fetchCsrfToken(): Promise<string | null> {
 /** Reset client request state (the mutation serialization chain). Test helper. */
 export function resetApiClientState(): void {
   mutationQueue = Promise.resolve();
+  keptToken = null;
+}
+
+/**
+ * Have a token ready before the first write.  A page being closed has time to send
+ * one request, not to fetch a token first and wait for it.
+ */
+export function prepareWrite(): Promise<unknown> {
+  // In the queue, so that a write made meanwhile uses this token.
+  mutationQueue = mutationQueue.then(async () => {
+    if (keptToken === null) keepToken(await fetchCsrfToken());
+  });
+  return mutationQueue;
+}
+
+/**
+ * Make one write with a token, and keep the token its answer brings.
+ *
+ * A kept token can have gone stale: the reader signed in again, or many tabs pushed
+ * it out.  The server then refuses the write before any handler sees it and says so,
+ * which makes sending it once more with a fresh token safe.
+ */
+export async function withToken<T>(
+  send: (token: string | null) => Promise<T>,
+  header: (answer: T, name: string) => string | null,
+): Promise<T> {
+  const kept = takeToken();
+  let answer = await send(kept ?? (await fetchCsrfToken()));
+  if (kept !== null && header(answer, CSRF_REFUSED_HEADER) !== null) {
+    const fresh = await fetchCsrfToken();
+    if (fresh !== null) answer = await send(fresh);
+  }
+  keepToken(header(answer, CSRF_TOKEN_HEADER));
+  return answer;
 }
 
 /** Send one request, attaching credentials (+ a CSRF token for mutations). */
@@ -214,7 +264,7 @@ async function sendRequest(
   token: string | null,
 ): Promise<Response> {
   const headers = new Headers(init?.headers);
-  if (token) headers.set('x-csrf-token', token);
+  if (token) headers.set(CSRF_TOKEN_HEADER, token);
 
   if (IS_DEV) console.debug(`[api] → ${method} ${String(input)}`);
   const response = await fetch(input, { ...init, headers, credentials: 'include' });
@@ -237,18 +287,20 @@ async function sendRequest(
 
 /**
  * The single fetch interceptor. GETs go straight through (parallel-safe).
- * State-changing requests are serialized through a promise chain, each acquiring
- * its own fresh single-use CSRF token immediately before sending.
+ * State-changing requests are serialized through a promise chain, each with its own
+ * single-use CSRF token.
  */
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const method = (init?.method ?? 'GET').toUpperCase();
   if (!STATE_CHANGING.has(method)) {
     return sendRequest(input, init, method, null);
   }
-  const run = mutationQueue.then(async () => {
-    const token = await fetchCsrfToken();
-    return sendRequest(input, init, method, token);
-  });
+  const run = mutationQueue.then(() =>
+    withToken(
+      (token) => sendRequest(input, init, method, token),
+      (response, name) => response.headers.get(name),
+    ),
+  );
   // Keep the chain alive regardless of this request's outcome.
   mutationQueue = run.then(
     () => undefined,
@@ -601,68 +653,6 @@ export function mediaSrc(path: string): string {
 export async function createStory(request: StoryCreateRequest): Promise<StoryCreateResponse> {
   const response = await client.v1.stories.$post({ json: request });
   return parseResponse(response, storyCreateResponseSchema);
-}
-
-/**
- * Upload media bytes (image/video/captions) through the scan-gated upload path.
- * EXIF/GPS is stripped server-side before storage; video containers are sniffed.
- * Uses `XMLHttpRequest` (not `fetch`) so real byte progress is reported via
- * `onProgress` (0–1); a fresh single-use CSRF token is attached and credentials
- * ride the cookie, matching the mutation contract.
- */
-export async function uploadMedia(
-  file: File,
-  altText?: string,
-  onProgress?: (fraction: number) => void,
-): Promise<UploadPublic> {
-  const form = new FormData();
-  form.set('file', file);
-  if (altText !== undefined && altText.length > 0) form.set('alt_text', altText);
-  // Serialize through the SAME single-use-CSRF mutation queue as apiFetch: the
-  // nonce is one-per-session and a later token fetch clobbers the prior, so an
-  // upload racing another mutation would 403 one of the two. The queue is held
-  // for the WHOLE upload (the server consumes the nonce only after it finishes
-  // reading the body), so a token minted meanwhile cannot overwrite this one.
-  const run = mutationQueue.then(async () => {
-    const token = await fetchCsrfToken();
-    return new Promise<{ status: number; body: unknown }>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE}/v1/uploads`);
-      xhr.withCredentials = true;
-      if (token) xhr.setRequestHeader('x-csrf-token', token);
-      if (onProgress) {
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) onProgress(e.loaded / e.total);
-        };
-      }
-      xhr.onload = () => {
-        let body: unknown;
-        try {
-          body = JSON.parse(xhr.responseText);
-        } catch {
-          body = null;
-        }
-        resolve({ status: xhr.status, body });
-      };
-      xhr.onerror = () => reject(new ApiClientError('network_error', 'Upload failed'));
-      xhr.send(form);
-    });
-  });
-  // Keep the chain alive regardless of this upload's outcome.
-  mutationQueue = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  const raw = await run;
-  if (raw.status < 200 || raw.status >= 300) {
-    const parsed = apiErrorSchema.safeParse(raw.body);
-    throw parsed.success
-      ? new ApiClientError(parsed.data.error.code, parsed.data.error.message, raw.status)
-      : new ApiClientError(`http_${raw.status}`, 'Upload failed', raw.status);
-  }
-  const parsed = uploadPublicSchema.safeParse(raw.body);
-  if (!parsed.success) throw new ApiClientError('invalid_response', 'Malformed upload response');
-  return parsed.data;
 }
 
 const visibilityChangeResponseSchema = z.object({

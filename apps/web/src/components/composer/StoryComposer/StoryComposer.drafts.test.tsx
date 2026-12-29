@@ -24,8 +24,9 @@ const createStory = vi.hoisted(() => vi.fn());
 const uploadMedia = vi.hoisted(() => vi.fn());
 vi.mock('../../../lib/api.js', async (importActual) => {
   const actual = await importActual<typeof import('../../../lib/api.js')>();
-  return { ...actual, fetchRooms, createStory, uploadMedia };
+  return { ...actual, fetchRooms, createStory };
 });
+vi.mock('../../../lib/media-upload.js', () => ({ uploadMedia }));
 
 // A PUBLIC room (in the list) so a restored room_only visibility is the AUTHOR's
 // choice, not the private-room forcing — the round-trip is then unambiguous.

@@ -22,7 +22,7 @@ function setup(options: { capMs?: number; flushIntervalMs?: number; tickMs?: num
   const upload = vi.fn().mockResolvedValue(undefined);
   const enqueue = vi.fn().mockResolvedValue(undefined);
   const purgeQueuedAttention = vi.fn().mockResolvedValue(undefined);
-  const uploader = new AggregateUploader({ upload, enqueue });
+  const uploader = new AggregateUploader({ upload, enqueue, dequeue: vi.fn() });
   const returnTracker = new ReturnTracker(); // no-op (in-memory) persistence
   const processor = new SignalProcessor({
     engagement,
@@ -322,14 +322,14 @@ describe('SignalProcessor capture-on-navigation', () => {
     expect(s.upload).not.toHaveBeenCalled();
   });
 
-  it('durably enqueues the current item on a durable (page-hide) flush', async () => {
+  it('sends and durably enqueues the current item on a durable (page-hide) flush', async () => {
     const s = setup();
     s.processor.setCollectionPolicy(ENABLED);
     s.processor.setActiveStory(STORY);
     s.accrue(45_000);
     await s.processor.flushDurable();
     expect(s.enqueue).toHaveBeenCalledTimes(1);
-    expect(s.upload).not.toHaveBeenCalled();
+    expect(s.upload).toHaveBeenCalledTimes(1);
   });
 });
 

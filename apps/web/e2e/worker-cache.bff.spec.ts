@@ -1,21 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What the service worker does with API answers (WS-C.2.1), in a real browser.
-// Playwright's own interception does not see a worker's requests, so a small proxy
-// stands between the browser and the app.  It counts open streams, can stop
-// answering for the feed, and serves two files that differ only in `no-store`.
-import {
-  createServer,
-  request as httpRequest,
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http';
-import type { AddressInfo } from 'node:net';
+// The proxy counts open streams, can stop answering for the feed, and serves two
+// files that differ only in `no-store`.
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Page } from '@playwright/test';
 import { expect, test } from './accessible-test.js';
-import { declaredAdult } from './declared-adult.js';
+import { type AppProxy, declareAdultAt, startAppProxy } from './app-proxy.js';
 
-const APP_PORT = 4173;
 const STORY = /Regional water board publishes the full testing dataset/;
 const KEPT = '/v1/uploads/kept';
 const NOT_KEPT = '/v1/uploads/not-kept';
@@ -24,46 +16,30 @@ const openStreams = new Set<ServerResponse>();
 let streamsOpened = 0;
 let feedStalled = false;
 
-function handle(req: IncomingMessage, res: ServerResponse): void {
-  const path = (req.url ?? '/').split('?')[0];
+function intercept(path: string, _req: IncomingMessage, res: ServerResponse): boolean {
   if (path === KEPT || path === NOT_KEPT) {
     res.writeHead(200, {
       'content-type': 'text/plain',
       'cache-control': path === KEPT ? 'private' : 'private, no-store',
     });
     res.end('media');
-    return;
+    return true;
   }
-  if (path === '/v1/feed' && feedStalled) return;
-  if (path?.endsWith('/stream')) {
+  if (path.endsWith('/stream')) {
     streamsOpened += 1;
     openStreams.add(res);
     res.on('close', () => openStreams.delete(res));
   }
-  const upstream = httpRequest(
-    { port: APP_PORT, host: 'localhost', path: req.url, method: req.method, headers: req.headers },
-    (answer) => {
-      res.writeHead(answer.statusCode ?? 502, answer.headers);
-      answer.pipe(res);
-    },
-  );
-  upstream.on('error', () => res.destroy());
-  res.on('close', () => upstream.destroy());
-  req.pipe(upstream);
+  return path === '/v1/feed' && feedStalled;
 }
 
-const proxy = createServer(handle);
-let origin = '';
+let proxy: AppProxy;
 
 test.beforeAll(async () => {
-  await new Promise<void>((done) => proxy.listen(0, 'localhost', done));
-  origin = `http://localhost:${(proxy.address() as AddressInfo).port}`;
+  proxy = await startAppProxy({ intercept });
 });
 
-test.afterAll(async () => {
-  proxy.closeAllConnections();
-  await new Promise((done) => proxy.close(done));
-});
+test.afterAll(() => proxy.close());
 
 test.beforeEach(({ browserName }) => {
   test.skip(
@@ -74,19 +50,14 @@ test.beforeEach(({ browserName }) => {
   streamsOpened = 0;
 });
 
-// The proxy's address is known only once it listens, so the reader's 18+
-// declaration is given to the page rather than to the project's settings.
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const card = (page: Page) => page.getByRole('heading', { name: STORY });
 
 /** Open the front page twice: the second load is the worker's. */
 async function openUnderWorker(page: Page): Promise<void> {
-  const stored = declaredAdult(origin).origins.flatMap((entry) => entry.localStorage);
-  await page.addInitScript((items) => {
-    for (const { name, value } of items) localStorage.setItem(name, value);
-  }, stored);
-  await page.goto(origin);
+  await declareAdultAt(page, proxy.origin);
+  await page.goto(proxy.origin);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);

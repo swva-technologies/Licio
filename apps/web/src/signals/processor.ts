@@ -301,7 +301,7 @@ export class SignalProcessor {
     return this.uploader.flush();
   }
 
-  /** Durable flush for page-hide: enqueue the batch so it survives a close. */
+  /** Flush for page-hide: send the batch, and queue it in case the page closes first. */
   async flushDurable(): Promise<void> {
     this.captureCurrent();
     await this.uploader.flushDurable();
@@ -311,8 +311,8 @@ export class SignalProcessor {
    * Wire DOM listeners, the dwell tick, the batched-upload interval, and the
    * page-hide durable flush. While the page is hidden the 1 Hz dwell tick is
    * paused (no active dwell accrues when not visible+focused anyway), and the
-   * final batch is durably enqueued so it survives the page closing. Returns
-   * teardown.
+   * final batch is sent and durably enqueued so it survives the page closing.
+   * Returns teardown.
    */
   start(): () => void {
     const teardownEngagement = this.engagement.start();

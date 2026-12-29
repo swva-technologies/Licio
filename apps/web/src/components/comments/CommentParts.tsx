@@ -14,8 +14,9 @@ import {
 import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ZodError } from 'zod';
-import { ApiClientError, uploadMedia } from '../../lib/api.js';
+import { ApiClientError } from '../../lib/api.js';
 import { cn } from '../../lib/cn.js';
+import { uploadMedia } from '../../lib/media-upload.js';
 import { useChallengeStandingQuery, useCreateCommentMutation } from '../../lib/queries.js';
 import {
   type DraftContributionRecord,

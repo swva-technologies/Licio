@@ -14,6 +14,7 @@ import {
   fetchRoomLenses,
   joinRoom,
   parseResponse,
+  prepareWrite,
   RoomVisibilityBlockedError,
   resetApiClientState,
   setRoomLens,
@@ -190,6 +191,90 @@ describe('request interceptor', () => {
     expect(postTokens).toHaveLength(2);
     // No shared/clobbered nonce across concurrent mutations (the race this fixes).
     expect(new Set(postTokens).size).toBe(2);
+  });
+
+  describe('the token each answer brings', () => {
+    const write = () =>
+      createContribution({
+        thread_id: '33333333-3333-4333-8333-333333333333',
+        type: 'comment',
+        body: 'x',
+        client_draft_id: 'd',
+      });
+    /** A server that hands out `issued-N`, and puts `next-N` on each accepted write. */
+    function server(refuse: (token: string | null) => boolean = () => false): string[] {
+      const log: string[] = [];
+      let count = 0;
+      mockFetch(async (url, init) => {
+        count += 1;
+        if (url.includes('/api/csrf-token')) {
+          log.push('GET token');
+          return jsonResponse({ token: `issued-${count}` });
+        }
+        const token = new Headers(init?.headers).get('x-csrf-token');
+        log.push(`POST ${token}`);
+        const response = refuse(token)
+          ? jsonResponse({ error: 'CSRF token invalid' }, 403)
+          : jsonResponse(VALID_CONTRIBUTION, 201);
+        if (refuse(token)) response.headers.set('x-csrf-refused', '1');
+        else response.headers.set('x-csrf-token', `next-${count}`);
+        return response;
+      });
+      return log;
+    }
+
+    it('is used for the next write, which then takes one round trip', async () => {
+      const log = server();
+      await Promise.all([write(), write(), write()]);
+      expect(log).toEqual(['GET token', 'POST issued-1', 'POST next-2', 'POST next-3']);
+    });
+
+    it('is fetched ahead by prepareWrite, once', async () => {
+      const log = server();
+      await prepareWrite();
+      await prepareWrite();
+      await write();
+      expect(log).toEqual(['GET token', 'POST issued-1']);
+    });
+
+    it('is replaced once when the server refuses it', async () => {
+      const log = server((token) => token === 'next-2');
+      await write();
+      await expect(write()).resolves.toBeDefined();
+      expect(log).toEqual([
+        'GET token',
+        'POST issued-1',
+        'POST next-2',
+        'GET token',
+        'POST issued-4',
+      ]);
+    });
+
+    it('does not repeat a write refused with a fresh token', async () => {
+      const log = server(() => true);
+      await expect(write()).rejects.toMatchObject({ status: 403 });
+      expect(log).toEqual(['GET token', 'POST issued-1']);
+    });
+
+    it('is not used once it is about to expire', async () => {
+      const log = server();
+      await write();
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 59.5 * 60_000);
+      await write();
+      expect(log).toEqual(['GET token', 'POST issued-1', 'GET token', 'POST issued-3']);
+    });
+
+    it('is not taken as permission to repeat a write that a handler refused', async () => {
+      const posts: string[] = [];
+      mockFetch(async (url) => {
+        if (url.includes('/api/csrf-token')) return jsonResponse({ token: 't' });
+        posts.push(url);
+        return jsonResponse({ error: { code: 'forbidden', message: 'no' } }, 403);
+      });
+      await prepareWrite();
+      await expect(write()).rejects.toMatchObject({ code: 'forbidden' });
+      expect(posts).toHaveLength(1);
+    });
   });
 
   it('does not fetch a CSRF token for GET requests', async () => {

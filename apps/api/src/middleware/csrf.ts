@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { createHash, randomBytes } from 'node:crypto';
-import { STATE_CHANGING_METHODS } from '@licio/shared';
-import type { MiddlewareHandler } from 'hono';
-import { z } from 'zod';
-import { constantTimeEqual } from '../identity/crypto.js';
+import {
+  CSRF_REFUSED_HEADER,
+  CSRF_TOKEN_HEADER,
+  CSRF_TOKEN_TTL_MS,
+  STATE_CHANGING_METHODS,
+} from '@licio/shared';
+import type { Context, MiddlewareHandler } from 'hono';
 import { getIdentityServices, type IdentityServices } from '../identity/services.js';
 import { readSessionToken, validateSession } from '../identity/sessions.js';
 import { createLogger } from '../lib/logger.js';
@@ -13,64 +16,66 @@ import { getAllowedOrigins } from './cors.js';
 const logger = createLogger(process.env['LOG_LEVEL'] ?? 'info');
 
 const TOKEN_BYTE_LENGTH = 32;
-const TOKEN_TTL_MS = 3_600_000;
 const CLEANUP_INTERVAL_MS = 300_000;
 
-interface StoredToken {
-  token: string;
-  expiresAt: number;
-}
+/**
+ * How many unused tokens one session may hold.  Each open tab keeps the next one it
+ * will use, so this is roughly a number of tabs.  Past it the oldest is dropped, and
+ * the tab that held it asks for another when its write is refused.
+ */
+export const MAX_TOKENS_PER_SESSION = 16;
 
+/**
+ * The unused tokens of each session.  A session holds SEVERAL, because two tabs share
+ * one: with a single slot, a token fetched by one tab overwrote the other's, whose
+ * write was then refused.
+ */
 export interface TokenStore {
-  get(sessionId: string): Promise<StoredToken | undefined>;
+  /** Remember `token` for this session until `expiresAt` (epoch ms). */
+  issue(sessionId: string, token: string, expiresAt: number): Promise<void>;
   /**
-   * Atomically read-and-remove the stored token (single-use consumption).  A
-   * get→compare→delete sequence is NOT atomic on a shared store, so concurrent
-   * replays of the same token could all observe it before any delete lands;
-   * `consume` collapses the read+delete into one atomic step (Redis `GETDEL`;
-   * a synchronous get+delete with no intervening await in memory).
+   * Whether `token` is an unexpired one of this session's, removing it.  Reading and
+   * removing are ONE step, so of any number of concurrent replays only one passes.
    */
-  consume(sessionId: string): Promise<StoredToken | undefined>;
-  set(sessionId: string, token: StoredToken): Promise<void>;
-  delete(sessionId: string): Promise<void>;
+  consume(sessionId: string, token: string): Promise<boolean>;
   clear(): Promise<void>;
 }
 
+/** What is stored for a token.  Looking a token up by its hash takes no time that
+ *  depends on how much of a guess was right, and a store dump holds none to use. */
+function digest(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
 class MemoryTokenStore implements TokenStore {
-  private readonly map = new Map<string, StoredToken>();
+  /** Session id → token hash → expiry, oldest first. */
+  private readonly map = new Map<string, Map<string, number>>();
   private cleanupTimer: ReturnType<typeof setInterval> | undefined;
 
-  constructor() {
-    this.cleanupTimer = setInterval(() => this.cleanup(), CLEANUP_INTERVAL_MS);
-    if (this.cleanupTimer.unref) {
-      this.cleanupTimer.unref();
+  async issue(sessionId: string, token: string, expiresAt: number): Promise<void> {
+    const tokens = this.map.get(sessionId) ?? new Map<string, number>();
+    this.map.set(sessionId, tokens);
+    tokens.set(digest(token), expiresAt);
+    for (const oldest of tokens.keys()) {
+      if (tokens.size <= MAX_TOKENS_PER_SESSION) break;
+      tokens.delete(oldest);
     }
-  }
-
-  async get(sessionId: string): Promise<StoredToken | undefined> {
-    return this.map.get(sessionId);
-  }
-
-  /** Atomic in the single-threaded event loop: no await sits between the read
-   *  and the delete, so two concurrent consumers can never both observe it. */
-  async consume(sessionId: string): Promise<StoredToken | undefined> {
-    const value = this.map.get(sessionId);
-    this.map.delete(sessionId);
-    return value;
-  }
-
-  async set(sessionId: string, token: StoredToken): Promise<void> {
-    this.map.set(sessionId, token);
-    // Re-arm the expiry sweep lazily: `clear()` may have disposed the timer, and
-    // a store that keeps accepting writes must keep sweeping expired entries.
+    // Armed by the first write, and again by the first one after `clear()`.
     if (!this.cleanupTimer) {
       this.cleanupTimer = setInterval(() => this.cleanup(), CLEANUP_INTERVAL_MS);
       this.cleanupTimer.unref?.();
     }
   }
 
-  async delete(sessionId: string): Promise<void> {
-    this.map.delete(sessionId);
+  /** Atomic in the single-threaded event loop: no await sits between the read
+   *  and the delete, so two concurrent consumers can never both observe it. */
+  async consume(sessionId: string, token: string): Promise<boolean> {
+    const tokens = this.map.get(sessionId);
+    const key = digest(token);
+    const expiresAt = tokens?.get(key);
+    tokens?.delete(key);
+    if (tokens?.size === 0) this.map.delete(sessionId);
+    return expiresAt !== undefined && Date.now() <= expiresAt;
   }
 
   async clear(): Promise<void> {
@@ -83,30 +88,30 @@ class MemoryTokenStore implements TokenStore {
 
   private cleanup(): void {
     const now = Date.now();
-    for (const [key, value] of this.map) {
-      if (now > value.expiresAt) {
-        this.map.delete(key);
+    for (const [sessionId, tokens] of this.map) {
+      for (const [key, expiresAt] of tokens) {
+        if (now > expiresAt) tokens.delete(key);
       }
+      if (tokens.size === 0) this.map.delete(sessionId);
     }
   }
 }
 
-/** Shape guard for the Redis round-trip: a corrupted value must read as "no
- *  token" (→ 403, fail closed), never as a crash or a forged acceptance. */
-const storedTokenSchema = z.object({ token: z.string(), expiresAt: z.number() });
-
 /**
- * The PRODUCTION token store: tokens live in Redis (TTL-bounded), so a token
- * minted on one instance verifies on every other and survives a process
- * restart.  Wired at boot (`setTokenStore`) alongside the other Redis-backed
- * identity stores — the in-memory default below is the dev/test posture only.
+ * The PRODUCTION token store: tokens live in Redis, so a token minted on one instance
+ * verifies on every other and survives a process restart.  Wired at boot
+ * (`setTokenStore`) alongside the other Redis-backed identity stores — the in-memory
+ * default is the dev/test posture only.
+ *
+ * Each session is one sorted set of token hashes scored by expiry.
  */
 export class RedisTokenStore implements TokenStore {
   private readonly redis: import('ioredis').default;
-  private readonly prefix = 'csrf:';
+  private readonly prefix: string;
 
-  constructor(redis: import('ioredis').default) {
+  constructor(redis: import('ioredis').default, prefix = 'csrf-tokens:') {
     this.redis = redis;
+    this.prefix = prefix;
   }
 
   /** The Redis key is a SHA-256 of the session id, never the raw value: the
@@ -114,42 +119,28 @@ export class RedisTokenStore implements TokenStore {
    *  keyspace scans, monitoring, and backups (the session store itself only
    *  ever persists token hashes).  High-entropy input ⇒ a plain hash suffices. */
   #key(sessionId: string): string {
-    return `${this.prefix}${createHash('sha256').update(sessionId).digest('hex')}`;
+    return `${this.prefix}${digest(sessionId)}`;
   }
 
-  /** Decode a Redis round-trip: a corrupted value reads as "no token" (fail
-   *  closed), never a crash or a forged acceptance. */
-  #decode(raw: string | null): StoredToken | undefined {
-    if (!raw) return undefined;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return undefined;
-    }
-    const result = storedTokenSchema.safeParse(parsed);
-    return result.success ? result.data : undefined;
+  async issue(sessionId: string, token: string, expiresAt: number): Promise<void> {
+    const key = this.#key(sessionId);
+    await this.#run(
+      this.redis
+        .multi()
+        .zadd(key, expiresAt, digest(token))
+        .zremrangebyrank(key, 0, -(MAX_TOKENS_PER_SESSION + 1))
+        .pexpireat(key, expiresAt),
+    );
   }
 
-  async get(sessionId: string): Promise<StoredToken | undefined> {
-    return this.#decode(await this.redis.get(this.#key(sessionId)));
-  }
-
-  /** `GETDEL` is a single atomic Redis command: read-and-remove in one round
-   *  trip, so concurrent replays of the same token can never all pass. */
-  async consume(sessionId: string): Promise<StoredToken | undefined> {
-    return this.#decode(await this.redis.getdel(this.#key(sessionId)));
-  }
-
-  async set(sessionId: string, token: StoredToken): Promise<void> {
-    const ttlSeconds = Math.ceil((token.expiresAt - Date.now()) / 1000);
-    if (ttlSeconds > 0) {
-      await this.redis.set(this.#key(sessionId), JSON.stringify(token), 'EX', ttlSeconds);
-    }
-  }
-
-  async delete(sessionId: string): Promise<void> {
-    await this.redis.del(this.#key(sessionId));
+  /** `ZREM` answers 1 to exactly one of any number of concurrent callers, and the
+   *  expired are swept in the same transaction, before it. */
+  async consume(sessionId: string, token: string): Promise<boolean> {
+    const key = this.#key(sessionId);
+    const replies = await this.#run(
+      this.redis.multi().zremrangebyscore(key, '-inf', `(${Date.now()}`).zrem(key, digest(token)),
+    );
+    return replies[1] === 1;
   }
 
   async clear(): Promise<void> {
@@ -157,6 +148,16 @@ export class RedisTokenStore implements TokenStore {
     if (keys.length > 0) {
       await this.redis.del(...keys);
     }
+  }
+
+  /** Run a transaction, throwing what any command in it failed with. */
+  async #run(transaction: import('ioredis').ChainableCommander): Promise<unknown[]> {
+    const replies = await transaction.exec();
+    if (replies === null) throw new Error('CSRF token transaction aborted');
+    return replies.map(([error, reply]) => {
+      if (error) throw error;
+      return reply;
+    });
   }
 }
 
@@ -173,8 +174,11 @@ export function setTokenStore(store: TokenStore): void {
   _tokenStore = store;
 }
 
-function generateToken(): string {
-  return randomBytes(TOKEN_BYTE_LENGTH).toString('hex');
+/** Mint a token for a session the caller has checked. */
+async function issueToken(sessionId: string): Promise<string> {
+  const token = randomBytes(TOKEN_BYTE_LENGTH).toString('hex');
+  await getTokenStore().issue(sessionId, token, Date.now() + CSRF_TOKEN_TTL_MS);
+  return token;
 }
 
 // Fully CSRF-exempt paths (no token, no Origin check). Two rationales:
@@ -289,16 +293,18 @@ export function csrfTokenRoute(
       return c.json({ error: 'No session' }, 401);
     }
 
-    const token = generateToken();
-    const store = getTokenStore();
-    await store.set(sessionId, {
-      token,
-      expiresAt: Date.now() + TOKEN_TTL_MS,
-    });
-
+    const token = await issueToken(sessionId);
     c.header('Cache-Control', 'no-store');
     return c.json({ token });
   };
+}
+
+/** Refuse a write over its token, before any handler has seen it.  The header says
+ *  that much, so the client may send the same write again with a fresh token. */
+function refuseToken(c: Context, reason: string, error: string): Response {
+  logger.warn({ auditAction: 'csrf_failure', reason, path: c.req.path });
+  c.header(CSRF_REFUSED_HEADER, '1');
+  return c.json({ error }, 403);
 }
 
 export function csrfMiddleware(): MiddlewareHandler {
@@ -333,38 +339,26 @@ export function csrfMiddleware(): MiddlewareHandler {
     }
 
     const sessionId = readSessionToken(c.req.header('cookie'));
-    if (!sessionId) {
-      logger.warn({ auditAction: 'csrf_failure', reason: 'no_session', path: c.req.path });
-      return c.json({ error: 'Forbidden' }, 403);
-    }
+    if (!sessionId) return refuseToken(c, 'no_session', 'Forbidden');
 
-    const clientToken = c.req.header('x-csrf-token');
-    if (!clientToken) {
-      logger.warn({ auditAction: 'csrf_failure', reason: 'missing_token', path: c.req.path });
-      return c.json({ error: 'CSRF token required' }, 403);
-    }
+    const clientToken = c.req.header(CSRF_TOKEN_HEADER);
+    if (!clientToken) return refuseToken(c, 'missing_token', 'CSRF token required');
 
-    const store = getTokenStore();
-    // Single-use: atomically read-and-remove so concurrent replays cannot all
-    // pass.  A mismatch also consumes the stored token — hardening, since a
-    // legitimate client always submits the freshly-minted correct value, and it
-    // denies any retry oracle.
-    const stored = await store.consume(sessionId);
-    if (!stored) {
-      logger.warn({ auditAction: 'csrf_failure', reason: 'no_stored_token', path: c.req.path });
-      return c.json({ error: 'CSRF token invalid' }, 403);
-    }
-
-    if (Date.now() > stored.expiresAt) {
-      logger.warn({ auditAction: 'csrf_failure', reason: 'expired_token', path: c.req.path });
-      return c.json({ error: 'CSRF token expired' }, 403);
-    }
-
-    if (!constantTimeEqual(clientToken, stored.token)) {
-      logger.warn({ auditAction: 'csrf_failure', reason: 'token_mismatch', path: c.req.path });
-      return c.json({ error: 'CSRF token invalid' }, 403);
+    if (!(await getTokenStore().consume(sessionId, clientToken))) {
+      return refuseToken(c, 'invalid_token', 'CSRF token invalid');
     }
 
     await next();
+
+    // The next write's token rides on this answer, so a run of writes costs one round
+    // trip each.  One token was used up for this one, so the session holds no more
+    // than before.  A 401 says the session is gone; anything else may carry one, and
+    // failing to mint it must not fail a write that is already done.
+    if (c.res.status === 401) return;
+    try {
+      c.header(CSRF_TOKEN_HEADER, await issueToken(sessionId));
+    } catch (error) {
+      logger.warn({ err: error }, 'no next CSRF token was issued');
+    }
   };
 }

@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { createDbClient, migrationsFolder } from '@licio/db';
 import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
+import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -688,6 +689,14 @@ describe.skipIf(!DB_URL)('WS-G forum Drizzle adapters (live Postgres)', () => {
     // store instance (a "restarted"/sibling replica — no shared process
     // memory) reads the same blob back.
     expect(await new DrizzleUploadStore(db, null).getBytes(uploadId)).toEqual(bytes);
+    expect(await uploads.getByteRange(uploadId, 2, 5)).toEqual(bytes.slice(2, 5));
+    expect(await uploads.getByteRange(randomUUID(), 0, 5)).toBeNull();
+    // Kept uncompressed, so that a slice does not unpack the whole (migration 0139).
+    const [column] = await db.execute<{ attstorage: string }>(
+      sql`select attstorage from pg_attribute
+          where attrelid = 'upload_blobs'::regclass and attname = 'bytes'`,
+    );
+    expect(column?.attstorage).toBe('e');
     await uploads.setScanState(uploadId, 'clear');
     expect((await uploads.getRecord(uploadId))?.scanState).toBe('clear');
     // The content-type allow-list CHECK rejects non-image/PDF types.
@@ -808,6 +817,7 @@ describe.skipIf(!DB_URL)('WS-G forum Drizzle adapters (live Postgres)', () => {
   it('the S3 byte path signs requests (SigV4) and round-trips through the fake bucket', async () => {
     const objects = new Map<string, Uint8Array>();
     const seenHeaders: Array<Record<string, string>> = [];
+    let honoursRange = true;
     const fakeS3: typeof fetch = async (input, init) => {
       const url = String(input);
       const headers = Object.fromEntries(
@@ -821,8 +831,14 @@ describe.skipIf(!DB_URL)('WS-G forum Drizzle adapters (live Postgres)', () => {
       }
       const stored = objects.get(url);
       if (!stored) return new Response(null, { status: 404 });
-      const copy = new Uint8Array(stored);
-      return new Response(copy.buffer as ArrayBuffer, { status: 200 });
+      const asked = /^bytes=(\d+)-(\d+)$/.exec(headers['range'] ?? '');
+      const copy =
+        asked && honoursRange
+          ? stored.slice(Number(asked[1]), Number(asked[2]) + 1)
+          : new Uint8Array(stored);
+      return new Response(copy.buffer as ArrayBuffer, {
+        status: asked && honoursRange ? 206 : 200,
+      });
     };
     const s3Store = new DrizzleUploadStore(
       db,
@@ -860,6 +876,11 @@ describe.skipIf(!DB_URL)('WS-G forum Drizzle adapters (live Postgres)', () => {
     // The record lives in Postgres; the bytes come back from the bucket.
     expect((await s3Store.getRecord(uploadId))?.byteSize).toBe(bytes.length);
     expect(await s3Store.getBytes(uploadId)).toEqual(bytes);
+    // A part is asked for as a part, and cut out here if the store sends it all.
+    expect(await s3Store.getByteRange(uploadId, 3, 6)).toEqual(bytes.slice(3, 6));
+    expect(seenHeaders.at(-1)?.['range']).toBe('bytes=3-5');
+    honoursRange = false;
+    expect(await s3Store.getByteRange(uploadId, 3, 6)).toEqual(bytes.slice(3, 6));
     // A bucket miss degrades to null (and a GET is also signed).
     objects.clear();
     expect(await s3Store.getBytes(uploadId)).toBeNull();

@@ -275,6 +275,60 @@ describe('WS-Q.2.3c/e — native video uploads + range serving', () => {
     expect(res.headers.get('content-range')).toBe(`bytes */${total}`);
   });
 
+  it('reads only the part asked for, and a long part piece by piece', async () => {
+    const MIB = 1024 * 1024;
+    const uploadId = randomUUID();
+    const bytes = new Uint8Array(3 * MIB + 5).map((_, i) => (i * 31) % 251);
+    const { uploads } = fixture.forum;
+    await uploads.put(
+      {
+        uploadId,
+        ownerUserId: null,
+        contentType: 'video/mp4',
+        byteSize: bytes.length,
+        altText: null,
+        storageRef: `uploads/${uploadId}`,
+        metadataStripped: true,
+        scanState: 'clear',
+      },
+      bytes,
+    );
+    const reads: [number, number][] = [];
+    const real = uploads.getByteRange.bind(uploads);
+    uploads.getByteRange = (id, start, end) => {
+      reads.push([start, end]);
+      return real(id, start, end);
+    };
+    uploads.getBytes = () => Promise.reject(new Error('the whole file was read'));
+    const get = (range?: string) =>
+      app().request(`http://local/v1/uploads/${uploadId}`, range ? { headers: { range } } : {});
+
+    const small = await get('bytes=2000000-2000009');
+    expect(new Uint8Array(await small.arrayBuffer())).toEqual(bytes.slice(2_000_000, 2_000_010));
+    expect(reads).toEqual([[2_000_000, 2_000_010]]);
+
+    const rest = await get('bytes=10-');
+    expect(rest.status).toBe(206);
+    expect(rest.headers.get('content-length')).toBe(String(bytes.length - 10));
+    expect(Buffer.from(await rest.arrayBuffer()).equals(bytes.slice(10))).toBe(true);
+    const whole = await get();
+    expect(whole.status).toBe(200);
+    expect(Buffer.from(await whole.arrayBuffer()).equals(bytes)).toBe(true);
+
+    // A player that takes the first part and goes away costs no further reads.
+    reads.length = 0;
+    const reader = (await get('bytes=0-')).body?.getReader();
+    await reader?.read();
+    await reader?.cancel();
+    expect(reads.length).toBeLessThanOrEqual(2);
+
+    // Bytes that vanish half-way break the answer off; it never looks complete.
+    uploads.getByteRange = async (id, start, end) => (start === 0 ? real(id, start, end) : null);
+    await expect((await get()).arrayBuffer()).rejects.toThrow();
+    uploads.getByteRange = async () => null;
+    expect((await get()).status).toBe(404);
+  });
+
   it('rejects a spoofed video container (415)', async () => {
     const res = await app().request(
       uploadRequest({ bytes: jpegBytes(), type: 'video/mp4', name: 'fake.mp4' }, {}),

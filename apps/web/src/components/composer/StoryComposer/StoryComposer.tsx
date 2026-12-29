@@ -22,10 +22,11 @@ import {
 } from '@licio/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useT } from '../../../i18n/index.js';
-import { ApiClientError, createStory, uploadMedia } from '../../../lib/api.js';
+import { ApiClientError, createStory } from '../../../lib/api.js';
 import { mintObjectUrl, sanitizeBlobUrl } from '../../../lib/blob-url.js';
 import { fileInputClasses } from '../../../lib/controls.js';
 import { fieldErrorsFrom } from '../../../lib/form-errors.js';
+import { uploadMedia } from '../../../lib/media-upload.js';
 import { useRoomsQuery } from '../../../lib/queries.js';
 import {
   type DraftStoryRecord,

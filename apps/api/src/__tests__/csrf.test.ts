@@ -6,7 +6,7 @@ import { getIdentityServices } from '../identity/services.js';
 import { createSession } from '../identity/sessions.js';
 import {
   getTokenStore,
-  RedisTokenStore,
+  MAX_TOKENS_PER_SESSION,
   setTokenStore,
   type TokenStore,
 } from '../middleware/csrf.js';
@@ -104,8 +104,8 @@ describe('CSRF protection', () => {
     expect(res.status).toBe(401);
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe('No session');
-    // No store entry was created for the forged id (the unbounded-growth fix).
-    expect(await getTokenStore().get('forged-never-issued')).toBeUndefined();
+    // Nor does it answer with one that would then sit in the store.
+    expect(res.headers.get('x-csrf-token')).toBeNull();
   });
 
   it('rejects a token from a different session', async () => {
@@ -214,10 +214,7 @@ describe('CSRF protection', () => {
 
   it('rejects an expired CSRF token', async () => {
     const store = getTokenStore();
-    await store.set('session-expired', {
-      token: 'b'.repeat(64),
-      expiresAt: Date.now() - 1000,
-    });
+    await store.issue('session-expired', 'b'.repeat(64), Date.now() - 1000);
 
     const app = createApp();
     const res = await app.request('/api/csrf-token', {
@@ -231,15 +228,12 @@ describe('CSRF protection', () => {
     });
     expect(res.status).toBe(403);
     const body = (await res.json()) as { error: string };
-    expect(body.error).toBe('CSRF token expired');
+    expect(body.error).toBe('CSRF token invalid');
   });
 
-  it('rejects a token with different length via constant-time compare', async () => {
+  it('rejects a token of a different length', async () => {
     const store = getTokenStore();
-    await store.set('session-len', {
-      token: 'c'.repeat(64),
-      expiresAt: Date.now() + 60_000,
-    });
+    await store.issue('session-len', 'c'.repeat(64), Date.now() + 60_000);
 
     const app = createApp();
     const res = await app.request('/api/csrf-token', {
@@ -256,16 +250,9 @@ describe('CSRF protection', () => {
 
   it('rejects a multi-byte token (equal STRING length, differing BYTE length) with 403, not a 500', async () => {
     const store = getTokenStore();
-    await store.set('session-highbyte', {
-      token: 'c'.repeat(64),
-      expiresAt: Date.now() + 60_000,
-    });
+    await store.issue('session-highbyte', 'c'.repeat(64), Date.now() + 60_000);
 
     const app = createApp();
-    // 64 UTF-16 code units, but the latin-1 high byte encodes to 2 UTF-8 bytes,
-    // so the Buffer byte length differs. A naive string-length guard would pass
-    // the length check and hand timingSafeEqual mismatched buffers → RangeError
-    // → 500. constantTimeEqual guards on byte length first, so this is a clean 403.
     const res = await app.request('/api/csrf-token', {
       method: 'POST',
       headers: {
@@ -282,14 +269,10 @@ describe('CSRF protection', () => {
 
   it('supports setTokenStore to swap store implementation', async () => {
     const customStore: TokenStore = {
-      async get() {
-        return { token: 'x'.repeat(64), expiresAt: Date.now() + 60_000 };
-      },
+      async issue() {},
       async consume() {
-        return { token: 'x'.repeat(64), expiresAt: Date.now() + 60_000 };
+        return true;
       },
-      async set() {},
-      async delete() {},
       async clear() {},
     };
     setTokenStore(customStore);
@@ -334,106 +317,80 @@ describe('CSRF protection', () => {
   });
 });
 
-// The PRODUCTION token store (wired at boot alongside the other Redis-backed
-// identity stores) — a token minted on one instance must verify on every other.
-describe('RedisTokenStore', () => {
-  function fakeRedis() {
-    const map = new Map<string, string>();
-    return {
-      map,
-      async get(key: string): Promise<string | null> {
-        return map.get(key) ?? null;
-      },
-      async getdel(key: string): Promise<string | null> {
-        const value = map.get(key) ?? null;
-        map.delete(key);
-        return value;
-      },
-      async set(key: string, value: string, _ex: 'EX', _ttl: number): Promise<'OK'> {
-        map.set(key, value);
-        return 'OK';
-      },
-      async del(...keys: string[]): Promise<number> {
-        let removed = 0;
-        for (const key of keys) if (map.delete(key)) removed += 1;
-        return removed;
-      },
-      async keys(pattern: string): Promise<string[]> {
-        const prefix = pattern.replace(/\*$/, '');
-        return [...map.keys()].filter((key) => key.startsWith(prefix));
-      },
-    };
+describe('CSRF tokens across writes and tabs', () => {
+  const PATH = '/api/csrf-token';
+
+  afterEach(async () => {
+    await getTokenStore().clear();
+  });
+
+  async function fetchToken(app: ReturnType<typeof createApp>, cookie: string): Promise<string> {
+    const res = await app.request(PATH, { headers: { Cookie: cookie } });
+    return ((await res.json()) as { token: string }).token;
   }
-  const asClient = (r: ReturnType<typeof fakeRedis>) => r as unknown as import('ioredis').default;
+  function write(app: ReturnType<typeof createApp>, cookie: string, token: string) {
+    return app.request(PATH, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'X-CSRF-Token': token },
+    });
+  }
 
-  it('round-trips a token under a HASHED csrf: key (never the raw session id)', async () => {
-    const redis = fakeRedis();
-    const store = new RedisTokenStore(asClient(redis));
-    await store.set('sess-1', { token: 'a'.repeat(64), expiresAt: Date.now() + 60_000 });
-    const keys = [...redis.map.keys()];
-    expect(keys).toHaveLength(1);
-    // The cookie value is a bearer session token — the keyspace must expose a
-    // SHA-256 of it, never the raw value.
-    expect(keys[0]).toMatch(/^csrf:[0-9a-f]{64}$/);
-    expect(keys[0]).not.toContain('sess-1');
-    expect((await store.get('sess-1'))?.token).toBe('a'.repeat(64));
-    await store.delete('sess-1');
-    expect(await store.get('sess-1')).toBeUndefined();
+  it('answers each write with the token for the next one', async () => {
+    const app = createApp();
+    const cookie = await sessionCookie();
+    let token = await fetchToken(app, cookie);
+    const seen = new Set([token]);
+    for (let i = 0; i < 3; i += 1) {
+      const res = await write(app, cookie, token);
+      expect(res.status).not.toBe(403);
+      token = res.headers.get('x-csrf-token') ?? '';
+      expect(token).toMatch(/^[0-9a-f]{64}$/);
+      seen.add(token);
+    }
+    expect(seen.size).toBe(4);
   });
 
-  it('never writes an already-expired token', async () => {
-    const redis = fakeRedis();
-    const store = new RedisTokenStore(asClient(redis));
-    await store.set('sess-2', { token: 'b'.repeat(64), expiresAt: Date.now() - 1 });
-    expect(redis.map.size).toBe(0);
+  it('accepts the tokens of two tabs, in either order', async () => {
+    const app = createApp();
+    const cookie = await sessionCookie();
+    const first = await fetchToken(app, cookie);
+    const second = await fetchToken(app, cookie);
+    expect((await write(app, cookie, second)).status).not.toBe(403);
+    expect((await write(app, cookie, first)).status).not.toBe(403);
   });
 
-  it('treats a corrupted stored value as "no token" (fail closed), never a crash', async () => {
-    const redis = fakeRedis();
-    const store = new RedisTokenStore(asClient(redis));
-    // Seed corruption under the REAL (hashed) key by writing then clobbering.
-    await store.set('sess-3', { token: 'c'.repeat(64), expiresAt: Date.now() + 60_000 });
-    const key = [...redis.map.keys()][0] as string;
-    redis.map.set(key, 'not-json');
-    expect(await store.get('sess-3')).toBeUndefined();
-    redis.map.set(key, JSON.stringify({ token: 42, expiresAt: 'soon' }));
-    expect(await store.get('sess-3')).toBeUndefined();
+  it('says when the token was the reason, and gives no other in return', async () => {
+    const app = createApp();
+    const cookie = await sessionCookie();
+    const res = await write(app, cookie, 'a'.repeat(64));
+    expect(res.status).toBe(403);
+    expect(res.headers.get('x-csrf-refused')).toBe('1');
+    expect(res.headers.get('x-csrf-token')).toBeNull();
   });
 
-  // `consume` is the single-use step of the double-submit gate, and it is the
-  // PRODUCTION one: the middleware's own single-use test runs against
-  // `MemoryTokenStore`, which boot replaces with this class.  Both halves of the
-  // GETDEL contract are pinned here — that it removes, and that it removes
-  // ATOMICALLY — because a token that survives its own consumption is replayable
-  // for the full hour of its TTL.
-  it('consume() reads AND removes in one step (single-use)', async () => {
-    const redis = fakeRedis();
-    const store = new RedisTokenStore(asClient(redis));
-    await store.set('sess-c', { token: 'd'.repeat(64), expiresAt: Date.now() + 60_000 });
-    expect((await store.consume('sess-c'))?.token).toBe('d'.repeat(64));
-    expect(redis.map.size).toBe(0); // the read REMOVED it
-    expect(await store.consume('sess-c')).toBeUndefined(); // and it stays gone
+  it('keeps a bounded number of unused tokens, and drops the oldest', async () => {
+    const app = createApp();
+    const cookie = await sessionCookie();
+    const tokens: string[] = [];
+    for (let i = 0; i <= MAX_TOKENS_PER_SESSION; i += 1) tokens.push(await fetchToken(app, cookie));
+    expect((await write(app, cookie, tokens[0] ?? '')).status).toBe(403);
+    expect((await write(app, cookie, tokens[1] ?? '')).status).not.toBe(403);
   });
 
-  it('two concurrent consumes yield the token to exactly one caller', async () => {
-    const redis = fakeRedis();
-    const store = new RedisTokenStore(asClient(redis));
-    await store.set('sess-race', { token: 'e'.repeat(64), expiresAt: Date.now() + 60_000 });
-    // A read-then-delete pair would yield to BOTH: the `await` between them
-    // hands the microtask queue to the second caller, whose GET still sees the
-    // value. One Redis command cannot be interleaved that way.
-    const [a, b] = await Promise.all([store.consume('sess-race'), store.consume('sess-race')]);
-    expect([a, b].filter(Boolean)).toHaveLength(1);
-  });
-
-  it('clear() removes only csrf-prefixed keys', async () => {
-    const redis = fakeRedis();
-    const store = new RedisTokenStore(asClient(redis));
-    await store.set('sess-4', { token: 'c'.repeat(64), expiresAt: Date.now() + 60_000 });
-    redis.map.set('other:key', 'untouched');
-    await store.clear();
-    expect(redis.map.has('csrf:sess-4')).toBe(false);
-    expect(redis.map.get('other:key')).toBe('untouched');
+  it('does not fail a finished write when the next token cannot be stored', async () => {
+    const real = getTokenStore();
+    setTokenStore({
+      issue: () => Promise.reject(new Error('redis is away')),
+      consume: async () => true,
+      clear: async () => undefined,
+    });
+    try {
+      const res = await write(createApp(), await sessionCookie(), 'x');
+      expect(res.status).toBe(404); // the router's answer to a POST here
+      expect(res.headers.get('x-csrf-token')).toBeNull();
+    } finally {
+      setTokenStore(real);
+    }
   });
 });
 

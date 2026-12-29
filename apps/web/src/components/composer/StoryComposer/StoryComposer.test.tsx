@@ -19,8 +19,9 @@ const createStory = vi.hoisted(() => vi.fn());
 const uploadMedia = vi.hoisted(() => vi.fn());
 vi.mock('../../../lib/api.js', async (importActual) => {
   const actual = await importActual<typeof import('../../../lib/api.js')>();
-  return { ...actual, fetchRooms, createStory, uploadMedia };
+  return { ...actual, fetchRooms, createStory };
 });
+vi.mock('../../../lib/media-upload.js', () => ({ uploadMedia }));
 
 const PRIVATE_ROOM = '11111111-1111-4111-8111-111111111111';
 /** The catalog id behind the "Technology" topic chip (author proposal). */

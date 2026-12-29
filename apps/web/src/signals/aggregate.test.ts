@@ -70,14 +70,54 @@ describe('AggregateUploader', () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
-  it('flushDurable enqueues without touching the network (page-hide path)', async () => {
-    const upload = vi.fn();
-    const enqueue = vi.fn().mockResolvedValue(undefined);
-    const uploader = new AggregateUploader({ upload, enqueue });
-    uploader.add(buildAggregate(INPUT));
-    await uploader.flushDurable();
-    expect(upload).not.toHaveBeenCalled();
-    expect(enqueue).toHaveBeenCalledOnce();
+  describe('flushDurable (page-hide path)', () => {
+    afterEach(() => resetAttentionCooldown());
+
+    function leave(upload: () => Promise<unknown>) {
+      const calls: string[] = [];
+      const uploader = new AggregateUploader({
+        upload: () => {
+          calls.push('upload');
+          return upload();
+        },
+        enqueue: async () => {
+          calls.push('enqueue');
+          return 'op-1';
+        },
+        dequeue: async (id) => calls.push(`dequeue ${id}`),
+      });
+      uploader.add(buildAggregate(INPUT));
+      return { calls, uploader, left: uploader.flushDurable() };
+    }
+
+    it('sends at once, queues without waiting, and unqueues what was confirmed', async () => {
+      let confirm: (value: unknown) => void = () => undefined;
+      const { calls, uploader, left } = leave(
+        () =>
+          new Promise((resolve) => {
+            confirm = resolve;
+          }),
+      );
+      // Synchronously: a closing page may run nothing after its hide event.
+      expect(calls).toEqual(['upload', 'enqueue']);
+      expect(uploader.size).toBe(0);
+      confirm(undefined);
+      await left;
+      expect(calls).toEqual(['upload', 'enqueue', 'dequeue op-1']);
+    });
+
+    it('leaves the batch queued when sending it fails', async () => {
+      const { calls, left } = leave(() => Promise.reject(new Error('offline')));
+      await left;
+      expect(calls).toEqual(['upload', 'enqueue']);
+    });
+
+    it('only queues while the server has asked for a pause', async () => {
+      noteAttentionRateLimited(30);
+      const { calls, left } = leave(() => Promise.resolve());
+      await left;
+      expect(calls).toEqual(['enqueue']);
+    });
   });
 
   it('rejects a payload carrying a raw trace', () => {

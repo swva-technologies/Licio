@@ -1406,11 +1406,21 @@ export class DrizzleUploadStore implements UploadStore {
     );
   }
 
-  async #s3Request(method: string, url: URL, body?: Uint8Array): Promise<Response> {
+  async #s3Request(
+    method: string,
+    url: URL,
+    body?: Uint8Array,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<Response> {
     if (!this.#creds) throw new Error('S3 not configured');
     const payloadHash = sha256Hex(Buffer.from(body ?? new Uint8Array(0)));
     const headers = signRequest(
-      { method, url, headers: { 'x-amz-content-sha256': payloadHash }, payloadHash },
+      {
+        method,
+        url,
+        headers: { ...extraHeaders, 'x-amz-content-sha256': payloadHash },
+        payloadHash,
+      },
       this.#creds,
     );
     return this.#fetch(url, {
@@ -1512,19 +1522,46 @@ export class DrizzleUploadStore implements UploadStore {
   }
 
   async getBytes(uploadId: string): Promise<Uint8Array | null> {
-    const record = await this.getRecord(uploadId);
-    if (!record) return null;
+    return this.#read(uploadId, null);
+  }
+
+  async getByteRange(uploadId: string, start: number, end: number): Promise<Uint8Array | null> {
+    return this.#read(uploadId, { start, end });
+  }
+
+  async #read(
+    uploadId: string,
+    range: { start: number; end: number } | null,
+  ): Promise<Uint8Array | null> {
     if (this.#s3) {
-      const res = await this.#s3Request('GET', this.#objectUrl(record.storageRef));
+      const record = await this.getRecord(uploadId);
+      if (!record) return null;
+      const res = await this.#s3Request(
+        'GET',
+        this.#objectUrl(record.storageRef),
+        undefined,
+        range ? { range: `bytes=${range.start}-${range.end - 1}` } : {},
+      );
       // An S3 miss falls THROUGH to the durable Postgres blob row: uploads
       // persisted while the process ran without S3 config stay readable after
       // an operator enables S3 (their bytes live in upload_blobs, not the
       // bucket).  Only a genuine transport/auth failure throws.
       if (!res.ok && res.status !== 404) throw new Error(`S3 upload get failed: ${res.status}`);
-      if (res.ok) return new Uint8Array(await res.arrayBuffer());
+      if (res.ok) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        // A store that ignores `Range` answers 200 with the whole object.
+        return range && res.status !== 206 ? bytes.subarray(range.start, range.end) : bytes;
+      }
     }
+    const { bytes } = uploadBlobsTable;
     const rows = await this.#db
-      .select({ bytes: uploadBlobsTable.bytes })
+      .select({
+        // Postgres reads only the stored chunks that a slice touches, because the
+        // column is kept uncompressed (migration 0139).  SQL counts from 1.
+        bytes: range
+          ? sql<Buffer>`substring(${bytes} from ${range.start + 1}::int for ${range.end - range.start}::int)`
+          : bytes,
+      })
       .from(uploadBlobsTable)
       .where(eq(uploadBlobsTable.uploadId, uploadId))
       .limit(1);

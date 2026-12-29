@@ -3,10 +3,10 @@
 // Attention-aggregate builder + uploader (WS-C.4.4, SPEC §22.1/§19.2). The single
 // network egress point for attention data. It emits ONLY the bucketed §22.1
 // aggregate — never raw traces (asserted by assertNoRawEgress on every add).
-// Uploads are batched at intervals (not per-event). A failed upload, or a flush
-// while the page is being hidden, durably enqueues the batch to the IndexedDB
-// pending queue (WS-C.2.2a), so the final batch is never lost and flushes on the
-// next open via the sync processor.
+// Uploads are batched at intervals (not per-event). A failed upload durably enqueues
+// the batch to the IndexedDB pending queue (WS-C.2.2a). A flush while the page is
+// being hidden does both at once: the batch is sent, and queued until the server has
+// confirmed it, so what a closing page fails to send goes out on the next open.
 import {
   type AttentionAggregate,
   activeDwellBucket,
@@ -91,25 +91,35 @@ export function buildAggregate(input: AggregateInput): AttentionAggregate {
 export interface UploaderOptions {
   /** Override the network upload (tests). */
   upload?: (aggregates: AttentionAggregate[]) => Promise<unknown>;
-  /** Override the durable enqueue (tests). */
-  enqueue?: (aggregates: AttentionAggregate[]) => Promise<unknown>;
+  /** Override the durable enqueue, which names what it stored (tests). */
+  enqueue?: (aggregates: AttentionAggregate[]) => Promise<string>;
+  /** Override dropping a confirmed batch from the durable queue (tests). */
+  dequeue?: (operationId: string) => Promise<unknown>;
   /** Wall clock for the rate-limit backoff window (epoch ms; tests). */
   now?: () => number;
 }
 
-async function defaultEnqueue(aggregates: AttentionAggregate[]): Promise<void> {
-  await queue.enqueue('attention-aggregate', { aggregates });
+function defaultEnqueue(aggregates: AttentionAggregate[]): Promise<string> {
+  return queue.enqueue('attention-aggregate', { aggregates });
+}
+
+/** The page may have come back and drained the queue by now; a removal is counted
+ *  as acknowledged, so it is not made twice. */
+async function defaultDequeue(operationId: string): Promise<void> {
+  if (await queue.get(operationId)) await queue.remove(operationId);
 }
 
 export class AggregateUploader {
   private readonly pending: AttentionAggregate[] = [];
-  private readonly upload: (aggregates: AttentionAggregate[]) => Promise<unknown>;
-  private readonly enqueue: (aggregates: AttentionAggregate[]) => Promise<unknown>;
+  private readonly upload: NonNullable<UploaderOptions['upload']>;
+  private readonly enqueue: NonNullable<UploaderOptions['enqueue']>;
+  private readonly dequeue: NonNullable<UploaderOptions['dequeue']>;
   private readonly now: () => number;
 
   constructor(options: UploaderOptions = {}) {
     this.upload = options.upload ?? uploadAttentionAggregates;
     this.enqueue = options.enqueue ?? defaultEnqueue;
+    this.dequeue = options.dequeue ?? defaultDequeue;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -144,14 +154,23 @@ export class AggregateUploader {
   }
 
   /**
-   * Durable flush for page-hide/unload: enqueue the batch to IndexedDB without
-   * waiting on the network, so the final batch survives the page closing and is
-   * sent on the next app open by the sync processor.
+   * Flush for page-hide/unload.  The request leaves first, because a closing page
+   * may run no code after this; the batch is queued without waiting for the answer,
+   * and leaves the queue once the server has confirmed it.  If the page dies in
+   * between, the next app open sends it again and the server drops the duplicate
+   * (`aggregate_id`).
    */
   async flushDurable(): Promise<void> {
     if (this.pending.length === 0) return;
     const batch = this.pending.splice(0, this.pending.length);
-    await this.enqueue(batch);
+    const sent = attentionUploadsCoolingDown(this.now())
+      ? Promise.resolve(false)
+      : this.upload(batch).then(
+          () => true,
+          () => false,
+        );
+    const operationId = await this.enqueue(batch);
+    if (await sent) await this.dequeue(operationId);
   }
 
   /**
