@@ -9,20 +9,13 @@
 // and the ledger has the place, so a sweep that stops half-way goes on where it
 // was.
 
-import {
-  drawTurn,
-  dutyDay,
-  dutyDayOf,
-  JURY_TURNS,
-  jurySize,
-  STANDING_TURNS,
-} from '@licio/governance';
+import { drawTurn, dutyDay, dutyDayOf, jurySize, STANDING_TURNS } from '@licio/governance';
 import type { JurorStatus } from '@licio/shared';
 import type { GatewayDeal, GatewayJuryPlace } from '../knomosis/gateway-schemas.js';
 import { KNOMOSIS_PIN, type PinnedDeployment } from '../knomosis/pin.js';
 import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import { gatewayDeployment } from '../knomosis/wiring.js';
-import { type DealDeps, isoAt, readHeld, sideOfUser } from './deals.js';
+import { type DealDeps, isoAt, readHeld, sideOfUser, votingEnds } from './deals.js';
 import { dutyObjection, type JuryDutyDeps, jurorService, syncDuty } from './jury-duty.js';
 import { ledgerAccountOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
@@ -126,18 +119,18 @@ export async function jurorStatus(
     const held = await readHeld(deps, await deps.proposals.getById(id));
     if (held === null || held === 'unavailable' || held.deal === null) continue;
     const { deal, jury, proposal } = held;
-    const round = deal.appeal ?? deal.jury;
+    const ends = votingEnds(held);
     const seat = jury?.seats.find(
       ({ juror, vote }) => vote === null && rows.some((one) => one.actorId === juror),
     );
-    if (jury === null || round === null || seat === undefined || deal.closing !== null) continue;
+    if (jury === null || ends === null || seat === undefined) continue;
     if ((await sideOfUser(deps, held.terms, userId)) !== null) continue;
     cases.push({
       proposal_id: proposal.proposalId,
       title: proposal.title,
       asset: held.asset,
       pay: `${jury.pay}`,
-      decide_before: isoAt(deps, deal.turn, round.start + JURY_TURNS),
+      decide_before: isoAt(deps, deal.turn, ends),
     });
   }
   return {

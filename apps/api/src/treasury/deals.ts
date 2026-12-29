@@ -157,6 +157,13 @@ function standingOf({ proposal, deal, jury }: Held): Standing {
   return at('voting', day < last ? day : last, deal.appeal !== null);
 }
 
+/** The turn in which the jurors who decide now can vote last, or null when nobody
+ *  can. */
+export function votingEnds(held: Held): bigint | null {
+  const { stage, ends } = standingOf(held);
+  return stage === 'voting' ? ends : null;
+}
+
 /** The side whose offer the first jury rejected, while that can be appealed. */
 const canAppeal = (deal: GatewayDeal): LedgerSide | null => {
   const winner = deal.appeal === null && deal.closing === null ? deal.jury?.decided?.winner : null;

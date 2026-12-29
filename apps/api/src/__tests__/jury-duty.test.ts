@@ -207,6 +207,29 @@ describe('the cases before joining', () => {
     expect(await dutyObjection(deps, ANNA)).toBeNull();
   });
 
+  it('need all three answers, also when a second request comes late', async () => {
+    await syncPracticeCases(deps);
+    const right = await rightly();
+    const askEntry = deps.duty.askEntry.bind(deps.duty);
+    let late = async () => {};
+    deps.duty.askEntry = async (...args) => {
+      late = async () => void (await askEntry(...args));
+      return true;
+    };
+    await startEntry(deps, ANNA);
+    deps.duty.askEntry = askEntry;
+    await startEntry(deps, ANNA);
+    const [one] = (await service(ANNA)).cases;
+    const caseId = one?.case_id ?? '';
+    const answer = () => answerPractice(deps, { userId: ANNA, caseId, choice: right(caseId) });
+    await answer();
+    now += 1000;
+    await late();
+    await answer();
+    expect((await service(ANNA)).cases).toHaveLength(2);
+    expect(await dutyObjection(deps, ANNA)).toMatchObject({ code: 'juror_untested' });
+  });
+
   it('take no answer to a case that was not asked', async () => {
     await syncPracticeCases(deps);
     const [one] = await deps.duty.listCases();
@@ -434,10 +457,16 @@ describe('points', () => {
       await sync();
     }
     now = Date.UTC(2027, 3, 5);
+    // She has another wallet now, and the row of the first one is still there.
+    const other = `${accountOf(ANNA)}9`;
+    const [row] = await deps.jurors.listByUser(DEPLOYMENT, ANNA);
+    await deps.jurors.withdraw(DEPLOYMENT, ANNA, iso());
+    if (row) await deps.jurors.request({ ...row, jurorId: randomUUID(), actorId: other });
+    expect(await deps.jurors.listByUser(DEPLOYMENT, ANNA)).toHaveLength(2);
     const { bonus, quarter } = await juryOversight(deps, DEPLOYMENT);
     expect(quarter.from).toBe('2027-01-01T00:00:00.000Z');
     expect(bonus.map((one) => one.user_id)).not.toContain(BEN);
-    expect(bonus.find((one) => one.user_id === ANNA)?.ledger_account).toBe(accountOf(ANNA));
+    expect(bonus.find((one) => one.user_id === ANNA)?.ledger_account).toBe(other);
   });
 });
 

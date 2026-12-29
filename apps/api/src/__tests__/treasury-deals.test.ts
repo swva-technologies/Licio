@@ -5,7 +5,7 @@
 
 import { DEAL_DAY_TURNS, LEDGER_TURN_SECONDS, STANDING_TURNS } from '@licio/governance';
 import { type DealStep, type DealView, ledgerTreasuryAccount } from '@licio/shared';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eraseTreasuryData, exportTreasuryData } from '../treasury/data-rights.js';
 import { dealsOf, dealView, saveDealFile, saveDealReply } from '../treasury/deals.js';
 import { buildAccountingExport } from '../treasury/export.js';
@@ -251,6 +251,23 @@ describe('a held grant', () => {
       expect(deal).toMatchObject({ ruling: null, ruling_hidden: true, reasons: [] });
     }
     expect(await view(null)).toMatchObject({ ruling_hidden: false, ruling: { winner: 'payee' } });
+    // Once the others have decided it, a juror who has not voted has one more day.
+    await sweep();
+    const waits = POOL[seen.findIndex((deal) => deal.steps.includes('deal_ballot'))] as Person;
+    const getDeal = room.gateway.getDeal.bind(room.gateway);
+    const decidedNow = vi.spyOn(room.gateway, 'getDeal').mockImplementation(async (...args) => {
+      const read = await getDeal(...args);
+      if (read.kind !== 'ok' || read.value.appeal === null) return read;
+      const { appeal, turn } = read.value;
+      const decided = { winner: 'payee' as const, turn };
+      return { ...read, value: { ...read.value, appeal: { ...appeal, decided } } };
+    });
+    const status = await jurorStatus(room.treasury, waits.userId);
+    const [listed] = status.ok ? status.status.cases : [];
+    const before = Date.parse(listed?.decide_before ?? '') - room.knomosis.now();
+    expect(before).toBeGreaterThan(DAY - 2 * TURN_MS);
+    expect(before).toBeLessThanOrEqual(DAY);
+    decidedNow.mockRestore();
     const second = await decide('payee', 'appeal');
     expect(second).toHaveLength(8);
     // The jurors who have not voted yet have one more day.

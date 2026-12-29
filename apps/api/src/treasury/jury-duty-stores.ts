@@ -84,9 +84,17 @@ export interface JuryDutyStore {
   /** Take away the text of the case made from a held grant. */
   withholdCase(proposalId: string): Promise<void>;
 
-  /** Ask somebody these cases, except those they were asked at that time already.  One
-   *  that was answered before the person joined is opened again by asking it again. */
-  ask(userId: string, caseIds: readonly string[], week: number | null, at: string): Promise<void>;
+  /** Ask somebody these cases on a duty day, except those they were asked on it. */
+  ask(userId: string, caseIds: readonly string[], week: number, at: string): Promise<void>;
+  /** Ask somebody the cases that come before joining, all of them or none.  One they
+   *  answered before is opened again.  `last` is when they were last asked any; false
+   *  when another request was first. */
+  askEntry(
+    userId: string,
+    caseIds: readonly string[],
+    last: string | null,
+    at: string,
+  ): Promise<boolean>;
   /** Take an answer; false when it was not asked, or is answered. */
   answer(
     key: Pick<PracticeAnswerRecord, 'userId' | 'caseId' | 'week'>,
@@ -184,15 +192,31 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
   async ask(
     userId: string,
     caseIds: readonly string[],
-    week: number | null,
+    week: number,
     askedAt: string,
   ): Promise<void> {
     for (const caseId of caseIds) {
-      const fresh = { userId, caseId, week, askedAt, choice: null, answeredAt: null };
+      if (this.#answer({ userId, caseId, week }) !== undefined) continue;
+      this.#answers.push({ userId, caseId, week, askedAt, choice: null, answeredAt: null });
+    }
+  }
+
+  async askEntry(
+    userId: string,
+    caseIds: readonly string[],
+    last: string | null,
+    askedAt: string,
+  ): Promise<boolean> {
+    const before = this.#answers.filter((r) => r.userId === userId && r.week === null);
+    const latest = before.map((r) => r.askedAt).sort();
+    if ((latest.at(-1) ?? null) !== last) return false;
+    for (const caseId of caseIds) {
+      const fresh = { userId, caseId, week: null, askedAt, choice: null, answeredAt: null };
       const row = this.#answer(fresh);
       if (row === undefined) this.#answers.push(fresh);
-      else if (week === null && row.choice !== null) Object.assign(row, fresh);
+      else Object.assign(row, fresh);
     }
+    return true;
   }
 
   async answer(

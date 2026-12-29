@@ -10,9 +10,10 @@ import {
   jurors,
   practiceAnswers,
   practiceCases,
+  users,
 } from '@licio/db';
 import type { JurorEventKind, LedgerSide } from '@licio/shared';
-import { and, asc, desc, eq, gte, isNotNull, isNull, lt, not, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, not } from 'drizzle-orm';
 import { isUniqueViolation } from '../lib/pg-errors.js';
 import {
   ENDS_PLACE,
@@ -111,22 +112,46 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
       .where(eq(practiceCases.proposalId, proposalId));
   }
 
-  async ask(
-    userId: string,
-    caseIds: readonly string[],
-    week: number | null,
-    at: string,
-  ): Promise<void> {
+  async ask(userId: string, caseIds: readonly string[], week: number, at: string): Promise<void> {
     if (caseIds.length === 0) return;
     const askedAt = new Date(at);
     await this.db
       .insert(practiceAnswers)
       .values(caseIds.map((caseId) => ({ userId, caseId, week, askedAt })))
-      .onConflictDoUpdate({
-        target: [practiceAnswers.userId, practiceAnswers.caseId, practiceAnswers.week],
-        set: { askedAt, choice: null, answeredAt: null },
-        setWhere: sql`${practiceAnswers.week} IS NULL AND ${practiceAnswers.choice} IS NOT NULL`,
-      });
+      .onConflictDoNothing();
+  }
+
+  async askEntry(
+    userId: string,
+    caseIds: readonly string[],
+    last: string | null,
+    at: string,
+  ): Promise<boolean> {
+    const askedAt = new Date(at);
+    return this.db.transaction(async (tx) => {
+      // Two requests of one person come one after the other.
+      await tx
+        .select({ userId: users.userId })
+        .from(users)
+        .where(eq(users.userId, userId))
+        .for('update');
+      const [latest] = await tx
+        .select({ askedAt: practiceAnswers.askedAt })
+        .from(practiceAnswers)
+        .where(and(eq(practiceAnswers.userId, userId), isNull(practiceAnswers.week)))
+        .orderBy(desc(practiceAnswers.askedAt))
+        .limit(1);
+      if (isoOrNull(latest?.askedAt ?? null) !== last) return false;
+      if (caseIds.length === 0) return true;
+      await tx
+        .insert(practiceAnswers)
+        .values(caseIds.map((caseId) => ({ userId, caseId, week: null, askedAt })))
+        .onConflictDoUpdate({
+          target: [practiceAnswers.userId, practiceAnswers.caseId, practiceAnswers.week],
+          set: { askedAt, choice: null, answeredAt: null },
+        });
+      return true;
+    });
   }
 
   async answer(

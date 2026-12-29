@@ -287,7 +287,8 @@ export async function startEntry(
   if (ids.length < ENTRY_CASES) {
     return tgErr(409, 'no_practice_cases', 'There are no practice cases yet.');
   }
-  await deps.duty.ask(userId, ids, null, isoNow(deps));
+  // When another request was first, its cases are the ones that are open.
+  await deps.duty.askEntry(userId, ids, batch[0]?.askedAt ?? null, isoNow(deps));
   return { ok: true };
 }
 
@@ -311,12 +312,13 @@ export async function answerPractice(
   await deps.duty.answer({ userId, caseId, week: row.week }, choice, isoNow(deps));
   if (row.week !== null) return { ok: true };
   const cases = await deps.duty.listCases();
-  const right = entryBatch(await deps.duty.asked(userId)).every(
+  const batch = entryBatch(await deps.duty.asked(userId));
+  const right = batch.filter(
     (one) =>
       one.choice !== null &&
       cases.find((other) => other.caseId === one.caseId)?.answer === one.choice,
   );
-  if (!right) return { ok: true };
+  if (batch.length < ENTRY_CASES || right.length < batch.length) return { ok: true };
   const events = await deps.duty.eventsOf(userId);
   if (standingOf(events).passed) return { ok: true };
   return (await deps.duty.record([nextEvent(deps, userId, events, 'passed')]))
@@ -558,7 +560,8 @@ export async function juryOversight(
   for (const [userId, { done, missed }] of days) {
     if (done < BONUS_DUTY_DAYS || missed > BONUS_MISSED_DAYS) continue;
     if (standingOf(await deps.duty.eventsOf(userId)).barred === 'bribery') continue;
-    const account = rows.find((one) => one.userId === userId)?.actorId ?? null;
+    // Nobody checks any more whose the account of an earlier wallet is.
+    const account = rows.find((one) => one.wanted && one.userId === userId)?.actorId ?? null;
     bonus.push({ user_id: userId, ledger_account: account, duty_days: done });
   }
   return { reviews, doubtful, bonus, quarter };
