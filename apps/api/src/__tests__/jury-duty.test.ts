@@ -283,6 +283,41 @@ describe('the duty day', () => {
     expect(await kinds(BEN)).toEqual(['passed']);
   });
 
+  it('counts a case that was left undecided with an earlier wallet', async () => {
+    await seat(ANNA);
+    now = dutyDayOf(nextWeek()).opens;
+    await sync();
+    await answerAll(ANNA, () => 'payee');
+    const [row] = await deps.jurors.listByUser(DEPLOYMENT, ANNA);
+    if (row === undefined) throw new Error('no place');
+    await deps.jurors.withdraw(DEPLOYMENT, ANNA, iso());
+    const next = { ...row, jurorId: randomUUID(), actorId: '99', place: null, updatedAt: iso() };
+    await deps.jurors.request(next);
+    await deps.jurors.claimPlace(next.jurorId, null, '2', iso());
+    now = dutyDayOf(dutyDay(now).week).closes;
+    await sync([row.actorId]);
+    expect(await kinds(ANNA)).toEqual(['passed', 'missed']);
+  });
+
+  it('leaves alone who asked for a review while the day was being closed', async () => {
+    await seat(ANNA);
+    now = dutyDayOf(nextWeek()).opens;
+    await sync();
+    now = dutyDayOf(dutyDay(now).week).closes;
+    const { duty } = deps;
+    const eventsOfWeek = duty.eventsOfWeek.bind(duty);
+    duty.eventsOfWeek = async (week) => {
+      duty.eventsOfWeek = eventsOfWeek;
+      const of = { userId: ANNA, note: 'Proof.', byUserId: STAFF };
+      expect(await decideJuror(deps, { ...of, decision: 'bribery' })).toEqual({ ok: true });
+      expect(await requestReview(deps, { userId: ANNA, statement: 'No.' })).toEqual({ ok: true });
+      return eventsOfWeek(week);
+    };
+    await sync();
+    expect(await kinds(ANNA)).toEqual(['passed', 'bribery', 'review']);
+    expect((await juryOversight(deps, DEPLOYMENT)).reviews).toMatchObject([{ user_id: ANNA }]);
+  });
+
   it('is missed also by who leaves and comes back, but not by who was asked late', async () => {
     await seat(ANNA);
     const again = async (userId: string) => {

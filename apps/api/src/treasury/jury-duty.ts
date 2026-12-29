@@ -353,12 +353,15 @@ export async function syncDuty(
     if (answer !== null) await deps.duty.settleCase(one.caseId, answer, isoNow(deps));
   }
   const day = dutyDay(deps.now());
-  const seated = (await deps.jurors.listAll(deploymentId)).filter(
+  const rows = await deps.jurors.listAll(deploymentId);
+  const seated = rows.filter(
     (one): one is JurorRecord & { userId: string } =>
       one.wanted && one.place !== null && one.userId !== null,
   );
   if (day.opens > deps.now()) {
-    await closeDay(deps, day.week - 1, seated, overdue, onError);
+    // A case of an account that somebody had before is still theirs to decide.
+    const late = new Set(rows.flatMap((one) => (overdue.has(one.actorId) ? one.userId : [])));
+    await closeDay(deps, day.week - 1, seated, late, onError);
     return new Set();
   }
   const asked = await deps.duty.askedInWeek(day.week);
@@ -418,7 +421,7 @@ async function closeDay(
   deps: JuryDutyDeps,
   week: number,
   seated: readonly (JurorRecord & { userId: string })[],
-  overdue: ReadonlySet<string>,
+  late: ReadonlySet<string | null>,
   onError: (error: unknown) => void,
 ): Promise<void> {
   const fair = new Date(dutyDayOf(week).closes - FAIR_MS).toISOString();
@@ -426,13 +429,15 @@ async function closeDay(
   const due = seated.filter((one) => !closed.has(one.userId));
   if (due.length === 0) return;
   const [cases, asked] = await Promise.all([deps.duty.listCases(), deps.duty.askedInWeek(week)]);
-  for (const { userId, actorId } of due) {
+  for (const { userId } of due) {
     const mine = asked.filter((one) => one.userId === userId);
     const open = mine.filter((one) => owes(cases, one));
     if (mine.length === 0 || open.some((one) => one.askedAt > fair)) continue;
     try {
       const events = await deps.duty.eventsOf(userId);
-      const missed = overdue.has(actorId) || open.length > 0;
+      // The place may have ended since the sweep began: then a review is what counts.
+      if (standingOf(events).barred !== null) continue;
+      const missed = late.has(userId) || open.length > 0;
       const first = nextEvent(deps, userId, events, missed ? 'missed' : 'done', { week });
       const all = [...events, first];
       const points = pointsOf(
