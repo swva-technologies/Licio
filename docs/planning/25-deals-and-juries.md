@@ -62,13 +62,57 @@ The first two go away when the pool grows.  The third is always there.
 
 The ledger has accounts, amounts, votes and hashes.  Licio has the files and the
 link between a person and a juror's wallet.  Both are in the person's data export.
-Erasing an account deletes what its owner wrote and ends their place in the pool;
-the hash on the ledger stays, and says nothing without the file.
+Erasing an account deletes what its owner wrote, their answers, reasons and record as
+a juror, and the text of a practice case made from their file, and ends their place in
+the pool; the hash on the ledger stays, and says nothing without the file.  Whoever
+files is told that a dispute of a public room can become a practice case.
 
-## 6. How it is tested
+## 6. What the sides and the jurors write
+
+- **Points to check.**  The terms of a held grant name one to five points that have
+  to be true when the work is done.  They are part of the text whose hash the ledger
+  holds.  A jury that can check a point has less to argue about, and a large job is
+  better proposed as one grant for each stage.
+- **One answer.**  Between the second offer and the draw, each side can answer the
+  other's file once, in at most 1,000 characters.  A side that hid something is then
+  found out before the jurors read.
+- **Reasons.**  A juror gives reasons with the vote, 40 characters at least.  Both
+  sides read them, without names, once the jury has decided.
+- **The appeal starts afresh.**  Who decides an appeal is not shown what the first
+  jury picked, nor why.  It is public on the ledger, so this is a help to an honest
+  juror and no secret.
+
+## 7. The jurors' service
+
+The ledger draws a jury and counts its votes.  It cannot know who judges well, so
+Licio does what follows (`apps/api/src/treasury/jury-duty.ts`; the numbers are in
+`packages/governance/src/jury-duty.ts`).
+
+| Part | Rule | Why |
+|---|---|---|
+| Before joining | Three written cases, all answered rightly.  After a wrong one, three others a week later | Shows what a juror does, and stops who does not read |
+| Duty day | Every Saturday, as long as it is Saturday anywhere.  Two short practice cases, and any real case that waits | A rhythm keeps people, and a juror who is drawn is one who is still there |
+| Missing it | Two duty days missed in a row end the place.  The person can join again | An empty chair is the cheapest way to lose a jury |
+| Practice cases | Disputes that were closed a month ago or more, from public rooms, in other words, without names and with other amounts.  Never for a member of the room, a side, or a juror of the case.  Written ones fill the gaps | Nobody pays for a vote in a case that is over, so these answers are honest, and they look like any other case |
+| A clear answer | What at least eleven of the first fifteen say.  Everything else counts for nobody | A case that good people disagree on measures nothing |
+| Points | Three for an answer against a clear one, one less for an answer with it, never below zero.  Real votes count the same, once their case has a clear answer.  The written cases have public answers, so a right one there earns nothing | It makes no difference whether somebody is bribed or careless: who is often wrong goes.  Being wrong on purpose in practice, to hide a pattern, only makes it faster |
+| The end | A warning at 9 points, and at 18 the place ends | An honest juror who is wrong one time in five stays near zero; one who guesses is out within the year |
+| Review | Whoever lost the place by points, or for a bribe, can ask once for a person at Licio to look at it.  Being let back in clears the points | A rule can be wrong about somebody |
+| A bribe | Ends the place for good, and only a person decides it, on evidence.  A ruling that eleven of fifteen disagree with is shown to Licio's staff with its votes and reasons.  It proves nothing and changes nothing | The ruling stands: the ledger has paid it |
+| Bonus | Whoever did at least ten duty days of a quarter, with at most one missed and no proven bribe, is on a list for a bonus.  Licio's server cannot move money, so a person pays it | Something to lose |
+
+A juror is told when a duty day opens and twelve hours before it ends.  Every change
+to a place is a row in `juror_events`, written together with the change itself.
+
+What it does not do: it cannot tell a bribed vote from an honest mistake, it learns
+nothing from cases that split the jurors, and with few disputes most practice is on
+written cases, whose answers anybody can look up in Licio's code.
+
+## 8. How it is tested
 
 `treasury-deals.test.ts` and `treasury-deal-routes.test.ts` run every way a held
 grant can end, on the in-memory ledger.  `jury-live.test.ts` takes one dispute
 through a jury and an appeal on the real system: the contracts on a local L1, the
-proved ledger, and `knomosis-gateway`.  It needs a Knomosis checkout, so it is run by
+proved ledger, and `knomosis-gateway`.  `jury-duty.test.ts` runs weeks of duty days,
+points, reviews and the making of practice cases.  The live test needs a Knomosis checkout, so it is run by
 hand when the pin moves; the file's header has the command.

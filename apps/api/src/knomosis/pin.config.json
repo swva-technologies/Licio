@@ -3,7 +3,7 @@
   "version": 1,
   "validation_memo": "docs/knomosis/finality-validation-memo.md",
   "gateway_contract_version": "0.14.72",
-  "knomosis_commit": "b790b6f4d9c94fd34275d21e7d795ecf7e314539",
+  "knomosis_commit": "fdf5ca5b770079bbb408d14f65b9309d157f419c",
   "toolchains": {
     "lean": "sentinel-local-only",
     "solidity": "sentinel-local-only",

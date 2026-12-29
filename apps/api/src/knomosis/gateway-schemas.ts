@@ -215,6 +215,13 @@ export const offerFiledSchema = z.object({
   deposit: integer,
   file: hash,
 });
+export const ballotCastSchema = z.object({
+  payer: integer,
+  deal: integer,
+  signer: integer,
+  onAppeal: z.boolean(),
+  choice: z.enum(LEDGER_SIDES),
+});
 export const dealClosedSchema = z.object({
   payer: integer,
   deal: integer,

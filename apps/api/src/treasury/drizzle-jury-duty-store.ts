@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The jurors' service in Postgres (`jury-duty-stores.ts` says what the rows are).
+
+import {
+  type createDbClient,
+  jurorEvents,
+  jurorOpinions,
+  jurors,
+  practiceAnswers,
+  practiceCases,
+} from '@licio/db';
+import type { JurorEventKind, LedgerSide } from '@licio/shared';
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, not } from 'drizzle-orm';
+import { isUniqueViolation } from '../lib/pg-errors.js';
+import {
+  ENDS_PLACE,
+  type JurorEventRecord,
+  type JurorOpinionRecord,
+  type JuryDutyStore,
+  type PracticeAnswerRecord,
+  type PracticeCaseRecord,
+} from './jury-duty-stores.js';
+
+type Db = ReturnType<typeof createDbClient>;
+
+const iso = (date: Date): string => date.toISOString();
+const isoOrNull = (date: Date | null): string | null => date?.toISOString() ?? null;
+
+const mapCase = (row: typeof practiceCases.$inferSelect): PracticeCaseRecord => ({
+  ...row,
+  createdAt: iso(row.createdAt),
+  settledAt: isoOrNull(row.settledAt),
+});
+const mapAnswer = (row: typeof practiceAnswers.$inferSelect): PracticeAnswerRecord => ({
+  ...row,
+  askedAt: iso(row.askedAt),
+  answeredAt: isoOrNull(row.answeredAt),
+});
+const mapOpinion = (row: typeof jurorOpinions.$inferSelect): JurorOpinionRecord => ({
+  ...row,
+  updatedAt: iso(row.updatedAt),
+});
+const mapEvent = (row: typeof jurorEvents.$inferSelect): JurorEventRecord => ({
+  ...row,
+  at: iso(row.at),
+});
+
+export class DrizzleJuryDutyStore implements JuryDutyStore {
+  constructor(private readonly db: Db) {}
+
+  async addCase(record: PracticeCaseRecord): Promise<boolean> {
+    const rows = await this.db
+      .insert(practiceCases)
+      .values({
+        ...record,
+        createdAt: new Date(record.createdAt),
+        settledAt: record.settledAt === null ? null : new Date(record.settledAt),
+      })
+      .onConflictDoNothing()
+      .returning({ caseId: practiceCases.caseId });
+    return rows.length > 0;
+  }
+
+  async listCases(): Promise<PracticeCaseRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(practiceCases)
+      .orderBy(asc(practiceCases.createdAt), asc(practiceCases.caseId));
+    return rows.map(mapCase);
+  }
+
+  async settleCase(caseId: string, answer: LedgerSide | 'unclear', at: string): Promise<boolean> {
+    const rows = await this.db
+      .update(practiceCases)
+      .set({ answer, settledAt: new Date(at) })
+      .where(and(eq(practiceCases.caseId, caseId), isNull(practiceCases.answer)))
+      .returning({ caseId: practiceCases.caseId });
+    return rows.length > 0;
+  }
+
+  async withholdCase(proposalId: string): Promise<void> {
+    await this.db
+      .update(practiceCases)
+      .set({ withheld: true, title: '', agreed: '', payerSays: '', payeeSays: '' })
+      .where(eq(practiceCases.proposalId, proposalId));
+  }
+
+  async ask(
+    userId: string,
+    caseIds: readonly string[],
+    week: number | null,
+    at: string,
+  ): Promise<void> {
+    if (caseIds.length === 0) return;
+    const askedAt = new Date(at);
+    await this.db
+      .insert(practiceAnswers)
+      .values(caseIds.map((caseId) => ({ userId, caseId, week, askedAt })))
+      .onConflictDoNothing();
+  }
+
+  async answer(userId: string, caseId: string, choice: LedgerSide, at: string): Promise<boolean> {
+    const rows = await this.db
+      .update(practiceAnswers)
+      .set({ choice, answeredAt: new Date(at) })
+      .where(
+        and(
+          eq(practiceAnswers.userId, userId),
+          eq(practiceAnswers.caseId, caseId),
+          isNull(practiceAnswers.choice),
+        ),
+      )
+      .returning({ caseId: practiceAnswers.caseId });
+    return rows.length > 0;
+  }
+
+  async asked(userId: string): Promise<PracticeAnswerRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(practiceAnswers)
+      .where(eq(practiceAnswers.userId, userId));
+    return rows.map(mapAnswer);
+  }
+
+  async askedInWeek(week: number): Promise<PracticeAnswerRecord[]> {
+    const rows = await this.db.select().from(practiceAnswers).where(eq(practiceAnswers.week, week));
+    return rows.map(mapAnswer);
+  }
+
+  async answersTo(caseId: string): Promise<PracticeAnswerRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(practiceAnswers)
+      .where(and(eq(practiceAnswers.caseId, caseId), isNotNull(practiceAnswers.choice)))
+      .orderBy(asc(practiceAnswers.answeredAt), asc(practiceAnswers.userId));
+    return rows.map(mapAnswer);
+  }
+
+  async saveOpinion(record: Omit<JurorOpinionRecord, 'cast'>): Promise<void> {
+    const { choice, reasons } = record;
+    const updatedAt = new Date(record.updatedAt);
+    await this.db
+      .insert(jurorOpinions)
+      .values({ ...record, updatedAt })
+      .onConflictDoUpdate({
+        target: [jurorOpinions.proposalId, jurorOpinions.onAppeal, jurorOpinions.userId],
+        set: { choice, reasons, updatedAt },
+        setWhere: not(jurorOpinions.cast),
+      });
+  }
+
+  async castOpinion(key: Omit<JurorOpinionRecord, 'cast' | 'reasons'>): Promise<void> {
+    await this.db
+      .insert(jurorOpinions)
+      .values({ ...key, reasons: '', cast: true, updatedAt: new Date(key.updatedAt) })
+      .onConflictDoUpdate({
+        target: [jurorOpinions.proposalId, jurorOpinions.onAppeal, jurorOpinions.userId],
+        set: { choice: key.choice, cast: true },
+        setWhere: not(jurorOpinions.cast),
+      });
+  }
+
+  async opinionsOn(proposalId: string): Promise<JurorOpinionRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(jurorOpinions)
+      .where(eq(jurorOpinions.proposalId, proposalId));
+    return rows.map(mapOpinion);
+  }
+
+  async opinionsBy(userId: string): Promise<JurorOpinionRecord[]> {
+    const rows = await this.db.select().from(jurorOpinions).where(eq(jurorOpinions.userId, userId));
+    return rows.map(mapOpinion);
+  }
+
+  async eventsOf(userId: string): Promise<JurorEventRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(jurorEvents)
+      .where(eq(jurorEvents.userId, userId))
+      .orderBy(asc(jurorEvents.seq));
+    return rows.map(mapEvent);
+  }
+
+  async eventsBetween(from: string, to: string): Promise<JurorEventRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(jurorEvents)
+      .where(and(gte(jurorEvents.at, new Date(from)), lt(jurorEvents.at, new Date(to))));
+    return rows.map(mapEvent);
+  }
+
+  async eventsOfWeek(week: number): Promise<JurorEventRecord[]> {
+    const rows = await this.db.select().from(jurorEvents).where(eq(jurorEvents.week, week));
+    return rows.map(mapEvent);
+  }
+
+  async waiting(kind: JurorEventKind): Promise<JurorEventRecord[]> {
+    const last = this.db
+      .selectDistinctOn([jurorEvents.userId])
+      .from(jurorEvents)
+      .orderBy(jurorEvents.userId, desc(jurorEvents.seq))
+      .as('last');
+    const rows = await this.db.select().from(last).where(eq(last.kind, kind)).orderBy(last.at);
+    return rows.map(mapEvent);
+  }
+
+  async record(events: readonly JurorEventRecord[]): Promise<boolean> {
+    try {
+      await this.db.transaction(async (tx) => {
+        await tx
+          .insert(jurorEvents)
+          .values(events.map((one) => ({ ...one, at: new Date(one.at) })));
+        for (const { kind, userId, at } of events) {
+          if (!ENDS_PLACE.has(kind)) continue;
+          await tx
+            .update(jurors)
+            .set({ wanted: false, updatedAt: new Date(at) })
+            .where(and(eq(jurors.userId, userId), jurors.wanted));
+        }
+      });
+      return true;
+    } catch (error) {
+      if (isUniqueViolation(error)) return false;
+      throw error;
+    }
+  }
+
+  async eraseUser(userId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.delete(practiceAnswers).where(eq(practiceAnswers.userId, userId));
+      await tx.delete(jurorOpinions).where(eq(jurorOpinions.userId, userId));
+      await tx.delete(jurorEvents).where(eq(jurorEvents.userId, userId));
+      await tx.update(jurorEvents).set({ byUserId: null }).where(eq(jurorEvents.byUserId, userId));
+    });
+  }
+
+  async clear(): Promise<void> {
+    await this.db.delete(jurorEvents);
+    await this.db.delete(jurorOpinions);
+    await this.db.delete(practiceAnswers);
+    await this.db.delete(practiceCases);
+  }
+}

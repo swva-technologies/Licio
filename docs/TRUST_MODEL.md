@@ -94,7 +94,7 @@ The rest is trust:
 
 Knomosis is the ledger under room treasuries. Licio is pinned to its version
 0.14.72, and this section describes that version. Its
-[own trust model](https://github.com/swva-technologies/knomosis/blob/b790b6f4d9c94fd34275d21e7d795ecf7e314539/docs/TRUST_MODEL.md)
+[own trust model](https://github.com/swva-technologies/knomosis/blob/fdf5ca5b770079bbb408d14f65b9309d157f419c/docs/TRUST_MODEL.md)
 has the full list. Licio has used it only as a local ledger (EXT-001), and the
 features that touch it are off by default.
 
@@ -116,7 +116,7 @@ Proved in Lean, about the ledger's model:
 - A jury's result is one of the two offers, only drawn jurors vote, and each once
   (its workstream JL, `ruling_is_an_offer`, `juror_is_drawn`,
   `juror_votes_once`).
-- A held grant ends at the latest 18 days after its last step, and pays exactly
+- A held grant ends at the latest 24 days after its last step, and pays exactly
   what was held for it (`deal_always_closes`, `close_pays_what_is_held`).
 
 Not guaranteed:
@@ -128,7 +128,7 @@ Not guaranteed:
 | Nobody to have to step in | No one can pause, repair or upgrade the contracts. If the ledger stops settling for a month, anyone can close it, and the bridge then pays users from the last settled state | Stays. A bug cannot be undone, which is why LM.1 comes first |
 | One node to carry your action | Sequencers take turns, and Ethereum has a queue that none of them can refuse. Licio still sends every action through the one node behind its gateway, which can leave it out or stop (`apps/api/src/knomosis/gateway.ts`) | KI.6 |
 | Licio's registrar | The API server holds the key that writes each room's list of voters. Whoever has it could add false voters and win a later vote. It cannot vote for a member, change an open vote or move money, and the list is public (`apps/api/src/treasury/registrar.ts`) | Stays. The members can vote in another registrar |
-| Jurors to be honest, and right | They are known once drawn and their votes are public, so somebody can bribe them, or mislead all of them with one file. The result is always one of the two offers, whatever they do (`apps/web/src/components/deals/DealPanel.tsx`) | Stays. The losing side can appeal once, to fifteen others, so a bribe has to buy eight of them, and the pool caps what one grant can be worth |
+| Jurors to be honest, and right | They are known once drawn and their votes are public, so somebody can bribe them, or mislead all of them with one file. The result is always one of the two offers, whatever they do (`apps/web/src/components/deals/DealPanel.tsx`) | Stays. The losing side can appeal once, to fifteen others, so a bribe has to buy eight of them, and the pool caps what one grant can be worth. Jurors practise every week on disputes that are over, and whoever is often wrong there loses the place (`apps/api/src/treasury/jury-duty.ts`) |
 | Licio to know its jurors | The same key keeps the pool that juries are drawn from. Whoever has it could fill the pool with accounts of its own, which can be drawn for grants set aside four weeks later or after, and decide how those are divided. It cannot change who may judge a grant that is held already. It cannot choose who is drawn, vote for a juror or take money out of a deal, and the pool is public (`apps/api/src/treasury/jurors.ts`) | Stays. The page of a held grant says so |
 | Licio to show the ledger as it is | The app shows what one gateway answers. The ledger is public, so anyone can check it another way once it is on a public network (`apps/api/src/knomosis/gateway.ts`) | KI.6 |
 | Nobody to have missed a flaw | It has had no outside audit. If a bug paid out wrongly, no one could recover the money (EXT-003) | LM.1 |

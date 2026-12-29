@@ -95,7 +95,10 @@ export type RoomDetailSearch = z.infer<typeof roomDetailSearchSchema>;
  * accepted.
  */
 export const moderationConsoleSearchSchema = z.object({
-  tab: z.enum(['queue', 'sources', 'appeals', 'integrity', 'audit']).optional().catch(undefined),
+  tab: z
+    .enum(['queue', 'sources', 'appeals', 'juries', 'integrity', 'audit'])
+    .optional()
+    .catch(undefined),
 });
 export type ModerationConsoleSearch = z.infer<typeof moderationConsoleSearchSchema>;
 

@@ -44,6 +44,8 @@ export interface RoomActionChoice {
   choice?: LedgerVoteChoice | LedgerSide;
   payeeShare?: string;
   exitAddress?: string;
+  /** Why a juror votes so.  It is not part of what is signed. */
+  reasons?: string;
 }
 
 /** A deployment, and the linked wallets that act on it. */
@@ -61,7 +63,7 @@ function draft(
   room: LedgerRoomContext,
   action: RoomActionType,
   actor: string,
-  { proposalId, choice, payeeShare, exitAddress }: RoomActionChoice,
+  { proposalId, choice, payeeShare, exitAddress, reasons }: RoomActionChoice,
 ): Promise<Record<string, string>> {
   if (isDealStep(action)) {
     return draftDealStep(proposalId ?? '', {
@@ -69,6 +71,7 @@ function draft(
       actor,
       payee_share: payeeShare ?? null,
       choice: LEDGER_SIDES.find((side) => side === choice) ?? null,
+      reasons: reasons ?? null,
     });
   }
   return draftRoomAction(room.roomId, {
@@ -142,7 +145,8 @@ export function useRoomAction(
         if (manifest === undefined) throw new Error('the ledger is not known yet');
         const { address, walletId } = await signing.account(linked);
         const drafted = await draft(room, action, address, chosen);
-        const asked = { ...chosen, roomId: room.roomId, actor: address };
+        const { reasons: _, ...signed } = chosen;
+        const asked = { ...signed, roomId: room.roomId, actor: address };
         for (const [name, value] of Object.entries(asked)) {
           if (drafted[name]?.toLowerCase() !== value.toLowerCase()) {
             throw new Error(`the server wrote another ${name}`);

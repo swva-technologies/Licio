@@ -136,6 +136,23 @@ export const ALLOWLIST: ReadonlyArray<{
   },
   {
     file: 'apps/api/src/routes/deals.ts',
+    path: '/deals/:proposalId/reply',
+    reason: 'the same side of the same held grant answers the other one’s file',
+  },
+  {
+    file: 'apps/api/src/routes/deals.ts',
+    path: '/juror/review',
+    reason:
+      'whoever lost a juror’s place contests that decision; becoming a juror again asks for ' +
+      'the eligibility anew',
+  },
+  {
+    file: 'apps/api/src/routes/deals.ts',
+    path: '/juries/decisions',
+    reason: 'a decision of Licio’s staff about a juror: the steward role with verified MFA',
+  },
+  {
+    file: 'apps/api/src/routes/deals.ts',
     path: '/deals/:proposalId/draft',
     reason:
       'the steps of a held grant are its sides’ own (accept, offer, appeal, close) and settle ' +

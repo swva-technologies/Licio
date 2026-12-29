@@ -37,6 +37,7 @@ import {
   type Person,
   PROPOSER,
   packForGrantsOf,
+  passEntry,
   passedProposal,
   type RoomFixture,
   readyRoom,
@@ -146,6 +147,7 @@ describe.skipIf(L1 === undefined)('a held grant on the real ledger', () => {
     // The pool opens, and everybody gets a place.
     await syncJurors(room.treasury, fail);
     for (const { userId, walletAccountId, address: actor } of jurors) {
+      await passEntry(room, userId);
       expect(await registerJuror(room.treasury, { userId, walletAccountId, actor })).toEqual({
         ok: true,
       });
@@ -166,6 +168,7 @@ describe.skipIf(L1 === undefined)('a held grant on the real ledger', () => {
         held: {
           deliver_by: new Date(room.knomosis.now() + 30 * DAY).toISOString(),
           fallback_share: '200000000',
+          checks: ['The report has the data.'],
         },
       },
     });

@@ -551,6 +551,8 @@ export interface GovernanceProposalStore {
   ): Promise<boolean>;
   /** The held grants of every room that are open on the ledger. */
   listOpenDeals(): Promise<GovernanceProposalRecord[]>;
+  /** The held grants of every room that were closed between two times. */
+  listClosedDeals(from: string, to: string): Promise<GovernanceProposalRecord[]>;
   update(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord>;
   /** ATOMICALLY claim a passed, timelocked proposal for execution: CAS the
    *  executionState `timelocked` → `executing`, returning the claimed row, or null
@@ -1462,6 +1464,15 @@ export class InMemoryGovernanceProposalStore implements GovernanceProposalStore,
         (r) =>
           r.ledgerEffect?.['kind'] === 'deal' && r.executedAt !== null && r.ledgerResult == null,
       )
+      .map((r) => structuredClone(r));
+  }
+
+  async listClosedDeals(from: string, to: string): Promise<GovernanceProposalRecord[]> {
+    return [...this.#rows.values()]
+      .filter((r) => {
+        const at = r.ledgerResultAt;
+        return r.ledgerEffect?.['kind'] === 'deal' && at != null && at >= from && at < to;
+      })
       .map((r) => structuredClone(r));
   }
 

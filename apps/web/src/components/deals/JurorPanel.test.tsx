@@ -2,7 +2,7 @@
 //
 // Being a juror: nobody joins without having been told that it is public for good,
 // and the cases to decide and the reader's own held grants link to their pages.
-import type { JurorStatus } from '@licio/shared';
+import type { JurorService, JurorStatus } from '@licio/shared';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '../../lib/api.js';
@@ -12,8 +12,10 @@ const WALLET = '99999999-9999-4999-8999-999999999999';
 const ADDRESS = `0x${'cd'.repeat(20)}`;
 
 const change = vi.fn();
+const send = vi.fn();
 vi.mock('../../lib/queries.js', () => ({
   useJurorMutation: () => ({ mutateAsync: change, isPending: false }),
+  useJurorServiceMutation: () => ({ mutate: send, isPending: false, isError: false }),
   useKnomosisDeploymentsQuery: () => ({ data: { deployments: [{ deployment_id: 'd1' }] } }),
   useKnomosisManifestQuery: () => ({ data: { chain_id: 1337 } }),
   useWalletsQuery: () => ({
@@ -43,10 +45,39 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { JurorPanel } from './JurorPanel.js';
 
+const SERVICE: JurorService = {
+  passed: true,
+  barred: null,
+  review: 'none',
+  retry_at: null,
+  points: 0,
+  warning_points: 9,
+  out_points: 18,
+  missed: 0,
+  day: {
+    open: false,
+    opens_at: '2027-01-01T10:00:00.000Z',
+    closes_at: '2027-01-03T12:00:00.000Z',
+  },
+  cases: [],
+  results: [],
+};
+const CASE: JurorService['cases'][number] = {
+  case_id: '55555555-5555-4555-8555-555555555555',
+  title: 'A leaflet',
+  agreed: 'Two hundred leaflets.',
+  payer_says: 'Half are missing.',
+  payee_says: 'They are in the hall.',
+  asset: 'USDC',
+  amount: '100000000',
+  payer_offer: '50000000',
+  payee_offer: '90000000',
+};
 const JUROR: JurorStatus = {
   state: 'none',
   drawn_from: null,
   ineligible_reason: null,
+  service: SERVICE,
   cases: [],
   sides: [],
 };
@@ -78,7 +109,7 @@ describe('JurorPanel', () => {
   it('lets a juror leave, and says why it cannot be changed', async () => {
     change.mockRejectedValue(new ApiClientError('conflict', 'Try again tomorrow.', 409));
     show({ state: 'juror', drawn_from: '2026-09-01T12:00:00.000Z' });
-    expect(screen.getByRole('status')).toHaveTextContent(/can be drawn for grants/i);
+    expect(screen.getByText(/can be drawn for grants/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Stop being a juror' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Try again tomorrow.');
     expect(change).toHaveBeenCalledExactlyOnceWith(null);
@@ -111,5 +142,70 @@ describe('JurorPanel', () => {
     expect(screen.getByText(/you get 20 USDC/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'A map' })).toHaveAttribute('href', '/deals/s1');
     expect(screen.getByText('You act for the room.')).toBeInTheDocument();
+  });
+
+  const showService = (service: Partial<JurorService>, state: JurorStatus['state'] = 'juror') =>
+    show({ state, service: { ...SERVICE, ...service } });
+
+  it('shows the three cases before joining, and nothing to join with until then', async () => {
+    const { rerender, container } = showService({ passed: false }, 'none');
+    expect(screen.queryByRole('button', { name: 'Become a juror' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me the cases' }));
+    expect(send).toHaveBeenCalledExactlyOnceWith({ kind: 'entry' });
+    const service = { ...SERVICE, passed: false, cases: [CASE] };
+    rerender(<JurorPanel juror={{ ...JUROR, service }} />);
+    expect(await checkA11y(container)).toHaveNoViolations();
+    expect(screen.getByText('They are in the hall.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'The payee’s offer: 90 USDC' }));
+    expect(send).toHaveBeenLastCalledWith({
+      kind: 'answer',
+      caseId: CASE.case_id,
+      choice: 'payee',
+    });
+    const wrong = { ...SERVICE, passed: false, retry_at: '2027-01-04T10:00:00.000Z' };
+    rerender(<JurorPanel juror={{ ...JUROR, service: wrong }} />);
+    expect(screen.getByText(/you can try three other cases/i)).toBeInTheDocument();
+  });
+
+  it('shows the duty day, a warning, and how the last answers were', () => {
+    const { rerender } = showService({ missed: 1, points: 10 });
+    expect(screen.getByText(/the next duty day begins/i)).toBeInTheDocument();
+    expect(screen.getByText(/missing the next ends your place/i)).toBeInTheDocument();
+    expect(screen.getByText(/you have 10 points/i)).toHaveClass('text-warning-on-soft');
+    const service = {
+      ...SERVICE,
+      day: { ...SERVICE.day, open: true },
+      cases: [CASE],
+      results: [
+        { title: 'A well', choice: 'payer' as const, answer: 'payer' as const },
+        { title: 'A roof', choice: 'payer' as const, answer: 'payee' as const },
+      ],
+    };
+    rerender(<JurorPanel juror={{ ...JUROR, state: 'juror', service }} />);
+    expect(screen.getByText(/answer before/i)).toBeInTheDocument();
+    expect(screen.getByText('A well: right')).toBeInTheDocument();
+    expect(screen.getByText('A roof: most jurors picked the other offer')).toBeInTheDocument();
+    rerender(
+      <JurorPanel juror={{ ...JUROR, state: 'juror', service: { ...service, cases: [] } }} />,
+    );
+    expect(screen.getByText(/nothing left to do this weekend/i)).toBeInTheDocument();
+  });
+
+  it('lets somebody whose place was ended ask for a person once', async () => {
+    const { rerender, container } = showService({ barred: 'points' }, 'none');
+    expect(await checkA11y(container)).toHaveNoViolations();
+    expect(screen.queryByRole('button', { name: 'Become a juror' })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/ask for a person/i), { target: { value: 'I read.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for a review' }));
+    expect(send).toHaveBeenCalledExactlyOnceWith({ kind: 'review', statement: 'I read.' });
+    for (const [review, words] of [
+      ['requested', /is going to look at it/],
+      ['upheld', /the decision stands/],
+    ] as const) {
+      const service = { ...SERVICE, barred: 'bribery' as const, review };
+      rerender(<JurorPanel juror={{ ...JUROR, service }} />);
+      expect(screen.getByText(words)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Ask for a review' })).toBeNull();
+    }
   });
 });

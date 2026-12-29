@@ -1096,6 +1096,14 @@ export function useDealFileMutation(proposalId: string) {
   });
 }
 
+export function useDealReplyMutation(proposalId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (reply: string) => dealsApi.saveDealReply(proposalId, reply),
+    onSuccess: (deal) => queryClient.setQueryData(queryKeys.deal(proposalId), deal),
+  });
+}
+
 /** Read the held grants again, after a step was sent to the ledger. */
 export function useRefreshDeals(): () => void {
   const queryClient = useQueryClient();
@@ -1122,6 +1130,32 @@ export function useJurorMutation() {
     mutationFn: (input: Parameters<typeof dealsApi.registerJuror>[0] | null) =>
       input === null ? dealsApi.withdrawJuror() : dealsApi.registerJuror(input),
     onSuccess: (juror) => queryClient.setQueryData(queryKeys.juror, juror),
+  });
+}
+
+/** The practice cases of a juror, and asking for a review. */
+export function useJurorServiceMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: dealsApi.sendJurorServiceStep,
+    onSuccess: (juror) => queryClient.setQueryData(queryKeys.juror, juror),
+  });
+}
+
+/** What waits for Licio's staff about the juries. */
+export function useJuryOversightQuery() {
+  return useQuery({
+    queryKey: queryKeys.juryOversight,
+    queryFn: dealsApi.fetchJuryOversight,
+    retry: false,
+  });
+}
+
+export function useJurorDecisionMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: dealsApi.decideJuror,
+    onSuccess: (report) => queryClient.setQueryData(queryKeys.juryOversight, report),
   });
 }
 

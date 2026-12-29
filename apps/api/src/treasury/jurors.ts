@@ -9,28 +9,29 @@
 // and the ledger has the place, so a sweep that stops half-way goes on where it
 // was.
 
-import { JURY_TURNS, jurySize, STANDING_TURNS } from '@licio/governance';
+import {
+  drawTurn,
+  dutyDay,
+  dutyDayOf,
+  JURY_TURNS,
+  jurySize,
+  STANDING_TURNS,
+} from '@licio/governance';
 import type { JurorStatus } from '@licio/shared';
-import type { GatewayJuryPlace } from '../knomosis/gateway-schemas.js';
+import type { GatewayDeal, GatewayJuryPlace } from '../knomosis/gateway-schemas.js';
 import { KNOMOSIS_PIN, type PinnedDeployment } from '../knomosis/pin.js';
 import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import { gatewayDeployment } from '../knomosis/wiring.js';
 import { type DealDeps, isoAt, readHeld, sideOfUser } from './deals.js';
+import { dutyObjection, type JuryDutyDeps, jurorService, syncDuty } from './jury-duty.js';
 import { ledgerAccountOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { Registrar } from './registrar.js';
 import type { JurorRecord } from './stores.js';
 import { keepsAccount, walletFor } from './wallets.js';
 
-export interface JurorDeps extends DealDeps {
+export interface JurorDeps extends DealDeps, JuryDutyDeps {
   registrar: Registrar;
-  /** Shorten what a side wrote, or null when no machine is there to do it. */
-  shortenCaseFile: (input: {
-    ref: string;
-    roomId: string;
-    title: string;
-    body: string;
-  }) => Promise<string | null>;
 }
 
 /** The deployment whose pool Licio keeps, if there is one. */
@@ -66,6 +67,8 @@ export async function registerJuror(
   if (wallet === null) return tgErr(403, 'wallet_not_active', 'The selected wallet is not active.');
   const objection = await jurorObjection(deps, userId);
   if (objection !== null) return tgErr(403, 'juror_ineligible', objection);
+  const barred = await dutyObjection(deps, userId);
+  if (barred !== null) return barred;
   const account = await ledgerAccountOf(deps.gateway(), input.actor);
   if (!account.ok) return account;
   const row = await deps.jurors.request({
@@ -116,7 +119,8 @@ export async function jurorStatus(
   const seated = row !== null && has(place, row);
   const state = row?.wanted ? (seated ? 'juror' : 'joining') : seated ? 'leaving' : 'none';
   const cases: JurorStatus['cases'] = [];
-  const ids = new Set(rows.flatMap((one) => one.toldOf).map((key) => key.split('/')[0] ?? ''));
+  const told = rows.flatMap((one) => one.toldOf).filter((key) => !isDutyKey(key));
+  const ids = new Set(told.map((key) => key.split('/')[0] ?? ''));
   for (const id of ids) {
     const held = await readHeld(deps, await deps.proposals.getById(id));
     if (held === null || held === 'unavailable' || held.deal === null) continue;
@@ -144,6 +148,7 @@ export async function jurorStatus(
           ? isoAt(deps, BigInt(limits.value.turn), place.since + STANDING_TURNS)
           : null,
       ineligible_reason: await jurorObjection(deps, userId),
+      service: await jurorService(deps, userId),
       cases,
     },
   };
@@ -290,30 +295,57 @@ async function admitted(deps: JurorDeps, row: JurorRecord): Promise<boolean> {
   return denial === null && (await keepsAccount(deps, row, row.userId)) !== null;
 }
 
-/** Tell jurors of the cases they have not been told of, and shorten the files. */
+/** What a juror was told about a duty day, among the cases: that it is open, and
+ *  that it is nearly over. */
+const dutyKey = (week: number, last: boolean): string => `duty/${week}${last ? '/last' : ''}`;
+const isDutyKey = (key: string): boolean => key.startsWith('duty/');
+/** How long before a duty day ends a juror is told again. */
+const REMINDER_MS = 12 * 3_600_000;
+
+/** Tell jurors of the cases they have not been told of, shorten the files, and go
+ *  through the week. */
 async function syncCases(
   deps: JurorDeps,
   deploymentId: string,
   onError: (error: unknown) => void,
 ): Promise<void> {
   const drawn = new Map<string, string[]>();
+  const day = dutyDay(deps.now());
+  const open = day.opens <= deps.now();
+  // The duty day that is open, or else the last one.
+  const opened = dutyDayOf(open ? day.week : day.week - 1).opens;
+  const overdue = new Set<string>();
   for (const proposal of await deps.proposals.listOpenDeals()) {
     const held = await readHeld(deps, proposal);
     // Without an answer nobody's cases are known, so nothing is written.
     if (held === 'unavailable') return;
-    if (held?.jury?.random == null || held.deal?.closing !== null) continue;
+    if (held?.jury?.random == null || held.deal === null || held.deal.closing !== null) continue;
     const key = `${proposal.proposalId}/${held.jury.onAppeal ? 'appeal' : 'jury'}`;
-    for (const { juror, vote } of held.jury.seats) {
-      if (juror !== null && vote === null) drawn.set(juror, [...(drawn.get(juror) ?? []), key]);
+    const { deal, jury } = held;
+    const round = deal.appeal ?? deal.jury;
+    const early =
+      round !== null &&
+      round.decided === null &&
+      Date.parse(isoAt(deps, deal.turn, drawTurn(round.start))) < opened;
+    for (const { juror, vote, seat } of jury.seats) {
+      if (juror === null || vote !== null) continue;
+      drawn.set(juror, [...(drawn.get(juror) ?? []), key]);
+      // The seats after the first ones open later, so those jurors had less time.
+      if (early && BigInt(seat) < jurySize(jury.onAppeal)) overdue.add(juror);
     }
     try {
-      await shortenFiles(deps, proposal);
+      await shortenFiles(deps, proposal, deal);
     } catch (error) {
       onError(error);
     }
   }
+  const busy = await syncDuty(deps, deploymentId, overdue, onError);
   for (const row of await deps.jurors.listAll(deploymentId)) {
     const cases = drawn.get(row.actorId) ?? [];
+    if (row.userId !== null && row.wanted && busy.has(row.userId)) {
+      cases.push(dutyKey(day.week, false));
+      if (day.closes - deps.now() < REMINDER_MS) cases.push(dutyKey(day.week, true));
+    }
     const news = cases.filter((key) => !row.toldOf.includes(key));
     if (news.length === 0 && cases.length === row.toldOf.length) continue;
     try {
@@ -325,12 +357,19 @@ async function syncCases(
   }
 }
 
-async function shortenFiles(deps: JurorDeps, proposal: GovernanceProposalRecord): Promise<void> {
+/** Shorten what the sides wrote, and keep their offers: the ledger forgets a deal
+ *  that is closed, and a dispute that is over is practice for others later. */
+async function shortenFiles(
+  deps: JurorDeps,
+  proposal: GovernanceProposalRecord,
+  deal: GatewayDeal,
+): Promise<void> {
   const { proposalId, roomId, title } = proposal;
   for (const { side, body, summary, filed } of await deps.dealFiles.list(proposalId)) {
-    if (!filed || summary !== null || body === '') continue;
+    const offer = side === 'payer' ? deal.payerOffer : deal.payeeOffer;
+    if (!filed || summary !== null || body === '' || offer === null) continue;
     const short = await deps.shortenCaseFile({ ref: `${proposalId}/${side}`, roomId, title, body });
     // An empty one says that it was tried: the jurors then read the file itself.
-    await deps.dealFiles.setSummary(proposalId, side, short ?? '');
+    await deps.dealFiles.setSummary(proposalId, side, short ?? '', `${offer}`);
   }
 }

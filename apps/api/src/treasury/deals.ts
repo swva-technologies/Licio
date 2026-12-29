@@ -24,6 +24,7 @@ import {
   type DealStage,
   type DealStep,
   type DealView,
+  heldGrantSchema,
   type KnomosisReasonCode,
   LEDGER_SIDES,
   LEDGER_TREASURY_BASE,
@@ -32,6 +33,7 @@ import {
 import type { GovernanceEligibilityDenial } from '../governance/eligibility.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
 import {
+  ballotCastSchema,
   dealClosedSchema,
   type GatewayDeal,
   type GatewayDealClosing,
@@ -50,6 +52,7 @@ import type {
   KnomosisActionStore,
 } from '../knomosis/stores.js';
 import { type AuditChainDeps, appendChainedAudit } from './audit-chain.js';
+import type { JuryDutyStore } from './jury-duty-stores.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { DealFileStore, JurorStore, TreasuryStore, TreasuryTransact } from './stores.js';
 import { addressOf, ownsAccount, type WalletDeps, walletOwner } from './wallets.js';
@@ -61,6 +64,7 @@ export interface DealDeps extends AuditChainDeps, WalletDeps {
   actions: KnomosisActionStore;
   dealFiles: DealFileStore;
   jurors: JurorStore;
+  duty: JuryDutyStore;
   gateway: () => KnomosisGateway | null;
   governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
   /** Tell somebody that a deal of theirs has moved, as far as they allow it. */
@@ -433,6 +437,16 @@ export async function dealView(
   const result = dealResult(proposal);
   const largest = jurorPay(terms.amount, terms.minJurorPay);
   const given = deal === null || side === null ? null : givesUp(deal, side);
+  // Who decides an appeal starts from the files, not from what the first jury said.
+  const hidden = steps.includes('deal_ballot') && deal?.appeal != null;
+  const reasons = hidden
+    ? []
+    : (await deps.duty.opinionsOn(proposalId)).filter(
+        (one) =>
+          one.cast &&
+          one.reasons !== '' &&
+          (at?.stage === 'closed' || (one.onAppeal ? deal?.appeal : deal?.jury)?.decided != null),
+      );
   return {
     ok: true,
     deal: {
@@ -443,6 +457,7 @@ export async function dealView(
       title: proposal.title,
       plain_language_summary: proposal.plainLanguageSummary,
       expected_deliverable: proposal.expectedDeliverable,
+      checks: checksOf(proposal),
       asset,
       amount: `${terms.amount}`,
       fallback_share: `${terms.fallbackShare}`,
@@ -457,19 +472,30 @@ export async function dealView(
         payer: deal?.payerOffer == null ? null : `${deal.payerOffer}`,
         payee: deal?.payeeOffer == null ? null : `${deal.payeeOffer}`,
       },
-      ruling: rulingOf(deal?.jury),
+      ruling: hidden ? null : rulingOf(deal?.jury),
       appeal: rulingOf(deal?.appeal),
+      ruling_hidden: hidden,
+      reasons: reasons.map((one) => ({
+        on_appeal: one.onAppeal,
+        choice: one.choice,
+        text: one.reasons,
+      })),
+      can_reply:
+        side !== null &&
+        canReply(read) &&
+        files.some((one) => one.side === side && one.filed && one.reply === null),
       deposit: `${dealDeposit(terms.amount, terms.minJurorPay)}`,
       juror_pay: `${read?.jury?.pay ?? (bothOffered(deal) ? deal?.jurorPay : largest)}`,
       bond: `${bothOffered(deal) ? deal?.bond : appealBond(largest)}`,
       closing: deal?.closing == null ? null : paymentOf(deal.closing),
       gives_up: given === null ? null : paymentOf(given),
       result,
-      files: files.map(({ side: of, body, summary, filed }) => ({
+      files: files.map(({ side: of, body, summary, filed, reply }) => ({
         side: of,
         body,
         summary: summary === '' ? null : summary,
         filed,
+        reply,
       })),
       pool_warnings: await poolWarnings(
         deps,
@@ -486,6 +512,35 @@ function dealResult(proposal: GovernanceProposalRecord): DealView['result'] {
   if (!closed.success) return null;
   const { toPayer, toPayee, toAppellant } = closed.data;
   return { to_payer: toPayer, to_payee: toPayee, to_appellant: toAppellant };
+}
+
+const checksOf = (proposal: GovernanceProposalRecord): string[] =>
+  heldGrantSchema.safeParse(proposal.requestedAction['held']).data?.checks ?? [];
+
+/** A side can answer the other's file until the first jury is drawn: six hours at
+ *  least after the second offer. */
+const canReply = (held: Held | null): boolean =>
+  held !== null && held.deal?.appeal == null && standingOf(held).stage === 'drawing';
+
+/** Write a side's one answer to the other's file. */
+export async function saveDealReply(
+  deps: DealDeps,
+  input: { proposalId: string; userId: string; reply: string },
+): Promise<TreasuryGovernanceError | { ok: true }> {
+  const held = await readHeld(deps, await deps.proposals.getById(input.proposalId));
+  const side =
+    held === null || held === 'unavailable'
+      ? held
+      : await sideOfUser(deps, held.terms, input.userId);
+  if (held === 'unavailable' || side === 'unavailable') {
+    return tgErr(503, 'gateway_unavailable', 'The Knomosis ledger is not available.');
+  }
+  if (held === null || side === null) {
+    return tgErr(404, 'not_found', 'There is no such held grant.');
+  }
+  return canReply(held) && (await deps.dealFiles.setReply(input.proposalId, side, input.reply))
+    ? { ok: true }
+    : tgErr(409, 'reply_fixed', 'You can reply once, before the jurors are drawn.');
 }
 
 /** The hash that a side's offer names its file by. */
@@ -609,6 +664,13 @@ export async function applyDealEvent(
     });
   }
   if (event.type === 'ballotCast') {
+    const { signer, onAppeal, choice } = ballotCastSchema.parse(event.payload);
+    const rows = await deps.jurors.listAll(deploymentId);
+    const userId = rows.find((one) => one.actorId === signer)?.userId ?? null;
+    if (userId !== null) {
+      const updatedAt = new Date(deps.now()).toISOString();
+      await deps.duty.castOpinion({ proposalId, onAppeal, userId, choice, updatedAt });
+    }
     // One ballot is nothing to tell the sides; the ruling is.
     const read = await deps.gateway()?.getDeal(payer, number);
     if (read?.kind === 'ok' && (read.value.appeal ?? read.value.jury)?.decided == null) return;

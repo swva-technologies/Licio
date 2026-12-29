@@ -1240,6 +1240,21 @@ export class DrizzleGovernanceProposalStore implements GovernanceProposalStore {
     return rows.map(mapProposal);
   }
 
+  async listClosedDeals(from: string, to: string): Promise<GovernanceProposalRecord[]> {
+    const { ledgerEffect, ledgerResultAt } = governanceProposals;
+    const rows = await this.db
+      .select()
+      .from(governanceProposals)
+      .where(
+        and(
+          sql`${ledgerEffect} ->> 'kind' = 'deal'`,
+          gte(ledgerResultAt, new Date(from)),
+          lt(ledgerResultAt, new Date(to)),
+        ),
+      );
+    return rows.map(mapProposal);
+  }
+
   async update(record: GovernanceProposalRecord): Promise<GovernanceProposalRecord> {
     await this.db
       .update(governanceProposals)

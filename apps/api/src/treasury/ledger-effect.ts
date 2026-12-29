@@ -139,9 +139,10 @@ export async function ledgerEffectOf(
 /** The hash of what was agreed, which the deal carries on the ledger. */
 export const agreementHash = (
   proposal: Pick<EffectSource, 'title' | 'plainLanguageSummary' | 'expectedDeliverable'>,
+  checks: readonly string[],
 ): string => {
   const { title, plainLanguageSummary: summary, expectedDeliverable: deliverable } = proposal;
-  const text = canonicalText({ title, summary, deliverable });
+  const text = canonicalText({ title, summary, deliverable, checks });
   return `0x${createHash('sha256').update(text, 'utf8').digest('hex')}`;
 };
 
@@ -206,7 +207,7 @@ async function heldEffect(
     return tgErr(409, 'held_too_soon', 'The vote would not be over a day before that date.');
   }
   const terms: GatewayDealTerms = {
-    agreement: agreementHash(proposal),
+    agreement: agreementHash(proposal, held.data.checks),
     ...paid,
     payer: ledgerTreasuryAccount(treasury.ledgerRoom),
     agent: steward,

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { LawPack } from '@licio/governance';
 import {
   type GovernanceMode,
+  type JurorEventKind,
   type LedgerSide,
   type LedgerUnsignedAction,
   type LedgerVoteChoice,
@@ -24,7 +25,10 @@ import { ledgerBinding } from '../knomosis/pin.js';
 import type { RoomActionDraft } from '../knomosis/ports.js';
 import type { FinancialWalletStore, GovernanceProposalRecord } from '../knomosis/stores.js';
 import { createCharterVersion } from '../treasury/charter.js';
+import { answerPractice, startEntry } from '../treasury/jury-duty.js';
+import type { JuryDutyStore, PracticeCaseRecord } from '../treasury/jury-duty-stores.js';
 import { adoptLawPack, registerLawPack } from '../treasury/law-packs.js';
+import { syncPracticeCases } from '../treasury/practice-cases.js';
 import { type ProposalStanding, proposalStanding } from '../treasury/proposal-standing.js';
 import { createProductionProposal } from '../treasury/proposals.js';
 import { loadRegistrar, type Registrar } from '../treasury/registrar.js';
@@ -668,7 +672,7 @@ export async function dealFileStoreContract(
 
   expect(await save('payee', 'a')).toMatchObject({ body: 'a', filed: false, summary: null });
   // Only a file that is filed is shortened.
-  await store.setSummary(proposalId, 'payee', 'short');
+  await store.setSummary(proposalId, 'payee', 'short', '5');
   expect(await save('payee', 'b')).toMatchObject({ body: 'b', summary: null });
   // Writing an earlier text again makes it the newest.
   expect(await save('payee', 'a')).toMatchObject({ body: 'a', summary: null });
@@ -683,16 +687,26 @@ export async function dealFileStoreContract(
   // The offer fixes the text.
   expect(await save('payee', 'd')).toBeNull();
   expect(await save('payee', 'b')).toBeNull();
-  await store.setSummary(proposalId, 'payee', 'short');
+  await store.setSummary(proposalId, 'payee', 'short', '5');
   expect(await list()).toMatchObject([
     { side: 'payee', body: 'b', summary: 'short', filed: true },
     { side: 'payer', body: 'c', summary: null, filed: false },
   ]);
+  // A side answers the other once, and only with a file that is filed.
+  expect(await store.setReply(proposalId, 'payer', 'No.')).toBe(false);
+  expect(await store.setReply(proposalId, 'payee', 'Yes.')).toBe(true);
+  expect(await store.setReply(proposalId, 'payee', 'Or no.')).toBe(false);
+  expect((await list())[0]).toMatchObject({ reply: 'Yes.', offer: '5' });
   expect(await store.listByAuthor(of.users[0])).toMatchObject([{ side: 'payee' }]);
   expect(await store.eraseAuthor(of.users[0])).toBe(1);
   expect(await store.listByAuthor(of.users[0])).toEqual([]);
-  await store.setSummary(proposalId, 'payee', 'short');
-  expect((await list())[0]).toMatchObject({ body: '', summary: null, authorUserId: null });
+  await store.setSummary(proposalId, 'payee', 'short', '5');
+  expect((await list())[0]).toMatchObject({
+    body: '',
+    summary: null,
+    reply: null,
+    authorUserId: null,
+  });
 
   // The oldest versions go.
   for (let n = 0; n < DEAL_FILE_VERSIONS; n += 1) await save('payer', `f${n}`, 1);
@@ -761,4 +775,140 @@ export async function jurorStoreContract(
   await store.withdraw(deploymentId, of.users[1], at);
   for (const row of await list()) await store.delete(row.jurorId);
   expect(await list()).toEqual([]);
+}
+
+/** What both stores of the jurors' service promise. */
+export async function juryDutyStoreContract(
+  { duty, jurors }: { duty: JuryDutyStore; jurors: JurorStore },
+  of: { proposalId: string; users: [string, string] },
+): Promise<void> {
+  const { proposalId } = of;
+  const [first, second] = of.users;
+  let clock = Date.now();
+  const next = () => {
+    clock += 1_000;
+    return new Date(clock).toISOString();
+  };
+  const caseId = randomUUID();
+  const written = randomUUID();
+  const record: PracticeCaseRecord = {
+    caseId,
+    proposalId,
+    title: 'A report',
+    agreed: 'A report.',
+    payerSays: 'No.',
+    payeeSays: 'Yes.',
+    asset: 'USDC',
+    amount: '100',
+    payerOffer: '10',
+    payeeOffer: '90',
+    ruled: 'payee',
+    answer: null,
+    withheld: false,
+    createdAt: next(),
+    settledAt: null,
+  };
+  expect(await duty.addCase(record)).toBe(true);
+  expect(await duty.addCase(record)).toBe(false);
+  // One case for a held grant.
+  expect(await duty.addCase({ ...record, caseId: randomUUID() })).toBe(false);
+  expect(await duty.addCase({ ...record, caseId: written, proposalId: null })).toBe(true);
+  const read = async () => (await duty.listCases()).find((one) => one.caseId === caseId);
+  expect(await read()).toEqual(record);
+
+  const at = next();
+  await duty.ask(first, [caseId], 7, at);
+  // Nobody is asked the same case twice.
+  await duty.ask(first, [caseId, written], 8, next());
+  await duty.ask(second, [caseId], 7, at);
+  expect(await duty.answer(second, written, 'payer', next())).toBe(false);
+  expect(await duty.answer(second, caseId, 'payer', next())).toBe(true);
+  expect(await duty.answer(first, caseId, 'payee', next())).toBe(true);
+  expect(await duty.answer(first, caseId, 'payer', next())).toBe(false);
+  expect((await duty.answersTo(caseId)).map((one) => one.choice)).toEqual(['payer', 'payee']);
+  expect(await duty.answersTo(written)).toEqual([]);
+  expect((await duty.asked(first)).map((one) => one.week).sort()).toEqual([7, 8]);
+  expect(await duty.askedInWeek(7)).toHaveLength(2);
+  expect(await duty.settleCase(caseId, 'unclear', at)).toBe(true);
+  expect(await duty.settleCase(caseId, 'payee', at)).toBe(false);
+  await duty.withholdCase(proposalId);
+  expect(await read()).toMatchObject({ withheld: true, payerSays: '', answer: 'unclear' });
+
+  // Reasons can change until the ledger has the vote, which counts as it is there.
+  const key = { proposalId, onAppeal: false, userId: first };
+  const say = (choice: LedgerSide, reasons: string) =>
+    duty.saveOpinion({ ...key, choice, reasons, updatedAt: next() });
+  await say('payer', 'One.');
+  await say('payer', 'Two.');
+  await duty.castOpinion({ ...key, choice: 'payee', updatedAt: next() });
+  await say('payer', 'Three.');
+  expect(await duty.opinionsBy(first)).toMatchObject([
+    { choice: 'payee', reasons: 'Two.', cast: true },
+  ]);
+  // A vote that did not come through Licio counts too, without reasons.
+  await duty.castOpinion({ ...key, userId: second, choice: 'payee', updatedAt: next() });
+  expect(await duty.opinionsOn(proposalId)).toHaveLength(2);
+
+  // The event that ends a place ends it in the same step.
+  const deploymentId = randomUUID();
+  await jurors.request({
+    jurorId: randomUUID(),
+    deploymentId,
+    userId: first,
+    walletAccountId: null,
+    actorId: '7',
+    wanted: true,
+    place: null,
+    toldOf: [],
+    updatedAt: at,
+  });
+  const wanted = async () => (await jurors.listAll(deploymentId))[0]?.wanted;
+  const event = (seq: number, kind: JurorEventKind, week: number | null = null) => ({
+    userId: first,
+    seq,
+    kind,
+    week,
+    note: null,
+    byUserId: null,
+    at: next(),
+  });
+  expect(await duty.record([event(1, 'passed'), event(2, 'missed', 7)])).toBe(true);
+  expect(await wanted()).toBe(true);
+  expect(await duty.record([event(3, 'missed', 8), event(2, 'absent')])).toBe(false);
+  expect(await duty.eventsOf(first)).toHaveLength(2);
+  expect(await wanted()).toBe(true);
+  expect(await duty.record([event(3, 'missed', 8), event(4, 'points')])).toBe(true);
+  expect(await wanted()).toBe(false);
+  expect((await duty.eventsOf(first)).map((one) => one.kind)).toEqual([
+    'passed',
+    'missed',
+    'missed',
+    'points',
+  ]);
+  expect((await duty.eventsOfWeek(8)).filter((one) => one.userId === first)).toHaveLength(1);
+  const mine = (all: { userId: string }[]) => all.filter((one) => one.userId === first).length;
+  expect(mine(await duty.eventsBetween(at, next()))).toBe(4);
+  expect(mine(await duty.eventsBetween(next(), next()))).toBe(0);
+  expect(mine(await duty.waiting('review'))).toBe(0);
+  expect(await duty.record([event(5, 'review')])).toBe(true);
+  expect(mine(await duty.waiting('review'))).toBe(1);
+  expect(await duty.record([event(6, 'upheld')])).toBe(true);
+  expect(mine(await duty.waiting('review'))).toBe(0);
+
+  await duty.eraseUser(first);
+  expect(await duty.asked(first)).toEqual([]);
+  expect(await duty.opinionsBy(first)).toEqual([]);
+  expect(await duty.eventsOf(first)).toEqual([]);
+  expect(await duty.answersTo(caseId)).toHaveLength(1);
+}
+
+/** Answer the three practice cases that come before joining, rightly. */
+export async function passEntry({ treasury }: RoomFixture, userId: string): Promise<void> {
+  await syncPracticeCases(treasury);
+  expect(await startEntry(treasury, userId)).toEqual({ ok: true });
+  const cases = await treasury.duty.listCases();
+  for (const { caseId } of await treasury.duty.asked(userId)) {
+    const choice = cases.find((one) => one.caseId === caseId)?.answer as LedgerSide;
+    expect(await answerPractice(treasury, { userId, caseId, choice })).toEqual({ ok: true });
+  }
 }

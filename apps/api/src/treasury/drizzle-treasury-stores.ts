@@ -43,6 +43,7 @@ import {
   DrizzleGovernanceProposalStore,
 } from '../knomosis/drizzle-knomosis-stores.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
+import { DrizzleJuryDutyStore } from './drizzle-jury-duty-store.js';
 import type {
   ActionBudgetRecord,
   ActionBudgetStore,
@@ -54,6 +55,7 @@ import type {
   CharterVersionRecord,
   DealFileRecord,
   DealFileStore,
+  DealFileText,
   GovernanceProfileRecord,
   GovernanceProfileStore,
   JurorRecord,
@@ -868,7 +870,7 @@ const mapDealFile = (row: typeof dealFiles.$inferSelect): DealFileRecord => ({
 export class DrizzleDealFileStore implements DealFileStore {
   constructor(private readonly db: Db) {}
 
-  async save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null> {
+  async save(record: DealFileText): Promise<DealFileRecord | null> {
     const { proposalId, side, authorUserId, body, fileHash } = record;
     const updatedAt = new Date(record.updatedAt);
     const ofSide = and(eq(dealFiles.proposalId, proposalId), eq(dealFiles.side, side));
@@ -877,7 +879,7 @@ export class DrizzleDealFileStore implements DealFileStore {
       const rows = await tx
         .insert(dealFiles)
         .select(
-          sql`SELECT ${proposalId}::uuid, ${side}, ${authorUserId}::uuid, ${body}, ${fileHash}, NULL, false, ${updatedAt.toISOString()}::timestamptz WHERE NOT EXISTS ${filed}`,
+          sql`SELECT ${proposalId}::uuid, ${side}, ${authorUserId}::uuid, ${body}, ${fileHash}, NULL, false, ${updatedAt.toISOString()}::timestamptz, NULL, NULL WHERE NOT EXISTS ${filed}`,
         )
         .onConflictDoUpdate({
           target: [dealFiles.proposalId, dealFiles.side, dealFiles.fileHash],
@@ -922,19 +924,32 @@ export class DrizzleDealFileStore implements DealFileStore {
     });
   }
 
-  async setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void> {
-    await this.db
+  /** The file a side's offer named; an erased one stays erased. */
+  #filed(proposalId: string, side: LedgerSide) {
+    return and(
+      eq(dealFiles.proposalId, proposalId),
+      eq(dealFiles.side, side),
+      dealFiles.filed,
+      isNotNull(dealFiles.authorUserId),
+    );
+  }
+
+  async setSummary(
+    proposalId: string,
+    side: LedgerSide,
+    summary: string,
+    offer: string,
+  ): Promise<void> {
+    await this.db.update(dealFiles).set({ summary, offer }).where(this.#filed(proposalId, side));
+  }
+
+  async setReply(proposalId: string, side: LedgerSide, reply: string): Promise<boolean> {
+    const rows = await this.db
       .update(dealFiles)
-      .set({ summary })
-      .where(
-        and(
-          eq(dealFiles.proposalId, proposalId),
-          eq(dealFiles.side, side),
-          dealFiles.filed,
-          // An erased text stays erased.
-          isNotNull(dealFiles.authorUserId),
-        ),
-      );
+      .set({ reply })
+      .where(and(this.#filed(proposalId, side), isNull(dealFiles.reply)))
+      .returning({ side: dealFiles.side });
+    return rows.length > 0;
   }
 
   async listByAuthor(userId: string): Promise<DealFileRecord[]> {
@@ -945,7 +960,7 @@ export class DrizzleDealFileStore implements DealFileStore {
   async eraseAuthor(userId: string): Promise<number> {
     const rows = await this.db
       .update(dealFiles)
-      .set({ authorUserId: null, body: '', summary: null })
+      .set({ authorUserId: null, body: '', summary: null, reply: null })
       .where(eq(dealFiles.authorUserId, userId))
       .returning({ side: dealFiles.side });
     return rows.length;
@@ -1358,6 +1373,7 @@ export function createDrizzleTreasuryStores(db: Db) {
     voters: new DrizzleRoomVoterStore(db),
     dealFiles: new DrizzleDealFileStore(db),
     jurors: new DrizzleJurorStore(db),
+    duty: new DrizzleJuryDutyStore(db),
     challenges: new DrizzleChallengeStore(db),
     snapshots: new DrizzleSnapshotStore(db),
     attestations: new DrizzleAttestationStore(db),

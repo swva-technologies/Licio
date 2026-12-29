@@ -16,8 +16,10 @@ const ADDRESS = `0x${'cd'.repeat(20)}`;
 
 const saveFile = vi.fn();
 const refresh = vi.fn();
+const reply = vi.fn();
 vi.mock('../../lib/queries.js', () => ({
   useDealFileMutation: () => ({ mutateAsync: saveFile, isPending: false }),
+  useDealReplyMutation: () => ({ mutate: reply, isPending: false, isError: false }),
   useRefreshDeals: () => refresh,
   useRefreshRoomGovernance: () => vi.fn(),
   useKnomosisManifestQuery: () => ({
@@ -68,6 +70,7 @@ const DEAL: DealView = {
   title: 'Fund the river survey',
   plain_language_summary: 'Pay a hydrologist to survey the river.',
   expected_deliverable: 'A survey report.',
+  checks: ['The report has the data of all six sites.'],
   asset: 'USDC',
   amount: '1000000000',
   fallback_share: '900000000',
@@ -81,6 +84,9 @@ const DEAL: DealView = {
   offers: { payer: null, payee: null },
   ruling: null,
   appeal: null,
+  ruling_hidden: false,
+  reasons: [],
+  can_reply: false,
   deposit: '100000000',
   juror_pay: '20000000',
   bond: '140000000',
@@ -90,7 +96,7 @@ const DEAL: DealView = {
   files: [],
   pool_warnings: ['small', 'private'],
 };
-const FILE = { body: 'The report has no data.', summary: null, filed: true };
+const FILE = { body: 'The report has no data.', summary: null, filed: true, reply: null };
 
 const show = (deal: Partial<DealView>) => render(<DealPanel deal={{ ...DEAL, ...deal }} />);
 /** The message the server writes, with what the step adds to it. */
@@ -151,6 +157,7 @@ describe('DealPanel', () => {
         actor: ADDRESS,
         payee_share: '950500000',
         choice: null,
+        reasons: null,
       }),
     );
     expect(saveFile).toHaveBeenCalledExactlyOnceWith('The work is done.');
@@ -200,6 +207,46 @@ describe('DealPanel', () => {
     expect(line().closest('details')).toBeNull();
   });
 
+  it('says how a jury decided and why, but not to who decides the appeal', async () => {
+    const decided = {
+      ruling: { winner: 'payee', for_payee: 2, for_payer: 1 } as DealView['ruling'],
+      reasons: [
+        { on_appeal: false, choice: 'payee' as const, text: 'It was all there.' },
+        { on_appeal: false, choice: 'payer' as const, text: 'It was late.' },
+      ],
+    };
+    const { rerender } = show({ stage: 'ruled', ...decided });
+    expect(screen.getByText(/picked the payee’s offer, by 2 to 1/)).toBeInTheDocument();
+    expect(screen.getByText('For the payee’s offer: It was all there.')).toBeInTheDocument();
+    expect(screen.getByText('For the room’s offer: It was late.')).toBeInTheDocument();
+    rerender(
+      <DealPanel deal={{ ...DEAL, stage: 'voting', on_appeal: true, ruling_hidden: true }} />,
+    );
+    expect(screen.getByText(/another jury decided this before/i)).toBeInTheDocument();
+  });
+
+  it('lets a side answer the other’s file once', async () => {
+    const files = [
+      { side: 'payer' as const, ...FILE, reply: 'The annex is empty.' },
+      { side: 'payee' as const, ...FILE },
+    ];
+    const offers = { payer: '250000000', payee: '950000000' };
+    const { container } = show({
+      viewer: 'payee',
+      stage: 'drawing',
+      can_reply: true,
+      offers,
+      files,
+    });
+    expect(await checkA11y(container)).toHaveNoViolations();
+    expect(screen.getByText(/The annex is empty\./)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/answer the other side/i, { selector: 'textarea' }), {
+      target: { value: ' It is not. ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send your answer' }));
+    expect(reply).toHaveBeenCalledExactlyOnceWith('It is not.');
+  });
+
   it('lets a juror read both files and pick an offer', async () => {
     const { container } = show({
       viewer: 'juror',
@@ -227,13 +274,18 @@ describe('DealPanel', () => {
       pay: DEAL.juror_pay,
     });
     const vote = screen.getByRole('region', { name: 'Your vote as a juror' });
+    // No vote without a reason.
+    fireEvent.click(within(vote).getByRole('button', { name: /the payee’s offer: 950 USDC/i }));
+    expect(draft).not.toHaveBeenCalled();
+    const reasons = 'The data are in the annex, which is what was agreed.';
+    fireEvent.change(within(vote).getByLabelText(/^why/i), { target: { value: reasons } });
     fireEvent.click(within(vote).getByRole('button', { name: /the payee’s offer: 950 USDC/i }));
     expect(
       await screen.findByRole('button', { name: 'Vote for the payee’s offer' }),
     ).toBeInTheDocument();
     expect(draft).toHaveBeenCalledExactlyOnceWith(
       PROPOSAL,
-      expect.objectContaining({ action_type: 'deal_ballot', choice: 'payee' }),
+      expect.objectContaining({ action_type: 'deal_ballot', choice: 'payee', reasons }),
     );
   });
 
@@ -245,6 +297,8 @@ describe('DealPanel', () => {
       offers: { payer: '250000000', payee: '950000000' },
     });
     drafted({ choice: 'payee' });
+    const reasons = 'The report has no data, so half of it is owed.';
+    fireEvent.change(screen.getByLabelText(/^why/i), { target: { value: reasons } });
     fireEvent.click(screen.getByRole('button', { name: /the room’s offer/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be prepared/i);
     expect(sign).not.toHaveBeenCalled();

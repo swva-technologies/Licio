@@ -13,6 +13,7 @@ export * from './canonical-json.js';
 export * from './capability-derive.js';
 export * from './decimal.js';
 export * from './election.js';
+export * from './jury-duty.js';
 export * from './kernel.js';
 export * from './law-pack-validate.js';
 export * from './lawmaking.js';
