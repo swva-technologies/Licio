@@ -80,6 +80,11 @@ export default defineConfig({
         // the BFF E2E harness — same rationale as the e2e-server entrypoint
         // above.  The composed logic (createApp / every service) IS covered.
         'apps/api/src/index.ts',
+        // Its two halves: what the API serves and what the worker runs.  CI's
+        // Production Stack job starts both, and process-roles.test.ts checks that
+        // no job is missing.
+        'apps/api/src/serve-api.ts',
+        'apps/api/src/background-jobs.ts',
         // The migration command of the production image.  CI's Production Stack job
         // runs it on an empty database.
         'apps/api/src/migrate.ts',

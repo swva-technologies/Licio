@@ -451,7 +451,7 @@ through the same `applyLifecycleTrigger` seam.
   the MinHash family/banding (persisted signatures; changing them is a
   versioned re-signature migration) and the embedding dimension (a table
   migration).
-- **Observability:** in-process counters (submissions by type, dedup
+- **Observability:** counters, added up over every process (submissions by type, dedup
   outcomes, per-transition lifecycle counts, embedding/search activity —
   ids and counts only, never content) at `GET /v1/ingestion/admin/metrics`;
   backfill progress at `GET /v1/ingestion/admin/embeddings/backfill`.

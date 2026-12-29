@@ -2,4 +2,4 @@
 
 export { RouteAnnouncer, useRouteAnnouncer } from './RouteAnnouncer.js';
 export { SkipToContent, type SkipToContentProps } from './SkipToContent.js';
-export { focusMainHeading, useSpaFocus } from './useSpaFocus.js';
+export { focusMainHeading, usePageTitle, useSpaFocus } from './useSpaFocus.js';

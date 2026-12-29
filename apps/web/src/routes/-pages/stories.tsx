@@ -12,6 +12,7 @@
 import { isSentinelTopicId, type StoryDetail } from '@licio/shared';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
+import { usePageTitle } from '../../components/a11y/index.js';
 import { CommentSection, CorrectionComposer, peekParked } from '../../components/comments/index.js';
 import { DebateArenaModal } from '../../components/debate/DebateArenaModal.js';
 import { LiveDebatesModal } from '../../components/debate/LiveDebatesModal.js';
@@ -193,6 +194,7 @@ function StoryDetailContent({ storyId }: { storyId: string }): React.ReactElemen
   const story = useStoryQuery(storyId);
   const warnings = useContentWarning(story.data);
   const onScreen = story.data !== undefined && warnings.length === 0;
+  usePageTitle(onScreen ? story.data?.title : undefined);
   const openId = useRef(`source-${storyId}`);
   const navigate = useNavigate();
   // WS-T — two nested debate surfaces open over this page from search params:

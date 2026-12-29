@@ -12,8 +12,7 @@
 // FILTER expired rows, but the rows themselves linger until something deletes
 // them.  This tick deletes them on a sub-window cadence (the in-memory and
 // Postgres adapters both implement `sweepExpired`).
-import { hostname } from 'node:os';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { getRendezvousService, type RendezvousService } from './service.js';
 
 export const RENDEZVOUS_JOB_LEASE = 'private_rendezvous_sweep';
@@ -40,23 +39,14 @@ export function startRendezvousScheduler(
   service: RendezvousService = getRendezvousService(),
   onError: (err: unknown, task: RendezvousSchedulerTask) => void = () => {},
   intervalMs: number = RENDEZVOUS_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        if (!(await runner.lease.tryAcquire(RENDEZVOUS_JOB_LEASE, leaseTtlMs, holder))) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return; // fail closed: skip the tick; the idempotent sweep catches up next time
-      }
-    }
-    await runRendezvousTick(service, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-  void tick();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: RENDEZVOUS_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runRendezvousTick(service, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

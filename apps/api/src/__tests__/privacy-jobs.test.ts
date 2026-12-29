@@ -9,7 +9,7 @@
 
 import type { SecurityActivityEntry } from '@licio/shared';
 import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AuditEntryInput, type AuditStore, InMemoryAuditStore } from '../identity/audit.js';
 import { sha256Hex } from '../identity/crypto.js';
 import {
@@ -202,6 +202,22 @@ describe('object store (encrypt-at-rest + signed tokens)', () => {
     expect(await store.get('k1', 9_999)).not.toBeNull();
     // One ms past expiry: unreadable even though no sweeper has run.
     expect(await store.get('k1', 10_000)).toBeNull();
+  });
+
+  it('drops an expired object itself: the sweep may run in another process', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new InMemoryObjectStore(services.secretBox);
+      const expiresAt = Date.now() + 1_000;
+      await store.put('k1', 'first', 'application/json', expiresAt);
+      await store.put('k1', 'second', 'application/json', expiresAt + 1_000);
+      vi.advanceTimersByTime(1_500);
+      expect((await store.get('k1', 0))?.bytes.toString('utf8')).toBe('second');
+      vi.advanceTimersByTime(500);
+      expect(await store.get('k1', 0)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reports expired keys and deletes', async () => {

@@ -322,6 +322,7 @@ describe('scheduler lease behavior', () => {
   it('runs the tick only while holding the lease; stop() clears the timer', async () => {
     const acquisitions: boolean[] = [true, false];
     const lease: JobLeaseStore = {
+      extend: async () => true,
       tryAcquire: async () => acquisitions.shift() ?? false,
     };
     let ticks = 0;
@@ -350,6 +351,7 @@ describe('scheduler lease behavior', () => {
 
   it('a lease-store failure is reported as task=lease and skips the tick (fail closed)', async () => {
     const lease: JobLeaseStore = {
+      extend: async () => true,
       tryAcquire: async () => {
         throw new Error('lease store down');
       },

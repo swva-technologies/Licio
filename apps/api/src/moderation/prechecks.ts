@@ -206,8 +206,16 @@ export interface SubmissionFingerprint {
  */
 export class RecentSubmissionTracker {
   readonly #byUser = new Map<string, SubmissionFingerprint[]>();
+  #prunedAtMs = 0;
 
-  record(fp: SubmissionFingerprint): void {
+  /** Record one submission, and once per window forget what no check reads any
+   *  more.  It happens here because only the process that takes submissions has
+   *  this state; a background job runs in another. */
+  record(fp: SubmissionFingerprint, windowMs: number): void {
+    if (fp.atMs - this.#prunedAtMs >= windowMs) {
+      this.prune(fp.atMs, windowMs);
+      this.#prunedAtMs = fp.atMs;
+    }
     const list = this.#byUser.get(fp.userId) ?? [];
     list.push(fp);
     this.#byUser.set(fp.userId, list);
@@ -244,6 +252,7 @@ export class RecentSubmissionTracker {
 
   clear(): void {
     this.#byUser.clear();
+    this.#prunedAtMs = 0;
   }
 }
 

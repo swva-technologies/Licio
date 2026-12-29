@@ -123,6 +123,7 @@ describe('startPrivacyScheduler with a job lease', () => {
   it('fails CLOSED on a lease-store outage: tick skipped, error surfaced', async () => {
     const { services, audit, userId } = await servicesWithDuePurge();
     const failing: JobLeaseStore = {
+      extend: async () => true,
       tryAcquire: async () => {
         throw new Error('lease store down');
       },

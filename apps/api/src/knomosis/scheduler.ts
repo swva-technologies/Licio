@@ -8,9 +8,8 @@
 // timelock-execution sweep (WS-L.4.1d).  Safety never depends on the lease;
 // every task is idempotent.
 
-import { hostname } from 'node:os';
 import type { KnomosisSignedActionType } from '@licio/shared';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { runWsmTick, type WsmSchedulerTask } from '../treasury/scheduler.js';
 import { getTreasuryServices, treasuryServicesConfigured } from '../treasury/services.js';
 import { ingestGatewayEvents } from './ingest.js';
@@ -185,26 +184,14 @@ export function startKnomosisScheduler(
   services: KnomosisServices,
   onError: (error: unknown, task: KnomosisSchedulerTask) => void = () => {},
   intervalMs: number = KNOMOSIS_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        const owns = await runner.lease.tryAcquire(KNOMOSIS_JOB_LEASE, leaseTtlMs, holder);
-        if (!owns) return;
-      } catch (error) {
-        onError(error, 'lease');
-        return;
-      }
-    }
-    await runKnomosisTick(services, onError);
-  };
-
-  const timer = setInterval(() => void tick(), intervalMs);
-  timer.unref();
-  void tick();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: KNOMOSIS_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runKnomosisTick(services, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

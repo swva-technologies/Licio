@@ -77,8 +77,13 @@ import {
   assembleTopicCascade,
   sessionEventsFromSequence,
 } from './data.js';
-import { HealthRecorder } from './runner.js';
-import type { MfciMarginsStore, MfciRiskStateStore, SessionTopicSequenceStore } from './stores.js';
+import { readHealth } from './runner.js';
+import type {
+  MfciMarginsStore,
+  MfciRiskStateStore,
+  RunMetadataStore,
+  SessionTopicSequenceStore,
+} from './stores.js';
 
 /** The fixed target id for global-feed-scoped invariants. */
 export const GLOBAL_FEED_TARGET_ID = '00000000-0000-4000-8000-0000000feed1';
@@ -93,6 +98,7 @@ export interface InvariantDeps {
   mfciMargins: () => MfciMarginsStore;
   mfciRiskStates: () => MfciRiskStateStore;
   config: () => InvariantsRuntimeConfig;
+  runMetadata: () => RunMetadataStore;
   now: () => number;
 }
 
@@ -100,7 +106,6 @@ export interface InvariantDeps {
 abstract class BaseInvariantService implements InvariantService {
   abstract readonly invariantType: InvariantType;
   abstract readonly tiers: TierDeclaration;
-  readonly health = new HealthRecorder();
   protected readonly deps: InvariantDeps;
 
   constructor(deps: InvariantDeps) {
@@ -136,8 +141,13 @@ abstract class BaseInvariantService implements InvariantService {
     return INVARIANT_CARDS[this.invariantType];
   }
 
-  getHealthMetrics(): HealthMetrics {
-    return this.health.snapshot();
+  getHealthMetrics(): Promise<HealthMetrics> {
+    return readHealth(
+      this.deps.runMetadata(),
+      this.deps.events.invariantStore,
+      this.invariantType,
+      this.deps.now(),
+    );
   }
 
   protected computation(

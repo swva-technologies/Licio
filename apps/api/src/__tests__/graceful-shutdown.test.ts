@@ -20,7 +20,8 @@ describe('graceful shutdown', () => {
     await vi.waitFor(() => expect(answer).toBeDefined());
 
     const exit = vi.fn();
-    const stop = createShutdownHandler(server, { graceMs: 5_000, exit, log: () => {} });
+    const close = () => new Promise((done) => server.close(done));
+    const stop = createShutdownHandler(close, { graceMs: 5_000, exit, log: () => {} });
     stop('SIGTERM');
     await expect(fetch(url)).rejects.toThrow();
     expect(exit).not.toHaveBeenCalled();
@@ -30,14 +31,14 @@ describe('graceful shutdown', () => {
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
   });
 
-  it('stops anyway when a request never ends, and only once', () => {
+  it('stops anyway when the work never ends, and only once', () => {
     vi.useFakeTimers();
-    const close = vi.fn();
+    const drain = vi.fn(() => new Promise(() => {}));
     const exit = vi.fn();
-    const stop = createShutdownHandler({ close }, { graceMs: 1_000, exit, log: () => {} });
+    const stop = createShutdownHandler(drain, { graceMs: 1_000, exit, log: () => {} });
     stop('SIGTERM');
     stop('SIGINT');
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(drain).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(999);
     expect(exit).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);

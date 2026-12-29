@@ -5,22 +5,15 @@
 // submission window, and emits queue-depth / SLA-breach observability gauges
 // (WS-J.2.1a).  One instance runs per window via the distributed lease.
 
-import { hostname } from 'node:os';
 import type { ConsoleAction } from '@licio/shared';
 import { OPEN_CASE_STATUSES } from '@licio/shared';
 import { DAY_MS } from '../events/privacy-gate.js';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { accountStateFor, parseDurationDays, restoreStateFrom, revertScopeKey } from './actions.js';
 import type { ModerationServices } from './services.js';
 
 export type ModerationSchedulerTask =
-  | 'lease'
-  | 'config_reload'
-  | 'mute_expiry'
-  | 'pending_audit'
-  | 'account_expiry'
-  | 'submission_prune'
-  | 'queue_metrics';
+  'lease' | 'config_reload' | 'mute_expiry' | 'pending_audit' | 'account_expiry' | 'queue_metrics';
 
 export const MODERATION_JOB_LEASE = 'moderation:maintenance';
 export const MODERATION_SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // hourly
@@ -147,16 +140,6 @@ export async function runModerationTick(
   }
 
   try {
-    // Prune the ephemeral submission window to the largest detection horizon.
-    const config = services.config();
-    const horizonMs =
-      Math.max(config.spamVelocityWindowSeconds, config.duplicateFloodWindowSeconds) * 1000;
-    services.submissions.prune(nowMs, horizonMs);
-  } catch (err) {
-    onError(err, 'submission_prune');
-  }
-
-  try {
     const open = await services.cases.list({
       status: OPEN_CASE_STATUSES,
       limit: 1_000,
@@ -180,23 +163,14 @@ export function startModerationScheduler(
   services: ModerationServices,
   onError: (err: unknown, task: ModerationSchedulerTask) => void = () => {},
   intervalMs: number = MODERATION_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        if (!(await runner.lease.tryAcquire(MODERATION_JOB_LEASE, leaseTtlMs, holder))) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return;
-      }
-    }
-    await runModerationTick(services, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-  void tick();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: MODERATION_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runModerationTick(services, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

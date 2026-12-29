@@ -299,6 +299,7 @@ describe('runGovernanceTick', () => {
         10,
         {
           lease: {
+            extend: async () => true,
             tryAcquire: async () => {
               throw new Error('connection terminated unexpectedly');
             },

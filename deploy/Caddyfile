@@ -16,6 +16,16 @@
 	}
 }
 
+(app_page) {
+	root * /srv
+	import security-headers.caddy
+	header Cache-Control no-cache
+	rewrite * /index.html
+	file_server {
+		status 200
+	}
+}
+
 {$LICIO_DOMAIN} {
 	encode zstd gzip
 
@@ -24,6 +34,24 @@
 		reverse_proxy api:3001 {
 			# The application never reads the visitor's address, so it is not sent.
 			header_up -X-Forwarded-For
+		}
+	}
+
+	# A story's page has its headline in it, for link previews.  The API adds that
+	# and is not told who asks.  Whatever goes wrong there, the reader gets the app.
+	@story path_regexp ^/stories/[0-9A-Fa-f-]{36}(/comments)?$
+	handle @story {
+		reverse_proxy api:3001 {
+			header_up -X-Forwarded-For
+			header_up -Cookie
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 3s
+			}
+			@failed status 4xx 5xx
+			handle_response @failed {
+				import app_page
+			}
 		}
 	}
 
@@ -48,8 +76,13 @@
 	}
 
 	handle_errors {
-		import security-headers.caddy
-		header Cache-Control no-store
-		respond "{err.status_code} {err.status_text}"
+		handle @story {
+			import app_page
+		}
+		handle {
+			import security-headers.caddy
+			header Cache-Control no-store
+			respond "{err.status_code} {err.status_text}"
+		}
 	}
 }

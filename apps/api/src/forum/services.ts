@@ -17,6 +17,7 @@ import { SEARCH_COMMENT_SNIPPET_LENGTH, type SearchDocument } from '../ingestion
 import type { IngestionServices } from '../ingestion/services.js';
 import type { StoryRecord, ThreadShellRecord } from '../ingestion/stores.js';
 import { InMemoryUnitOfWork } from '../lib/in-memory-unit-of-work.js';
+import { SharedCounters } from '../lib/shared-counters.js';
 import type { ChallengePolicyOverride } from './challenge-policy.js';
 import { type CommentBroadcaster, InMemoryCommentBroadcaster } from './comment-broadcaster.js';
 import { DEFAULT_FORUM_CONFIG, type ForumRuntimeConfig, loadForumConfig } from './config.js';
@@ -43,17 +44,10 @@ import {
 import { escalateThreadOnIntegritySignal } from './transitions.js';
 import { captionTextFromVtt } from './video.js';
 
-/** In-process counters (ids and counts only — never UGC text or PII). */
-export class ForumMetrics {
-  readonly counters = new Map<string, number>();
-  increment(name: string, by = 1): void {
-    this.counters.set(name, (this.counters.get(name) ?? 0) + by);
-  }
-  counter(name: string): number {
-    return this.counters.get(name) ?? 0;
-  }
-  snapshot(): Record<string, number> {
-    return Object.fromEntries(this.counters);
+/** Forum counters (ids and counts only — never UGC text or PII). */
+export class ForumMetrics extends SharedCounters {
+  constructor() {
+    super('forum');
   }
 }
 

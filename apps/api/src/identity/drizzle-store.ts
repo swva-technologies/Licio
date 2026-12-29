@@ -830,4 +830,13 @@ export class DrizzleJobLeaseStore implements JobLeaseStore {
       .returning({ jobName: jobLeases.jobName });
     return rows.length > 0;
   }
+
+  async extend(jobName: string, holder: string, until: number): Promise<boolean> {
+    const rows = await this.#db
+      .update(jobLeases)
+      .set({ lockedUntil: new Date(until) })
+      .where(and(eq(jobLeases.jobName, jobName), eq(jobLeases.holder, holder)))
+      .returning({ jobName: jobLeases.jobName });
+    return rows.length > 0;
+  }
 }

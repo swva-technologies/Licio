@@ -41,7 +41,15 @@ export class InMemoryObjectStore implements ObjectStore {
   }
 
   async put(key: string, plaintext: string, contentType: string, expiresAt: number): Promise<void> {
-    this.#map.set(key, { sealed: this.#box.seal(plaintext), contentType, expiresAt });
+    const stored = { sealed: this.#box.seal(plaintext), contentType, expiresAt };
+    this.#map.set(key, stored);
+    // The hourly sweep runs in the worker, which cannot see this map.
+    setTimeout(
+      () => {
+        if (this.#map.get(key) === stored) this.#map.delete(key);
+      },
+      Math.max(0, expiresAt - Date.now()),
+    ).unref();
   }
 
   async get(

@@ -2,7 +2,7 @@
 //
 // WS-J.2.6 detection-math tests: pure, total, bounded functions with the
 // monotonicity + base-rate (MFCI-1) guarantees the spec relies on.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_MODERATION_CONFIG, type ModerationRuntimeConfig } from '../moderation/config.js';
 import {
   clamp01,
@@ -152,8 +152,8 @@ describe('duplicate-flood', () => {
     const tracker = new RecentSubmissionTracker();
     const sig = contentSignature('cross posted text');
     const t0 = 1_000_000;
-    tracker.record({ userId: 'u1', signature: sig, roomId: 'r1', atMs: t0 });
-    tracker.record({ userId: 'u1', signature: sig, roomId: 'r2', atMs: t0 + 1000 });
+    tracker.record({ userId: 'u1', signature: sig, roomId: 'r1', atMs: t0 }, 900_000);
+    tracker.record({ userId: 'u1', signature: sig, roomId: 'r2', atMs: t0 + 1000 }, 900_000);
     // 2 prior + this one (in a third room r3) = 3 across 3 rooms → flagged.
     const verdict = classifyDuplicateFlood(
       tracker.floodStats('u1', sig, t0 + 2000, 900_000, 'r3'),
@@ -167,8 +167,8 @@ describe('duplicate-flood', () => {
     // only ONE distinct room → NOT cross-room flooding (the bug was counting the
     // current room as always-new, which would inflate this to 2 and flag it).
     const same = contentSignature('same room spam');
-    tracker.record({ userId: 'u2', signature: same, roomId: 'rA', atMs: t0 });
-    tracker.record({ userId: 'u2', signature: same, roomId: 'rA', atMs: t0 + 1000 });
+    tracker.record({ userId: 'u2', signature: same, roomId: 'rA', atMs: t0 }, 900_000);
+    tracker.record({ userId: 'u2', signature: same, roomId: 'rA', atMs: t0 + 1000 }, 900_000);
     const sameRoom = classifyDuplicateFlood(
       tracker.floodStats('u2', same, t0 + 2000, 900_000, 'rA'),
       cfg(),
@@ -186,9 +186,24 @@ describe('duplicate-flood', () => {
 
   it('prune drops entries outside the window', () => {
     const tracker = new RecentSubmissionTracker();
-    tracker.record({ userId: 'u', signature: 's', roomId: 'r', atMs: 0 });
+    tracker.record({ userId: 'u', signature: 's', roomId: 'r', atMs: 0 }, 900_000);
     tracker.prune(1_000_000, 500);
     expect(tracker.floodStats('u', 's', 1_000_000, 500).similarCount).toBe(0);
+  });
+
+  it('forgets expired entries as new ones arrive, with no background job', () => {
+    const tracker = new RecentSubmissionTracker();
+    const prune = vi.spyOn(tracker, 'prune');
+    for (const atMs of [10_000, 10_100, 10_400, 10_600]) {
+      tracker.record({ userId: `u${atMs}`, signature: 's', roomId: 'r', atMs }, 500);
+    }
+    expect(prune.mock.calls).toEqual([
+      [10_000, 500],
+      [10_600, 500],
+    ]);
+    // Read with a wide window: only what was pruned is missing.
+    expect(tracker.floodStats('u10000', 's', 10_600, 60_000).similarCount).toBe(0);
+    expect(tracker.floodStats('u10100', 's', 10_600, 60_000).similarCount).toBe(1);
   });
 
   it('normalizeForSignature collapses whitespace + case', () => {

@@ -9,8 +9,7 @@
 // eligible-voter count is injected (a soft cross-context read of room membership)
 // so the governance runtime never imports the forum/ranking context.
 
-import { hostname } from 'node:os';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import type {
   DeferredRemoderationApplier,
   GovernanceService,
@@ -150,34 +149,14 @@ export function startGovernanceScheduler(
   // schedulers already do, so a lease failure is REPORTED rather than lost.
   onError: (err: unknown, task: GovernanceSchedulerTask | 'lease') => void = () => {},
   intervalMs: number = GOVERNANCE_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const timer = setInterval(async () => {
-    if (!runner) {
-      await runGovernanceTick(deps, onError);
-      return;
-    }
-    // The lease acquire is the one await in this callback nothing else guards:
-    // `runGovernanceTick` catches per task, but a `tryAcquire` rejection (any
-    // transient Postgres error — the Drizzle store issues raw SQL and catches
-    // nothing) escapes an async `setInterval` callback whose promise nobody
-    // holds, and Node's default `--unhandled-rejections=throw` then takes the
-    // whole BFF down over a blip in a background job.  Every sibling scheduler
-    // already fails closed here; this one and the debate scheduler were the two
-    // that did not.
-    let acquired: boolean;
-    try {
-      acquired = await runner.lease.tryAcquire(
-        GOVERNANCE_JOB_LEASE,
-        Math.ceil(intervalMs * 0.9),
-        runner.holder ?? hostname(),
-      );
-    } catch (err) {
-      onError(err, 'lease');
-      return; // fail closed: no lease, no tick — the next interval retries
-    }
-    if (acquired) await runGovernanceTick(deps, onError);
-  }, intervalMs);
-  timer.unref();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: GOVERNANCE_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: false,
+    run: () => runGovernanceTick(deps, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

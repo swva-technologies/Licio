@@ -22,6 +22,7 @@ const composeSchema = z.object({
       networks: z.array(z.string()),
       cap_drop: z.array(z.string()),
       security_opt: z.array(z.string()),
+      environment: z.record(z.string(), z.string()).optional(),
     }),
   ),
   networks: z.record(z.string(), z.object({ internal: z.boolean().optional() }).nullable()),
@@ -56,6 +57,18 @@ describe('the production stack', () => {
     ]);
   });
 
+  it('runs the background jobs in the worker and not in the API', () => {
+    const { api, worker } = production.services;
+    expect(api?.environment?.['LICIO_ROLE']).toBe('api');
+    // Any other difference would be a setting that only one of them has.
+    expect(worker?.environment).toEqual({
+      ...api?.environment,
+      LICIO_ROLE: 'worker',
+      WORKER_ALIVE_FILE: '/tmp/licio-worker-alive',
+    });
+    expect(worker?.image).toBe(api?.image);
+  });
+
   it('gives no service a privilege it does not name', () => {
     for (const service of Object.values(production.services)) {
       expect(service.cap_drop).toEqual(['ALL']);
@@ -76,6 +89,20 @@ describe('the production stack', () => {
     for (const template of ['deploy/.env.example', 'deploy/api.env.example']) {
       expect(read(template)).not.toMatch(/^#? ?\w*(?:SECRET|PASSWORD|KEY|KEY_ID)\w*=.+$/m);
     }
+  });
+});
+
+describe('the page at a story address', () => {
+  it('goes to the API by the same rule in production and in the browser tests', () => {
+    const rule = '^/stories/[0-9A-Fa-f-]{36}(/comments)?';
+    expect(read('deploy/Caddyfile')).toContain(`@story path_regexp ${rule}$\n`);
+    expect(read('apps/web/vite.config.ts')).toContain(`'${rule}(\\\\?.*)?$'`);
+  });
+
+  it('is asked for without the reader’s address or session', () => {
+    const story = /\thandle @story \{\n[\s\S]*?\n\t\}/.exec(read('deploy/Caddyfile'))?.[0];
+    expect(story).toContain('header_up -X-Forwarded-For');
+    expect(story).toContain('header_up -Cookie');
   });
 });
 

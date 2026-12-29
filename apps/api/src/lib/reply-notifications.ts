@@ -68,8 +68,8 @@ export interface ReplyNotificationStore {
   releaseAlert(userId: string, notificationIds: readonly string[], at: Date): Promise<void>;
   /** No push will announce these; they stay in the inbox. */
   dropAlert(userId: string, notificationIds: readonly string[]): Promise<void>;
-  /** Users with a reply waiting who had no alert after `notSince`. */
-  listAwaitingAlert(notSince: Date, limit: number): Promise<string[]>;
+  /** Users with a reply waiting, in the order of their ids, from the one after `after`. */
+  listAwaitingAlert(limit: number, after?: string): Promise<string[]>;
   /** Hard-deletion purge (WS-D.2.4).  Production TOMBSTONES the users row, so
    *  the FK actions never fire — this is the explicit path: DELETE the user's
    *  own inbox rows, and ANONYMIZE rows in other inboxes where the user was
@@ -193,11 +193,14 @@ export class InMemoryReplyNotificationStore implements ReplyNotificationStore {
     }
   }
 
-  async listAwaitingAlert(notSince: Date, limit: number): Promise<string[]> {
+  async listAwaitingAlert(limit: number, after = ''): Promise<string[]> {
     const users = new Set(
       [...this.#items.values()].filter(awaitsAlert).map((item) => item.recipient_user_id),
     );
-    return [...users].filter((id) => !this.#alertedSince(id, notSince)).slice(0, limit);
+    return [...users]
+      .filter((id) => id > after)
+      .sort()
+      .slice(0, limit);
   }
 
   async markRead(notificationId: string, userId: string): Promise<boolean> {
@@ -241,7 +244,7 @@ export const replyNotifications: ReplyNotificationStore = {
   claimAlert: (userId, ids, at, notSince) => store.claimAlert(userId, ids, at, notSince),
   releaseAlert: (userId, ids, at) => store.releaseAlert(userId, ids, at),
   dropAlert: (userId, ids) => store.dropAlert(userId, ids),
-  listAwaitingAlert: (notSince, limit) => store.listAwaitingAlert(notSince, limit),
+  listAwaitingAlert: (limit, after) => store.listAwaitingAlert(limit, after),
   purgeForUser: (userId) => store.purgeForUser(userId),
   reset: () => store.reset(),
 };

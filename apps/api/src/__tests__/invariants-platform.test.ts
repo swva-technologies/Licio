@@ -21,7 +21,7 @@ import { runInvariantsTick } from '../invariants/scheduler.js';
 import { GLOBAL_FEED_TARGET_ID } from '../invariants/services-impl.js';
 import { rankFrontPageV0 } from '../pwatt/ranking-v0.js';
 import { selectRankingInputs } from '../pwatt/shadow.js';
-import { freshInvariantServices, seedStory } from './invariant-test-helpers.js';
+import { freshInvariantServices, seedShadowEvidence, seedStory } from './invariant-test-helpers.js';
 
 function runnerDeps(fixture: ReturnType<typeof freshInvariantServices>) {
   return {
@@ -220,41 +220,12 @@ describe('WS-H.1.2e promotion service', () => {
     observedConfidence: 0.9,
   };
 
-  // Seed the SERVER-MEASURED shadow evidence an upward promotion now gates on: a
-  // (backdated) first run + observed health.  The self-reported evidence numbers are
-  // ignored — the gate derives duration from the first run and coverage/confidence
-  // from the invariant's rolling health.
-  const seedShadow = async (
-    fixture: ReturnType<typeof freshInvariantServices>,
-    type: string,
-    service: {
-      health: {
-        observe: (
-          ms: number,
-          o: { coverage: number; confidence: number; fallback_used: boolean }[],
-        ) => void;
-      };
-    },
-    daysAgo: number,
-  ): Promise<void> => {
-    await fixture.invariants.runMetadata.append({
-      invariantType: type,
-      tier: 'batch',
-      targetCount: 1,
-      durationMs: 1,
-      success: true,
-      failureReason: null,
-      startedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
-    });
-    service.health.observe(1, [{ coverage: 0.95, confidence: 0.9, fallback_used: false }]);
-  };
-
   it('gates on the MEASURED shadow duration, not the self-reported one', async () => {
     const fixture = freshInvariantServices();
     expect(await fixture.invariants.promotionService.statusOf('MERI')).toBe('shadow');
     expect(await fixture.invariants.promotionService.effectsEnabled('MERI')).toBe(false);
     // Only 2 days of REAL shadow, though the steward CLAIMS 30 — the gate must use 2.
-    await seedShadow(fixture, 'MERI', fixture.invariants.meri, 2);
+    await seedShadowEvidence(fixture, 'MERI', 2);
     const rejected = await fixture.invariants.promotionService.apply(
       {
         invariantType: 'MERI',
@@ -272,7 +243,7 @@ describe('WS-H.1.2e promotion service', () => {
 
   it('promotion enables effects; demotion (kill switch) disables without redeploy', async () => {
     const fixture = freshInvariantServices();
-    await seedShadow(fixture, 'SCOI', fixture.invariants.scoi, 30);
+    await seedShadowEvidence(fixture, 'SCOI', 30);
     const promote = await fixture.invariants.promotionService.apply(
       {
         invariantType: 'SCOI',
@@ -375,7 +346,7 @@ describe('WS-H.1.2f scheduler tick', () => {
     expect(meri?.shadowMode).toBe(true);
     expect(meri?.coverage).toBeGreaterThanOrEqual(0);
     // Health metrics observed at least one MERI run (WS-H.1.2g).
-    expect(fixture.invariants.meri.getHealthMetrics().outputCount).toBeGreaterThan(0);
+    expect((await fixture.invariants.meri.getHealthMetrics()).outputCount).toBeGreaterThan(0);
     const runs = await fixture.invariants.runMetadata.listRecent('MERI', 5);
     expect(runs.length).toBeGreaterThan(0);
     expect(runs[0]?.tier).toBe('batch');
@@ -479,7 +450,7 @@ describe('real-time tier latency budget (WS-H.1.2f)', () => {
     const slow = await runRealtimeTier(fixture.invariants, fixture.events, 'MERI', target);
     expect(slow.ok).toBe(false);
     if (!slow.ok) expect(slow.reasonCodes).toContain('TIMEOUT');
-    expect(fixture.invariants.meri.getHealthMetrics().errorCount).toBeGreaterThan(0);
+    expect((await fixture.invariants.meri.getHealthMetrics()).errorCount).toBeGreaterThan(0);
     const runs = await fixture.invariants.runMetadata.listRecent('MERI', 1);
     expect(runs[0]?.tier).toBe('realtime');
     expect(runs[0]?.success).toBe(false);

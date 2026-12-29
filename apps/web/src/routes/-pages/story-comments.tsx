@@ -15,7 +15,7 @@
 import type { CommentItem } from '@licio/shared';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { focusMainHeading, useSpaFocus } from '../../components/a11y/index.js';
+import { focusMainHeading, usePageTitle, useSpaFocus } from '../../components/a11y/index.js';
 import {
   CommentComposer,
   CommentHeader,
@@ -198,6 +198,9 @@ function StoryCommentsContent({
   const [shownUnchecked, setShownUnchecked] = useState<string | null>(null);
   const checked = story.data !== undefined || shownUnchecked === storyId;
   const onScreen = checked && warnings.length === 0;
+  usePageTitle(
+    onScreen && story.data ? `${t('comments.title', 'Comments')}: ${story.data.title}` : undefined,
+  );
 
   // Mark this story the active item so deep-thread reading on THIS dedicated
   // page records the §5.3 reply-depth traversal: CommentNode calls

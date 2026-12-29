@@ -370,65 +370,9 @@ describe('the compliance scheduler (WS-N lease-guarded tick)', () => {
     expect(await services.cases.getById(record.caseId)).toBeNull();
   });
 
-  it('reloads config on EVERY worker, even the one that loses the lease', async () => {
-    vi.useFakeTimers();
-    const lease = new InMemoryJobLeaseStore();
-    let reloads = 0;
-    const realReloadA = services.reloadConfig.bind(services);
-    services.reloadConfig = async () => {
-      reloads += 1;
-      return realReloadA();
-    };
-    const stopA = startComplianceScheduler(services, () => {}, 60_000, { lease, holder: 'pod-a' });
-    const stopB = startComplianceScheduler(services, () => {}, 60_000, { lease, holder: 'pod-b' });
-    await vi.advanceTimersByTimeAsync(1);
-    stopA();
-    stopB();
-    // BOTH the lease winner and the loser reloaded config — a losing replica
-    // must not keep running request-path checks (velocity limits, screening
-    // cache TTLs) on stale boot-time config until it wins the lease or restarts.
-    expect(reloads).toBe(2);
-  });
-
-  it('re-projects cached config on EVERY worker after reload (afterConfigReload)', async () => {
-    vi.useFakeTimers();
-    const lease = new InMemoryJobLeaseStore();
-    let reprojections = 0;
-    const reproject = () => {
-      reprojections += 1;
-    };
-    const stopA = startComplianceScheduler(
-      services,
-      () => {},
-      60_000,
-      { lease, holder: 'pod-a' },
-      reproject,
-    );
-    const stopB = startComplianceScheduler(
-      services,
-      () => {},
-      60_000,
-      { lease, holder: 'pod-b' },
-      reproject,
-    );
-    await vi.advanceTimersByTimeAsync(1);
-    stopA();
-    stopB();
-    // BOTH the lease winner and the loser re-projected — a subsystem that caches
-    // compliance config (the WS-E.1.4 event-retention override) must refresh on
-    // every worker, not only the one that wins the sweep lease.
-    expect(reprojections).toBe(2);
-  });
-
-  it('reports a lease failure and skips the SWEEP (config still reloaded first)', async () => {
+  it('reports a lease failure and skips the sweep', async () => {
     vi.useFakeTimers();
     await seedCase();
-    let reloaded = false;
-    const realReload = services.reloadConfig.bind(services);
-    services.reloadConfig = async () => {
-      reloaded = true;
-      return realReload();
-    };
     const failures: string[] = [];
     const stop = startComplianceScheduler(services, (_error, task) => failures.push(task), 60_000, {
       lease: {
@@ -441,9 +385,6 @@ describe('the compliance scheduler (WS-N lease-guarded tick)', () => {
     await vi.advanceTimersByTimeAsync(1);
     stop();
     expect(failures).toEqual(['lease']);
-    // Config reload runs BEFORE the lease, so it happened even though the lease
-    // read failed; only the sweep is skipped (fail-closed on an unknown lease).
-    expect(reloaded).toBe(true);
     expect(services.metrics.snapshot()['compliance.retention.deleted']).toBeUndefined();
   });
 

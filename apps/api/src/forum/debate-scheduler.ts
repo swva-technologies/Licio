@@ -11,11 +11,10 @@
 // The judge runner is assembled over the ai-governance guard + model legs +
 // AIOutputRecord; if AI governance is not configured, the runner is fail-closed
 // (a null verdict resolves `inconclusive`, so nothing is tagged).
-import { hostname } from 'node:os';
 import { adjudicateDebate } from '../ai-governance/debate.js';
 import { tryGetAiGovernanceServices } from '../ai-governance/services.js';
-import type { JobLeaseStore } from '../identity/job-lease.js';
 import { getIngestionServices, type IngestionServices } from '../ingestion/services.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { challengePolicyFromConfig } from './challenge-policy.js';
 import {
   type DebateDeps,
@@ -236,34 +235,14 @@ export async function runDebateSchedulerTick(
 export function startDebateScheduler(
   onError: (err: unknown) => void = () => {},
   intervalMs: number = DEBATE_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const timer = setInterval(async () => {
-    if (!runner) {
-      await runDebateSchedulerTick(onError);
-      return;
-    }
-    // The lease acquire is the one await in this callback nothing else guards:
-    // `runDebateSchedulerTick` catches internally, but a `tryAcquire` rejection
-    // (any transient Postgres error — the Drizzle store issues raw SQL and
-    // catches nothing) escapes an async `setInterval` callback whose promise
-    // nobody holds, and Node's default `--unhandled-rejections=throw` then
-    // takes the whole BFF down over a blip in a background job.  Every sibling
-    // scheduler already fails closed here; this one and the governance
-    // scheduler were the two that did not.
-    let acquired: boolean;
-    try {
-      acquired = await runner.lease.tryAcquire(
-        DEBATE_JOB_LEASE,
-        Math.ceil(intervalMs * 0.9),
-        runner.holder ?? hostname(),
-      );
-    } catch (err) {
-      onError(err);
-      return; // fail closed: no lease, no tick — the next interval retries
-    }
-    if (acquired) await runDebateSchedulerTick(onError);
-  }, intervalMs);
-  timer.unref();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: DEBATE_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: false,
+    run: () => runDebateSchedulerTick(onError),
+    onError,
+  });
 }

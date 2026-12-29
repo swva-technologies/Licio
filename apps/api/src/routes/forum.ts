@@ -1298,8 +1298,8 @@ export function createForumRoutes() {
           return c.json({ config: forum.config() });
         },
       )
-      .get('/forum/admin/metrics', authMiddleware(), requireSteward(), (c) => {
-        return c.json({ counters: getForumServices().metrics.snapshot() });
+      .get('/forum/admin/metrics', authMiddleware(), requireSteward(), async (c) => {
+        return c.json({ counters: await getForumServices().metrics.snapshot() });
       })
       // --- WS-T challenge policy ---------------------------------------------
       // The caller's OWN challenge standing (+ an optional target probe): the

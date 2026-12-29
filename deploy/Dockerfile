@@ -39,6 +39,8 @@ RUN for dist in /tmp/packages/*/dist; do \
       cp -r "$dist" "/app/packages/$(basename "$(dirname "$dist")")/"; \
     done && rm -rf /tmp/packages
 COPY --from=build /app/apps/api/dist dist
+# The page that a story's address answers with (src/lib/story-preview.ts).
+COPY --from=build /app/apps/web/dist/index.html /app/apps/web/dist/index.html
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \
