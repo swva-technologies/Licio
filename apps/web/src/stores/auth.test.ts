@@ -104,6 +104,9 @@ describe('another account signing in after a lapsed session', () => {
       .getState()
       .setAuthenticated({ ...ACTIVE_USER, id: '99999999-9999-4999-8999-999999999999' });
     expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenCalledWith('other-account');
+    useAuthStore.getState().logout();
+    expect(purge).toHaveBeenLastCalledWith('signed-out');
   });
 });
 

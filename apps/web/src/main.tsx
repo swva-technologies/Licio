@@ -9,7 +9,7 @@ import { AdultGate } from './components/adult-gate/index.js';
 import { ToastProvider } from './components/ui/Toast/index.js';
 import { LocalizedI18nProvider } from './i18n/index.js';
 import { startRuntime } from './lib/bootstrap.js';
-import { createAppQueryClient } from './lib/query-client.js';
+import { createAppQueryClient, purgeQueries } from './lib/query-client.js';
 import { registerServiceWorker } from './lib/sw-register.js';
 import { forgetRestrictedCopies } from './offline/read-through.js';
 import { routeTree } from './routeTree.gen';
@@ -29,8 +29,8 @@ const queryClient = createAppQueryClient();
 // Sign-out (local AND cross-tab) must drop the previous account's in-memory
 // query cache, not just the SW Cache Storage — see registerQueryCachePurge — and
 // the saved copies of stories that only a room's members may read.
-registerQueryCachePurge(() => {
-  queryClient.clear();
+registerQueryCachePurge((reason) => {
+  purgeQueries(queryClient, reason);
   void forgetRestrictedCopies();
 });
 

@@ -62,7 +62,11 @@ export async function expectAccessible(page: Page) {
 export const test = base.extend({
   page: async ({ page }, use, testInfo) => {
     const checkLoadedPage = async (): Promise<void> => {
-      if (!page.isClosed() && page.url() !== 'about:blank') await expectAccessible(page);
+      if (page.isClosed() || page.url() === 'about:blank') return;
+      // From its beginning, as it was loaded: wherever a test has scrolled to, the
+      // bars that stay in place cover part of some control, which axe reports.
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await expectAccessible(page);
     };
     const goto = page.goto.bind(page);
     const reload = page.reload.bind(page);
