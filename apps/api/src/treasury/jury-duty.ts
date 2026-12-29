@@ -246,6 +246,27 @@ function entryRetry(
 
 const isWritten = (one: PracticeCaseRecord): boolean => one.proposalId === null;
 
+/** When somebody was last asked each case. */
+function lastAsked(asked: readonly PracticeAnswerRecord[]): ReadonlyMap<string, string> {
+  const last = new Map<string, string>();
+  for (const { caseId, askedAt } of asked) {
+    if (askedAt > (last.get(caseId) ?? '')) last.set(caseId, askedAt);
+  }
+  return last;
+}
+
+/** The written cases, first those somebody has not had, then those they had longest
+ *  ago: they come up again once somebody has had them all. */
+function writtenInTurn(
+  cases: readonly PracticeCaseRecord[],
+  last: ReadonlyMap<string, string>,
+): string[] {
+  return cases
+    .filter(isWritten)
+    .map((one) => one.caseId)
+    .sort((a, b) => (last.get(a) ?? '').localeCompare(last.get(b) ?? ''));
+}
+
 /** Ask the three cases that come before joining. */
 export async function startEntry(
   deps: JuryDutyDeps,
@@ -262,13 +283,10 @@ export async function startEntry(
   if (retry !== null && retry > deps.now()) {
     return tgErr(409, 'juror_retry_later', 'You can try again a week after the last time.');
   }
-  const fresh = cases.filter(
-    (one) => isWritten(one) && !asked.some(({ caseId }) => caseId === one.caseId),
-  );
-  if (fresh.length < ENTRY_CASES) {
-    return tgErr(409, 'no_practice_cases', 'There are no new practice cases for you now.');
+  const ids = writtenInTurn(cases, lastAsked(asked)).slice(0, ENTRY_CASES);
+  if (ids.length < ENTRY_CASES) {
+    return tgErr(409, 'no_practice_cases', 'There are no practice cases yet.');
   }
-  const ids = fresh.slice(0, ENTRY_CASES).map((one) => one.caseId);
   await deps.duty.ask(userId, ids, null, isoNow(deps));
   return { ok: true };
 }
@@ -356,28 +374,21 @@ export async function syncDuty(
 }
 
 /** The cases for one juror: disputes that are over first, the oldest first, so that
- *  each soon has its fifteen answers.  Written ones fill the gaps, and come up again
- *  once somebody has had them all: a duty day always asks for something. */
+ *  each soon has its fifteen answers.  Written ones fill the gaps: a duty day always
+ *  asks for something. */
 async function chooseCases(
   deps: JuryDutyDeps,
   userId: string,
   cases: readonly PracticeCaseRecord[],
 ): Promise<string[]> {
-  const last = new Map<string, string>();
-  for (const { caseId, askedAt } of await deps.duty.asked(userId)) {
-    if (askedAt > (last.get(caseId) ?? '')) last.set(caseId, askedAt);
-  }
+  const last = lastAsked(await deps.duty.asked(userId));
   const chosen: string[] = [];
   for (const one of cases) {
     if (isWritten(one) || one.withheld || one.answer !== null || last.has(one.caseId)) continue;
     if (chosen.length === PRACTICE_CASES) return chosen;
     if (await isStranger(deps, userId, one.proposalId ?? '')) chosen.push(one.caseId);
   }
-  const written = cases
-    .filter(isWritten)
-    .map((one) => one.caseId)
-    .sort((a, b) => (last.get(a) ?? '').localeCompare(last.get(b) ?? ''));
-  return [...chosen, ...written.slice(0, PRACTICE_CASES - chosen.length)];
+  return [...chosen, ...writtenInTurn(cases, last).slice(0, PRACTICE_CASES - chosen.length)];
 }
 
 /** Whether somebody had no part in a dispute: not a member of its room, not one of

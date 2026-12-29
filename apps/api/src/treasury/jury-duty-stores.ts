@@ -84,7 +84,8 @@ export interface JuryDutyStore {
   /** Take away the text of the case made from a held grant. */
   withholdCase(proposalId: string): Promise<void>;
 
-  /** Ask somebody these cases, except those they were asked at that time already. */
+  /** Ask somebody these cases, except those they were asked at that time already.  One
+   *  that was answered before the person joined is opened again by asking it again. */
   ask(userId: string, caseIds: readonly string[], week: number | null, at: string): Promise<void>;
   /** Take an answer; false when it was not asked, or is answered. */
   answer(
@@ -187,8 +188,10 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
     askedAt: string,
   ): Promise<void> {
     for (const caseId of caseIds) {
-      if (this.#answer({ userId, caseId, week }) !== undefined) continue;
-      this.#answers.push({ userId, caseId, week, askedAt, choice: null, answeredAt: null });
+      const fresh = { userId, caseId, week, askedAt, choice: null, answeredAt: null };
+      const row = this.#answer(fresh);
+      if (row === undefined) this.#answers.push(fresh);
+      else if (week === null && row.choice !== null) Object.assign(row, fresh);
     }
   }
 

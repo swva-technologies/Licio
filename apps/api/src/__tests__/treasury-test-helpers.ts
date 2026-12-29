@@ -842,8 +842,16 @@ export async function juryDutyStoreContract(
   const open = { userId: first, caseId: written };
   expect(await duty.answer({ ...open, week: null }, 'payee', next())).toBe(false);
   expect(await duty.answer({ ...open, week: 8 }, 'payee', next())).toBe(true);
+  // Before somebody joined, asking again opens a case that was answered, and only that.
+  const entry = async () => (await duty.asked(first)).find((one) => one.week === null);
   await duty.ask(first, [written], null, next());
+  const asked = await entry();
   await duty.ask(first, [written], null, next());
+  expect(await entry()).toEqual(asked);
+  expect(await duty.answer({ ...open, week: null }, 'payer', next())).toBe(true);
+  const again = next();
+  await duty.ask(first, [written], null, again);
+  expect(await entry()).toEqual({ ...asked, askedAt: again });
   await duty.ask(second, [caseId], 7, at);
   expect(await duty.answer({ userId: second, caseId: written, week: 7 }, 'payer', next())).toBe(
     false,

@@ -187,6 +187,26 @@ describe('the cases before joining', () => {
     expect(await dutyObjection(deps, ANNA)).toBeNull();
   });
 
+  it('can be tried again for as long as it takes', async () => {
+    await syncPracticeCases(deps);
+    const right = await rightly();
+    const written = (await deps.duty.listCases()).length;
+    const seen = new Set<string>();
+    for (let tries = 0; tries < written; tries += 1) {
+      expect(await startEntry(deps, ANNA)).toEqual({ ok: true });
+      const { cases } = await service(ANNA);
+      expect(cases).toHaveLength(3);
+      for (const one of cases) seen.add(one.case_id);
+      await answerAll(ANNA, (caseId) => (right(caseId) === 'payer' ? 'payee' : 'payer'));
+      expect(await startEntry(deps, ANNA)).toMatchObject({ code: 'juror_retry_later' });
+      now += 7 * DAY;
+    }
+    expect(seen.size).toBe(written);
+    await startEntry(deps, ANNA);
+    await answerAll(ANNA, right);
+    expect(await dutyObjection(deps, ANNA)).toBeNull();
+  });
+
   it('take no answer to a case that was not asked', async () => {
     await syncPracticeCases(deps);
     const [one] = await deps.duty.listCases();

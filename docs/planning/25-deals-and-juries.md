@@ -91,7 +91,7 @@ Licio does what follows (`apps/api/src/treasury/jury-duty.ts`; the numbers are i
 
 | Part | Rule | Why |
 |---|---|---|
-| Before joining | Three written cases, all answered rightly.  After a wrong one, three others a week later | Shows what a juror does, and stops who does not read |
+| Before joining | Three written cases, all answered rightly.  After a wrong one, three others a week later, and those had longest ago once all were had | Shows what a juror does, and stops who does not read |
 | Duty day | Every Saturday, as long as it is Saturday anywhere.  Two short practice cases, and any real case that waits | A rhythm keeps people, and a juror who is drawn is one who is still there |
 | Missing it | Two duty days missed in a row end the place.  The person can join again.  Whoever was asked owes an answer, also after leaving and coming back; whoever was asked in the last day before the end does not | An empty chair is the cheapest way to lose a jury |
 | Practice cases | Disputes that were closed a month ago or more, from public rooms, in other words, without names and with other amounts.  Never for a member of the room, a side, or a juror of the case.  One that may still name somebody is left out.  Written ones fill the gaps, and come up again once a juror has had them all | Nobody pays for a vote in a case that is over, so these answers are honest, and they look like any other case |

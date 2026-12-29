@@ -12,7 +12,7 @@ import {
   practiceCases,
 } from '@licio/db';
 import type { JurorEventKind, LedgerSide } from '@licio/shared';
-import { and, asc, desc, eq, gte, isNotNull, isNull, lt, not } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, not, sql } from 'drizzle-orm';
 import { isUniqueViolation } from '../lib/pg-errors.js';
 import {
   ENDS_PLACE,
@@ -122,7 +122,11 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
     await this.db
       .insert(practiceAnswers)
       .values(caseIds.map((caseId) => ({ userId, caseId, week, askedAt })))
-      .onConflictDoNothing();
+      .onConflictDoUpdate({
+        target: [practiceAnswers.userId, practiceAnswers.caseId, practiceAnswers.week],
+        set: { askedAt, choice: null, answeredAt: null },
+        setWhere: sql`${practiceAnswers.week} IS NULL AND ${practiceAnswers.choice} IS NOT NULL`,
+      });
   }
 
   async answer(
