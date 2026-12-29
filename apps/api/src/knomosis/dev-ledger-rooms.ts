@@ -60,7 +60,7 @@ function paymentOf(treasury: string, effect: LedgerEffect): LedgerPayment | null
 }
 
 export class DevLedgerRooms {
-  readonly #rooms = new Map<string, Room>();
+  #rooms = new Map<string, Room>();
   readonly #clock: () => bigint;
   #skipped = 1n;
 
@@ -81,6 +81,16 @@ export class DevLedgerRooms {
   /** Let turns pass at once. */
   skip(turns: bigint): void {
     this.#skipped += turns;
+  }
+
+  /** Do something to the rooms and the deals, and take it back. */
+  tried<T>(work: () => T): T {
+    const before = structuredClone(this.#rooms);
+    try {
+      return this.deals.tried(work);
+    } finally {
+      this.#rooms = before;
+    }
   }
 
   /** Apply a room action: why it is refused, or the payment it makes, if any.

@@ -474,6 +474,46 @@ describe('preflight → submit → status → standing → receipts over HTTP', 
     expect(await lookup(cookie)).toMatchObject({ status: 404, code: 'ledger_account_missing' });
   });
 
+  it('says before anybody signs whether the ledger would run an action', async () => {
+    const fixture = await freshKnomosisServices();
+    let member = true;
+    fixture.knomosis.rooms = {
+      roomGovernance: async () => ({ mode: 'testnet', name: 'Test Room' }),
+      isMember: async () => member,
+      isSteward: async () => false,
+      contentVisibleToUser: async () => true,
+    };
+    const { userId, cookie } = await seedUserWithSession(fixture.identity);
+    const wallet_account_id = await linkAndMapWallet(fixture, userId);
+    const message = await depositMessage(fixture.gateway, { roomId: ROOM });
+    const ask = async (over: object = {}) => {
+      const res = await post('/knomosis/actions/check', cookie, {
+        action_type: 'treasury_deposit',
+        room_id: ROOM,
+        deployment_id: LOCAL_DEPLOYMENT.deployment_id,
+        wallet_account_id,
+        typed_data_message: message,
+        ...over,
+      });
+      return { status: res.status, ...((await res.json()) as object) };
+    };
+    // Asking changes nothing, so the second answer is the first.
+    expect(await ask()).toMatchObject({ status: 200, runs: true });
+    expect(await ask()).toMatchObject({ status: 200, runs: true });
+    expect(await ask({ typed_data_message: { ...message, nonce: '9' } })).toMatchObject({
+      status: 200,
+      runs: false,
+      conditions: [{ holds: false, text: expect.stringContaining('refuses') }],
+    });
+    expect(await ask({ action_type: 'no_such_action' })).toMatchObject({ status: 404 });
+    expect(await ask({ deployment_id: crypto.randomUUID() })).toMatchObject({ status: 404 });
+    expect(await ask({ typed_data_message: {} })).toMatchObject({ status: 404 });
+    fixture.gateway.offline = true;
+    expect(await ask()).toMatchObject({ status: 503 });
+    member = false;
+    expect(await ask()).toMatchObject({ status: 404 });
+  });
+
   it('drives the full signed-action lifecycle over the BFF', async () => {
     const fixture = await freshKnomosisServices();
     fixture.knomosis.rooms = {

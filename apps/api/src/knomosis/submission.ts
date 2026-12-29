@@ -17,7 +17,12 @@
 // that L1 took back: the nonce makes that safe however far an attempt got.
 
 import { decCompare } from '@licio/governance';
-import type { KnomosisReasonCode, KnomosisSignedActionType, SubmissionState } from '@licio/shared';
+import type {
+  KnomosisReasonCode,
+  KnomosisSignedActionType,
+  LedgerUnsignedAction,
+  SubmissionState,
+} from '@licio/shared';
 import {
   featureCellForAction,
   isDealStep,
@@ -790,8 +795,23 @@ export async function forwardToGateway(
   return {
     state: 'failed',
     reasonCode: 'POLICY_CONFLICT',
-    humanMessage: 'The Knomosis ledger declined this action.',
+    humanMessage: await whyDeclined(gateway, action),
   };
+}
+
+/** A refusal in the ledger's own words: what it asks of the action that does not
+ *  hold.  A declined action changed nothing, so it can be asked about again. */
+async function whyDeclined(
+  gateway: KnomosisGateway,
+  action: LedgerUnsignedAction,
+): Promise<string> {
+  const said = 'The ledger declined this action, and nothing was changed.';
+  const asked = await gateway.checkAction(action);
+  if (asked.kind !== 'ok') return said;
+  const unmet = asked.value.conditions.filter((condition) => !condition.holds);
+  return unmet.length === 0
+    ? `${said} It would take it now: review it and sign again.`
+    : [said, ...unmet.map(({ text }) => text)].join(' ').slice(0, 1_000);
 }
 
 /** Apply a state transition, enforcing the §23.5 machine (WS-L.3.2b). */

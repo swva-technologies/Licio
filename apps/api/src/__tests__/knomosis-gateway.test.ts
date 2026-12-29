@@ -131,6 +131,27 @@ describe('FakeKnomosisGateway (dev + tests)', () => {
     expect(await held(gw, TEST_TREASURY_ACCOUNT)).toBe('10');
   });
 
+  it('says whether an action would run, and changes nothing by it', async () => {
+    const gw = await ledger();
+    passPayout(gw, '7', { resource: USDC, recipient: '101', amount: '4' });
+    gw.setBalance(TEST_TREASURY_ACCOUNT, USDC, '4');
+    const before = await gw.getEvents(null, 100);
+    for (const [action, runs] of [
+      [transfer(10n), true],
+      [payout(4n), true],
+      [payout(4n), true],
+      [payout(5n), false],
+    ] as const) {
+      const { signature: _, ...unsigned } = signed(action);
+      expect(await gw.checkAction(unsigned)).toMatchObject({ kind: 'ok', value: { runs } });
+    }
+    expect(await gw.getEvents(null, 100)).toEqual(before);
+    expect(await send(gw, signed(payout(4n)))).toMatchObject({ kind: 'accepted' });
+    expect((await gw.checkAction(signed(payout(4n), 1n))).kind).toBe('ok');
+    gw.offline = true;
+    expect(await gw.checkAction(signed(transfer(1n)))).toMatchObject({ kind: 'unavailable' });
+  });
+
   it('declines the next action on request, and only that one', async () => {
     const gw = await ledger();
     gw.declineNext('because');
@@ -275,6 +296,17 @@ describe('HttpKnomosisGateway', () => {
     expect(await limits.gw.getLimits()).toEqual({
       kind: 'ok',
       value: { turn: '80', maxCharge: '115220', lastTurn: '90' },
+    });
+    const condition = { name: 'c', text: 'A sentence.', holds: false, values: [], change: [] };
+    const outlook = client(json({ runs: false, turn: '1', charge: '2', conditions: [condition] }));
+    expect(await outlook.gw.checkAction(signed(transfer(1n)))).toEqual({
+      kind: 'ok',
+      value: { runs: false, conditions: [condition] },
+    });
+    // An answer that contradicts itself is none.
+    const contradiction = client(json({ runs: true, conditions: [condition] }));
+    expect(await contradiction.gw.checkAction(signed(transfer(1n)))).toMatchObject({
+      kind: 'unavailable',
     });
     const unknown = client(json({ title: 'Limits Unavailable' }, 503));
     expect(await unknown.gw.getLimits()).toMatchObject({ kind: 'unavailable' });

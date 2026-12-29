@@ -69,7 +69,11 @@ social product is unaffected and every WS-L endpoint withholds (`503`).
   account and that account's next nonce, in a domain that names the ledger; the
   ledger applies one action per nonce.  It also names the most it may cost and
   its last turn, which the gateway proposes and the wallet shows; past either the
-  ledger does nothing (`PastLimits`), and the member signs again.  Submissions require a single-use preflight token + an
+  ledger does nothing (`PastLimits`), and the member signs again.
+- **Asked before it is signed (LI.8).**  The browser asks the ledger whether an
+  action would run, shows each condition with the values it compares, and does
+  not open the wallet while one of them does not hold (`gateway-contract.md` §3).
+- **Single use.**  Submissions require a single-use preflight token + an
   idempotency key.
 - **Mathematically sound money.**  The `@licio/governance` kernel and every
   WS-L amount comparison use exact decimal arithmetic
@@ -91,7 +95,7 @@ Server (`apps/api/src/knomosis/`):
 | `ports.ts` | fail-closed WS-N compliance + region + WS-M obligation seams |
 | `gateway.ts` | the `knomosis-gateway` seam (refuses a gateway whose `/v1/info` `contractVersion` differs from the pin): `HttpKnomosisGateway` + in-memory ledger `FakeKnomosisGateway`; `gateway-schemas.ts` holds what it answers |
 | `wallet.ts` | WS-L.2.3a/2.5 link lifecycle, abuse limits, risk state |
-| `preflight.ts` | WS-L.3.1a-c ordered pipeline + single-use token |
+| `preflight.ts` | WS-L.3.1a-c ordered pipeline + single-use token; the unsigned action behind `POST /actions/check` |
 | `submission.ts` | WS-L.3.2a/b/c submit + §23.5 state machine + lost verdicts |
 | `room-events.ts` | the one ledger event each room action makes, built from the action (GL.7) |
 | `ingest.ts` | WS-L.3.3a/b ledger-event ingestion by signer and nonce + fail-closed gap halt and rebuild |

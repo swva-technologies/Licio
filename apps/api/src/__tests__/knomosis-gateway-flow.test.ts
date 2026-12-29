@@ -677,7 +677,28 @@ describe('WS-L.3.2 submission + state machine', () => {
     expect(outcome).toMatchObject({ ok: true, submissionState: 'failed' });
     if (outcome.ok) {
       expect((await stored(h, outcome.actionRecordId)).failureReason).toContain('nonce mismatch');
+      expect(outcome.humanMessage).toMatch(/nothing was changed\. It would take it now/);
     }
+  });
+
+  it('tells the member in the ledger’s words why it declined', async () => {
+    const h = await setup();
+    const { gateway } = h.fixture;
+    const text = 'The amount must be more than 0.';
+    const declined = async (asked: Awaited<ReturnType<typeof gateway.checkAction>>) => {
+      const input = await preflighted(h, await deposit(h));
+      gateway.checkAction = async () => asked;
+      gateway.declineNext('NotAdmissible');
+      const outcome = await submitAction(h.deps, input);
+      return outcome.ok ? outcome.humanMessage : null;
+    };
+    const condition = { name: 'paysSomething', text, holds: false, values: [], change: [] };
+    expect(await declined({ kind: 'ok', value: { runs: false, conditions: [condition] } })).toBe(
+      `The ledger declined this action, and nothing was changed. ${text}`,
+    );
+    expect(await declined({ kind: 'unavailable', detail: 'gone' })).toBe(
+      'The ledger declined this action, and nothing was changed.',
+    );
   });
 });
 

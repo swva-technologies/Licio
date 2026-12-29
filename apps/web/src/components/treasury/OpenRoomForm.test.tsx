@@ -48,6 +48,7 @@ const mockDraft = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/treasury-api.js', () => ({ draftRoomAction: mockDraft }));
 const mockSubmit = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/wallet-api.js', () => ({
+  checkKnomosisAction: async () => ({ runs: true, conditions: [] }),
   preflightKnomosisAction: async () => ({ result: 'pass', preflight_token: 'token-1' }),
   submitKnomosisAction: mockSubmit,
 }));

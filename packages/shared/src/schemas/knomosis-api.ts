@@ -211,6 +211,30 @@ export const knomosisPreflightRequestSchema = z
   .strict();
 export type KnomosisPreflightRequest = z.infer<typeof knomosisPreflightRequestSchema>;
 
+const ledgerInteger = z.string().regex(/^[0-9]+$/);
+
+/** One thing the ledger asks of an action, in the ledger's own words (LI.8). */
+export const ledgerConditionSchema = z.object({
+  /** Names the check, and stays the same when the sentence is reworded. */
+  name: z.string().min(1),
+  text: z.string().min(1),
+  holds: z.boolean(),
+  /** What the check compares; null for something that never happened. */
+  values: z.array(z.object({ label: z.string(), value: ledgerInteger.nullable() })),
+  /** The values with which it would hold.  Empty if it does, or if none would do. */
+  change: z.array(z.object({ label: z.string(), value: ledgerInteger })),
+});
+export type LedgerCondition = z.infer<typeof ledgerConditionSchema>;
+
+/** An action nobody has signed yet: would the ledger run it now? */
+export const knomosisCheckRequestSchema = knomosisPreflightRequestSchema.omit({ signature: true });
+export type KnomosisCheckRequest = z.infer<typeof knomosisCheckRequestSchema>;
+
+export const knomosisCheckResponseSchema = z
+  .object({ runs: z.boolean(), conditions: z.array(ledgerConditionSchema) })
+  .strict();
+export type KnomosisCheckResponse = z.infer<typeof knomosisCheckResponseSchema>;
+
 export const knomosisPreflightPassSchema = z
   .object({
     result: z.literal('pass'),
