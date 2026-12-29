@@ -339,6 +339,19 @@ describe('the duty day', () => {
     expect(await kinds(BEN)).toEqual(['passed']);
   });
 
+  it('is missed also by who stays away until it has been closed', async () => {
+    await seat(ANNA);
+    now = dutyDayOf(nextWeek()).opens;
+    await sync();
+    await deps.jurors.withdraw(DEPLOYMENT, ANNA, iso());
+    now = dutyDayOf(dutyDay(now).week).closes;
+    await sync();
+    await sync();
+    expect(await kinds(ANNA)).toEqual(['passed', 'missed']);
+    // Who has left is not written to.
+    expect(told).toEqual([]);
+  });
+
   it('does not ask for a case whose text was taken away', async () => {
     await seat(ANNA);
     const proposalId = await dispute();

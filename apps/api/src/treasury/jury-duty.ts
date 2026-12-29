@@ -426,13 +426,12 @@ async function closeDay(
 ): Promise<void> {
   const fair = new Date(dutyDayOf(week).closes - FAIR_MS).toISOString();
   const closed = new Set((await deps.duty.eventsOfWeek(week)).map((one) => one.userId));
-  const due = seated.filter((one) => !closed.has(one.userId));
-  if (due.length === 0) return;
   const [cases, asked] = await Promise.all([deps.duty.listCases(), deps.duty.askedInWeek(week)]);
-  for (const { userId } of due) {
+  for (const userId of new Set(asked.map((one) => one.userId))) {
+    if (closed.has(userId)) continue;
     const mine = asked.filter((one) => one.userId === userId);
     const open = mine.filter((one) => owes(cases, one));
-    if (mine.length === 0 || open.some((one) => one.askedAt > fair)) continue;
+    if (open.some((one) => one.askedAt > fair)) continue;
     try {
       const events = await deps.duty.eventsOf(userId);
       // The place may have ended since the sweep began: then a review is what counts.
@@ -448,6 +447,8 @@ async function closeDay(
         points >= OUT_POINTS ? 'points' : missedInRow(all) >= MISSED_DUTY_DAYS ? 'absent' : null;
       const last = end === null ? [] : [nextEvent(deps, userId, all, end)];
       if (!(await deps.duty.record([first, ...last]))) continue;
+      // Who has left is not written to.
+      if (!seated.some((one) => one.userId === userId)) continue;
       if (missed || end !== null || points >= WARNING_POINTS) await deps.notifyUser(userId);
     } catch (error) {
       onError(error);
