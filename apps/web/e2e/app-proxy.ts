@@ -12,7 +12,8 @@ import type { AddressInfo } from 'node:net';
 import type { Page } from '@playwright/test';
 import { declaredAdult } from './declared-adult.js';
 
-const APP = 'http://localhost:4173';
+const APP_PORT = 4173;
+const APP = `http://localhost:${APP_PORT}`;
 
 export interface AppProxy {
   readonly origin: string;
@@ -34,12 +35,16 @@ export async function startAppProxy(hooks: ProxyHooks): Promise<AppProxy> {
     const headers = { ...req.headers };
     if (headers.origin !== undefined) headers.origin = APP;
     if (headers.referer !== undefined) headers.referer = `${APP}/`;
-    const upstream = httpRequest(`${APP}${req.url}`, { method: req.method, headers }, (answer) => {
-      const status = answer.statusCode ?? 502;
-      hooks.answered?.(req.method ?? 'GET', path, status);
-      res.writeHead(status, answer.headers);
-      answer.pipe(res);
-    });
+    // The host is given apart from the path, so that no request can choose another host.
+    const upstream = httpRequest(
+      { host: 'localhost', port: APP_PORT, path: req.url, method: req.method, headers },
+      (answer) => {
+        const status = answer.statusCode ?? 502;
+        hooks.answered?.(req.method ?? 'GET', path, status);
+        res.writeHead(status, answer.headers);
+        answer.pipe(res);
+      },
+    );
     upstream.on('error', () => res.destroy());
     res.on('close', () => upstream.destroy());
     req.pipe(upstream);
