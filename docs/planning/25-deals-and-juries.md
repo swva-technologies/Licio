@@ -76,7 +76,8 @@ files is told that a dispute of a public room can become a practice case.
 - **One answer.**  Between the second offer and the draw, each side can answer the
   other's file once, in at most 1,000 characters.  A side that hid something is then
   found out before the jurors read.
-- **Reasons.**  A juror gives reasons with the vote, 40 characters at least.  Both
+- **Reasons.**  A juror gives reasons with the vote, 40 characters at least.  They
+  belong to the choice they were given for.  Both
   sides read them, without names, once the jury has decided.
 - **The appeal starts afresh.**  Who decides an appeal is not shown what the first
   jury picked, nor why.  It is public on the ledger, so this is a help to an honest
@@ -92,8 +93,8 @@ Licio does what follows (`apps/api/src/treasury/jury-duty.ts`; the numbers are i
 |---|---|---|
 | Before joining | Three written cases, all answered rightly.  After a wrong one, three others a week later | Shows what a juror does, and stops who does not read |
 | Duty day | Every Saturday, as long as it is Saturday anywhere.  Two short practice cases, and any real case that waits | A rhythm keeps people, and a juror who is drawn is one who is still there |
-| Missing it | Two duty days missed in a row end the place.  The person can join again | An empty chair is the cheapest way to lose a jury |
-| Practice cases | Disputes that were closed a month ago or more, from public rooms, in other words, without names and with other amounts.  Never for a member of the room, a side, or a juror of the case.  Written ones fill the gaps | Nobody pays for a vote in a case that is over, so these answers are honest, and they look like any other case |
+| Missing it | Two duty days missed in a row end the place.  The person can join again.  Whoever was asked owes an answer, also after leaving and coming back; whoever was asked in the last day before the end does not | An empty chair is the cheapest way to lose a jury |
+| Practice cases | Disputes that were closed a month ago or more, from public rooms, in other words, without names and with other amounts.  Never for a member of the room, a side, or a juror of the case.  One that may still name somebody is left out.  Written ones fill the gaps, and come up again once a juror has had them all | Nobody pays for a vote in a case that is over, so these answers are honest, and they look like any other case |
 | A clear answer | What at least eleven of the first fifteen say.  Everything else counts for nobody | A case that good people disagree on measures nothing |
 | Points | Three for an answer against a clear one, one less for an answer with it, never below zero.  Real votes count the same, once their case has a clear answer.  The written cases have public answers, so a right one there earns nothing | It makes no difference whether somebody is bribed or careless: who is often wrong goes.  Being wrong on purpose in practice, to hide a pattern, only makes it faster |
 | The end | A warning at 9 points, and at 18 the place ends | An honest juror who is wrong one time in five stays near zero; one who guesses is out within the year |

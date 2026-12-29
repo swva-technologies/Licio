@@ -34,7 +34,8 @@ export interface PracticeCaseRecord {
 export interface PracticeAnswerRecord {
   userId: string;
   caseId: string;
-  /** The duty day it was asked on; null before the person joined. */
+  /** The duty day it was asked on; null before the person joined.  A written case can
+   *  be asked again on a later one. */
   week: number | null;
   askedAt: string;
   choice: LedgerSide | null;
@@ -66,6 +67,8 @@ export interface JurorEventRecord {
 
 /** Kinds that end a juror's place. */
 export const ENDS_PLACE: ReadonlySet<JurorEventKind> = new Set(['absent', 'points', 'bribery']);
+/** Kinds that decide whether somebody may have a place at all: the last one counts. */
+export const BAR_KINDS = ['points', 'bribery', 'cleared'] as const satisfies JurorEventKind[];
 
 export interface JuryDutyStore {
   /** Add a case; false when it is there, or one of the same held grant. */
@@ -76,18 +79,24 @@ export interface JuryDutyStore {
   /** Take away the text of the case made from a held grant. */
   withholdCase(proposalId: string): Promise<void>;
 
-  /** Ask somebody these cases, except those they were asked before. */
+  /** Ask somebody these cases, except those they were asked at that time already. */
   ask(userId: string, caseIds: readonly string[], week: number | null, at: string): Promise<void>;
   /** Take an answer; false when it was not asked, or is answered. */
-  answer(userId: string, caseId: string, choice: LedgerSide, at: string): Promise<boolean>;
+  answer(
+    key: Pick<PracticeAnswerRecord, 'userId' | 'caseId' | 'week'>,
+    choice: LedgerSide,
+    at: string,
+  ): Promise<boolean>;
   asked(userId: string): Promise<PracticeAnswerRecord[]>;
   askedInWeek(week: number): Promise<PracticeAnswerRecord[]>;
   /** The answers to a case, the first ones first. */
   answersTo(caseId: string): Promise<PracticeAnswerRecord[]>;
 
-  /** Write a juror's reasons, until the ledger has the vote. */
+  /** Write a juror's reasons for one choice, until the ledger has the vote.  Reasons
+   *  belong to the choice they were given for: two votes may be drafted, and the
+   *  ledger gets one. */
   saveOpinion(record: Omit<JurorOpinionRecord, 'cast'>): Promise<void>;
-  /** The ledger has the vote. */
+  /** The ledger has the vote, with the reasons given for that choice if any were. */
   castOpinion(key: Omit<JurorOpinionRecord, 'cast' | 'reasons'>): Promise<void>;
   opinionsOn(proposalId: string): Promise<JurorOpinionRecord[]>;
   opinionsBy(userId: string): Promise<JurorOpinionRecord[]>;
@@ -115,7 +124,21 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
   #opinions: JurorOpinionRecord[] = [];
   #events: JurorEventRecord[] = [];
 
-  constructor(private readonly jurors: InMemoryJurorStore) {}
+  constructor(private readonly jurors: InMemoryJurorStore) {
+    jurors.isBarred = (userId) => {
+      const last = this.#events
+        .filter((r) => r.userId === userId && BAR_KINDS.some((kind) => kind === r.kind))
+        .sort((a, b) => a.seq - b.seq)
+        .at(-1);
+      return last !== undefined && last.kind !== 'cleared';
+    };
+  }
+
+  #answer(key: Pick<PracticeAnswerRecord, 'userId' | 'caseId' | 'week'>) {
+    return this.#answers.find(
+      (r) => r.userId === key.userId && r.caseId === key.caseId && r.week === key.week,
+    );
+  }
 
   async addCase(record: PracticeCaseRecord): Promise<boolean> {
     const { caseId, proposalId } = record;
@@ -155,13 +178,17 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
     askedAt: string,
   ): Promise<void> {
     for (const caseId of caseIds) {
-      if (this.#answers.some((r) => r.userId === userId && r.caseId === caseId)) continue;
+      if (this.#answer({ userId, caseId, week }) !== undefined) continue;
       this.#answers.push({ userId, caseId, week, askedAt, choice: null, answeredAt: null });
     }
   }
 
-  async answer(userId: string, caseId: string, choice: LedgerSide, at: string): Promise<boolean> {
-    const row = this.#answers.find((r) => r.userId === userId && r.caseId === caseId);
+  async answer(
+    key: Pick<PracticeAnswerRecord, 'userId' | 'caseId' | 'week'>,
+    choice: LedgerSide,
+    at: string,
+  ): Promise<boolean> {
+    const row = this.#answer(key);
     if (row === undefined || row.choice !== null) return false;
     row.choice = choice;
     row.answeredAt = at;
@@ -183,10 +210,13 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
       .map(clone);
   }
 
-  #opinion(key: Pick<JurorOpinionRecord, 'proposalId' | 'onAppeal' | 'userId'>) {
+  #opinion(key: Omit<JurorOpinionRecord, 'cast' | 'reasons' | 'updatedAt'>) {
     return this.#opinions.find(
       (r) =>
-        r.proposalId === key.proposalId && r.onAppeal === key.onAppeal && r.userId === key.userId,
+        r.proposalId === key.proposalId &&
+        r.onAppeal === key.onAppeal &&
+        r.userId === key.userId &&
+        r.choice === key.choice,
     );
   }
 
@@ -199,7 +229,7 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
   async castOpinion(key: Omit<JurorOpinionRecord, 'cast' | 'reasons'>): Promise<void> {
     const row = this.#opinion(key);
     if (row === undefined) this.#opinions.push({ ...key, reasons: '', cast: true });
-    else if (!row.cast) Object.assign(row, { choice: key.choice, cast: true });
+    else row.cast = true;
   }
 
   async opinionsOn(proposalId: string): Promise<JurorOpinionRecord[]> {

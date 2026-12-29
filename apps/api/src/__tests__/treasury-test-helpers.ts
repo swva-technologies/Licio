@@ -818,50 +818,61 @@ export async function juryDutyStoreContract(
 
   const at = next();
   await duty.ask(first, [caseId], 7, at);
-  // Nobody is asked the same case twice.
-  await duty.ask(first, [caseId, written], 8, next());
+  // Nobody is asked the same case twice on one day; a written one can come up again.
+  await duty.ask(first, [caseId, written], 7, next());
+  await duty.ask(first, [written], 8, next());
+  const open = { userId: first, caseId: written };
+  expect(await duty.answer({ ...open, week: null }, 'payee', next())).toBe(false);
+  expect(await duty.answer({ ...open, week: 8 }, 'payee', next())).toBe(true);
+  await duty.ask(first, [written], null, next());
+  await duty.ask(first, [written], null, next());
   await duty.ask(second, [caseId], 7, at);
-  expect(await duty.answer(second, written, 'payer', next())).toBe(false);
-  expect(await duty.answer(second, caseId, 'payer', next())).toBe(true);
-  expect(await duty.answer(first, caseId, 'payee', next())).toBe(true);
-  expect(await duty.answer(first, caseId, 'payer', next())).toBe(false);
+  expect(await duty.answer({ userId: second, caseId: written, week: 7 }, 'payer', next())).toBe(
+    false,
+  );
+  expect(await duty.answer({ userId: second, caseId, week: 7 }, 'payer', next())).toBe(true);
+  expect(await duty.answer({ userId: first, caseId, week: 7 }, 'payee', next())).toBe(true);
+  expect(await duty.answer({ userId: first, caseId, week: 7 }, 'payer', next())).toBe(false);
   expect((await duty.answersTo(caseId)).map((one) => one.choice)).toEqual(['payer', 'payee']);
-  expect(await duty.answersTo(written)).toEqual([]);
-  expect((await duty.asked(first)).map((one) => one.week).sort()).toEqual([7, 8]);
-  expect(await duty.askedInWeek(7)).toHaveLength(2);
+  expect(await duty.answersTo(written)).toHaveLength(1);
+  expect((await duty.asked(first)).map((one) => one.week).sort()).toEqual([7, 7, 8, null]);
+  expect(await duty.askedInWeek(7)).toHaveLength(3);
   expect(await duty.settleCase(caseId, 'unclear', at)).toBe(true);
   expect(await duty.settleCase(caseId, 'payee', at)).toBe(false);
   await duty.withholdCase(proposalId);
   expect(await read()).toMatchObject({ withheld: true, payerSays: '', answer: 'unclear' });
 
-  // Reasons can change until the ledger has the vote, which counts as it is there.
+  // Reasons can change until the ledger has the vote, and stay with their choice.
   const key = { proposalId, onAppeal: false, userId: first };
   const say = (choice: LedgerSide, reasons: string) =>
     duty.saveOpinion({ ...key, choice, reasons, updatedAt: next() });
   await say('payer', 'One.');
   await say('payer', 'Two.');
-  await duty.castOpinion({ ...key, choice: 'payee', updatedAt: next() });
+  await say('payee', 'The other.');
+  await duty.castOpinion({ ...key, choice: 'payer', updatedAt: next() });
   await say('payer', 'Three.');
-  expect(await duty.opinionsBy(first)).toMatchObject([
-    { choice: 'payee', reasons: 'Two.', cast: true },
-  ]);
+  const said = await duty.opinionsBy(first);
+  expect(said).toHaveLength(2);
+  expect(said.filter((one) => one.cast)).toMatchObject([{ choice: 'payer', reasons: 'Two.' }]);
   // A vote that did not come through Licio counts too, without reasons.
   await duty.castOpinion({ ...key, userId: second, choice: 'payee', updatedAt: next() });
-  expect(await duty.opinionsOn(proposalId)).toHaveLength(2);
+  expect((await duty.opinionsOn(proposalId)).filter((one) => one.cast)).toHaveLength(2);
 
   // The event that ends a place ends it in the same step.
   const deploymentId = randomUUID();
-  await jurors.request({
-    jurorId: randomUUID(),
-    deploymentId,
-    userId: first,
-    walletAccountId: null,
-    actorId: '7',
-    wanted: true,
-    place: null,
-    toldOf: [],
-    updatedAt: at,
-  });
+  const request = () =>
+    jurors.request({
+      jurorId: randomUUID(),
+      deploymentId,
+      userId: first,
+      walletAccountId: null,
+      actorId: '7',
+      wanted: true,
+      place: null,
+      toldOf: [],
+      updatedAt: at,
+    });
+  await request();
   const wanted = async () => (await jurors.listAll(deploymentId))[0]?.wanted;
   const event = (seq: number, kind: JurorEventKind, week: number | null = null) => ({
     userId: first,
@@ -879,6 +890,9 @@ export async function juryDutyStoreContract(
   expect(await wanted()).toBe(true);
   expect(await duty.record([event(3, 'missed', 8), event(4, 'points')])).toBe(true);
   expect(await wanted()).toBe(false);
+  // A request that was on its way does not undo it.
+  expect(await request()).toBeNull();
+  expect(await wanted()).toBe(false);
   expect((await duty.eventsOf(first)).map((one) => one.kind)).toEqual([
     'passed',
     'missed',
@@ -894,6 +908,13 @@ export async function juryDutyStoreContract(
   expect(mine(await duty.waiting('review'))).toBe(1);
   expect(await duty.record([event(6, 'upheld')])).toBe(true);
   expect(mine(await duty.waiting('review'))).toBe(0);
+  expect(await request()).toBeNull();
+  expect(await duty.record([event(7, 'cleared')])).toBe(true);
+  // A request and the end of a place at once: whichever is first, the place ends.
+  await Promise.all([request(), duty.record([event(8, 'bribery')])]);
+  expect(await wanted()).toBe(false);
+  expect(await duty.record([event(9, 'cleared')])).toBe(true);
+  expect(await request()).toMatchObject({ wanted: true });
 
   await duty.eraseUser(first);
   expect(await duty.asked(first)).toEqual([]);

@@ -443,8 +443,9 @@ export interface JurorRecord {
 }
 
 export interface JurorStore {
-  /** Ask for a place.  Null when the account is asked for by somebody else, or
-   *  this person is a juror with another wallet. */
+  /** Ask for a place.  Null when the account is asked for by somebody else, this
+   *  person is a juror with another wallet, or their place was ended for good: that
+   *  is looked at in the same step, so a request on its way undoes no decision. */
   request(record: JurorRecord): Promise<JurorRecord | null>;
   /** The person's rows: the one that is asked for first, then those that are
    *  ending, whose accounts may still have cases to decide. */
@@ -1063,12 +1064,15 @@ export class InMemoryDealFileStore implements DealFileStore {
 
 export class InMemoryJurorStore implements JurorStore {
   readonly #rows = new Map<string, JurorRecord>();
+  /** Set by `InMemoryJuryDutyStore`, which has the events. */
+  isBarred: (userId: string) => boolean = () => false;
 
   #in(deploymentId: string): JurorRecord[] {
     return [...this.#rows.values()].filter((r) => r.deploymentId === deploymentId);
   }
 
   async request(record: JurorRecord): Promise<JurorRecord | null> {
+    if (record.userId !== null && this.isBarred(record.userId)) return null;
     const rows = this.#in(record.deploymentId);
     const same = rows.find((r) => r.actorId === record.actorId);
     if (same?.wanted && same.userId !== record.userId) return null;

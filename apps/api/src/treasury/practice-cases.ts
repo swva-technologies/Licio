@@ -13,6 +13,7 @@ import { DAY_MS } from '../events/privacy-gate.js';
 import type { RoomGovernancePort } from '../knomosis/preflight.js';
 import type { GovernanceProposalRecord, GovernanceProposalStore } from '../knomosis/stores.js';
 import type { JurorOpinionRecord, JuryDutyStore, PracticeCaseRecord } from './jury-duty-stores.js';
+import { checksOf } from './ledger-effect.js';
 import type { DealFileStore } from './stores.js';
 
 /** The words of a case, without its amounts. */
@@ -64,8 +65,42 @@ const IDENTIFIERS: readonly (readonly [RegExp, string])[] = [
 ];
 /** A word with a capital that does not begin a sentence. */
 const NAME = /(?<=[^\s.!?:;"'“([-]["')”]?[ \t])\p{Lu}[\p{L}'’-]+/gu;
+/** Any word with a capital, and what follows a verb or a thing more often than a name. */
+const CAPITAL =
+  /(?<![\p{L}'’-])(\p{Lu}[\p{L}'’-]*)(\s+(?:a|an|the|this|that|these|those|my|our|your|his|her|its|their|of|all|any|each|every)\b)?/gu;
+/** Words that begin a sentence and are nobody's name. */
+const PLAIN = new Set(
+  `a about after again all almost already also although always an and another any anybody anyone
+  anything are around as asked at because before being besides both but by can cannot could did
+  do does doing done due during each either enough even every everybody everyone everything except
+  few finally first five for forty four from further had half has have having he hence her here
+  hers his how however i if in indeed instead is it its just last later least less made many maybe
+  members more moreover most mostly much my neither never next no nobody none nor not nothing now
+  of often on once one only or other others otherwise our out over paid part pay payment perhaps
+  please quite rather seven several she should shops since six so some somebody someone something
+  sometimes soon still such ten than that the their them then there therefore these they third
+  this those though three thus till to together too twelve twenty two under unless unlike until up
+  upon us usually very was we were what whatever when whenever where whereas whether which while
+  who whoever whole whose why with within without work would yes yet you your`.split(/\s+/u),
+);
 
-/** Replace names, numbers, links and addresses, and say which words those were. */
+/** The words that begin a sentence and could be somebody's name: not plain ones, and
+ *  none that is written without a capital somewhere else. */
+function doubtfulWords(parts: readonly string[]): string[] {
+  const words = parts.join('\n').match(/[\p{L}'’-]+/gu) ?? [];
+  const lower = new Set(words.filter((word) => /^\p{Ll}/u.test(word)));
+  return parts.flatMap((part) =>
+    [...part.matchAll(CAPITAL)].flatMap(([, word = '', follows]) => {
+      const small = word.toLowerCase();
+      const stem = small.split(/['’-]/u)[0] ?? '';
+      return follows !== undefined || PLAIN.has(stem) || lower.has(small) ? [] : [small];
+    }),
+  );
+}
+
+/** Replace names, numbers, links and addresses, and say which words those were.  A
+ *  word that begins a sentence and may be a name stays, and is one of the secrets:
+ *  a case that still has it cannot be shown. */
 export function maskCase(text: CaseText): { masked: CaseText; secrets: Set<string> } {
   const secrets = new Set<string>();
   const parts = Object.entries(text).map(([key, value]: [string, string]) => {
@@ -80,10 +115,12 @@ export function maskCase(text: CaseText): { masked: CaseText; secrets: Set<strin
     return [key, part] as const;
   });
   // A name that is found once is a name everywhere, also where a sentence begins.
+  const names = new Set(secrets);
+  for (const word of doubtfulWords(parts.map(([, part]) => part))) secrets.add(word);
   const masked = parts.map(([key, part]) => [
     key,
     part.replace(/[\p{L}'’-]+/gu, (word) =>
-      /^\p{Lu}/u.test(word) && secrets.has(word.toLowerCase()) ? 'someone' : word,
+      /^\p{Lu}/u.test(word) && names.has(word.toLowerCase()) ? 'someone' : word,
     ),
   ]);
   return { masked: Object.fromEntries(masked) as CaseText, secrets };
@@ -188,10 +225,18 @@ async function caseOf(
   }
   const { masked, secrets } = maskCase({
     title: proposal.title,
-    agreed: `${proposal.plainLanguageSummary}\n${proposal.expectedDeliverable}`,
+    agreed: [
+      proposal.plainLanguageSummary,
+      proposal.expectedDeliverable,
+      ...checksOf(proposal),
+    ].join('\n'),
     payerSays: [payer.body, payer.reply ?? ''].join('\n').trim(),
     payeeSays: [payee.body, payee.reply ?? ''].join('\n').trim(),
   });
+  // Nobody rewrites a title, and the agreement says what the work was.
+  if (tellsSecret({ title: masked.title, agreed: '', payerSays: '', payeeSays: '' }, secrets)) {
+    masked.title = 'Work for a room';
+  }
   // Said in other words, nobody can look it up.  The machine gets no names either.
   const text = { ...masked };
   for (const part of ['agreed', 'payerSays', 'payeeSays'] as const) {

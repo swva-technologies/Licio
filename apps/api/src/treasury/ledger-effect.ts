@@ -73,6 +73,10 @@ type EffectSource = Pick<
 export const isHeld = (proposal: Pick<EffectSource, 'requestedAction'>): boolean =>
   proposal.requestedAction['held'] !== undefined;
 
+/** What both sides agreed has to be true when the work is done. */
+export const checksOf = (proposal: Pick<GovernanceProposalRecord, 'requestedAction'>): string[] =>
+  heldGrantSchema.safeParse(proposal.requestedAction['held']).data?.checks ?? [];
+
 export async function ledgerEffectOf(
   deps: LedgerEffectDeps,
   treasury: TreasuryRecord,

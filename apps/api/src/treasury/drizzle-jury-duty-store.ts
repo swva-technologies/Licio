@@ -46,6 +46,13 @@ const mapEvent = (row: typeof jurorEvents.$inferSelect): JurorEventRecord => ({
   at: iso(row.at),
 });
 
+const OPINION_KEY = [
+  jurorOpinions.proposalId,
+  jurorOpinions.onAppeal,
+  jurorOpinions.userId,
+  jurorOpinions.choice,
+];
+
 export class DrizzleJuryDutyStore implements JuryDutyStore {
   constructor(private readonly db: Db) {}
 
@@ -100,7 +107,11 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
       .onConflictDoNothing();
   }
 
-  async answer(userId: string, caseId: string, choice: LedgerSide, at: string): Promise<boolean> {
+  async answer(
+    { userId, caseId, week }: Pick<PracticeAnswerRecord, 'userId' | 'caseId' | 'week'>,
+    choice: LedgerSide,
+    at: string,
+  ): Promise<boolean> {
     const rows = await this.db
       .update(practiceAnswers)
       .set({ choice, answeredAt: new Date(at) })
@@ -108,6 +119,7 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
         and(
           eq(practiceAnswers.userId, userId),
           eq(practiceAnswers.caseId, caseId),
+          week === null ? isNull(practiceAnswers.week) : eq(practiceAnswers.week, week),
           isNull(practiceAnswers.choice),
         ),
       )
@@ -138,14 +150,14 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
   }
 
   async saveOpinion(record: Omit<JurorOpinionRecord, 'cast'>): Promise<void> {
-    const { choice, reasons } = record;
+    const { reasons } = record;
     const updatedAt = new Date(record.updatedAt);
     await this.db
       .insert(jurorOpinions)
       .values({ ...record, updatedAt })
       .onConflictDoUpdate({
-        target: [jurorOpinions.proposalId, jurorOpinions.onAppeal, jurorOpinions.userId],
-        set: { choice, reasons, updatedAt },
+        target: OPINION_KEY,
+        set: { reasons, updatedAt },
         setWhere: not(jurorOpinions.cast),
       });
   }
@@ -155,9 +167,8 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
       .insert(jurorOpinions)
       .values({ ...key, reasons: '', cast: true, updatedAt: new Date(key.updatedAt) })
       .onConflictDoUpdate({
-        target: [jurorOpinions.proposalId, jurorOpinions.onAppeal, jurorOpinions.userId],
-        set: { choice: key.choice, cast: true },
-        setWhere: not(jurorOpinions.cast),
+        target: OPINION_KEY,
+        set: { cast: true },
       });
   }
 
@@ -206,6 +217,8 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
     return rows.map(mapEvent);
   }
 
+  /** The insert takes a share lock on the person's row, by its foreign key, so it and
+   *  `DrizzleJurorStore.request` come one after the other. */
   async record(events: readonly JurorEventRecord[]): Promise<boolean> {
     try {
       await this.db.transaction(async (tx) => {

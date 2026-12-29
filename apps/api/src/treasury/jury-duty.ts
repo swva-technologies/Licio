@@ -68,6 +68,10 @@ export function standingOf(events: readonly JurorEventRecord[]): Standing {
   return standing;
 }
 
+/** An answer is owed to a case, unless its text was taken away since. */
+const owes = (cases: readonly PracticeCaseRecord[], { caseId, choice }: PracticeAnswerRecord) =>
+  choice === null && cases.some((one) => one.caseId === caseId && !one.withheld);
+
 /** Why this person may not become a juror now, or null. */
 export async function dutyObjection(
   deps: Pick<JuryDutyDeps, 'duty'>,
@@ -276,13 +280,17 @@ export async function answerPractice(
   input: { userId: string; caseId: string; choice: LedgerSide },
 ): Promise<TreasuryGovernanceError | { ok: true }> {
   const { userId, caseId, choice } = input;
-  const row = (await deps.duty.asked(userId)).find((one) => one.caseId === caseId);
+  // A written case can come up again; the last time is the one that is open.
+  const row = (await deps.duty.asked(userId))
+    .filter((one) => one.caseId === caseId)
+    .sort((a, b) => a.askedAt.localeCompare(b.askedAt))
+    .at(-1);
   if (row === undefined) return tgErr(404, 'not_found', 'You were not asked this case.');
   if (row.week !== null && deps.now() >= dutyDayOf(row.week).closes) {
     return tgErr(409, 'duty_day_over', 'That duty day is over.');
   }
   // Answering twice changes nothing, but may finish what a failure left undone.
-  await deps.duty.answer(userId, caseId, choice, isoNow(deps));
+  await deps.duty.answer({ userId, caseId, week: row.week }, choice, isoNow(deps));
   if (row.week !== null) return { ok: true };
   const cases = await deps.duty.listCases();
   const right = entryBatch(await deps.duty.asked(userId)).every(
@@ -344,24 +352,31 @@ export async function syncDuty(
     }
   }
   const now = await deps.duty.askedInWeek(day.week);
-  return new Set(now.filter((one) => one.choice === null).map((one) => one.userId));
+  return new Set(now.filter((one) => owes(cases, one)).map((one) => one.userId));
 }
 
 /** The cases for one juror: disputes that are over first, the oldest first, so that
- *  each soon has its fifteen answers. */
+ *  each soon has its fifteen answers.  Written ones fill the gaps, and come up again
+ *  once somebody has had them all: a duty day always asks for something. */
 async function chooseCases(
   deps: JuryDutyDeps,
   userId: string,
   cases: readonly PracticeCaseRecord[],
 ): Promise<string[]> {
-  const seen = new Set((await deps.duty.asked(userId)).map((one) => one.caseId));
+  const last = new Map<string, string>();
+  for (const { caseId, askedAt } of await deps.duty.asked(userId)) {
+    if (askedAt > (last.get(caseId) ?? '')) last.set(caseId, askedAt);
+  }
   const chosen: string[] = [];
-  const open = cases.filter((one) => !one.withheld && !seen.has(one.caseId));
-  for (const one of open.filter((other) => !isWritten(other) && other.answer === null)) {
+  for (const one of cases) {
+    if (isWritten(one) || one.withheld || one.answer !== null || last.has(one.caseId)) continue;
     if (chosen.length === PRACTICE_CASES) return chosen;
     if (await isStranger(deps, userId, one.proposalId ?? '')) chosen.push(one.caseId);
   }
-  const written = open.filter(isWritten).map((one) => one.caseId);
+  const written = cases
+    .filter(isWritten)
+    .map((one) => one.caseId)
+    .sort((a, b) => (last.get(a) ?? '').localeCompare(last.get(b) ?? ''));
   return [...chosen, ...written.slice(0, PRACTICE_CASES - chosen.length)];
 }
 
@@ -379,7 +394,12 @@ async function isStranger(
   return !(await deps.duty.opinionsOn(proposalId)).some((one) => one.userId === userId);
 }
 
-/** Write down who did the duty day that is over, and end the places that end by it. */
+/** Whoever was asked later than this before the end had too little time to miss it. */
+const FAIR_MS = 86_400_000;
+
+/** Write down who did the duty day that is over, and end the places that end by it.
+ *  It is for those who were asked, whatever became of their place since: leaving and
+ *  coming back gets nobody out of it. */
 async function closeDay(
   deps: JuryDutyDeps,
   week: number,
@@ -387,16 +407,18 @@ async function closeDay(
   overdue: ReadonlySet<string>,
   onError: (error: unknown) => void,
 ): Promise<void> {
-  const opened = new Date(dutyDayOf(week).opens).toISOString();
+  const fair = new Date(dutyDayOf(week).closes - FAIR_MS).toISOString();
   const closed = new Set((await deps.duty.eventsOfWeek(week)).map((one) => one.userId));
-  const due = seated.filter((one) => one.updatedAt < opened && !closed.has(one.userId));
+  const due = seated.filter((one) => !closed.has(one.userId));
   if (due.length === 0) return;
   const [cases, asked] = await Promise.all([deps.duty.listCases(), deps.duty.askedInWeek(week)]);
   for (const { userId, actorId } of due) {
+    const mine = asked.filter((one) => one.userId === userId);
+    const open = mine.filter((one) => owes(cases, one));
+    if (mine.length === 0 || open.some((one) => one.askedAt > fair)) continue;
     try {
       const events = await deps.duty.eventsOf(userId);
-      const missed =
-        overdue.has(actorId) || asked.some((one) => one.userId === userId && one.choice === null);
+      const missed = overdue.has(actorId) || open.length > 0;
       const first = nextEvent(deps, userId, events, missed ? 'missed' : 'done', { week });
       const all = [...events, first];
       const points = pointsOf(

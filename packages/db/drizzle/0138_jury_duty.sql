@@ -30,7 +30,7 @@ CREATE TABLE "knomosis"."practice_case" (
 CREATE UNIQUE INDEX "practice_case_proposal_uq" ON "knomosis"."practice_case" ("proposal_id") WHERE "proposal_id" IS NOT NULL;--> statement-breakpoint
 
 -- 3. Who was asked which, and what they said.  Without a week it was asked before
---    the person joined.
+--    the person joined.  A written case can be asked again on a later duty day.
 CREATE TABLE "knomosis"."practice_answer" (
 	"user_id" uuid NOT NULL REFERENCES "public"."users"("user_id") ON DELETE CASCADE,
 	"case_id" uuid NOT NULL REFERENCES "knomosis"."practice_case"("case_id") ON DELETE CASCADE,
@@ -38,14 +38,15 @@ CREATE TABLE "knomosis"."practice_answer" (
 	"asked_at" timestamptz(3) DEFAULT now() NOT NULL,
 	"choice" text,
 	"answered_at" timestamptz(3),
-	CONSTRAINT "practice_answer_pk" PRIMARY KEY("user_id","case_id"),
+	CONSTRAINT "practice_answer_uq" UNIQUE NULLS NOT DISTINCT("user_id","case_id","week"),
 	CONSTRAINT "practice_answer_choice_check" CHECK ("choice" IN ('payer', 'payee')),
 	CONSTRAINT "practice_answer_answered_check" CHECK (("choice" IS NULL) = ("answered_at" IS NULL))
 );--> statement-breakpoint
 CREATE INDEX "practice_answer_case_idx" ON "knomosis"."practice_answer" ("case_id","answered_at");--> statement-breakpoint
 CREATE INDEX "practice_answer_week_idx" ON "knomosis"."practice_answer" ("week") WHERE "week" IS NOT NULL;--> statement-breakpoint
 
--- 4. Why a juror voted as they did.  `cast` once the ledger has the vote.
+-- 4. Why a juror voted as they did, for each choice they drafted a vote for.  `cast`
+--    is the one that the ledger has.
 CREATE TABLE "knomosis"."juror_opinion" (
 	"proposal_id" uuid NOT NULL REFERENCES "knomosis"."governance_proposal"("proposal_id") ON DELETE CASCADE,
 	"on_appeal" boolean NOT NULL,
@@ -54,7 +55,7 @@ CREATE TABLE "knomosis"."juror_opinion" (
 	"reasons" text NOT NULL,
 	"cast" boolean DEFAULT false NOT NULL,
 	"updated_at" timestamptz(3) DEFAULT now() NOT NULL,
-	CONSTRAINT "juror_opinion_pk" PRIMARY KEY("proposal_id","on_appeal","user_id"),
+	CONSTRAINT "juror_opinion_pk" PRIMARY KEY("proposal_id","on_appeal","user_id","choice"),
 	CONSTRAINT "juror_opinion_choice_check" CHECK ("choice" IN ('payer', 'payee'))
 );--> statement-breakpoint
 CREATE INDEX "juror_opinion_user_idx" ON "knomosis"."juror_opinion" ("user_id");--> statement-breakpoint

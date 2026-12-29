@@ -13,6 +13,7 @@ import {
   dealFiles,
   governanceChallenges,
   governanceCharterVersions,
+  jurorEvents,
   jurors,
   paymentIntents,
   roomGovernanceProfiles,
@@ -20,6 +21,7 @@ import {
   roomTreasuries,
   roomVoters,
   treasuryReconciliationSnapshots,
+  users,
 } from '@licio/db';
 import { PAYMENT_INTENT_TIMED_STATES } from '@licio/governance';
 import type { LedgerSide, PauseFlags, PaymentIntentState } from '@licio/shared';
@@ -44,6 +46,7 @@ import {
 } from '../knomosis/drizzle-knomosis-stores.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
 import { DrizzleJuryDutyStore } from './drizzle-jury-duty-store.js';
+import { BAR_KINDS } from './jury-duty-stores.js';
 import type {
   ActionBudgetRecord,
   ActionBudgetStore,
@@ -983,16 +986,33 @@ export class DrizzleJurorStore implements JurorStore {
     const updatedAt = new Date(record.updatedAt);
     const { userId, walletAccountId } = record;
     try {
-      const rows = await this.db
-        .insert(jurors)
-        .values({ ...record, wanted: true, updatedAt })
-        .onConflictDoUpdate({
-          target: [jurors.deploymentId, jurors.actorId],
-          set: { userId, walletAccountId, wanted: true, updatedAt },
-          setWhere: sql`${jurors.userId} = ${userId} OR NOT ${jurors.wanted}`,
-        })
-        .returning();
-      return rows[0] ? mapJuror(rows[0]) : null;
+      return await this.db.transaction(async (tx) => {
+        if (userId !== null) {
+          // An event that ends a place waits for this lock, or was there before it.
+          await tx
+            .select({ userId: users.userId })
+            .from(users)
+            .where(eq(users.userId, userId))
+            .for('update');
+          const [last] = await tx
+            .select({ kind: jurorEvents.kind })
+            .from(jurorEvents)
+            .where(and(eq(jurorEvents.userId, userId), inArray(jurorEvents.kind, [...BAR_KINDS])))
+            .orderBy(desc(jurorEvents.seq))
+            .limit(1);
+          if (last !== undefined && last.kind !== 'cleared') return null;
+        }
+        const rows = await tx
+          .insert(jurors)
+          .values({ ...record, wanted: true, updatedAt })
+          .onConflictDoUpdate({
+            target: [jurors.deploymentId, jurors.actorId],
+            set: { userId, walletAccountId, wanted: true, updatedAt },
+            setWhere: sql`${jurors.userId} = ${userId} OR NOT ${jurors.wanted}`,
+          })
+          .returning();
+        return rows[0] ? mapJuror(rows[0]) : null;
+      });
     } catch (error) {
       // `juror_user_uq`: this person is a juror with another wallet already.
       if (isUniqueViolation(error)) return null;

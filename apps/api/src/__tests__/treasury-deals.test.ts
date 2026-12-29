@@ -217,7 +217,12 @@ describe('a held grant', () => {
     for (const { userId } of POOL) {
       const updatedAt = new Date(room.treasury.now()).toISOString();
       const opinion = { proposalId, onAppeal: false, userId, reasons, updatedAt };
-      await room.treasury.duty.saveOpinion({ ...opinion, choice: 'payer' });
+      await room.treasury.duty.saveOpinion({ ...opinion, choice: 'payee' });
+      await room.treasury.duty.saveOpinion({
+        ...opinion,
+        choice: 'payer',
+        reasons: 'Another draft.',
+      });
     }
     expect((await view(null)).reasons).toEqual([]);
     const first = await decide('payee', 'ruling');

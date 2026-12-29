@@ -24,7 +24,6 @@ import {
   type DealStage,
   type DealStep,
   type DealView,
-  heldGrantSchema,
   type KnomosisReasonCode,
   LEDGER_SIDES,
   LEDGER_TREASURY_BASE,
@@ -53,6 +52,7 @@ import type {
 } from '../knomosis/stores.js';
 import { type AuditChainDeps, appendChainedAudit } from './audit-chain.js';
 import type { JuryDutyStore } from './jury-duty-stores.js';
+import { checksOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { DealFileStore, JurorStore, TreasuryStore, TreasuryTransact } from './stores.js';
 import { addressOf, ownsAccount, type WalletDeps, walletOwner } from './wallets.js';
@@ -513,9 +513,6 @@ function dealResult(proposal: GovernanceProposalRecord): DealView['result'] {
   const { toPayer, toPayee, toAppellant } = closed.data;
   return { to_payer: toPayer, to_payee: toPayee, to_appellant: toAppellant };
 }
-
-const checksOf = (proposal: GovernanceProposalRecord): string[] =>
-  heldGrantSchema.safeParse(proposal.requestedAction['held']).data?.checks ?? [];
 
 /** A side can answer the other's file until the first jury is drawn: six hours at
  *  least after the second offer. */

@@ -95,6 +95,7 @@ async function dispute(payerSays = 'The report by Karl Weber cost 5,000 USDC and
     expectedDeliverable: 'A report, see https://example.org/karl.',
     asset: 'USDC',
     requestedAmount: '1000000000',
+    requestedAction: {},
   } as GovernanceProposalRecord);
   const said: [LedgerSide, string, string][] = [
     ['payer', payerSays, '200000000'],
@@ -236,6 +237,64 @@ describe('the duty day', () => {
     await sync([accountOf(ANNA), accountOf(BEN)]);
     expect(await kinds(ANNA)).toEqual(['passed', 'missed']);
     expect(await kinds(BEN)).toEqual(['passed']);
+  });
+
+  it('is missed also by who leaves and comes back, but not by who was asked late', async () => {
+    await seat(ANNA);
+    const again = async (userId: string) => {
+      const row = (await deps.jurors.listByUser(DEPLOYMENT, userId))[0];
+      if (row) await deps.jurors.request({ ...row, updatedAt: iso() });
+    };
+    now = dutyDayOf(nextWeek()).opens;
+    await sync();
+    now += DAY;
+    await deps.jurors.withdraw(DEPLOYMENT, ANNA, iso());
+    await again(ANNA);
+    now = dutyDayOf(dutyDay(now).week).closes - DAY / 2;
+    await seat(BEN);
+    await sync();
+    await again(ANNA);
+    now = dutyDayOf(dutyDay(now).week).closes;
+    await sync();
+    expect(await kinds(ANNA)).toEqual(['passed', 'missed']);
+    expect(await kinds(BEN)).toEqual(['passed']);
+  });
+
+  it('does not ask for a case whose text was taken away', async () => {
+    await seat(ANNA);
+    const proposalId = await dispute();
+    await sync();
+    now = dutyDayOf(nextWeek()).opens;
+    await sync();
+    const real = (await deps.duty.listCases()).find((one) => one.proposalId === proposalId);
+    for (const { caseId } of await deps.duty.asked(ANNA)) {
+      if (caseId === real?.caseId) continue;
+      await answerPractice(deps, { userId: ANNA, caseId, choice: 'payee' });
+    }
+    expect(await sync()).toEqual(new Set([ANNA]));
+    await deps.duty.withholdCase(proposalId);
+    expect(await sync()).toEqual(new Set());
+    now = dutyDayOf(dutyDay(now).week).closes;
+    await sync();
+    expect(await kinds(ANNA)).toEqual(['passed', 'done']);
+  });
+
+  it('asks written cases again once somebody has had them all', async () => {
+    await seat(ANNA);
+    await syncPracticeCases(deps);
+    const known = await deps.duty.listCases();
+    const right = (caseId: string) =>
+      known.find((one) => one.caseId === caseId)?.answer === 'payer' ? 'payer' : 'payee';
+    for (let n = 0; n < 9; n += 1) {
+      now = dutyDayOf(nextWeek()).opens;
+      await sync();
+      const { cases } = await service(ANNA);
+      expect(cases).toHaveLength(2);
+      if (n < 8) await answerAll(ANNA, right);
+      now = dutyDayOf(dutyDay(now).week).closes;
+      await sync();
+    }
+    expect((await kinds(ANNA)).slice(-2)).toEqual(['done', 'missed']);
   });
 });
 
@@ -396,6 +455,28 @@ describe('disputes that are over', () => {
     closed = [];
     await dispute('');
     expect(await real()).toMatchObject({ withheld: true });
+  });
+
+  it('are left out when a sentence begins with what may be a name', async () => {
+    await dispute('Alice never sent the report.');
+    expect(await real()).toMatchObject({ withheld: true, payerSays: '' });
+    await deps.duty.clear();
+    deps.shortenCaseFile = async () => 'The report was never sent.';
+    expect(await real()).toMatchObject({ withheld: false });
+  });
+
+  it('tell the points that were agreed on', async () => {
+    await dispute();
+    Object.assign(closed[0] ?? {}, {
+      requestedAction: {
+        held: {
+          deliver_by: new Date(now + DAY).toISOString(),
+          fallback_share: '0',
+          checks: ['The raw data is a public file'],
+        },
+      },
+    });
+    expect((await real())?.agreed).toContain('The raw data is a public file');
   });
 
   it('are never shown to a member of their room', async () => {

@@ -25,6 +25,7 @@ import {
   numeric,
   primaryKey,
   text,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -431,7 +432,8 @@ export const practiceAnswers = knomosisSchema.table(
     answeredAt: instant('answered_at'),
   },
   (t) => [
-    primaryKey({ name: 'practice_answer_pk', columns: [t.userId, t.caseId] }),
+    // A written case can be asked again on a later duty day.
+    unique('practice_answer_uq').on(t.userId, t.caseId, t.week).nullsNotDistinct(),
     index('practice_answer_case_idx').on(t.caseId, t.answeredAt),
     index('practice_answer_week_idx').on(t.week).where(sql`${t.week} IS NOT NULL`),
     check('practice_answer_choice_check', sql`${t.choice} IN ${SIDES}`),
@@ -440,7 +442,7 @@ export const practiceAnswers = knomosisSchema.table(
 );
 export type PracticeAnswerRow = typeof practiceAnswers.$inferSelect;
 
-/** Why a juror voted as they did. */
+/** Why a juror voted as they did, for each choice they drafted a vote for. */
 export const jurorOpinions = knomosisSchema.table(
   'juror_opinion',
   {
@@ -458,7 +460,10 @@ export const jurorOpinions = knomosisSchema.table(
     updatedAt: instant('updated_at').notNull().defaultNow(),
   },
   (t) => [
-    primaryKey({ name: 'juror_opinion_pk', columns: [t.proposalId, t.onAppeal, t.userId] }),
+    primaryKey({
+      name: 'juror_opinion_pk',
+      columns: [t.proposalId, t.onAppeal, t.userId, t.choice],
+    }),
     index('juror_opinion_user_idx').on(t.userId),
     check('juror_opinion_choice_check', sql`${t.choice} IN ${SIDES}`),
   ],

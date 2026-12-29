@@ -82,9 +82,10 @@ export async function registerJuror(
     toldOf: [],
     updatedAt: new Date(deps.now()).toISOString(),
   });
-  return row === null
-    ? tgErr(409, 'juror_exists', 'One person has one place; leave with the other wallet first.')
-    : { ok: true };
+  if (row !== null) return { ok: true };
+  const exists = 'One person has one place; leave with the other wallet first.';
+  // Or the place was ended just now.
+  return (await dutyObjection(deps, userId)) ?? tgErr(409, 'juror_exists', exists);
 }
 
 /** Ask to leave.  Cases that are open can still draw the juror until they end. */
