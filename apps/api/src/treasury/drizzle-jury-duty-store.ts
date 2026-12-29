@@ -4,6 +4,7 @@
 
 import {
   type createDbClient,
+  dealFiles,
   jurorEvents,
   jurorOpinions,
   jurors,
@@ -20,6 +21,7 @@ import {
   type JuryDutyStore,
   type PracticeAnswerRecord,
   type PracticeCaseRecord,
+  WITHHELD,
 } from './jury-duty-stores.js';
 
 type Db = ReturnType<typeof createDbClient>;
@@ -57,16 +59,32 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
   constructor(private readonly db: Db) {}
 
   async addCase(record: PracticeCaseRecord): Promise<boolean> {
-    const rows = await this.db
-      .insert(practiceCases)
-      .values({
-        ...record,
-        createdAt: new Date(record.createdAt),
-        settledAt: record.settledAt === null ? null : new Date(record.settledAt),
-      })
-      .onConflictDoNothing()
-      .returning({ caseId: practiceCases.caseId });
-    return rows.length > 0;
+    const { proposalId } = record;
+    return this.db.transaction(async (tx) => {
+      // An erasure of these files waits for the lock, and then finds the case.
+      const files =
+        proposalId === null
+          ? []
+          : await tx
+              .select({ author: dealFiles.authorUserId, body: dealFiles.body })
+              .from(dealFiles)
+              .where(and(eq(dealFiles.proposalId, proposalId), dealFiles.filed))
+              .for('share');
+      const kept =
+        proposalId === null ||
+        files.filter(({ author, body }) => author !== null && body !== '').length === 2;
+      const rows = await tx
+        .insert(practiceCases)
+        .values({
+          ...record,
+          ...(kept ? {} : WITHHELD),
+          createdAt: new Date(record.createdAt),
+          settledAt: record.settledAt === null ? null : new Date(record.settledAt),
+        })
+        .onConflictDoNothing()
+        .returning({ caseId: practiceCases.caseId });
+      return rows.length > 0;
+    });
   }
 
   async listCases(): Promise<PracticeCaseRecord[]> {
@@ -89,7 +107,7 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
   async withholdCase(proposalId: string): Promise<void> {
     await this.db
       .update(practiceCases)
-      .set({ withheld: true, title: '', agreed: '', payerSays: '', payeeSays: '' })
+      .set(WITHHELD)
       .where(eq(practiceCases.proposalId, proposalId));
   }
 

@@ -6,7 +6,7 @@
 // worked out from these rows (`jury-duty.ts`), never stored beside them.
 
 import type { JurorEventKind, LedgerSide } from '@licio/shared';
-import type { InMemoryJurorStore } from './stores.js';
+import type { InMemoryDealFileStore, InMemoryJurorStore } from './stores.js';
 
 /** A case that jurors practise on. */
 export interface PracticeCaseRecord {
@@ -70,8 +70,13 @@ export const ENDS_PLACE: ReadonlySet<JurorEventKind> = new Set(['absent', 'point
 /** Kinds that decide whether somebody may have a place at all: the last one counts. */
 export const BAR_KINDS = ['points', 'bribery', 'cleared'] as const satisfies JurorEventKind[];
 
+/** What is left of a case that cannot be shown. */
+export const WITHHELD = { withheld: true, title: '', agreed: '', payerSays: '', payeeSays: '' };
+
 export interface JuryDutyStore {
-  /** Add a case; false when it is there, or one of the same held grant. */
+  /** Add a case; false when it is there, or one of the same held grant.  It gets no
+   *  text when what a side wrote was erased in the meantime: that is looked at in the
+   *  same step, and an erasure withholds the cases after it has erased the files. */
   addCase(record: PracticeCaseRecord): Promise<boolean>;
   listCases(): Promise<PracticeCaseRecord[]>;
   /** Write what the first answers come to, once. */
@@ -124,7 +129,10 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
   #opinions: JurorOpinionRecord[] = [];
   #events: JurorEventRecord[] = [];
 
-  constructor(private readonly jurors: InMemoryJurorStore) {
+  constructor(
+    private readonly jurors: InMemoryJurorStore,
+    private readonly files: InMemoryDealFileStore,
+  ) {
     jurors.isBarred = (userId) => {
       const last = this.#events
         .filter((r) => r.userId === userId && BAR_KINDS.some((kind) => kind === r.kind))
@@ -146,7 +154,8 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
       (one) => proposalId !== null && one.proposalId === proposalId,
     );
     if (this.#cases.has(caseId) || same) return false;
-    this.#cases.set(caseId, clone(record));
+    const kept = proposalId === null || this.files.bothKept(proposalId);
+    this.#cases.set(caseId, { ...clone(record), ...(kept ? {} : WITHHELD) });
     return true;
   }
 
@@ -167,7 +176,7 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
   async withholdCase(proposalId: string): Promise<void> {
     for (const row of this.#cases.values()) {
       if (row.proposalId !== proposalId) continue;
-      Object.assign(row, { withheld: true, title: '', agreed: '', payerSays: '', payeeSays: '' });
+      Object.assign(row, WITHHELD);
     }
   }
 

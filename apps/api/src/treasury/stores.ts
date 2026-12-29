@@ -1007,6 +1007,15 @@ export class InMemoryDealFileStore implements DealFileStore {
     return clone(row);
   }
 
+  /** Is what both sides filed still there?  Without waiting, for the step that
+   *  makes a practice case of it (`InMemoryJuryDutyStore.addCase`). */
+  bothKept(proposalId: string): boolean {
+    return LEDGER_SIDES.every((side) => {
+      const file = this.#of(proposalId, side)[0];
+      return file?.filed === true && file.authorUserId !== null && file.body !== '';
+    });
+  }
+
   async list(proposalId: string): Promise<DealFileRecord[]> {
     return LEDGER_SIDES.flatMap((side) => this.#of(proposalId, side).slice(0, 1)).map(clone);
   }

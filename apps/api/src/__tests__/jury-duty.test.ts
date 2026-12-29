@@ -125,10 +125,11 @@ beforeEach(() => {
   publicRoom = true;
   closed = [];
   const jurors = new InMemoryJurorStore();
+  const dealFiles = new InMemoryDealFileStore();
   deps = {
     jurors,
-    duty: new InMemoryJuryDutyStore(jurors),
-    dealFiles: new InMemoryDealFileStore(),
+    duty: new InMemoryJuryDutyStore(jurors, dealFiles),
+    dealFiles,
     proposals: {
       listClosedDeals: async () => closed,
       getById: async (id: string) => closed.find((one) => one.proposalId === id) ?? null,
@@ -477,6 +478,16 @@ describe('disputes that are over', () => {
       },
     });
     expect((await real())?.agreed).toContain('The raw data is a public file');
+  });
+
+  it('are left out when a side is erased while the case is made', async () => {
+    const proposalId = await dispute();
+    deps.shortenCaseFile = async () => {
+      const [file] = await deps.dealFiles.list(proposalId);
+      await deps.dealFiles.eraseAuthor(file?.authorUserId ?? '');
+      return 'The report was never sent.';
+    };
+    expect(await real()).toMatchObject({ withheld: true, title: '', payerSays: '' });
   });
 
   it('are never shown to a member of their room', async () => {

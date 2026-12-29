@@ -10,6 +10,7 @@ import type { LawPack } from '@licio/governance';
 import {
   type GovernanceMode,
   type JurorEventKind,
+  LEDGER_SIDES,
   type LedgerSide,
   type LedgerUnsignedAction,
   type LedgerVoteChoice,
@@ -779,8 +780,12 @@ export async function jurorStoreContract(
 
 /** What both stores of the jurors' service promise. */
 export async function juryDutyStoreContract(
-  { duty, jurors }: { duty: JuryDutyStore; jurors: JurorStore },
-  of: { proposalId: string; users: [string, string] },
+  {
+    duty,
+    jurors,
+    dealFiles,
+  }: { duty: JuryDutyStore; jurors: JurorStore; dealFiles: DealFileStore },
+  of: { proposalId: string; another: string; users: [string, string] },
 ): Promise<void> {
   const { proposalId } = of;
   const [first, second] = of.users;
@@ -808,6 +813,19 @@ export async function juryDutyStoreContract(
     createdAt: next(),
     settledAt: null,
   };
+  for (const side of LEDGER_SIDES) {
+    const fileHash = `0x${side}`;
+    const authorUserId = side === 'payer' ? first : second;
+    await dealFiles.save({
+      proposalId,
+      side,
+      authorUserId,
+      body: 'What I say.',
+      fileHash,
+      updatedAt: next(),
+    });
+    await dealFiles.markFiled(proposalId, side, fileHash);
+  }
   expect(await duty.addCase(record)).toBe(true);
   expect(await duty.addCase(record)).toBe(false);
   // One case for a held grant.
@@ -915,6 +933,23 @@ export async function juryDutyStoreContract(
   expect(await wanted()).toBe(false);
   expect(await duty.record([event(9, 'cleared')])).toBe(true);
   expect(await request()).toMatchObject({ wanted: true });
+
+  // Nothing is made of a file that is erased, however the two meet.
+  const { another } = of;
+  for (const side of LEDGER_SIDES) {
+    const body = 'What I say.';
+    const file = { proposalId: another, side, authorUserId: first, body, fileHash: '0x1' };
+    await dealFiles.save({ ...file, updatedAt: next() });
+    await dealFiles.markFiled(another, side, '0x1');
+  }
+  const late = { ...record, caseId: randomUUID(), proposalId: another };
+  const erase = async () => {
+    await dealFiles.eraseAuthor(first);
+    await duty.withholdCase(another);
+  };
+  await Promise.all([erase(), duty.addCase(late)]);
+  const made = (await duty.listCases()).find((one) => one.caseId === late.caseId);
+  expect(made).toMatchObject({ withheld: true, title: '', payerSays: '' });
 
   await duty.eraseUser(first);
   expect(await duty.asked(first)).toEqual([]);

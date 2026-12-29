@@ -22,7 +22,8 @@
 // directions are asserted, plus the three shapes that must still be ALLOWED, so
 // a trigger that simply refused everything would fail here too.
 import { randomUUID } from 'node:crypto';
-import { createDbClient, migrationsFolder } from '@licio/db';
+import { createDbClient, migrationsFolder, users } from '@licio/db';
+import { defaultPersonalizationSettings, defaultPrivacySettings } from '@licio/shared';
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -38,13 +39,19 @@ describe.skipIf(!DB_URL)('private-room story visibility (live Postgres, migratio
   beforeAll(async () => {
     db = createDbClient(DB_URL as string, { onNotice: 'discard' });
     await migrate(db, { migrationsFolder: migrationsFolder() });
-    // The stories FK needs a real submitter and a non-empty topic set
-    // (`stories_topics_nonempty`); reuse whatever the migrated schema has rather
-    // than minting identity rows this test does not care about.
-    const users = await db.execute<{ user_id: string }>(sql`select user_id from users limit 1`);
-    const first = users[0];
-    if (!first) throw new Error('no user row available for the stories FK');
-    userId = first.user_id;
+    // The stories FK needs a real submitter. Whether another suite left one
+    // depends on the order the files run in, so this one brings its own.
+    const inserted = await db
+      .insert(users)
+      .values({
+        handle: `prs_${randomUUID().slice(0, 8)}`,
+        displayName: 'Private room story',
+        email: null,
+        privacySettings: defaultPrivacySettings(),
+        personalizationSettings: defaultPersonalizationSettings(),
+      })
+      .returning();
+    userId = (inserted[0] as { userId: string }).userId;
     topicId = randomUUID();
   });
 

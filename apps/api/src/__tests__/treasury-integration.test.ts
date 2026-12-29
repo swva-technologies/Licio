@@ -1028,7 +1028,11 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     const users: [string, string] = [userId, otherUserId];
     await dealFileStoreContract(stores.dealFiles, { proposalId: await makeProposal(), users });
     await jurorStoreContract(stores.jurors, { users });
-    await juryDutyStoreContract(stores, { proposalId: await makeProposal(), users });
+    await juryDutyStoreContract(stores, {
+      proposalId: await makeProposal(),
+      another: await makeProposal(),
+      users,
+    });
   });
 
   it('follows a payout on the ledger: its number once, its enactment once', async () => {

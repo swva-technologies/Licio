@@ -198,8 +198,11 @@ describe('in-memory WS-M stores (the Drizzle contract, no I/O)', () => {
     await files.clear();
     const jurors = new InMemoryJurorStore();
     await jurorStoreContract(jurors, { users });
-    const duty = new InMemoryJuryDutyStore(jurors);
-    await juryDutyStoreContract({ duty, jurors }, { proposalId: randomUUID(), users });
+    const duty = new InMemoryJuryDutyStore(jurors, files);
+    await juryDutyStoreContract(
+      { duty, jurors, dealFiles: files },
+      { proposalId: randomUUID(), another: randomUUID(), users },
+    );
     await duty.clear();
     expect(await duty.listCases()).toEqual([]);
     await jurors.clear();

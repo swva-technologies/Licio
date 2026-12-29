@@ -69,10 +69,14 @@ export async function eraseTreasuryData(
   // The registrar takes the accounts off the lists of voters and jurors.
   await services.voters.withdrawUser(userId);
   await services.jurors.withdrawUser(userId, new Date(services.now()).toISOString());
-  // What this person wrote goes, also where it became a practice case.
-  for (const { proposalId } of await services.dealFiles.listByAuthor(userId)) {
-    await services.duty.withholdCase(proposalId);
-  }
+  // What this person wrote goes, also where it became a practice case, or becomes
+  // one while this runs: no case is made of a file that is erased.
+  const files = await services.dealFiles.listByAuthor(userId);
+  const withhold = async () => {
+    for (const { proposalId } of files) await services.duty.withholdCase(proposalId);
+  };
+  await withhold();
   await services.dealFiles.eraseAuthor(userId);
+  await withhold();
   await services.duty.eraseUser(userId);
 }
