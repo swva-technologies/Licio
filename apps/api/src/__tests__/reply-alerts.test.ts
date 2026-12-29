@@ -395,7 +395,7 @@ describe('what an alert says', () => {
   it('says nothing about replies already read', async () => {
     await replied();
     await announceReplies(bundle(), ada.userId, VAPID, NOW);
-    await replyNotifications.markAllRead(ada.userId, later(DIGEST_INTERVAL_MS));
+    await replyNotifications.markAllRead(ada.userId, new Date());
     expect((await alert()).alert).toBeNull();
   });
 });
