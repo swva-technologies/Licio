@@ -65,7 +65,11 @@ link between a person and a juror's wallet.  Both are in the person's data expor
 Erasing an account deletes what its owner wrote, their answers, reasons and record as
 a juror, and the text of a practice case made from their file, and ends their place in
 the pool; the hash on the ledger stays, and says nothing without the file.  Whoever
-files is told that a dispute of a public room can become a practice case.
+files is told that a dispute of a public room can become a practice case.  A reply
+belongs to who wrote it, also when the side's account has changed hands since the file.
+Whose offer the jurors picked is kept with the files and names nobody, so it outlives the
+accounts of the jurors.  Who was drawn is kept too, whether they voted or not, because
+nobody practises on a case of their own; it is exported and erased with the person.
 
 ## 6. What the sides and the jurors write
 

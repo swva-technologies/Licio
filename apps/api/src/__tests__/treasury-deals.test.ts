@@ -294,6 +294,14 @@ describe('a held grant', () => {
     await sweep();
     expect(await jurorStatus(room.treasury, juror.userId)).toMatchObject({ status: { cases: [] } });
 
+    // Everybody who was drawn is remembered, also who never voted.
+    for (const [n, who] of POOL.entries()) {
+      if (!seen[n]?.steps.includes('deal_ballot')) continue;
+      expect(await room.treasury.duty.drawsOf(who.userId)).toEqual([proposalId]);
+    }
+    // The ruling does not go with the accounts of those who made it.
+    for (const { userId } of [...first, ...second]) await eraseTreasuryData(room.treasury, userId);
+
     // A month later others can practise on it.
     const made = async () =>
       (await room.treasury.duty.listCases()).find((one) => one.proposalId === proposalId);
@@ -821,6 +829,23 @@ describe('the pool of jurors', () => {
     expect(made).toMatchObject({ code: 'no_jury_pool' });
   });
 
+  it('gives a reply to who wrote it, when the account of the side has changed hands', async () => {
+    await open();
+    await step(PAYEE, 'deal_accept');
+    await offer(PAYEE, 240_000_000n);
+    await offer(STEWARD, 90_000_000n);
+    const { dealFiles } = room.treasury;
+    await dealFiles.setReply(proposalId, 'payee', 'It was there.', STRANGER.userId);
+    const files = async (who: Person) =>
+      (await exportTreasuryData(room.treasury, who.userId)).deal_files;
+    expect(await files(PAYEE)).toMatchObject([{ body: `What ${PAYEE.userId} says.`, reply: null }]);
+    expect(await files(STRANGER)).toMatchObject([{ body: null, reply: 'It was there.' }]);
+    await eraseTreasuryData(room.treasury, STRANGER.userId);
+    expect(await files(STRANGER)).toEqual([]);
+    const shown = (await view(null)).files.find((one) => one.side === 'payee');
+    expect(shown).toMatchObject({ body: `What ${PAYEE.userId} says.`, reply: null });
+  });
+
   it('exports what somebody wrote, and erases it', async () => {
     await open();
     await step(PAYEE, 'deal_accept');
@@ -839,6 +864,7 @@ describe('the pool of jurors', () => {
     expect(await exportTreasuryData(room.treasury, PAYEE.userId)).toEqual({
       deal_files: [],
       juror_places: [],
+      juror_draws: [],
       juror_votes: [],
       practice: [],
       juror_history: [],

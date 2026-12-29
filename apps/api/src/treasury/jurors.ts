@@ -15,7 +15,7 @@ import type { GatewayDeal, GatewayJuryPlace } from '../knomosis/gateway-schemas.
 import { KNOMOSIS_PIN, type PinnedDeployment } from '../knomosis/pin.js';
 import type { GovernanceProposalRecord } from '../knomosis/stores.js';
 import { gatewayDeployment } from '../knomosis/wiring.js';
-import { type DealDeps, isoAt, readHeld, sideOfUser, votingEnds } from './deals.js';
+import { type DealDeps, isoAt, keepRuling, readHeld, sideOfUser, votingEnds } from './deals.js';
 import { dutyObjection, type JuryDutyDeps, jurorService, syncDuty } from './jury-duty.js';
 import { ledgerAccountOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
@@ -309,10 +309,20 @@ async function syncCases(
   // The duty day that is open, or else the last one.
   const opened = dutyDayOf(open ? day.week : day.week - 1).opens;
   const overdue = new Set<string>();
+  const rows = await deps.jurors.listAll(deploymentId);
   for (const proposal of await deps.proposals.listOpenDeals()) {
     const held = await readHeld(deps, proposal);
     // Without an answer nobody's cases are known, so nothing is written.
     if (held === 'unavailable') return;
+    const seats = held?.jury?.seats ?? [];
+    try {
+      const people = rows.filter((row) => seats.some(({ juror }) => juror === row.actorId));
+      const userIds = people.flatMap(({ userId }) => userId ?? []);
+      await deps.duty.addDraws(proposal.proposalId, userIds);
+      if (held?.deal) await keepRuling(deps, proposal.proposalId, held.deal);
+    } catch (error) {
+      onError(error);
+    }
     if (held?.jury?.random == null || held.deal === null || held.deal.closing !== null) continue;
     const key = `${proposal.proposalId}/${held.jury.onAppeal ? 'appeal' : 'jury'}`;
     const { deal, jury } = held;

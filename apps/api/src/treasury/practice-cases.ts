@@ -12,9 +12,9 @@ import { KNOMOSIS_ASSET_DECIMALS, type LedgerSide } from '@licio/shared';
 import { DAY_MS } from '../events/privacy-gate.js';
 import type { RoomGovernancePort } from '../knomosis/preflight.js';
 import type { GovernanceProposalRecord, GovernanceProposalStore } from '../knomosis/stores.js';
-import type { JurorOpinionRecord, JuryDutyStore, PracticeCaseRecord } from './jury-duty-stores.js';
+import type { JuryDutyStore, PracticeCaseRecord } from './jury-duty-stores.js';
 import { checksOf } from './ledger-effect.js';
-import type { DealFileStore } from './stores.js';
+import { type DealFileStore, isKept } from './stores.js';
 
 /** The words of a case, without its amounts. */
 export interface CaseText {
@@ -154,17 +154,6 @@ export function scaleAmounts<K extends string>(
   return Object.fromEntries(scaled);
 }
 
-/** What the real jurors picked in the end, by the votes that Licio saw. */
-export function ruledBy(opinions: readonly JurorOpinionRecord[]): LedgerSide | null {
-  for (const onAppeal of [true, false]) {
-    const votes = opinions.filter((one) => one.cast && one.onAppeal === onAppeal);
-    for (const side of ['payer', 'payee'] as const) {
-      if (votes.filter((one) => one.choice === side).length >= (onAppeal ? 8 : 2)) return side;
-    }
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // The sweep
 // ---------------------------------------------------------------------------
@@ -217,7 +206,7 @@ async function caseOf(
   const payee = files.find((one) => one.side === 'payee');
   // Without a jury there was no dispute.  What a private room said stays there, and
   // so does what somebody had erased.
-  if (payer?.offer == null || payee?.offer == null || payer.body === '' || payee.body === '') {
+  if (payer?.offer == null || payee?.offer == null || !isKept(payer) || !isKept(payee)) {
     return record;
   }
   if (requestedAmount === null || !(await deps.rooms.contentVisibleToUser(roomId, NOBODY))) {
@@ -251,7 +240,7 @@ async function caseOf(
     ...record,
     ...text,
     ...scaleAmounts({ amount: requestedAmount, payerOffer, payeeOffer }, record.asset, caseId),
-    ruled: ruledBy(await deps.duty.opinionsOn(proposalId)),
+    ruled: payer.picked === null ? null : payer.picked ? 'payer' : 'payee',
     withheld: false,
   };
 }

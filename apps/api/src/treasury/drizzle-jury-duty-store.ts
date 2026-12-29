@@ -5,6 +5,7 @@
 import {
   type createDbClient,
   dealFiles,
+  jurorDraws,
   jurorEvents,
   jurorOpinions,
   jurors,
@@ -24,6 +25,7 @@ import {
   type PracticeCaseRecord,
   WITHHELD,
 } from './jury-duty-stores.js';
+import { isKept } from './stores.js';
 
 type Db = ReturnType<typeof createDbClient>;
 
@@ -67,13 +69,15 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
         proposalId === null
           ? []
           : await tx
-              .select({ author: dealFiles.authorUserId, body: dealFiles.body })
+              .select({
+                authorUserId: dealFiles.authorUserId,
+                body: dealFiles.body,
+                reply: dealFiles.reply,
+              })
               .from(dealFiles)
               .where(and(eq(dealFiles.proposalId, proposalId), dealFiles.filed))
               .for('share');
-      const kept =
-        proposalId === null ||
-        files.filter(({ author, body }) => author !== null && body !== '').length === 2;
+      const kept = proposalId === null || files.filter(isKept).length === 2;
       const rows = await tx
         .insert(practiceCases)
         .values({
@@ -232,6 +236,20 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
     return rows.map(mapOpinion);
   }
 
+  async addDraws(proposalId: string, userIds: readonly string[]): Promise<void> {
+    if (userIds.length === 0) return;
+    const rows = userIds.map((userId) => ({ proposalId, userId }));
+    await this.db.insert(jurorDraws).values(rows).onConflictDoNothing();
+  }
+
+  async drawsOf(userId: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ proposalId: jurorDraws.proposalId })
+      .from(jurorDraws)
+      .where(eq(jurorDraws.userId, userId));
+    return rows.map((row) => row.proposalId);
+  }
+
   async eventsOf(userId: string): Promise<JurorEventRecord[]> {
     const rows = await this.db
       .select()
@@ -291,6 +309,7 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
     await this.db.transaction(async (tx) => {
       await tx.delete(practiceAnswers).where(eq(practiceAnswers.userId, userId));
       await tx.delete(jurorOpinions).where(eq(jurorOpinions.userId, userId));
+      await tx.delete(jurorDraws).where(eq(jurorDraws.userId, userId));
       await tx.delete(jurorEvents).where(eq(jurorEvents.userId, userId));
       await tx.update(jurorEvents).set({ byUserId: null }).where(eq(jurorEvents.byUserId, userId));
     });
@@ -299,6 +318,7 @@ export class DrizzleJuryDutyStore implements JuryDutyStore {
   async clear(): Promise<void> {
     await this.db.delete(jurorEvents);
     await this.db.delete(jurorOpinions);
+    await this.db.delete(jurorDraws);
     await this.db.delete(practiceAnswers);
     await this.db.delete(practiceCases);
   }

@@ -434,6 +434,7 @@ describe('points', () => {
       await deps.duty.saveOpinion({ ...key, reasons: 'It was late.' });
       await deps.duty.castOpinion(key);
     }
+    await deps.dealFiles.setPicked(proposalId, 'payer');
     expect((await service(ANNA)).points).toBe(0);
     await practise(1, []);
     // Those two are not asked about their own case; the other fifteen are.
@@ -551,6 +552,31 @@ describe('disputes that are over', () => {
     expect((await service(ANNA)).cases.map((one) => one.case_id)).toContain(caseId);
     expect((await service(BEN)).cases.map((one) => one.case_id)).not.toContain(caseId);
     expect((await service(BEN)).cases).toHaveLength(2);
+  });
+
+  it('are never shown to who was drawn for them, voted or not, or answered in them', async () => {
+    const people = [ANNA, BEN, users[2] as string];
+    for (const userId of people) await seat(userId);
+    const proposalId = await dispute();
+    await deps.duty.addDraws(proposalId, [ANNA]);
+    await deps.dealFiles.setReply(proposalId, 'payee', 'It was there.', BEN);
+    await sync();
+    now = dutyDayOf(nextWeek()).opens;
+    await sync();
+    const caseId = (await real())?.caseId ?? '';
+    const shown = await Promise.all(
+      people.map(async (one) =>
+        (await service(one)).cases.some((practice) => practice.case_id === caseId),
+      ),
+    );
+    expect(shown).toEqual([false, false, true]);
+  });
+
+  it('are left out once a reply in them is erased', async () => {
+    const proposalId = await dispute();
+    await deps.dealFiles.setReply(proposalId, 'payee', 'It was there.', BEN);
+    await deps.dealFiles.eraseAuthor(BEN);
+    expect(await real()).toMatchObject({ withheld: true });
   });
 
   it('are masked word by word', () => {

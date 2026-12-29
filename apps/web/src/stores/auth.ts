@@ -87,7 +87,8 @@ function purgeAllCaches(reason: PurgeReason): void {
 }
 
 /** A session that lapsed keeps its user and its caches, so that the same person can
- *  carry on.  When somebody else signs in instead, that is a sign-out too. */
+ *  carry on.  When somebody else signs in instead, that is a sign-out too.  It
+ *  comes after the change: the page asks again at once, and has to ask as them. */
 function purgeOnAccountChange(previous: UserContext | null, next: UserContext): void {
   if (previous !== null && previous.id !== next.id) purgeAllCaches('other-account');
 }
@@ -125,16 +126,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   ...initialState(),
   beginAuthentication: () => set({ status: 'authenticating' }),
   setAuthenticated: (user) => {
-    purgeOnAccountChange(get().user, user);
+    const previous = get().user;
     savePersisted(PERSIST, { user });
     set({ status: 'authenticated', user });
+    purgeOnAccountChange(previous, user);
   },
   setUser: (user) => {
-    purgeOnAccountChange(get().user, user);
+    const previous = get().user;
     savePersisted(PERSIST, { user });
     set((state) =>
       state.status === 'authenticated' ? { user } : { status: 'authenticated', user },
     );
+    purgeOnAccountChange(previous, user);
   },
   // Keep the user context so the UI can show whose session lapsed, but the
   // guards treat session-expired as not-authenticated.

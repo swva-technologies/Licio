@@ -394,12 +394,20 @@ export interface DealFileRecord {
   filed: boolean;
   /** One short answer to the other side's file, before the jurors are drawn. */
   reply: string | null;
+  /** Who wrote the reply: the side's account can have changed hands since the file.
+   *  Null once that person's account is erased, and the reply empty. */
+  replyAuthorUserId: string | null;
   /** What the side offered, in minor units, once a jury was drawn. */
   offer: string | null;
+  /** Did the jurors pick that offer in the end?  Null until a jury has decided. */
+  picked: boolean | null;
   updatedAt: string;
 }
 /** What a side writes; the rest comes later. */
-export type DealFileText = Omit<DealFileRecord, 'filed' | 'summary' | 'reply' | 'offer'>;
+export type DealFileText = Pick<
+  DealFileRecord,
+  'proposalId' | 'side' | 'authorUserId' | 'body' | 'fileHash' | 'updatedAt'
+>;
 
 /** The versions of a side's file that are kept until its offer names one. */
 export const DEAL_FILE_VERSIONS = 8;
@@ -417,9 +425,17 @@ export interface DealFileStore {
   /** Keep the offer that named a side's file, and the file in short. */
   setSummary(proposalId: string, side: LedgerSide, summary: string, offer: string): Promise<void>;
   /** Write a side's one reply; false when it has one, or no file. */
-  setReply(proposalId: string, side: LedgerSide, reply: string): Promise<boolean>;
+  setReply(
+    proposalId: string,
+    side: LedgerSide,
+    reply: string,
+    authorUserId: string,
+  ): Promise<boolean>;
+  /** Keep whose offer the jurors picked; an appeal can change it. */
+  setPicked(proposalId: string, winner: LedgerSide): Promise<void>;
+  /** The files with something in them that this account wrote. */
   listByAuthor(userId: string): Promise<DealFileRecord[]>;
-  /** Erase the text of everything this account wrote. */
+  /** Erase the text of everything this account wrote, and nobody else's. */
   eraseAuthor(userId: string): Promise<number>;
   clear(): Promise<void>;
 }
@@ -984,6 +1000,10 @@ export class InMemoryActionBudgetStore implements ActionBudgetStore, InMemoryRol
   }
 }
 
+/** Is everything that was written into a file still there? */
+export const isKept = (file: Pick<DealFileRecord, 'authorUserId' | 'body' | 'reply'>): boolean =>
+  file.authorUserId !== null && file.body !== '' && file.reply !== '';
+
 export class InMemoryDealFileStore implements DealFileStore {
   #rows: DealFileRecord[] = [];
 
@@ -997,7 +1017,15 @@ export class InMemoryDealFileStore implements DealFileStore {
   async save(record: DealFileText): Promise<DealFileRecord | null> {
     const versions = this.#of(record.proposalId, record.side);
     if (versions[0]?.filed === true) return null;
-    const row = { ...record, summary: null, filed: false, reply: null, offer: null };
+    const row = {
+      ...record,
+      summary: null,
+      filed: false,
+      reply: null,
+      replyAuthorUserId: null,
+      offer: null,
+      picked: null,
+    };
     const others = versions.filter((r) => r.fileHash !== record.fileHash);
     const gone = new Set([
       ...versions.filter((r) => r.fileHash === record.fileHash),
@@ -1012,7 +1040,7 @@ export class InMemoryDealFileStore implements DealFileStore {
   bothKept(proposalId: string): boolean {
     return LEDGER_SIDES.every((side) => {
       const file = this.#of(proposalId, side)[0];
-      return file?.filed === true && file.authorUserId !== null && file.body !== '';
+      return file?.filed === true && isKept(file);
     });
   }
 
@@ -1044,24 +1072,41 @@ export class InMemoryDealFileStore implements DealFileStore {
     if (row !== undefined) Object.assign(row, { summary, offer });
   }
 
-  async setReply(proposalId: string, side: LedgerSide, reply: string): Promise<boolean> {
+  async setReply(
+    proposalId: string,
+    side: LedgerSide,
+    reply: string,
+    replyAuthorUserId: string,
+  ): Promise<boolean> {
     const row = this.#filed(proposalId, side);
     if (row === undefined || row.reply !== null) return false;
-    row.reply = reply;
+    Object.assign(row, { reply, replyAuthorUserId });
     return true;
   }
 
+  async setPicked(proposalId: string, winner: LedgerSide): Promise<void> {
+    for (const row of this.#rows) {
+      if (row.proposalId === proposalId && row.filed) row.picked = row.side === winner;
+    }
+  }
+
+  #by(userId: string): DealFileRecord[] {
+    return this.#rows.filter((r) => r.authorUserId === userId || r.replyAuthorUserId === userId);
+  }
+
   async listByAuthor(userId: string): Promise<DealFileRecord[]> {
-    return this.#rows.filter((r) => r.authorUserId === userId).map(clone);
+    return this.#by(userId).map(clone);
   }
 
   async eraseAuthor(userId: string): Promise<number> {
-    const rows = this.#rows.filter((r) => r.authorUserId === userId);
+    const rows = this.#by(userId);
     for (const row of rows) {
-      row.authorUserId = null;
-      row.body = '';
-      row.summary = null;
-      row.reply = null;
+      if (row.authorUserId === userId) {
+        Object.assign(row, { authorUserId: null, body: '', summary: null });
+      }
+      if (row.replyAuthorUserId === userId) {
+        Object.assign(row, { replyAuthorUserId: null, reply: '' });
+      }
     }
     return rows.length;
   }

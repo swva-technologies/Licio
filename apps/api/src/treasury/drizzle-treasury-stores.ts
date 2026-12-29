@@ -38,6 +38,7 @@ import {
   lte,
   not,
   notInArray,
+  or,
   sql,
 } from 'drizzle-orm';
 import {
@@ -882,7 +883,7 @@ export class DrizzleDealFileStore implements DealFileStore {
       const rows = await tx
         .insert(dealFiles)
         .select(
-          sql`SELECT ${proposalId}::uuid, ${side}, ${authorUserId}::uuid, ${body}, ${fileHash}, NULL, false, ${updatedAt.toISOString()}::timestamptz, NULL, NULL WHERE NOT EXISTS ${filed}`,
+          sql`SELECT ${proposalId}::uuid, ${side}, ${authorUserId}::uuid, ${body}, ${fileHash}, NULL, false, ${updatedAt.toISOString()}::timestamptz, NULL, NULL, NULL, NULL WHERE NOT EXISTS ${filed}`,
         )
         .onConflictDoUpdate({
           target: [dealFiles.proposalId, dealFiles.side, dealFiles.fileHash],
@@ -946,25 +947,49 @@ export class DrizzleDealFileStore implements DealFileStore {
     await this.db.update(dealFiles).set({ summary, offer }).where(this.#filed(proposalId, side));
   }
 
-  async setReply(proposalId: string, side: LedgerSide, reply: string): Promise<boolean> {
+  async setReply(
+    proposalId: string,
+    side: LedgerSide,
+    reply: string,
+    replyAuthorUserId: string,
+  ): Promise<boolean> {
     const rows = await this.db
       .update(dealFiles)
-      .set({ reply })
+      .set({ reply, replyAuthorUserId })
       .where(and(this.#filed(proposalId, side), isNull(dealFiles.reply)))
       .returning({ side: dealFiles.side });
     return rows.length > 0;
   }
 
+  async setPicked(proposalId: string, winner: LedgerSide): Promise<void> {
+    await this.db
+      .update(dealFiles)
+      .set({ picked: sql`${dealFiles.side} = ${winner}` })
+      .where(and(eq(dealFiles.proposalId, proposalId), dealFiles.filed));
+  }
+
+  #by(userId: string) {
+    return or(eq(dealFiles.authorUserId, userId), eq(dealFiles.replyAuthorUserId, userId));
+  }
+
   async listByAuthor(userId: string): Promise<DealFileRecord[]> {
-    const rows = await this.db.select().from(dealFiles).where(eq(dealFiles.authorUserId, userId));
+    const rows = await this.db.select().from(dealFiles).where(this.#by(userId));
     return rows.map(mapDealFile);
   }
 
   async eraseAuthor(userId: string): Promise<number> {
+    const wrote = sql`${dealFiles.authorUserId} = ${userId}`;
+    const replied = sql`${dealFiles.replyAuthorUserId} = ${userId}`;
     const rows = await this.db
       .update(dealFiles)
-      .set({ authorUserId: null, body: '', summary: null, reply: null })
-      .where(eq(dealFiles.authorUserId, userId))
+      .set({
+        authorUserId: sql`CASE WHEN ${wrote} THEN NULL ELSE ${dealFiles.authorUserId} END`,
+        body: sql`CASE WHEN ${wrote} THEN '' ELSE ${dealFiles.body} END`,
+        summary: sql`CASE WHEN ${wrote} THEN NULL ELSE ${dealFiles.summary} END`,
+        replyAuthorUserId: sql`CASE WHEN ${replied} THEN NULL ELSE ${dealFiles.replyAuthorUserId} END`,
+        reply: sql`CASE WHEN ${replied} THEN '' ELSE ${dealFiles.reply} END`,
+      })
+      .where(this.#by(userId))
       .returning({ side: dealFiles.side });
     return rows.length;
   }

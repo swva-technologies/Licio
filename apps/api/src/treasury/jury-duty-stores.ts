@@ -115,6 +115,11 @@ export interface JuryDutyStore {
   opinionsOn(proposalId: string): Promise<JurorOpinionRecord[]>;
   opinionsBy(userId: string): Promise<JurorOpinionRecord[]>;
 
+  /** Remember who was drawn for a dispute. */
+  addDraws(proposalId: string, userIds: readonly string[]): Promise<void>;
+  /** The disputes somebody was drawn for. */
+  drawsOf(userId: string): Promise<string[]>;
+
   eventsOf(userId: string): Promise<JurorEventRecord[]>;
   eventsBetween(from: string, to: string): Promise<JurorEventRecord[]>;
   eventsOfWeek(week: number): Promise<JurorEventRecord[]>;
@@ -137,6 +142,7 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
   #answers: PracticeAnswerRecord[] = [];
   #opinions: JurorOpinionRecord[] = [];
   #events: JurorEventRecord[] = [];
+  #draws: { proposalId: string; userId: string }[] = [];
 
   constructor(
     private readonly jurors: InMemoryJurorStore,
@@ -276,6 +282,17 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
     return this.#opinions.filter((r) => r.userId === userId).map(clone);
   }
 
+  async addDraws(proposalId: string, userIds: readonly string[]): Promise<void> {
+    for (const userId of userIds) {
+      const known = this.#draws.some((r) => r.proposalId === proposalId && r.userId === userId);
+      if (!known) this.#draws.push({ proposalId, userId });
+    }
+  }
+
+  async drawsOf(userId: string): Promise<string[]> {
+    return this.#draws.filter((r) => r.userId === userId).map((r) => r.proposalId);
+  }
+
   async eventsOf(userId: string): Promise<JurorEventRecord[]> {
     return this.#events
       .filter((r) => r.userId === userId)
@@ -320,6 +337,7 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
     this.#answers = this.#answers.filter((r) => r.userId !== userId);
     this.#opinions = this.#opinions.filter((r) => r.userId !== userId);
     this.#events = this.#events.filter((r) => r.userId !== userId);
+    this.#draws = this.#draws.filter((r) => r.userId !== userId);
     for (const row of this.#events) if (row.byUserId === userId) row.byUserId = null;
   }
 
@@ -327,6 +345,7 @@ export class InMemoryJuryDutyStore implements JuryDutyStore {
     this.#cases.clear();
     this.#answers = [];
     this.#opinions = [];
+    this.#draws = [];
     this.#events = [];
   }
 }

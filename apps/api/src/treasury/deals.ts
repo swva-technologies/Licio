@@ -502,7 +502,7 @@ export async function dealView(
         body,
         summary: summary === '' ? null : summary,
         filed,
-        reply,
+        reply: reply === '' ? null : reply,
       })),
       pool_warnings: await poolWarnings(
         deps,
@@ -542,7 +542,8 @@ export async function saveDealReply(
   if (held === null || side === null) {
     return tgErr(404, 'not_found', 'There is no such held grant.');
   }
-  return canReply(held) && (await deps.dealFiles.setReply(input.proposalId, side, input.reply))
+  return canReply(held) &&
+    (await deps.dealFiles.setReply(input.proposalId, side, input.reply, input.userId))
     ? { ok: true }
     : tgErr(409, 'reply_fixed', 'You can reply once, before the jurors are drawn.');
 }
@@ -626,6 +627,17 @@ const DEAL_EVENTS: ReadonlySet<string> = new Set([
 
 export const isDealEvent = (type: string): boolean => DEAL_EVENTS.has(type);
 
+/** Keep whose offer the jurors picked: the ledger forgets it with the deal, and who
+ *  voted can have their account erased. */
+export async function keepRuling(
+  deps: Pick<DealDeps, 'dealFiles'>,
+  proposalId: string,
+  { appeal, jury }: GatewayDeal,
+): Promise<void> {
+  const decided = appeal?.decided ?? jury?.decided;
+  if (decided != null) await deps.dealFiles.setPicked(proposalId, decided.winner);
+}
+
 /** Take in what happened to a deal of one of Licio's rooms. */
 export async function applyDealEvent(
   deps: DealDeps,
@@ -677,7 +689,10 @@ export async function applyDealEvent(
     }
     // One ballot is nothing to tell the sides; the ruling is.
     const read = await deps.gateway()?.getDeal(payer, number);
-    if (read?.kind === 'ok' && (read.value.appeal ?? read.value.jury)?.decided == null) return;
+    if (read?.kind === 'ok') {
+      await keepRuling(deps, proposalId, read.value);
+      if ((read.value.appeal ?? read.value.jury)?.decided == null) return;
+    }
   }
   await notifySides(deps, terms);
 }

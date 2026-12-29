@@ -403,7 +403,8 @@ async function isStranger(
   const proposal = await deps.proposals.getById(proposalId);
   if (proposal === null || (await deps.rooms.isMember(proposal.roomId, userId))) return false;
   const files = await deps.dealFiles.list(proposalId);
-  if (files.some((one) => one.authorUserId === userId)) return false;
+  if (files.some((one) => [one.authorUserId, one.replyAuthorUserId].includes(userId))) return false;
+  if ((await deps.duty.drawsOf(userId)).includes(proposalId)) return false;
   return !(await deps.duty.opinionsOn(proposalId)).some((one) => one.userId === userId);
 }
 

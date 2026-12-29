@@ -2,9 +2,14 @@
 -- the weekly practice cases, the reasons behind a vote, and what became of each
 -- juror.  The ledger has the votes; none of this changes one.
 
--- 1. A side's one short reply to the other's file, and the offer the file came
---    with: the ledger forgets a deal that is closed.
-ALTER TABLE "knomosis"."deal_file" ADD COLUMN "reply" text, ADD COLUMN "offer" numeric(78, 0);--> statement-breakpoint
+-- 1. A side's one short reply to the other's file with who wrote it, the offer the
+--    file came with, and whether the jurors picked that offer: the ledger forgets a
+--    deal that is closed.
+ALTER TABLE "knomosis"."deal_file"
+	ADD COLUMN "reply" text,
+	ADD COLUMN "reply_author_user_id" uuid REFERENCES "public"."users"("user_id") ON DELETE SET NULL,
+	ADD COLUMN "offer" numeric(78, 0),
+	ADD COLUMN "picked" boolean;--> statement-breakpoint
 
 -- 2. The cases that jurors practise on: written ones, and disputes that are over.
 CREATE TABLE "knomosis"."practice_case" (
@@ -60,7 +65,16 @@ CREATE TABLE "knomosis"."juror_opinion" (
 );--> statement-breakpoint
 CREATE INDEX "juror_opinion_user_idx" ON "knomosis"."juror_opinion" ("user_id");--> statement-breakpoint
 
--- 5. What became of each juror, one line after the other.  Rows are only added, so
+-- 5. Who was drawn for which dispute, also if they never voted: nobody practises on
+--    a case of their own.
+CREATE TABLE "knomosis"."juror_draw" (
+	"proposal_id" uuid NOT NULL REFERENCES "knomosis"."governance_proposal"("proposal_id") ON DELETE CASCADE,
+	"user_id" uuid NOT NULL REFERENCES "public"."users"("user_id") ON DELETE CASCADE,
+	CONSTRAINT "juror_draw_pk" PRIMARY KEY("proposal_id","user_id")
+);--> statement-breakpoint
+CREATE INDEX "juror_draw_user_idx" ON "knomosis"."juror_draw" ("user_id");--> statement-breakpoint
+
+-- 6. What became of each juror, one line after the other.  Rows are only added, so
 --    a decision is its own record; two that are written at once collide on `seq`.
 CREATE TABLE "knomosis"."juror_event" (
 	"user_id" uuid NOT NULL REFERENCES "public"."users"("user_id") ON DELETE CASCADE,

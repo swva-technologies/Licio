@@ -694,10 +694,18 @@ export async function dealFileStoreContract(
     { side: 'payer', body: 'c', summary: null, filed: false },
   ]);
   // A side answers the other once, and only with a file that is filed.
-  expect(await store.setReply(proposalId, 'payer', 'No.')).toBe(false);
-  expect(await store.setReply(proposalId, 'payee', 'Yes.')).toBe(true);
-  expect(await store.setReply(proposalId, 'payee', 'Or no.')).toBe(false);
-  expect((await list())[0]).toMatchObject({ reply: 'Yes.', offer: '5' });
+  expect(await store.setReply(proposalId, 'payer', 'No.', of.users[1])).toBe(false);
+  expect(await store.setReply(proposalId, 'payee', 'Yes.', of.users[1])).toBe(true);
+  expect(await store.setReply(proposalId, 'payee', 'Or no.', of.users[0])).toBe(false);
+  expect((await list())[0]).toMatchObject({ reply: 'Yes.', offer: '5', picked: null });
+  // An appeal can change whose offer was picked.
+  await store.setPicked(proposalId, 'payer');
+  expect((await list())[0]).toMatchObject({ picked: false });
+  await store.setPicked(proposalId, 'payee');
+  expect(await list()).toMatchObject([{ picked: true }, { filed: false, picked: null }]);
+  // The reply is another person's than the file, and stays when the file goes.
+  const byOther = await store.listByAuthor(of.users[1]);
+  expect(byOther.map((one) => one.side)).toContain('payee');
   expect(await store.listByAuthor(of.users[0])).toMatchObject([{ side: 'payee' }]);
   expect(await store.eraseAuthor(of.users[0])).toBe(1);
   expect(await store.listByAuthor(of.users[0])).toEqual([]);
@@ -705,9 +713,13 @@ export async function dealFileStoreContract(
   expect((await list())[0]).toMatchObject({
     body: '',
     summary: null,
-    reply: null,
+    reply: 'Yes.',
     authorUserId: null,
+    picked: true,
   });
+
+  await store.eraseAuthor(of.users[1]);
+  expect((await list())[0]).toMatchObject({ reply: '', replyAuthorUserId: null });
 
   // The oldest versions go.
   for (let n = 0; n < DEAL_FILE_VERSIONS; n += 1) await save('payer', `f${n}`, 1);
@@ -962,7 +974,13 @@ export async function juryDutyStoreContract(
   const made = (await duty.listCases()).find((one) => one.caseId === late.caseId);
   expect(made).toMatchObject({ withheld: true, title: '', payerSays: '' });
 
+  await duty.addDraws(proposalId, []);
+  await duty.addDraws(proposalId, [first]);
+  await duty.addDraws(proposalId, [first, second]);
+  expect(await duty.drawsOf(first)).toEqual([proposalId]);
   await duty.eraseUser(first);
+  expect(await duty.drawsOf(first)).toEqual([]);
+  expect(await duty.drawsOf(second)).toEqual([proposalId]);
   expect(await duty.asked(first)).toEqual([]);
   expect(await duty.opinionsBy(first)).toEqual([]);
   expect(await duty.eventsOf(first)).toEqual([]);

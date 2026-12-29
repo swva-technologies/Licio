@@ -336,8 +336,15 @@ export const dealFiles = knomosisSchema.table(
     updatedAt: instant('updated_at').notNull().defaultNow(),
     /** One short answer to the other side's file, before the jurors are drawn. */
     reply: text('reply'),
+    /** Who wrote the reply: the side's account can have changed hands since the file.
+     *  Null once that person's account is erased, and the reply empty. */
+    replyAuthorUserId: uuid('reply_author_user_id').references(() => users.userId, {
+      onDelete: 'set null',
+    }),
     /** What the side offered, in minor units, once a jury was drawn. */
     offer: numeric('offer', { precision: 78, scale: 0 }),
+    /** Did the jurors pick that offer in the end?  Null until a jury has decided. */
+    picked: boolean('picked'),
   },
   (t) => [
     primaryKey({ name: 'deal_file_pk', columns: [t.proposalId, t.side, t.fileHash] }),
@@ -469,6 +476,24 @@ export const jurorOpinions = knomosisSchema.table(
   ],
 );
 export type JurorOpinionRow = typeof jurorOpinions.$inferSelect;
+
+/** Who was drawn for which dispute, also if they never voted. */
+export const jurorDraws = knomosisSchema.table(
+  'juror_draw',
+  {
+    proposalId: uuid('proposal_id')
+      .notNull()
+      .references(() => governanceProposals.proposalId, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.userId, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ name: 'juror_draw_pk', columns: [t.proposalId, t.userId] }),
+    index('juror_draw_user_idx').on(t.userId),
+  ],
+);
+export type JurorDrawRow = typeof jurorDraws.$inferSelect;
 
 /** What became of each juror.  Rows are only added. */
 export const jurorEvents = knomosisSchema.table(

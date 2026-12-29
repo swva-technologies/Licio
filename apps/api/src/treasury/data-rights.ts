@@ -11,7 +11,10 @@ export async function exportTreasuryData(
   { dealFiles, jurors, duty }: Pick<TreasuryServices, 'dealFiles' | 'jurors' | 'duty'>,
   userId: string,
 ): Promise<
-  Record<'deal_files' | 'juror_places' | 'juror_votes' | 'practice' | 'juror_history', unknown[]>
+  Record<
+    'deal_files' | 'juror_places' | 'juror_draws' | 'juror_votes' | 'practice' | 'juror_history',
+    unknown[]
+  >
 > {
   const files = await dealFiles.listByAuthor(userId);
   const places = await Promise.all(
@@ -21,10 +24,11 @@ export async function exportTreasuryData(
     deal_files: files.map((file) => ({
       proposal_id: file.proposalId,
       side: file.side,
-      body: file.body,
-      summary: file.summary,
+      // The account of a side can change hands, so another person may have written one.
+      body: file.authorUserId === userId ? file.body : null,
+      summary: file.authorUserId === userId ? file.summary : null,
       filed: file.filed,
-      reply: file.reply,
+      reply: file.replyAuthorUserId === userId ? file.reply : null,
       offer: file.offer,
       updated_at: file.updatedAt,
     })),
@@ -36,6 +40,7 @@ export async function exportTreasuryData(
       place: juror.place,
       updated_at: juror.updatedAt,
     })),
+    juror_draws: (await duty.drawsOf(userId)).map((id) => ({ proposal_id: id })),
     juror_votes: (await duty.opinionsBy(userId)).map((one) => ({
       proposal_id: one.proposalId,
       on_appeal: one.onAppeal,
