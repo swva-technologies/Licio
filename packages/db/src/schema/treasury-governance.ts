@@ -13,6 +13,7 @@
 // units read/written as decimal STRINGS; services compare them with the exact
 // decimal math in @licio/governance — never IEEE floats.
 
+import { JUROR_EVENT_KINDS, type JurorEventKind } from '@licio/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -24,6 +25,7 @@ import {
   numeric,
   primaryKey,
   text,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -332,6 +334,17 @@ export const dealFiles = knomosisSchema.table(
     /** Has the offer been made?  The file is fixed from then on. */
     filed: boolean('filed').notNull().default(false),
     updatedAt: instant('updated_at').notNull().defaultNow(),
+    /** One short answer to the other side's file, before the jurors are drawn. */
+    reply: text('reply'),
+    /** Who wrote the reply: the side's account can have changed hands since the file.
+     *  Null once that person's account is erased, and the reply empty. */
+    replyAuthorUserId: uuid('reply_author_user_id').references(() => users.userId, {
+      onDelete: 'set null',
+    }),
+    /** What the side offered, in minor units, once a jury was drawn. */
+    offer: numeric('offer', { precision: 78, scale: 0 }),
+    /** Did the jurors pick that offer in the end?  Null until a jury has decided. */
+    picked: boolean('picked'),
   },
   (t) => [
     primaryKey({ name: 'deal_file_pk', columns: [t.proposalId, t.side, t.fileHash] }),
@@ -369,6 +382,149 @@ export const jurors = knomosisSchema.table(
   ],
 );
 export type JurorRow = typeof jurors.$inferSelect;
+
+const SIDES = sql`('payer', 'payee')`;
+
+/** The cases that jurors practise on: written ones, and disputes that are over. */
+export const practiceCases = knomosisSchema.table(
+  'practice_case',
+  {
+    caseId: uuid('case_id').primaryKey(),
+    /** The held grant it was made from; null when it was written. */
+    proposalId: uuid('proposal_id').references(() => governanceProposals.proposalId, {
+      onDelete: 'cascade',
+    }),
+    title: text('title').notNull(),
+    agreed: text('agreed').notNull(),
+    payerSays: text('payer_says').notNull(),
+    payeeSays: text('payee_says').notNull(),
+    asset: text('asset').notNull(),
+    amount: numeric('amount', { precision: 78, scale: 0 }).notNull(),
+    payerOffer: numeric('payer_offer', { precision: 78, scale: 0 }).notNull(),
+    payeeOffer: numeric('payee_offer', { precision: 78, scale: 0 }).notNull(),
+    /** What the real jury picked. */
+    ruled: text('ruled').$type<'payer' | 'payee'>(),
+    /** What the jurors who practised on it agree on. */
+    answer: text('answer').$type<'payer' | 'payee' | 'unclear'>(),
+    /** Its text cannot be shown, or no longer. */
+    withheld: boolean('withheld').notNull().default(false),
+    createdAt: instant('created_at').notNull().defaultNow(),
+    settledAt: instant('settled_at'),
+  },
+  (t) => [
+    uniqueIndex('practice_case_proposal_uq')
+      .on(t.proposalId)
+      .where(sql`${t.proposalId} IS NOT NULL`),
+    check('practice_case_ruled_check', sql`${t.ruled} IN ${SIDES}`),
+    check('practice_case_answer_check', sql`${t.answer} IN ('payer', 'payee', 'unclear')`),
+    check('practice_case_settled_check', sql`(${t.answer} IS NULL) = (${t.settledAt} IS NULL)`),
+  ],
+);
+export type PracticeCaseRow = typeof practiceCases.$inferSelect;
+
+/** Who was asked which practice case, and what they said. */
+export const practiceAnswers = knomosisSchema.table(
+  'practice_answer',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.userId, { onDelete: 'cascade' }),
+    caseId: uuid('case_id')
+      .notNull()
+      .references(() => practiceCases.caseId, { onDelete: 'cascade' }),
+    /** The duty day it was asked on; null before the person joined. */
+    week: integer('week'),
+    askedAt: instant('asked_at').notNull().defaultNow(),
+    choice: text('choice').$type<'payer' | 'payee'>(),
+    answeredAt: instant('answered_at'),
+  },
+  (t) => [
+    // A written case can be asked again on a later duty day.
+    unique('practice_answer_uq').on(t.userId, t.caseId, t.week).nullsNotDistinct(),
+    index('practice_answer_case_idx').on(t.caseId, t.answeredAt),
+    index('practice_answer_week_idx').on(t.week).where(sql`${t.week} IS NOT NULL`),
+    check('practice_answer_choice_check', sql`${t.choice} IN ${SIDES}`),
+    check('practice_answer_answered_check', sql`(${t.choice} IS NULL) = (${t.answeredAt} IS NULL)`),
+  ],
+);
+export type PracticeAnswerRow = typeof practiceAnswers.$inferSelect;
+
+/** Why a juror voted as they did, for each choice they drafted a vote for. */
+export const jurorOpinions = knomosisSchema.table(
+  'juror_opinion',
+  {
+    proposalId: uuid('proposal_id')
+      .notNull()
+      .references(() => governanceProposals.proposalId, { onDelete: 'cascade' }),
+    onAppeal: boolean('on_appeal').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.userId, { onDelete: 'cascade' }),
+    choice: text('choice').$type<'payer' | 'payee'>().notNull(),
+    reasons: text('reasons').notNull(),
+    /** Does the ledger have the vote? */
+    cast: boolean('cast').notNull().default(false),
+    updatedAt: instant('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'juror_opinion_pk',
+      columns: [t.proposalId, t.onAppeal, t.userId, t.choice],
+    }),
+    index('juror_opinion_user_idx').on(t.userId),
+    check('juror_opinion_choice_check', sql`${t.choice} IN ${SIDES}`),
+  ],
+);
+export type JurorOpinionRow = typeof jurorOpinions.$inferSelect;
+
+/** Who was drawn for which dispute, also if they never voted. */
+export const jurorDraws = knomosisSchema.table(
+  'juror_draw',
+  {
+    proposalId: uuid('proposal_id')
+      .notNull()
+      .references(() => governanceProposals.proposalId, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.userId, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ name: 'juror_draw_pk', columns: [t.proposalId, t.userId] }),
+    index('juror_draw_user_idx').on(t.userId),
+  ],
+);
+export type JurorDrawRow = typeof jurorDraws.$inferSelect;
+
+/** What became of each juror.  Rows are only added. */
+export const jurorEvents = knomosisSchema.table(
+  'juror_event',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.userId, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    kind: text('kind').$type<JurorEventKind>().notNull(),
+    week: integer('week'),
+    note: text('note'),
+    /** The person at Licio who decided it. */
+    byUserId: uuid('by_user_id').references(() => users.userId, { onDelete: 'set null' }),
+    at: instant('at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'juror_event_pk', columns: [t.userId, t.seq] }),
+    uniqueIndex('juror_event_week_uq').on(t.userId, t.week).where(sql`${t.week} IS NOT NULL`),
+    index('juror_event_at_idx').on(t.at),
+    check(
+      'juror_event_kind_check',
+      sql`${t.kind} IN (${sql.raw(JUROR_EVENT_KINDS.map((kind) => `'${kind}'`).join(', '))})`,
+    ),
+    check(
+      'juror_event_week_check',
+      sql`(${t.week} IS NOT NULL) = (${t.kind} IN ('done', 'missed'))`,
+    ),
+  ],
+);
+export type JurorEventRow = typeof jurorEvents.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // GovernanceChallenge (WS-M.4.3a).

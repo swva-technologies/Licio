@@ -6,16 +6,19 @@
 
 import {
   DEAL_FILE_MAX_CHARS,
+  DEAL_REPLY_MAX_CHARS,
   type DealStage,
   type DealView,
   formatMinorUnits,
   KNOMOSIS_ASSET_DECIMALS,
   type LedgerSide,
   parseHumanAmountToMinorUnits,
+  REASONS_MAX_CHARS,
+  REASONS_MIN_CHARS,
 } from '@licio/shared';
 import { useState } from 'react';
 import { useT } from '../../i18n/index.js';
-import { useDealFileMutation, useRefreshDeals } from '../../lib/queries.js';
+import { useDealFileMutation, useDealReplyMutation, useRefreshDeals } from '../../lib/queries.js';
 import { useRoomAction } from '../treasury/useRoomAction.js';
 import { Badge } from '../ui/Badge/index.js';
 import { Button } from '../ui/Button/index.js';
@@ -43,10 +46,10 @@ const STAGE_NEXT: Readonly<Partial<Record<DealStage, string>>> = {
     'The room can pay it in full at any time. If nobody has made an offer by about {when}, the payee gets {fallback}.',
   answering:
     'The other side can answer until about {when}. Without an answer, the offer that was made counts.',
-  drawing: 'Three people are drawn from the pool of jurors, about {when}.',
+  drawing: 'The jurors are drawn from the pool, about {when}.',
   voting:
-    'Each juror picks one of the two offers. The side whose offer is not picked pays them. They have until about {when}.',
-  ruled: 'The side that lost can appeal until about {when}. Seven jurors then decide for good.',
+    'Each juror picks one of the two offers. The side whose offer is not picked pays them. The ones drawn first have a week; then others are asked too. It ends about {when}.',
+  ruled: 'The side that lost can appeal until about {when}. Fifteen jurors then decide for good.',
   final: 'The result is final. Anybody can have it paid out.',
 };
 
@@ -55,7 +58,7 @@ const SIDE_LABEL: Readonly<Record<LedgerSide, string>> = { payer: 'The room', pa
 const WARNING_LABEL: Readonly<Record<DealView['pool_warnings'][number], string>> = {
   small: 'The pool of jurors is small, so the same people are drawn often and may know each other.',
   young:
-    'Few people have been jurors for the four weeks it takes to be drawn, so a jury may not meet. The payee then gets the share agreed for that case.',
+    'Few people had been jurors for four weeks when this grant was set aside, and only they can decide it, so a jury may not meet. The payee then gets the share agreed for that case.',
   private: 'Only Licio knows who the jurors are. You rely on it to have checked them.',
 };
 
@@ -76,7 +79,7 @@ export function DealPanel({ deal }: { deal: DealView }): React.ReactElement {
   };
   const start = (
     type: DealView['steps'][number],
-    chosen: { payeeShare?: string; choice?: LedgerSide } = {},
+    chosen: { payeeShare?: string; choice?: LedgerSide; reasons?: string } = {},
   ) => action.start(type, { proposalId: deal.proposal_id, ...chosen });
   const can = (step: DealView['steps'][number]) => deal.steps.includes(step);
   const next = STAGE_NEXT[deal.stage];
@@ -111,6 +114,16 @@ export function DealPanel({ deal }: { deal: DealView }): React.ReactElement {
         <p className="text-sm">
           {t('deal.deliverable', 'To be delivered: {what}', { what: deal.expected_deliverable })}
         </p>
+        {deal.checks.length === 0 ? null : (
+          <div className="text-sm">
+            <p>{t('deal.checks', 'It is done when:')}</p>
+            <ul className="list-disc pl-5">
+              {deal.checks.map((check) => (
+                <li key={check}>{check}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         <p className="text-sm">
           {t(
             'deal.amount',
@@ -128,6 +141,8 @@ export function DealPanel({ deal }: { deal: DealView }): React.ReactElement {
       {offers.payer !== null || offers.payee !== null ? (
         <Offers deal={deal} money={money} hidden={side !== null && !both} />
       ) : null}
+
+      {deal.can_reply ? <ReplyForm proposalId={deal.proposal_id} /> : null}
 
       {side !== null && can('deal_offer') && action.preview === null ? (
         <OfferForm
@@ -155,44 +170,18 @@ export function DealPanel({ deal }: { deal: DealView }): React.ReactElement {
             />
           ) : null}
           {can('deal_ballot') ? (
-            <section
-              className="neu-inset flex flex-col gap-2 rounded-lg p-3"
-              aria-label={t('deal.ballot', 'Your vote as a juror')}
-            >
-              <h2 className="text-base font-semibold">
-                {t('deal.ballot', 'Your vote as a juror')}
-              </h2>
-              <p className="text-sm">
-                {t(
-                  'deal.ballot.text',
-                  'Read both files, then pick the offer that is closer to what is fair. You get {pay} whichever you pick. Your vote is public for good and cannot be changed.',
-                  { pay: money(deal.juror_pay) },
-                )}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {(['payer', 'payee'] as const).map((choice) => (
-                  <Button
-                    key={choice}
-                    disabled={action.busy}
-                    onClick={() => start('deal_ballot', { choice })}
-                  >
-                    {choice === 'payer'
-                      ? t('deal.ballot.payer', 'The room’s offer: {amount}', {
-                          amount: money(offers.payer ?? '0'),
-                        })
-                      : t('deal.ballot.payee', 'The payee’s offer: {amount}', {
-                          amount: money(offers.payee ?? '0'),
-                        })}
-                  </Button>
-                ))}
-              </div>
-            </section>
+            <Ballot
+              deal={deal}
+              money={money}
+              busy={action.busy}
+              onVote={(choice, reasons) => start('deal_ballot', { choice, reasons })}
+            />
           ) : null}
           {can('deal_appeal') ? (
             <Step
               text={t(
                 'deal.appeal.text',
-                'You pay the seven jurors of the appeal from a bond of {bond}, whoever wins. What is left of it comes back to you.',
+                'You pay the fifteen jurors of the appeal from a bond of {bond}, whoever wins. What is left of it comes back to you.',
                 { bond: money(deal.bond) },
               )}
               label={t('deal.appeal.button', 'Appeal')}
@@ -257,6 +246,75 @@ function Step(props: {
   );
 }
 
+/** A vote, with the reasons that both sides read afterwards. */
+function Ballot({
+  deal,
+  money,
+  busy,
+  onVote,
+}: {
+  deal: DealView;
+  money: (amount: string) => string;
+  busy: boolean;
+  onVote: (choice: LedgerSide, reasons: string) => void;
+}): React.ReactElement {
+  const t = useT();
+  const [reasons, setReasons] = useState('');
+  const { offers } = deal;
+  return (
+    <section
+      className="neu-inset flex flex-col gap-2 rounded-lg p-3"
+      aria-label={t('deal.ballot', 'Your vote as a juror')}
+    >
+      <h2 className="text-base font-semibold">{t('deal.ballot', 'Your vote as a juror')}</h2>
+      <p className="text-sm">
+        {t(
+          'deal.ballot.text',
+          'Read both files, then pick the offer that is closer to what is fair. You get {pay} whichever you pick. Your vote is public for good and cannot be changed.',
+          { pay: money(deal.juror_pay) },
+        )}
+      </p>
+      <p className="text-sm">
+        {t(
+          'deal.ballot.bribe',
+          'If anybody offers you something for your vote, report it to Licio. Taking it ends your place as a juror for good.',
+        )}
+      </p>
+      <TextArea
+        label={t('deal.ballot.reasons', 'Why, in about two sentences')}
+        value={reasons}
+        onChange={(event) => setReasons(event.target.value)}
+        rows={4}
+        minLength={REASONS_MIN_CHARS}
+        maxLength={REASONS_MAX_CHARS}
+        helperText={t(
+          'deal.ballot.reasons.help',
+          'At least {count} characters. Both sides read it, without your name, once the jury has decided.',
+          { count: REASONS_MIN_CHARS },
+        )}
+        required
+      />
+      <div className="flex flex-wrap gap-2">
+        {(['payer', 'payee'] as const).map((choice) => (
+          <Button
+            key={choice}
+            disabled={busy || reasons.trim().length < REASONS_MIN_CHARS}
+            onClick={() => onVote(choice, reasons.trim())}
+          >
+            {choice === 'payer'
+              ? t('deal.ballot.payer', 'The room’s offer: {amount}', {
+                  amount: money(offers.payer ?? '0'),
+                })
+              : t('deal.ballot.payee', 'The payee’s offer: {amount}', {
+                  amount: money(offers.payee ?? '0'),
+                })}
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Close({
   deal,
   money,
@@ -307,27 +365,59 @@ function Rulings({ deal }: { deal: DealView }): React.ReactElement | null {
     [t('deal.ruling.first', 'The jury'), deal.ruling],
     [t('deal.ruling.appeal', 'The jury on appeal'), deal.appeal],
   ] as const;
-  if (deal.ruling === null) return null;
+  if (deal.ruling_hidden) {
+    return (
+      <p className="text-sm">
+        {t(
+          'deal.ruling.hidden',
+          'Another jury decided this before. You see what it picked once you have voted, so that you judge for yourself.',
+        )}
+      </p>
+    );
+  }
+  if (deal.ruling === null && deal.reasons.length === 0) return null;
   return (
-    <ul className="flex flex-col gap-1 text-sm">
-      {lines.map(([jury, ruling]) =>
-        ruling === null || ruling.winner === null ? null : (
-          <li key={jury}>
-            {ruling.winner === 'payer'
-              ? t('deal.ruling.payer', '{jury} picked the room’s offer, by {for} to {against}.', {
-                  jury,
-                  for: ruling.for_payer,
-                  against: ruling.for_payee,
-                })
-              : t('deal.ruling.payee', '{jury} picked the payee’s offer, by {for} to {against}.', {
-                  jury,
-                  for: ruling.for_payee,
-                  against: ruling.for_payer,
-                })}
-          </li>
-        ),
+    <>
+      <ul className="flex flex-col gap-1 text-sm">
+        {lines.map(([jury, ruling]) =>
+          ruling === null || ruling.winner === null ? null : (
+            <li key={jury}>
+              {ruling.winner === 'payer'
+                ? t('deal.ruling.payer', '{jury} picked the room’s offer, by {for} to {against}.', {
+                    jury,
+                    for: ruling.for_payer,
+                    against: ruling.for_payee,
+                  })
+                : t(
+                    'deal.ruling.payee',
+                    '{jury} picked the payee’s offer, by {for} to {against}.',
+                    {
+                      jury,
+                      for: ruling.for_payee,
+                      against: ruling.for_payer,
+                    },
+                  )}
+            </li>
+          ),
+        )}
+      </ul>
+      {deal.reasons.length === 0 ? null : (
+        <details>
+          <summary className="min-h-touch cursor-pointer text-sm">
+            {t('deal.reasons', 'Why the jurors voted as they did')}
+          </summary>
+          <ul className="flex flex-col gap-2 text-sm">
+            {deal.reasons.map((one) => (
+              <li key={`${one.on_appeal}/${one.text}`} className="whitespace-pre-wrap break-words">
+                {one.choice === 'payer'
+                  ? t('deal.reasons.payer', 'For the room’s offer: {text}', { text: one.text })
+                  : t('deal.reasons.payee', 'For the payee’s offer: {text}', { text: one.text })}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
-    </ul>
+    </>
   );
 }
 
@@ -389,6 +479,11 @@ function Offers({
               </summary>
               <p className="whitespace-pre-wrap break-words text-sm">{file.body}</p>
             </details>
+            {file.reply === null ? null : (
+              <p className="whitespace-pre-wrap break-words text-sm">
+                {t('deal.reply.line', 'Its answer to the other side: {text}', { text: file.reply })}
+              </p>
+            )}
           </>
         )}
       </li>
@@ -399,6 +494,46 @@ function Offers({
       <h2 className="text-base font-semibold">{t('deal.offers', 'The offers')}</h2>
       <ul className="flex flex-col gap-3">{list}</ul>
     </section>
+  );
+}
+
+/** One short answer to the other side's file, until the jurors are drawn. */
+function ReplyForm({ proposalId }: { proposalId: string }): React.ReactElement {
+  const t = useT();
+  const save = useDealReplyMutation(proposalId);
+  const [reply, setReply] = useState('');
+  return (
+    <form
+      className="neu-inset flex flex-col gap-3 rounded-lg p-3"
+      aria-label={t('deal.reply', 'Answer the other side')}
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate(reply.trim());
+      }}
+    >
+      <TextArea
+        label={t('deal.reply', 'Answer the other side')}
+        value={reply}
+        onChange={(event) => setReply(event.target.value)}
+        rows={4}
+        maxLength={DEAL_REPLY_MAX_CHARS}
+        helperText={t(
+          'deal.reply.help',
+          'You can answer its file once, until the jurors are drawn. They read your answer too.',
+        )}
+        required
+      />
+      <div>
+        <Button type="submit" disabled={save.isPending || reply.trim() === ''}>
+          {t('deal.reply.submit', 'Send your answer')}
+        </Button>
+      </div>
+      {save.isError ? (
+        <p role="alert" className="text-sm text-error-on-soft">
+          {failureText(save.error, t('deal.reply.error', 'Your answer could not be saved.'))}
+        </p>
+      ) : null}
+    </form>
   );
 }
 
@@ -484,7 +619,7 @@ function OfferForm({
         maxLength={DEAL_FILE_MAX_CHARS}
         helperText={t(
           'deal.offer.file.help',
-          'Once both sides have offered, the jurors and everybody who can read this room can read it. Leave out what is private.',
+          'Once both sides have offered, the jurors and everybody who can read this room can read it. In a public room, other jurors may practise on it a month after the grant is settled, without names or real amounts. Leave out what is private.',
         )}
         required
       />

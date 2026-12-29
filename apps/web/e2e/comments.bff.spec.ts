@@ -202,3 +202,43 @@ test.describe('WS-T comment flow (BFF-in-the-loop)', () => {
       .toBeGreaterThan(0);
   });
 });
+
+test.describe('another account on the same page', () => {
+  // A service worker would ask for the feed itself, past the route below.
+  test.use({ serviceWorkers: 'block' });
+
+  test('a page that is still loading when another account takes over finishes loading', async ({
+    page,
+  }) => {
+    await loginAndReady(page, VERIFIED_MEMBER_ID);
+    await expect(page.getByRole('article').first()).toBeVisible();
+    // The page asks for the feed, then learns whose session it is, and only then
+    // would the feed have answered.
+    const gate = () => {
+      let open = () => {};
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { open, opened };
+    };
+    const asked = gate();
+    const learned = gate();
+    await page.route('**/v1/feed?*', async (route) => {
+      asked.open();
+      await learned.opened;
+      await route.continue();
+    });
+    await page.route('**/v1/auth/status', async (route) => {
+      await asked.opened;
+      await route.continue();
+    });
+    await loginAndReady(page, OTHER_VERIFIED_MEMBER_ID);
+    await page.waitForFunction(
+      (id) => localStorage.getItem('licio:auth')?.includes(id) === true,
+      OTHER_VERIFIED_MEMBER_ID,
+    );
+    learned.open();
+    await expect(page.getByRole('article').first()).toBeVisible();
+    await expect(page.locator('main div[aria-busy="true"]')).toHaveCount(0);
+  });
+});

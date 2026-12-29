@@ -73,6 +73,10 @@ type EffectSource = Pick<
 export const isHeld = (proposal: Pick<EffectSource, 'requestedAction'>): boolean =>
   proposal.requestedAction['held'] !== undefined;
 
+/** What both sides agreed has to be true when the work is done. */
+export const checksOf = (proposal: Pick<GovernanceProposalRecord, 'requestedAction'>): string[] =>
+  heldGrantSchema.safeParse(proposal.requestedAction['held']).data?.checks ?? [];
+
 export async function ledgerEffectOf(
   deps: LedgerEffectDeps,
   treasury: TreasuryRecord,
@@ -139,9 +143,10 @@ export async function ledgerEffectOf(
 /** The hash of what was agreed, which the deal carries on the ledger. */
 export const agreementHash = (
   proposal: Pick<EffectSource, 'title' | 'plainLanguageSummary' | 'expectedDeliverable'>,
+  checks: readonly string[],
 ): string => {
   const { title, plainLanguageSummary: summary, expectedDeliverable: deliverable } = proposal;
-  const text = canonicalText({ title, summary, deliverable });
+  const text = canonicalText({ title, summary, deliverable, checks });
   return `0x${createHash('sha256').update(text, 'utf8').digest('hex')}`;
 };
 
@@ -164,6 +169,9 @@ async function heldEffect(
   const fallbackShare = BigInt(held.data.fallback_share);
   if (fallbackShare > amount) {
     return tgErr(400, 'held_terms_invalid', 'The payee cannot get more than the grant.');
+  }
+  if (paid.resource !== pinnedDeployment(treasury.deploymentId)?.resources[fixed.asset]) {
+    return tgErr(409, 'held_asset', `The pool of jurors takes only grants in ${fixed.asset}.`);
   }
   const minJurorPay = BigInt(fixed.min_juror_pay);
   if (3n * minJurorPay > amount) {
@@ -203,7 +211,7 @@ async function heldEffect(
     return tgErr(409, 'held_too_soon', 'The vote would not be over a day before that date.');
   }
   const terms: GatewayDealTerms = {
-    agreement: agreementHash(proposal),
+    agreement: agreementHash(proposal, held.data.checks),
     ...paid,
     payer: ledgerTreasuryAccount(treasury.ledgerRoom),
     agent: steward,

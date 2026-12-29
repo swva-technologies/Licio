@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import {
   ANSWER_TURNS,
   APPEAL_TURNS,
+  appealBond,
   dealDeposit,
   drawTurn,
   JURY_TURNS,
@@ -31,6 +32,7 @@ import {
 import type { GovernanceEligibilityDenial } from '../governance/eligibility.js';
 import type { KnomosisGateway } from '../knomosis/gateway.js';
 import {
+  ballotCastSchema,
   dealClosedSchema,
   type GatewayDeal,
   type GatewayDealClosing,
@@ -49,6 +51,8 @@ import type {
   KnomosisActionStore,
 } from '../knomosis/stores.js';
 import { type AuditChainDeps, appendChainedAudit } from './audit-chain.js';
+import type { JuryDutyStore } from './jury-duty-stores.js';
+import { checksOf } from './ledger-effect.js';
 import { type TreasuryGovernanceError, tgErr } from './profile.js';
 import type { DealFileStore, JurorStore, TreasuryStore, TreasuryTransact } from './stores.js';
 import { addressOf, ownsAccount, type WalletDeps, walletOwner } from './wallets.js';
@@ -60,6 +64,7 @@ export interface DealDeps extends AuditChainDeps, WalletDeps {
   actions: KnomosisActionStore;
   dealFiles: DealFileStore;
   jurors: JurorStore;
+  duty: JuryDutyStore;
   gateway: () => KnomosisGateway | null;
   governanceEligibility: (userId: string) => Promise<GovernanceEligibilityDenial | null>;
   /** Tell somebody that a deal of theirs has moved, as far as they allow it. */
@@ -144,10 +149,19 @@ function standingOf({ proposal, deal, jury }: Held): Standing {
   if (deal.appeal === null && deal.jury.decided !== null) {
     return at('ruled', deal.jury.decided.turn + APPEAL_TURNS);
   }
-  const { start } = deal.appeal ?? deal.jury;
-  return jury === null || jury.random === null
-    ? at('drawing', drawTurn(start), deal.appeal !== null)
-    : at('voting', start + JURY_TURNS, deal.appeal !== null);
+  const { start, decided } = deal.appeal ?? deal.jury;
+  if (jury?.random == null) return at('drawing', drawTurn(start), deal.appeal !== null);
+  const last = start + JURY_TURNS;
+  // Once an appeal is decided, the jurors who are left have one more day.
+  const day = decided === null ? last : decided.turn + APPEAL_TURNS;
+  return at('voting', day < last ? day : last, deal.appeal !== null);
+}
+
+/** The turn in which the jurors who decide now can vote last, or null when nobody
+ *  can. */
+export function votingEnds(held: Held): bigint | null {
+  const { stage, ends } = standingOf(held);
+  return stage === 'voting' ? ends : null;
 }
 
 /** The side whose offer the first jury rejected, while that can be appealed. */
@@ -211,7 +225,6 @@ export async function draftDealStep(
   const fields: Fields = {
     proposalId: held.proposal.proposalId,
     ledgerProposal: held.proposal.ledgerNumber ?? '',
-    pool: terms.pool,
   };
   const paying = async (amount: bigint, more: Fields): Promise<Built> => {
     const read = await deps.gateway()?.getBalances(account);
@@ -225,11 +238,7 @@ export async function draftDealStep(
     case 'deal_accept': {
       if (side !== 'payee') return NOT_YOURS;
       if (deal.accepted || deal.closing !== null) return NOT_NOW;
-      const pool = await deps.gateway()?.getJuryPool(terms.pool);
-      if (pool?.kind !== 'ok') return LEDGER_AWAY;
-      return pool.value.open + terms.amount > pool.value.mostOpen
-        ? refuse('CAP_EXCEEDED', 'The pool of jurors has as many open grants as it takes.')
-        : { ok: true, fields };
+      return { ok: true, fields };
     }
     case 'deal_offer': {
       if (side === undefined) return NOT_YOURS;
@@ -272,6 +281,7 @@ export async function draftDealStep(
         ok: true,
         fields: {
           ...fields,
+          pool: terms.pool,
           onAppeal: `${jury.onAppeal}`,
           seat: seat.seat,
           place: seat.place,
@@ -352,16 +362,18 @@ const rulingOf = (round: GatewayJuryRound | null | undefined) =>
         for_payee: Number(round.forPayee),
       };
 
-/** Pools with fewer people than this are called small: three jurors out of twenty
- *  who know each other are easily one group. */
-const SMALL_POOL = 21n;
+/** Pools with fewer people than this are called small: an appeal asks fifteen, and
+ *  a group that can buy or bring ten people should not be a large part of it. */
+const SMALL_POOL = 100n;
 
 async function poolWarnings(
   deps: DealDeps,
   deploymentId: string,
   pool: GatewayJuryPool | null,
+  openedAt: number,
 ): Promise<DealView['pool_warnings']> {
-  const ripe = deps.now() - Number(STANDING_TURNS) * LEDGER_TURN_SECONDS * 1000;
+  // Who may judge a deal is fixed when it is opened.
+  const ripe = openedAt - Number(STANDING_TURNS) * LEDGER_TURN_SECONDS * 1000;
   const standing = (await deps.jurors.listAll(deploymentId)).filter(
     (juror) => juror.wanted && juror.place !== null && Date.parse(juror.updatedAt) <= ripe,
   );
@@ -432,6 +444,16 @@ export async function dealView(
   const result = dealResult(proposal);
   const largest = jurorPay(terms.amount, terms.minJurorPay);
   const given = deal === null || side === null ? null : givesUp(deal, side);
+  // Who decides an appeal starts from the files, not from what the first jury said.
+  const hidden = steps.includes('deal_ballot') && deal?.appeal != null;
+  const reasons = hidden
+    ? []
+    : (await deps.duty.opinionsOn(proposalId)).filter(
+        (one) =>
+          one.cast &&
+          one.reasons !== '' &&
+          (at?.stage === 'closed' || (one.onAppeal ? deal?.appeal : deal?.jury)?.decided != null),
+      );
   return {
     ok: true,
     deal: {
@@ -442,6 +464,7 @@ export async function dealView(
       title: proposal.title,
       plain_language_summary: proposal.plainLanguageSummary,
       expected_deliverable: proposal.expectedDeliverable,
+      checks: checksOf(proposal),
       asset,
       amount: `${terms.amount}`,
       fallback_share: `${terms.fallbackShare}`,
@@ -456,24 +479,36 @@ export async function dealView(
         payer: deal?.payerOffer == null ? null : `${deal.payerOffer}`,
         payee: deal?.payeeOffer == null ? null : `${deal.payeeOffer}`,
       },
-      ruling: rulingOf(deal?.jury),
+      ruling: hidden ? null : rulingOf(deal?.jury),
       appeal: rulingOf(deal?.appeal),
+      ruling_hidden: hidden,
+      reasons: reasons.map((one) => ({
+        on_appeal: one.onAppeal,
+        choice: one.choice,
+        text: one.reasons,
+      })),
+      can_reply:
+        side !== null &&
+        canReply(read) &&
+        files.some((one) => one.side === side && one.filed && one.reply === null),
       deposit: `${dealDeposit(terms.amount, terms.minJurorPay)}`,
-      juror_pay: `${bothOffered(deal) ? deal?.jurorPay : largest}`,
-      bond: `${bothOffered(deal) ? deal?.bond : jurySize(true) * largest}`,
+      juror_pay: `${read?.jury?.pay ?? (bothOffered(deal) ? deal?.jurorPay : largest)}`,
+      bond: `${bothOffered(deal) ? deal?.bond : appealBond(largest)}`,
       closing: deal?.closing == null ? null : paymentOf(deal.closing),
       gives_up: given === null ? null : paymentOf(given),
       result,
-      files: files.map(({ side: of, body, summary, filed }) => ({
+      files: files.map(({ side: of, body, summary, filed, reply }) => ({
         side: of,
         body,
         summary: summary === '' ? null : summary,
         filed,
+        reply: reply === '' ? null : reply,
       })),
       pool_warnings: await poolWarnings(
         deps,
         deploymentId,
         pool?.kind === 'ok' ? pool.value : null,
+        deal === null ? deps.now() : Date.parse(isoAt(deps, deal.turn, deal.opened)),
       ),
     },
   };
@@ -484,6 +519,33 @@ function dealResult(proposal: GovernanceProposalRecord): DealView['result'] {
   if (!closed.success) return null;
   const { toPayer, toPayee, toAppellant } = closed.data;
   return { to_payer: toPayer, to_payee: toPayee, to_appellant: toAppellant };
+}
+
+/** A side can answer the other's file until the first jury is drawn: six hours at
+ *  least after the second offer. */
+const canReply = (held: Held | null): boolean =>
+  held !== null && held.deal?.appeal == null && standingOf(held).stage === 'drawing';
+
+/** Write a side's one answer to the other's file. */
+export async function saveDealReply(
+  deps: DealDeps,
+  input: { proposalId: string; userId: string; reply: string },
+): Promise<TreasuryGovernanceError | { ok: true }> {
+  const held = await readHeld(deps, await deps.proposals.getById(input.proposalId));
+  const side =
+    held === null || held === 'unavailable'
+      ? held
+      : await sideOfUser(deps, held.terms, input.userId);
+  if (held === 'unavailable' || side === 'unavailable') {
+    return tgErr(503, 'gateway_unavailable', 'The Knomosis ledger is not available.');
+  }
+  if (held === null || side === null) {
+    return tgErr(404, 'not_found', 'There is no such held grant.');
+  }
+  return canReply(held) &&
+    (await deps.dealFiles.setReply(input.proposalId, side, input.reply, input.userId))
+    ? { ok: true }
+    : tgErr(409, 'reply_fixed', 'You can reply once, before the jurors are drawn.');
 }
 
 /** The hash that a side's offer names its file by. */
@@ -565,6 +627,17 @@ const DEAL_EVENTS: ReadonlySet<string> = new Set([
 
 export const isDealEvent = (type: string): boolean => DEAL_EVENTS.has(type);
 
+/** Keep whose offer the jurors picked: the ledger forgets it with the deal, and who
+ *  voted can have their account erased. */
+export async function keepRuling(
+  deps: Pick<DealDeps, 'dealFiles'>,
+  proposalId: string,
+  { appeal, jury }: GatewayDeal,
+): Promise<void> {
+  const decided = appeal?.decided ?? jury?.decided;
+  if (decided != null) await deps.dealFiles.setPicked(proposalId, decided.winner);
+}
+
 /** Take in what happened to a deal of one of Licio's rooms. */
 export async function applyDealEvent(
   deps: DealDeps,
@@ -607,9 +680,19 @@ export async function applyDealEvent(
     });
   }
   if (event.type === 'ballotCast') {
+    const { signer, onAppeal, choice } = ballotCastSchema.parse(event.payload);
+    const rows = await deps.jurors.listAll(deploymentId);
+    const userId = rows.find((one) => one.actorId === signer)?.userId ?? null;
+    if (userId !== null) {
+      const updatedAt = new Date(deps.now()).toISOString();
+      await deps.duty.castOpinion({ proposalId, onAppeal, userId, choice, updatedAt });
+    }
     // One ballot is nothing to tell the sides; the ruling is.
     const read = await deps.gateway()?.getDeal(payer, number);
-    if (read?.kind === 'ok' && (read.value.appeal ?? read.value.jury)?.decided == null) return;
+    if (read?.kind === 'ok') {
+      await keepRuling(deps, proposalId, read.value);
+      if ((read.value.appeal ?? read.value.jury)?.decided == null) return;
+    }
   }
   await notifySides(deps, terms);
 }

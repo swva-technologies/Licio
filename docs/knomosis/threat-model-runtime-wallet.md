@@ -311,11 +311,11 @@ What each key can do, and what holds it:
   can cancel it, and every role is public. The members replace the registrar by
   a vote.
 - **The registrar's** also keeps the pool of jurors. A thief can fill it with
-  accounts of theirs, which are drawn after four weeks there and can then decide
-  disputes for one of the two sides. They pick one of the two offers and cannot
-  pay a third person, every place is public, and one deal and all open deals
-  together are capped by the pool. New held grants have to stop within the four
-  weeks; open ones keep their pool.
+  accounts of theirs, which can be drawn for deals opened four weeks later or
+  after, and can then decide disputes for one of the two sides. They pick one of
+  the two offers and cannot pay a third person, every place is public, and the
+  pool caps what one deal can be worth. New held grants have to stop within the
+  four weeks; whoever may judge an open one was fixed when it was opened.
 - The key file is read once, at the start, and what it holds is never logged or
   repeated in an error (`treasury/registrar.ts`). It signs `setRole`,
   `openPool` and `setPlace` alone.

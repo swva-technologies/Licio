@@ -73,22 +73,24 @@ function purgeApiCache(): void {
 // user — or any same-origin script — could read it back until GC/refetch. The
 // QueryClient is created at boot (main.tsx), not a module singleton, so the app
 // registers a purge here and BOTH sign-out paths (local + cross-tab) call it.
-let queryCachePurge: (() => void) | null = null;
+export type PurgeReason = 'signed-out' | 'other-account';
+let queryCachePurge: ((reason: PurgeReason) => void) | null = null;
 
 /** Register the app's TanStack Query cache purge (call once at boot). */
-export function registerQueryCachePurge(purge: () => void): void {
+export function registerQueryCachePurge(purge: (reason: PurgeReason) => void): void {
   queryCachePurge = purge;
 }
 
-function purgeAllCaches(): void {
+function purgeAllCaches(reason: PurgeReason): void {
   purgeApiCache();
-  queryCachePurge?.();
+  queryCachePurge?.(reason);
 }
 
 /** A session that lapsed keeps its user and its caches, so that the same person can
- *  carry on.  When somebody else signs in instead, that is a sign-out too. */
+ *  carry on.  When somebody else signs in instead, that is a sign-out too.  It
+ *  comes after the change: the page asks again at once, and has to ask as them. */
 function purgeOnAccountChange(previous: UserContext | null, next: UserContext): void {
-  if (previous !== null && previous.id !== next.id) purgeAllCaches();
+  if (previous !== null && previous.id !== next.id) purgeAllCaches('other-account');
 }
 
 /**
@@ -124,29 +126,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   ...initialState(),
   beginAuthentication: () => set({ status: 'authenticating' }),
   setAuthenticated: (user) => {
-    purgeOnAccountChange(get().user, user);
+    const previous = get().user;
     savePersisted(PERSIST, { user });
     set({ status: 'authenticated', user });
+    purgeOnAccountChange(previous, user);
   },
   setUser: (user) => {
-    purgeOnAccountChange(get().user, user);
+    const previous = get().user;
     savePersisted(PERSIST, { user });
     set((state) =>
       state.status === 'authenticated' ? { user } : { status: 'authenticated', user },
     );
+    purgeOnAccountChange(previous, user);
   },
   // Keep the user context so the UI can show whose session lapsed, but the
   // guards treat session-expired as not-authenticated.
   expireSession: () => set({ status: 'session-expired' }),
   logout: () => {
     clearPersisted(PERSIST.key);
-    purgeAllCaches();
+    purgeAllCaches('signed-out');
     set({ status: 'unauthenticated', user: null });
     postLogout();
   },
   applyRemoteLogout: () => {
     clearPersisted(PERSIST.key);
-    purgeAllCaches();
+    purgeAllCaches('signed-out');
     set({ status: 'unauthenticated', user: null });
   },
 }));

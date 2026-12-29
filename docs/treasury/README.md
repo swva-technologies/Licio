@@ -71,6 +71,10 @@ apps/api/src/treasury/
 │                                   file, and what a deal's events change in Licio
 ├── jurors.ts                    -- the pool of jurors: requests, the sweep that has
 │                                   the registrar write places and tells who is drawn
+├── jury-duty.ts                 -- the jurors' service: cases before joining, the duty
+│                                   day, points, reviews and what staff see
+├── practice-cases.ts            -- the cases to practise on: disputes that are over,
+│                                   disguised, and the written ones
 ├── wallets.ts                   -- whose linked wallet an account of the ledger is
 ├── data-rights.ts               -- a person's voters', jurors' and deal rows: export
 │                                   and erasure
@@ -95,8 +99,9 @@ apps/api/src/treasury/
 
 apps/api/src/routes/
 ├── treasury-governance.ts       -- the WS-M-only surface (~20 endpoints; see below)
-├── deals.ts                     -- held grants and jurors (`/deals/*`, `/juror`): their
-│                                   sides need not be members of the room
+├── deals.ts                     -- held grants, jurors and their overseers (`/deals/*`,
+│                                   `/juror/*`, `/juries/*`): the sides of a grant need not
+│                                   be members of the room
 └── room-governance.ts           -- the shipped WS-L.4 paths made MODE-AWARE: readiness
                                     (?target_mode + per-item checklist), the full mode
                                     machine, proposal create/list + treasury read
@@ -110,6 +115,7 @@ packages/governance/src/         -- pure WS-M domain math (no I/O):
 ├── ledger-vote.ts               -- a proposal's state from the ledger's record and turn
 ├── ledger-deal.ts               -- a deal's deposit, jurors' pay and clock, as the
 │                                   ledger's laws have them
+├── jury-duty.ts                 -- the duty day, clear answers and points of jurors
 ├── lifecycle.ts                 -- the 10-state payment-intent + 15-edge governance-
 │                                   mode transition tables (pure data)
 ├── law-pack-validate.ts         -- structural + real-asset completeness validation +
@@ -122,7 +128,7 @@ packages/shared/src/knomosis/assets.ts                  -- KNOMOSIS_ASSET_DECIMA
                                                            parseHumanAmountToMinorUnits
                                                            (client + server, one scale)
 packages/db/src/schema/treasury-governance.ts           -- the enums and tables
-packages/db/drizzle/{0082_ws_m_treasury_and_governance,0132_room_votes_on_the_ledger,0135_deals_and_juries}.sql
+packages/db/drizzle/{0082_ws_m_treasury_and_governance,0132_room_votes_on_the_ledger,0135_deals_and_juries,0138_jury_duty}.sql
                                                 -- the hand-authored migrations
 
 apps/web/src/components/treasury/  -- the member/steward surfaces (governance modal
@@ -149,8 +155,10 @@ WS-J `restrict` capability:
 | `POST/GET treasury/payment-intents(+/:id)` + `POST …/advance` | the WS-M.3.1 intent machine (advance: preflight/quote/signed/retry; quote returns the fee) |
 | `POST governance/actions/draft` | the whole message for one ledger action: open the room, or open, vote on, cancel or enact a proposal.  It is then signed and goes through `/v1/knomosis/actions/{preflight,submit}` |
 | `GET/POST/DELETE governance/voter` | the caller's place on the list of voters: read, ask to join, leave |
-| `GET /v1/deals/:proposalId`, `PUT …/file`, `POST …/draft` | a held grant: terms, offers, files, ruling and the steps open to the reader; its side's file; the message for one step |
-| `GET/POST/DELETE /v1/juror` | the caller's place in the pool of jurors, their cases and their own held grants; join, leave |
+| `GET /v1/deals/:proposalId`, `PUT …/file`, `PUT …/reply`, `POST …/draft` | a held grant: terms, offers, files, ruling, reasons and the steps open to the reader; its side's file, and its one answer to the other's; the message for one step (a ballot with its reasons) |
+| `GET/POST/DELETE /v1/juror` | the caller's place in the pool of jurors, their cases, their service and their own held grants; join, leave |
+| `POST /v1/juror/{entry,answers,review}` | ask for the cases before joining; answer a practice case; ask for a person to look at a place that ended |
+| `GET /v1/juries/oversight`, `POST /v1/juries/decisions` | stewards with MFA: reviews, rulings that nearly all others disagree with, the quarter's bonus; let a juror back in, stand by it, or end a place for a proven bribe |
 | `POST governance/proposals/:id/challenge` + `governance/challenges/:id/resolve` | member challenges; legal/capture resolutions = platform; the proposer never self-judges |
 | `GET treasury/export` | steward/platform accounting export (final only) |
 | `GET governance/audit-chain` | on-demand full-chain integrity verification |
@@ -192,7 +200,8 @@ a non-`ordinary` mode) plus the room header:
 - `VoterRegistration` — join or leave the list of voters, with the statement
   that it is public for good before joining.
 - `components/deals/DealPanel` and `JurorPanel` — the page of a held grant
-  (`/deals/:proposalId`) and of a juror (`/profile/jury`).
+  (`/deals/:proposalId`) and of a juror (`/profile/jury`).  `JuryOversightPanel` is
+  the console's tab for staff.
 
 ## Invariants the implementation enforces
 
@@ -263,8 +272,8 @@ a non-`ordinary` mode) plus the room header:
 - **Sweeps** ride the lease-guarded knomosis scheduler tick behind the live
   governance flag: intent expiry, intent reconciliation (action states →
   intent states; receipts at finality), the voter lists (the registrar writes
-  every role that is due), the pool of jurors (places, and word to whoever is
-  drawn), and treasury reconciliation per treasury.
+  every role that is due), the pool of jurors (places, word to whoever is drawn,
+  practice cases and the duty day), and treasury reconciliation per treasury.
 - **Divergence** (a persistent inter-source linkage gap beyond the grace
   window) freezes the treasury, raises an alert, and excludes the asset from
   the accounting export until resolved.
@@ -280,6 +289,7 @@ a non-`ordinary` mode) plus the room header:
 - `apps/api/src/__tests__/treasury-{governance-foundation,governance-routes,payments,proposals,room-ledger,deals,deal-routes}.test.ts`
   — the services and the mounted routes, over the in-memory ledger, which
   follows the ledger's own rules for rooms, roles, votes, payouts and deals.
+- `apps/api/src/__tests__/jury-duty.test.ts` — the jurors' service, week by week.
 - `apps/api/src/__tests__/jury-live.test.ts` — a dispute and an appeal on the real
   system, from L1's contracts to the gateway; run by hand when the pin moves.
 - `apps/api/src/__tests__/knomosis-gateway-contract.test.ts` — the same client

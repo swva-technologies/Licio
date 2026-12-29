@@ -87,29 +87,31 @@ test.describe('touch shortcuts on a feed card', () => {
     // the pictures above it have to have taken their space: a card that is still
     // moving would leave the touch on its neighbour.
     await page.waitForLoadState('networkidle');
-    const place = await card.elementHandle();
-    await page.waitForFunction(async (el) => {
-      if (!(el instanceof Element)) return false;
-      // Centred again on every try: a picture that loads moves it off the screen.
-      const top = () => el.getBoundingClientRect().top;
-      el.scrollIntoView({ block: 'center' });
-      const before = top();
-      for (let frame = 0; frame < 20; frame += 1) {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-      const loading = [...document.images].some(
-        (img) =>
-          !img.complete &&
-          img.getBoundingClientRect().bottom > 0 &&
-          img.getBoundingClientRect().top < innerHeight,
-      );
-      // The seeded feed's order changes from one server start to the next.  When
-      // this card is the last, the page may still be too short to centre it, and
-      // the tab bar then lies over the point that is touched.
-      const { right, top: y, height } = el.getBoundingClientRect();
-      const reachable = el.contains(document.elementFromPoint(right - 60, y + height / 2));
-      return !loading && reachable && before === top();
-    }, place);
+    // Asked again until it holds.  Not `waitForFunction`, which takes the first
+    // promise it gets for a yes, whatever comes of it.
+    const settled = () =>
+      card.evaluate(async (el) => {
+        // Centred again on every try: a picture that loads moves it off the screen.
+        const top = () => el.getBoundingClientRect().top;
+        el.scrollIntoView({ block: 'center' });
+        const before = top();
+        for (let frame = 0; frame < 20; frame += 1) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        const loading = [...document.images].some(
+          (img) =>
+            !img.complete &&
+            img.getBoundingClientRect().bottom > 0 &&
+            img.getBoundingClientRect().top < innerHeight,
+        );
+        // The seeded feed's order changes from one server start to the next.  When
+        // this card is the last, the page may still be too short to centre it, and
+        // the tab bar then lies over the point that is touched.
+        const { right, top: y, height } = el.getBoundingClientRect();
+        const reachable = el.contains(document.elementFromPoint(right - 60, y + height / 2));
+        return !loading && reachable && before === top();
+      });
+    await expect.poll(settled, { timeout: 15_000 }).toBe(true);
     const box = await card.boundingBox();
     if (!box) throw new Error('the card is not on the page');
     const from = { x: box.x + box.width - 60, y: box.y + box.height / 2 };

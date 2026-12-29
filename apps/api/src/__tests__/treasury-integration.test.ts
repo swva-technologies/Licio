@@ -52,6 +52,7 @@ import { storedAction } from './knomosis-test-helpers.js';
 import {
   dealFileStoreContract,
   jurorStoreContract,
+  juryDutyStoreContract,
   voterStoreContract,
 } from './treasury-test-helpers.js';
 
@@ -1027,6 +1028,11 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     const users: [string, string] = [userId, otherUserId];
     await dealFileStoreContract(stores.dealFiles, { proposalId: await makeProposal(), users });
     await jurorStoreContract(stores.jurors, { users });
+    await juryDutyStoreContract(stores, {
+      proposalId: await makeProposal(),
+      another: await makeProposal(),
+      users,
+    });
   });
 
   it('follows a payout on the ledger: its number once, its enactment once', async () => {
@@ -1097,6 +1103,14 @@ describe.skipIf(!DB_URL)('WS-M treasury Drizzle adapters (live Postgres)', () =>
     expect(await since(closedAt)).toBe(true);
     expect(await since(new Date(Date.parse(closedAt) + 1).toISOString())).toBe(false);
     expect(await isOpen()).toBe(false);
+    const closedIn = async (from: number, to: number) => {
+      const at = (offset: number) => new Date(Date.parse(closedAt) + offset).toISOString();
+      const rows = await proposals.listClosedDeals(at(from), at(to));
+      return rows.some((row) => row.proposalId === proposalId);
+    };
+    expect(await closedIn(0, 1)).toBe(true);
+    expect(await closedIn(-1, 0)).toBe(false);
+    expect(await closedIn(1, 2)).toBe(false);
   });
 
   it('claims, finalizes, and lists executable proposals atomically (Drizzle CAS)', async () => {

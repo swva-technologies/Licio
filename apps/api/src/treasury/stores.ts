@@ -392,8 +392,22 @@ export interface DealFileRecord {
   summary: string | null;
   /** Has the offer been made?  The file is fixed from then on. */
   filed: boolean;
+  /** One short answer to the other side's file, before the jurors are drawn. */
+  reply: string | null;
+  /** Who wrote the reply: the side's account can have changed hands since the file.
+   *  Null once that person's account is erased, and the reply empty. */
+  replyAuthorUserId: string | null;
+  /** What the side offered, in minor units, once a jury was drawn. */
+  offer: string | null;
+  /** Did the jurors pick that offer in the end?  Null until a jury has decided. */
+  picked: boolean | null;
   updatedAt: string;
 }
+/** What a side writes; the rest comes later. */
+export type DealFileText = Pick<
+  DealFileRecord,
+  'proposalId' | 'side' | 'authorUserId' | 'body' | 'fileHash' | 'updatedAt'
+>;
 
 /** The versions of a side's file that are kept until its offer names one. */
 export const DEAL_FILE_VERSIONS = 8;
@@ -402,16 +416,26 @@ export const DEAL_FILE_VERSIONS = 8;
  *  text does not replace the one before it: the offer decides which one stays. */
 export interface DealFileStore {
   /** Write a side's file; null once the offer is made. */
-  save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null>;
+  save(record: DealFileText): Promise<DealFileRecord | null>;
   /** One file for each side: the one its offer named, else the newest. */
   list(proposalId: string): Promise<DealFileRecord[]>;
   /** The ledger has the offer that names this file, so the side's others go;
    *  false if there is no such file. */
   markFiled(proposalId: string, side: LedgerSide, fileHash: string): Promise<boolean>;
-  /** Shorten the file that a side's offer named. */
-  setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void>;
+  /** Keep the offer that named a side's file, and the file in short. */
+  setSummary(proposalId: string, side: LedgerSide, summary: string, offer: string): Promise<void>;
+  /** Write a side's one reply; false when it has one, or no file. */
+  setReply(
+    proposalId: string,
+    side: LedgerSide,
+    reply: string,
+    authorUserId: string,
+  ): Promise<boolean>;
+  /** Keep whose offer the jurors picked; an appeal can change it. */
+  setPicked(proposalId: string, winner: LedgerSide): Promise<void>;
+  /** The files with something in them that this account wrote. */
   listByAuthor(userId: string): Promise<DealFileRecord[]>;
-  /** Erase the text of everything this account wrote. */
+  /** Erase the text of everything this account wrote, and nobody else's. */
   eraseAuthor(userId: string): Promise<number>;
   clear(): Promise<void>;
 }
@@ -435,8 +459,9 @@ export interface JurorRecord {
 }
 
 export interface JurorStore {
-  /** Ask for a place.  Null when the account is asked for by somebody else, or
-   *  this person is a juror with another wallet. */
+  /** Ask for a place.  Null when the account is asked for by somebody else, this
+   *  person is a juror with another wallet, or their place was ended for good: that
+   *  is looked at in the same step, so a request on its way undoes no decision. */
   request(record: JurorRecord): Promise<JurorRecord | null>;
   /** The person's rows: the one that is asked for first, then those that are
    *  ending, whose accounts may still have cases to decide. */
@@ -448,7 +473,12 @@ export interface JurorStore {
   withdrawUser(userId: string, updatedAt: string): Promise<number>;
   /** Take a place for a row that is still wanted and has the place `from`; false
    *  when somebody left, or another sweep was first. */
-  claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean>;
+  claimPlace(
+    jurorId: string,
+    from: string | null,
+    place: string,
+    updatedAt: string,
+  ): Promise<boolean>;
   setToldOf(jurorId: string, cases: string[]): Promise<void>;
   /** Remove a row that nobody asks for any more. */
   delete(jurorId: string): Promise<void>;
@@ -970,6 +1000,10 @@ export class InMemoryActionBudgetStore implements ActionBudgetStore, InMemoryRol
   }
 }
 
+/** Is everything that was written into a file still there? */
+export const isKept = (file: Pick<DealFileRecord, 'authorUserId' | 'body' | 'reply'>): boolean =>
+  file.authorUserId !== null && file.body !== '' && file.reply !== '';
+
 export class InMemoryDealFileStore implements DealFileStore {
   #rows: DealFileRecord[] = [];
 
@@ -980,10 +1014,18 @@ export class InMemoryDealFileStore implements DealFileStore {
       .sort((a, b) => Number(b.filed) - Number(a.filed) || b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  async save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null> {
+  async save(record: DealFileText): Promise<DealFileRecord | null> {
     const versions = this.#of(record.proposalId, record.side);
     if (versions[0]?.filed === true) return null;
-    const row = { ...record, summary: null, filed: false };
+    const row = {
+      ...record,
+      summary: null,
+      filed: false,
+      reply: null,
+      replyAuthorUserId: null,
+      offer: null,
+      picked: null,
+    };
     const others = versions.filter((r) => r.fileHash !== record.fileHash);
     const gone = new Set([
       ...versions.filter((r) => r.fileHash === record.fileHash),
@@ -991,6 +1033,15 @@ export class InMemoryDealFileStore implements DealFileStore {
     ]);
     this.#rows = [...this.#rows.filter((r) => !gone.has(r)), row];
     return clone(row);
+  }
+
+  /** Is what both sides filed still there?  Without waiting, for the step that
+   *  makes a practice case of it (`InMemoryJuryDutyStore.addCase`). */
+  bothKept(proposalId: string): boolean {
+    return LEDGER_SIDES.every((side) => {
+      const file = this.#of(proposalId, side)[0];
+      return file?.filed === true && isKept(file);
+    });
   }
 
   async list(proposalId: string): Promise<DealFileRecord[]> {
@@ -1006,22 +1057,56 @@ export class InMemoryDealFileStore implements DealFileStore {
     return true;
   }
 
-  async setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void> {
-    const row = this.#of(proposalId, side).find((r) => r.filed);
-    // An erased text stays erased.
-    if (row !== undefined && row.authorUserId !== null) row.summary = summary;
+  /** The file a side's offer named; an erased one stays erased. */
+  #filed(proposalId: string, side: LedgerSide): DealFileRecord | undefined {
+    return this.#of(proposalId, side).find((r) => r.filed && r.authorUserId !== null);
+  }
+
+  async setSummary(
+    proposalId: string,
+    side: LedgerSide,
+    summary: string,
+    offer: string,
+  ): Promise<void> {
+    const row = this.#filed(proposalId, side);
+    if (row !== undefined) Object.assign(row, { summary, offer });
+  }
+
+  async setReply(
+    proposalId: string,
+    side: LedgerSide,
+    reply: string,
+    replyAuthorUserId: string,
+  ): Promise<boolean> {
+    const row = this.#filed(proposalId, side);
+    if (row === undefined || row.reply !== null) return false;
+    Object.assign(row, { reply, replyAuthorUserId });
+    return true;
+  }
+
+  async setPicked(proposalId: string, winner: LedgerSide): Promise<void> {
+    for (const row of this.#rows) {
+      if (row.proposalId === proposalId && row.filed) row.picked = row.side === winner;
+    }
+  }
+
+  #by(userId: string): DealFileRecord[] {
+    return this.#rows.filter((r) => r.authorUserId === userId || r.replyAuthorUserId === userId);
   }
 
   async listByAuthor(userId: string): Promise<DealFileRecord[]> {
-    return this.#rows.filter((r) => r.authorUserId === userId).map(clone);
+    return this.#by(userId).map(clone);
   }
 
   async eraseAuthor(userId: string): Promise<number> {
-    const rows = this.#rows.filter((r) => r.authorUserId === userId);
+    const rows = this.#by(userId);
     for (const row of rows) {
-      row.authorUserId = null;
-      row.body = '';
-      row.summary = null;
+      if (row.authorUserId === userId) {
+        Object.assign(row, { authorUserId: null, body: '', summary: null });
+      }
+      if (row.replyAuthorUserId === userId) {
+        Object.assign(row, { replyAuthorUserId: null, reply: '' });
+      }
     }
     return rows.length;
   }
@@ -1033,12 +1118,15 @@ export class InMemoryDealFileStore implements DealFileStore {
 
 export class InMemoryJurorStore implements JurorStore {
   readonly #rows = new Map<string, JurorRecord>();
+  /** Set by `InMemoryJuryDutyStore`, which has the events. */
+  isBarred: (userId: string) => boolean = () => false;
 
   #in(deploymentId: string): JurorRecord[] {
     return [...this.#rows.values()].filter((r) => r.deploymentId === deploymentId);
   }
 
   async request(record: JurorRecord): Promise<JurorRecord | null> {
+    if (record.userId !== null && this.isBarred(record.userId)) return null;
     const rows = this.#in(record.deploymentId);
     const same = rows.find((r) => r.actorId === record.actorId);
     if (same?.wanted && same.userId !== record.userId) return null;
@@ -1068,6 +1156,14 @@ export class InMemoryJurorStore implements JurorStore {
     }
   }
 
+  /** End the person's place everywhere, with the event that says why
+   *  (`InMemoryJuryDutyStore.record`), so in the same step as it. */
+  endPlaces(userId: string, updatedAt: string): void {
+    for (const row of this.#rows.values()) {
+      if (row.userId === userId && row.wanted) Object.assign(row, { wanted: false, updatedAt });
+    }
+  }
+
   async withdrawUser(userId: string, updatedAt: string): Promise<number> {
     const rows = [...this.#rows.values()].filter((r) => r.userId === userId);
     for (const row of rows) {
@@ -1079,10 +1175,16 @@ export class InMemoryJurorStore implements JurorStore {
     return rows.length;
   }
 
-  async claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean> {
+  async claimPlace(
+    jurorId: string,
+    from: string | null,
+    place: string,
+    updatedAt: string,
+  ): Promise<boolean> {
     const row = this.#rows.get(jurorId);
     if (row === undefined || !row.wanted || row.place !== from) return false;
     row.place = place;
+    if (from !== place) row.updatedAt = updatedAt;
     return true;
   }
 

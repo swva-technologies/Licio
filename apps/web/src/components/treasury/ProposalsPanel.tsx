@@ -10,6 +10,7 @@
 import {
   CHARTER_SECTIONS,
   type GovernanceProposal,
+  heldGrantSchema,
   LEDGER_VOTE_CHOICES,
   PROPOSAL_CHALLENGE_TYPES,
   PROPOSAL_TYPES,
@@ -427,6 +428,11 @@ function CreateProposalForm({
   const [held, setHeld] = useState(false);
   const [deliverBy, setDeliverBy] = useState('');
   const [fallbackShare, setFallbackShare] = useState('');
+  const [checks, setChecks] = useState('');
+  const checkLines = checks
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
   const [lawPackId, setLawPackId] = useState('');
   const [steward, setSteward] = useState('');
   const [charterSections, setCharterSections] = useState<Record<string, string>>({});
@@ -452,6 +458,7 @@ function CreateProposalForm({
       action['held'] = {
         deliver_by: new Date(deliverBy).toISOString(),
         fallback_share: fallbackShare.trim(),
+        checks: checkLines,
       };
     }
     if (needsSteward) action['steward'] = steward.trim();
@@ -501,6 +508,7 @@ function CreateProposalForm({
       setHeld(false);
       setDeliverBy('');
       setFallbackShare('');
+      setChecks('');
       setLawPackId('');
       setSteward('');
       setCharterSections({});
@@ -520,7 +528,10 @@ function CreateProposalForm({
     risk.trim() !== '' &&
     deliverable.trim() !== '' &&
     (!needsLawPack || lawPackId.trim() !== '') &&
-    (!holds || (deliverBy !== '' && /^\d+$/.test(fallbackShare.trim()))) &&
+    (!holds ||
+      (deliverBy !== '' &&
+        /^\d+$/.test(fallbackShare.trim()) &&
+        heldGrantSchema.shape.checks.safeParse(checkLines).success)) &&
     (!needsSteward || steward.trim() !== '') &&
     (!isCharter ||
       CHARTER_SECTIONS.every((section) => (charterSections[section] ?? '').trim().length >= 20));
@@ -648,6 +659,20 @@ function CreateProposalForm({
                 helperText={t(
                   'room.proposals.create.fallback.help',
                   'It also holds if a jury does not meet. The treasury sets aside about a tenth more as a deposit for a jury, and gets it back if there is none or the room wins.',
+                )}
+                required
+              />
+              <TextArea
+                label={t(
+                  'room.proposals.create.checks',
+                  'What must be true when it is done, one point on each line',
+                )}
+                value={checks}
+                onChange={(event) => setChecks(event.target.value)}
+                rows={4}
+                helperText={t(
+                  'room.proposals.create.checks.help',
+                  'One to five points that anybody can check, such as “the report has the data of all six sites”. Jurors go by them. For a large job, propose a grant for each stage.',
                 )}
                 required
               />

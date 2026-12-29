@@ -112,6 +112,7 @@ export const queryKeys = {
   deals: ['deal'] as const,
   deal: (proposalId: string) => ['deal', proposalId] as const,
   juror: ['deal', 'juror'] as const,
+  juryOversight: ['deal', 'jury-oversight'] as const,
   paymentIntent: (roomId: string, intentId: string) =>
     ['room', roomId, 'payment-intent', intentId] as const,
   auditChainVerification: (roomId: string) => ['room', roomId, 'audit-chain'] as const,

@@ -31,6 +31,7 @@ import type { KnomosisServices } from '../knomosis/services.js';
 import { rollbacksOf } from '../lib/in-memory-rollback.js';
 import { InMemoryUnitOfWork } from '../lib/in-memory-unit-of-work.js';
 import type { JurorDeps } from './jurors.js';
+import { InMemoryJuryDutyStore } from './jury-duty-stores.js';
 import { payoutsMade } from './payouts-made.js';
 import type { WsmReadinessDeps } from './readiness.js';
 import type { Registrar } from './registrar.js';
@@ -134,6 +135,8 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
     { proposals, challenges, budgets, governanceAudit, profiles, charters },
     () => rollbacksOf([proposals, challenges, budgets, governanceAudit, profiles, charters]),
   );
+  const jurors = new InMemoryJurorStore();
+  const dealFiles = new InMemoryDealFileStore();
   const services: TreasuryServices = {
     transact: (work) => unit.run(work),
     // WS-M stores (production boot swaps Drizzle adapters in by assignment).
@@ -143,8 +146,9 @@ export function createInMemoryTreasuryServices(inputs: TreasuryServicesInputs): 
     intents: new InMemoryPaymentIntentStore(),
     budgets,
     voters: new InMemoryRoomVoterStore(),
-    dealFiles: new InMemoryDealFileStore(),
-    jurors: new InMemoryJurorStore(),
+    dealFiles,
+    jurors,
+    duty: new InMemoryJuryDutyStore(jurors, dealFiles),
     // The boot that has a push service or a model puts them here.
     notifyUser: async () => {},
     shortenCaseFile: async () => null,

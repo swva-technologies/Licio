@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto';
 import {
   ANSWER_TURNS,
   APPEAL_TURNS,
+  appealBond,
+  appealJurorPay,
   DEAL_DAY_TURNS,
   DRAW_PERIOD_TURNS,
   dealDeposit,
@@ -16,7 +18,7 @@ import {
   JURY_TURNS,
   jurorPay,
   jurySize,
-  PLACE_FREE_TURNS,
+  openSeats,
   STANDING_TURNS,
 } from '@licio/governance';
 import type { LedgerSide } from '@licio/shared';
@@ -46,6 +48,8 @@ type Round = GatewayJuryRound;
 
 interface Deal {
   readonly terms: GatewayDealTerms;
+  readonly opened: bigint;
+  readonly places: bigint;
   readonly accepted: boolean;
   readonly offers: Readonly<Record<LedgerSide, bigint | null>>;
   readonly offered: bigint | null;
@@ -75,13 +79,12 @@ const gapOf = ({ offers }: Deal): bigint => {
   return gap > 0n ? gap : 0n;
 };
 const payOf = (d: Deal): bigint => jurorPay(gapOf(d), d.terms.minJurorPay);
-const bondOf = (d: Deal): bigint => jurySize(true) * payOf(d);
+const bondOf = (d: Deal): bigint => appealBond(payOf(d));
 const cast = (r: Round): bigint => r.forPayer + r.forPayee;
 const sideOf = (d: Deal, account: string): LedgerSide | null =>
   account === d.terms.agent ? 'payer' : account === d.terms.payee ? 'payee' : null;
-const noVotes = (start: bigint, places: bigint): Round => ({
+const noVotes = (start: bigint): Round => ({
   start,
-  places,
   forPayer: 0n,
   forPayee: 0n,
   decided: null,
@@ -110,8 +113,11 @@ function resultOf(d: Deal, now: bigint): Result | null {
   }
   const { turn, winner } = jury.decided;
   if (appeal === null) return turn + APPEAL_TURNS <= now ? ruling(winner) : null;
-  if (appeal.decided !== null) return ruling(appeal.decided.winner);
-  return appeal.start + JURY_TURNS <= now ? ruling(winner) : null;
+  const over = appeal.start + JURY_TURNS <= now;
+  if (appeal.decided === null) return over ? ruling(winner) : null;
+  // The other jurors may still vote for a day, and are paid.
+  const done = appeal.decided.turn + DEAL_DAY_TURNS <= now || jurySize(true) <= cast(appeal);
+  return over || done ? ruling(appeal.decided.winner) : null;
 }
 
 /** What a side gives up when it ends the deal itself, before any jury. */
@@ -136,7 +142,7 @@ function closingOf(d: Deal, result: Result): GatewayDealClosing {
     loser,
     toPayer: amount - share + deposit - owes('payer'),
     toPayee: share + (d.offers.payee === null ? 0n : deposit) - owes('payee'),
-    toAppellant: d.appeal === null ? 0n : bondOf(d) - payOf(d) * cast(d.appeal),
+    toAppellant: d.appeal === null ? 0n : bondOf(d) - appealJurorPay(payOf(d)) * cast(d.appeal),
     appellant: d.appeal?.appellant ?? payee,
   };
 }
@@ -188,9 +194,13 @@ export class DevLedgerDeals {
     if (!validTerms(terms)) return 'invalid terms';
     if (terms.contestBefore <= now) return 'its time is over';
     if (this.#deals.has(name)) return 'deal exists';
+    const pool = this.#pools.get(terms.pool);
+    if (pool === undefined) return 'no such pool';
+    if (terms.resource !== pool.resource) return 'another resource';
+    if (terms.amount > pool.largestDeal) return 'too large for the pool';
     const offers = { payer: null, payee: null };
     const none = { accepted: false, offers, offered: null, jury: null, appeal: null };
-    this.#deals.set(name, { terms, ...none });
+    this.#deals.set(name, { terms, opened: now, places: pool.places, ...none });
     return null;
   }
 
@@ -222,9 +232,8 @@ export class DevLedgerDeals {
     }
     const name = `${action.payer}/${action.deal}`;
     const deal = this.#deals.get(name);
-    const pool = this.#pools.get(`${action.pool}`);
     if (deal === undefined) return 'no such deal';
-    if (deal.terms.pool !== `${action.pool}`) return 'another pool';
+    if ('pool' in action && deal.terms.pool !== `${action.pool}`) return 'another pool';
     if ('resource' in action && deal.terms.resource !== `${action.resource}`) {
       return 'another resource';
     }
@@ -236,16 +245,12 @@ export class DevLedgerDeals {
       credits: [{ recipient: COURT, amount }],
     });
     if (action.kind === 'closeDeal') return this.#close(now, name, deal, side, action);
-    if (pool === undefined) return 'no such pool';
     switch (action.kind) {
       case 'acceptDeal':
         if (side !== 'payee') return 'not the payee';
         if (deal.accepted) return 'already accepted';
         if (terms.contestBefore <= now) return 'its time is over';
-        if (terms.amount > pool.largestDeal) return 'too large for the pool';
-        if (pool.open + terms.amount > pool.mostOpen) return 'the pool is full';
         this.#deals.set(name, { ...deal, accepted: true });
-        this.#pools.set(pool.pool, { ...pool, open: pool.open + terms.amount });
         return null;
       case 'offerSplit': {
         if (side === null) return 'not a side of the deal';
@@ -260,7 +265,7 @@ export class DevLedgerDeals {
         const first = deal.offers[OTHER[side]] === null;
         const next = { ...deal, offers, offered: first ? now : deal.offered };
         const meets = gapOf(next) <= 3n * terms.minJurorPay;
-        const jury = first || meets ? null : noVotes(now, pool.places);
+        const jury = first || meets ? null : noVotes(now);
         this.#deals.set(name, { ...next, jury });
         return payment;
       }
@@ -274,10 +279,7 @@ export class DevLedgerDeals {
         if (action.bond !== bondOf(deal)) return 'wrong bond';
         const payment = pays(action.bond);
         if (!canPay(payment)) return 'insufficient balance';
-        this.#deals.set(name, {
-          ...deal,
-          appeal: { ...noVotes(now, pool.places), appellant: signer },
-        });
+        this.#deals.set(name, { ...deal, appeal: { ...noVotes(now), appellant: signer } });
         return payment;
       }
     }
@@ -289,8 +291,14 @@ export class DevLedgerDeals {
   ): string | null {
     const pool = `${action.pool}`;
     if (this.#pools.has(pool)) return 'pool exists';
-    const { largestDeal, mostOpen } = action;
-    this.#pools.set(pool, { pool, keeper: signer, places: 0n, largestDeal, mostOpen, open: 0n });
+    const { resource, largestDeal } = action;
+    this.#pools.set(pool, {
+      pool,
+      keeper: signer,
+      places: 0n,
+      resource: `${resource}`,
+      largestDeal,
+    });
     return null;
   }
 
@@ -304,17 +312,20 @@ export class DevLedgerDeals {
     const key = `${action.pool}/${action.place}`;
     const place = this.#places.get(key);
     if (action.juror === 0n) {
-      if (place === undefined || place.left !== null) return 'nobody has the place';
-      if (signer !== pool.keeper && signer !== place.juror) return 'not the keeper';
-      this.#places.set(key, { ...place, left: now });
+      if (place === undefined) return 'nobody has the place';
+      if (signer === place.juror && place.left === null) {
+        this.#places.set(key, { ...place, left: now });
+        return null;
+      }
+      if (signer !== pool.keeper) return 'not the keeper';
+      if (place.removed !== null) return 'already removed';
+      this.#places.set(key, { ...place, removed: now });
       return null;
     }
     if (signer !== pool.keeper) return 'not the keeper';
-    const free = place?.left != null && place.left + PLACE_FREE_TURNS <= now;
-    if (action.place !== pool.places && !free) return 'the place is not free';
-    this.#places.set(key, { juror: `${action.juror}`, since: now, left: null });
-    const places = action.place === pool.places ? pool.places + 1n : pool.places;
-    this.#pools.set(pool.pool, { ...pool, places });
+    if (action.place !== pool.places) return 'not the next place';
+    this.#places.set(key, { juror: `${action.juror}`, since: now, left: null, removed: null });
+    this.#pools.set(pool.pool, { ...pool, places: pool.places + 1n });
     return null;
   }
 
@@ -370,10 +381,6 @@ export class DevLedgerDeals {
       return 'another payment';
     }
     this.#deals.delete(name);
-    const pool = this.#pools.get(terms.pool);
-    if (deal.accepted && pool !== undefined) {
-      this.#pools.set(terms.pool, { ...pool, open: pool.open - terms.amount });
-    }
     return {
       from: COURT,
       resource: terms.resource,
@@ -395,10 +402,10 @@ export class DevLedgerDeals {
     const period = from / DRAW_PERIOD_TURNS;
     const random = drawn(period, now);
     const seats: GatewayJury['seats'] = [];
-    if (random !== null && round.places > 0n) {
-      const open = jurySize(onAppeal) * (1n + (now - from) / DEAL_DAY_TURNS);
+    if (random !== null && deal.places > 0n) {
+      const open = openSeats(onAppeal, from, now);
       for (let seat = 0n; seat < open; seat += 1n) {
-        const place = placeOf(random, name, onAppeal, seat, round.places);
+        const place = placeOf(random, name, onAppeal, seat, deal.places);
         const juror = this.#sitting(deal, round, place);
         const vote = juror === null ? null : (this.#ballots.get(`${name}/${juror}`) ?? null);
         seats.push({ seat: `${seat}`, place: `${place}`, juror, vote });
@@ -408,7 +415,7 @@ export class DevLedgerDeals {
       onAppeal,
       period,
       random: random === null ? null : `${random}`,
-      pay: payOf(deal),
+      pay: onAppeal ? appealJurorPay(payOf(deal)) : payOf(deal),
       seats,
     };
   }
@@ -416,7 +423,8 @@ export class DevLedgerDeals {
   /** Who has the place, if that account may sit in this round. */
   #sitting(deal: Deal, round: Round, number: bigint): string | null {
     const place = this.#places.get(`${deal.terms.pool}/${number}`);
-    if (place === undefined || place.since + STANDING_TURNS > round.start) return null;
+    if (place === undefined || place.since + STANDING_TURNS > deal.opened) return null;
+    if (place.removed !== null && place.removed < deal.opened) return null;
     if (place.left !== null && place.left <= round.start) return null;
     const party = sideOf(deal, place.juror) !== null || place.juror === deal.terms.payer;
     return party ? null : place.juror;
@@ -432,6 +440,8 @@ export class DevLedgerDeals {
       payer,
       deal: number,
       terms: d.terms,
+      opened: d.opened,
+      places: d.places,
       accepted: d.accepted,
       payerOffer: d.offers.payer,
       payeeOffer: d.offers.payee,

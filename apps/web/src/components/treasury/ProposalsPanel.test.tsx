@@ -326,6 +326,8 @@ describe('ProposalsPanel (WS-M.4)', () => {
     expect(open).toHaveAttribute('aria-disabled', 'true');
     fill(/delivered and checked by/i, '2026-09-01T12:00');
     fill(/what the payee gets/i, '900000');
+    expect(open).toHaveAttribute('aria-disabled', 'true');
+    fill(/what must be true/i, 'The report has the data.\n\n It names its author. ');
     expect(await checkA11y(container)).toHaveNoViolations();
     fireEvent.click(open);
     await waitFor(() =>
@@ -336,6 +338,7 @@ describe('ProposalsPanel (WS-M.4)', () => {
             held: {
               deliver_by: new Date('2026-09-01T12:00').toISOString(),
               fallback_share: '900000',
+              checks: ['The report has the data.', 'It names its author.'],
             },
           },
         }),

@@ -144,7 +144,6 @@ const terms = {
   contestBefore: uint64StringSchema,
   minJurorPay: uint256StringSchema,
 } as const;
-const deal = { ...proposal, pool: uint64StringSchema } as const;
 
 const officers = { registrar: uint64StringSchema, steward: uint64StringSchema } as const;
 
@@ -229,13 +228,13 @@ export const KNOMOSIS_SIGNED_ACTIONS: Readonly<
   },
   deal_accept: {
     kind: 'acceptDeal',
-    messageSchema: message(deal),
+    messageSchema: message(proposal),
     actionName: 'Accept the grant and its terms',
   },
   deal_offer: {
     kind: 'offerSplit',
     messageSchema: message({
-      ...deal,
+      ...proposal,
       payeeShare: uint256StringSchema,
       file: hexBytes32Schema,
       asset: assetCodeSchema,
@@ -246,7 +245,8 @@ export const KNOMOSIS_SIGNED_ACTIONS: Readonly<
   deal_ballot: {
     kind: 'castBallot',
     messageSchema: message({
-      ...deal,
+      ...proposal,
+      pool: uint64StringSchema,
       onAppeal: z.enum(['true', 'false']),
       seat: uint64StringSchema,
       place: uint64StringSchema,
@@ -260,13 +260,13 @@ export const KNOMOSIS_SIGNED_ACTIONS: Readonly<
   },
   deal_appeal: {
     kind: 'appealRuling',
-    messageSchema: message({ ...deal, asset: assetCodeSchema, bond: uint256StringSchema }),
+    messageSchema: message({ ...proposal, asset: assetCodeSchema, bond: uint256StringSchema }),
     actionName: 'Appeal the ruling',
   },
   deal_close: {
     kind: 'closeDeal',
     messageSchema: message({
-      ...deal,
+      ...proposal,
       ...payee,
       asset: assetCodeSchema,
       /** Who gets what is left of an appeal's bond: the account and its wallet. */

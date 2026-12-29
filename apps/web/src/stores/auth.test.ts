@@ -92,10 +92,13 @@ describe('auth store transitions', () => {
 describe('another account signing in after a lapsed session', () => {
   it('drops the previous account’s caches, and the same account keeps them', async () => {
     const { registerQueryCachePurge, useAuthStore } = await import('./auth.js');
-    const purge = vi.fn();
+    // What is on the page asks again at once, and has to ask as the new account.
+    const asks: (string | undefined)[] = [];
+    const purge = vi.fn(() => void asks.push(useAuthStore.getState().user?.id));
     registerQueryCachePurge(purge);
     useAuthStore.getState().setAuthenticated(ACTIVE_USER);
     purge.mockClear();
+    asks.length = 0;
     useAuthStore.getState().expireSession();
     useAuthStore.getState().setAuthenticated(ACTIVE_USER);
     expect(purge).not.toHaveBeenCalled();
@@ -104,6 +107,11 @@ describe('another account signing in after a lapsed session', () => {
       .getState()
       .setAuthenticated({ ...ACTIVE_USER, id: '99999999-9999-4999-8999-999999999999' });
     expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenCalledWith('other-account');
+    useAuthStore.getState().setUser(ACTIVE_USER);
+    expect(asks).toEqual(['99999999-9999-4999-8999-999999999999', ACTIVE_USER.id]);
+    useAuthStore.getState().logout();
+    expect(purge).toHaveBeenLastCalledWith('signed-out');
   });
 });
 

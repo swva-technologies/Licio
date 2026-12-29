@@ -54,7 +54,9 @@ import {
   revertModerationAction,
   setReviewerStatus,
 } from '../../lib/safety-api.js';
+import type { ModerationConsoleSearch } from '../../routing/search.js';
 import { useAuthStore } from '../../stores/auth.js';
+import { JuryOversightPanel } from '../deals/JuryOversightPanel.js';
 import { REPORT_REASONS_BY_CODE } from '../safety/report-reasons.js';
 import { Badge } from '../ui/Badge/index.js';
 import { Button } from '../ui/Button/index.js';
@@ -262,7 +264,7 @@ function CheckedLink({ url }: { url: string }): React.ReactElement {
 }
 
 /** The console's tab ids — also the `?tab=` deep-link vocabulary (WS-C.1.1b). */
-export type ModerationConsoleTab = 'queue' | 'sources' | 'appeals' | 'integrity' | 'audit';
+export type ModerationConsoleTab = NonNullable<ModerationConsoleSearch['tab']>;
 
 export interface ModerationConsoleProps {
   /** Controlled active tab (the page syncs it to `?tab=`); omit for local state. */
@@ -288,6 +290,7 @@ export function ModerationConsole({
           { id: 'queue', label: t('console.queue', 'Report queue') },
           { id: 'sources', label: t('console.sources', 'Sources') },
           { id: 'appeals', label: t('console.appeals', 'Appeals') },
+          { id: 'juries', label: t('console.juries', 'Juries') },
           { id: 'integrity', label: t('console.integrity', 'Integrity') },
           { id: 'audit', label: t('console.audit', 'Audit log') },
         ]}
@@ -297,6 +300,7 @@ export function ModerationConsole({
             {activeId === 'queue' ? <ReportQueuePanel /> : null}
             {activeId === 'sources' ? <SourcesPanel /> : null}
             {activeId === 'appeals' ? <AppealsPanel /> : null}
+            {activeId === 'juries' ? <JuryOversightPanel Failure={PanelError} /> : null}
             {activeId === 'integrity' ? <IncidentsPanel /> : null}
             {activeId === 'audit' ? <AuditPanel /> : null}
           </>

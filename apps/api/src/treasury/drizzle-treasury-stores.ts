@@ -13,6 +13,7 @@ import {
   dealFiles,
   governanceChallenges,
   governanceCharterVersions,
+  jurorEvents,
   jurors,
   paymentIntents,
   roomGovernanceProfiles,
@@ -20,6 +21,7 @@ import {
   roomTreasuries,
   roomVoters,
   treasuryReconciliationSnapshots,
+  users,
 } from '@licio/db';
 import { PAYMENT_INTENT_TIMED_STATES } from '@licio/governance';
 import type { LedgerSide, PauseFlags, PaymentIntentState } from '@licio/shared';
@@ -36,6 +38,7 @@ import {
   lte,
   not,
   notInArray,
+  or,
   sql,
 } from 'drizzle-orm';
 import {
@@ -43,6 +46,8 @@ import {
   DrizzleGovernanceProposalStore,
 } from '../knomosis/drizzle-knomosis-stores.js';
 import { isUniqueViolation } from '../lib/pg-errors.js';
+import { DrizzleJuryDutyStore } from './drizzle-jury-duty-store.js';
+import { BAR_KINDS } from './jury-duty-stores.js';
 import type {
   ActionBudgetRecord,
   ActionBudgetStore,
@@ -54,6 +59,7 @@ import type {
   CharterVersionRecord,
   DealFileRecord,
   DealFileStore,
+  DealFileText,
   GovernanceProfileRecord,
   GovernanceProfileStore,
   JurorRecord,
@@ -868,7 +874,7 @@ const mapDealFile = (row: typeof dealFiles.$inferSelect): DealFileRecord => ({
 export class DrizzleDealFileStore implements DealFileStore {
   constructor(private readonly db: Db) {}
 
-  async save(record: Omit<DealFileRecord, 'filed' | 'summary'>): Promise<DealFileRecord | null> {
+  async save(record: DealFileText): Promise<DealFileRecord | null> {
     const { proposalId, side, authorUserId, body, fileHash } = record;
     const updatedAt = new Date(record.updatedAt);
     const ofSide = and(eq(dealFiles.proposalId, proposalId), eq(dealFiles.side, side));
@@ -877,7 +883,7 @@ export class DrizzleDealFileStore implements DealFileStore {
       const rows = await tx
         .insert(dealFiles)
         .select(
-          sql`SELECT ${proposalId}::uuid, ${side}, ${authorUserId}::uuid, ${body}, ${fileHash}, NULL, false, ${updatedAt.toISOString()}::timestamptz WHERE NOT EXISTS ${filed}`,
+          sql`SELECT ${proposalId}::uuid, ${side}, ${authorUserId}::uuid, ${body}, ${fileHash}, NULL, false, ${updatedAt.toISOString()}::timestamptz, NULL, NULL, NULL, NULL WHERE NOT EXISTS ${filed}`,
         )
         .onConflictDoUpdate({
           target: [dealFiles.proposalId, dealFiles.side, dealFiles.fileHash],
@@ -922,31 +928,68 @@ export class DrizzleDealFileStore implements DealFileStore {
     });
   }
 
-  async setSummary(proposalId: string, side: LedgerSide, summary: string): Promise<void> {
+  /** The file a side's offer named; an erased one stays erased. */
+  #filed(proposalId: string, side: LedgerSide) {
+    return and(
+      eq(dealFiles.proposalId, proposalId),
+      eq(dealFiles.side, side),
+      dealFiles.filed,
+      isNotNull(dealFiles.authorUserId),
+    );
+  }
+
+  async setSummary(
+    proposalId: string,
+    side: LedgerSide,
+    summary: string,
+    offer: string,
+  ): Promise<void> {
+    await this.db.update(dealFiles).set({ summary, offer }).where(this.#filed(proposalId, side));
+  }
+
+  async setReply(
+    proposalId: string,
+    side: LedgerSide,
+    reply: string,
+    replyAuthorUserId: string,
+  ): Promise<boolean> {
+    const rows = await this.db
+      .update(dealFiles)
+      .set({ reply, replyAuthorUserId })
+      .where(and(this.#filed(proposalId, side), isNull(dealFiles.reply)))
+      .returning({ side: dealFiles.side });
+    return rows.length > 0;
+  }
+
+  async setPicked(proposalId: string, winner: LedgerSide): Promise<void> {
     await this.db
       .update(dealFiles)
-      .set({ summary })
-      .where(
-        and(
-          eq(dealFiles.proposalId, proposalId),
-          eq(dealFiles.side, side),
-          dealFiles.filed,
-          // An erased text stays erased.
-          isNotNull(dealFiles.authorUserId),
-        ),
-      );
+      .set({ picked: sql`${dealFiles.side} = ${winner}` })
+      .where(and(eq(dealFiles.proposalId, proposalId), dealFiles.filed));
+  }
+
+  #by(userId: string) {
+    return or(eq(dealFiles.authorUserId, userId), eq(dealFiles.replyAuthorUserId, userId));
   }
 
   async listByAuthor(userId: string): Promise<DealFileRecord[]> {
-    const rows = await this.db.select().from(dealFiles).where(eq(dealFiles.authorUserId, userId));
+    const rows = await this.db.select().from(dealFiles).where(this.#by(userId));
     return rows.map(mapDealFile);
   }
 
   async eraseAuthor(userId: string): Promise<number> {
+    const wrote = sql`${dealFiles.authorUserId} = ${userId}`;
+    const replied = sql`${dealFiles.replyAuthorUserId} = ${userId}`;
     const rows = await this.db
       .update(dealFiles)
-      .set({ authorUserId: null, body: '', summary: null })
-      .where(eq(dealFiles.authorUserId, userId))
+      .set({
+        authorUserId: sql`CASE WHEN ${wrote} THEN NULL ELSE ${dealFiles.authorUserId} END`,
+        body: sql`CASE WHEN ${wrote} THEN '' ELSE ${dealFiles.body} END`,
+        summary: sql`CASE WHEN ${wrote} THEN NULL ELSE ${dealFiles.summary} END`,
+        replyAuthorUserId: sql`CASE WHEN ${replied} THEN NULL ELSE ${dealFiles.replyAuthorUserId} END`,
+        reply: sql`CASE WHEN ${replied} THEN '' ELSE ${dealFiles.reply} END`,
+      })
+      .where(this.#by(userId))
       .returning({ side: dealFiles.side });
     return rows.length;
   }
@@ -968,16 +1011,33 @@ export class DrizzleJurorStore implements JurorStore {
     const updatedAt = new Date(record.updatedAt);
     const { userId, walletAccountId } = record;
     try {
-      const rows = await this.db
-        .insert(jurors)
-        .values({ ...record, wanted: true, updatedAt })
-        .onConflictDoUpdate({
-          target: [jurors.deploymentId, jurors.actorId],
-          set: { userId, walletAccountId, wanted: true, updatedAt },
-          setWhere: sql`${jurors.userId} = ${userId} OR NOT ${jurors.wanted}`,
-        })
-        .returning();
-      return rows[0] ? mapJuror(rows[0]) : null;
+      return await this.db.transaction(async (tx) => {
+        if (userId !== null) {
+          // An event that ends a place waits for this lock, or was there before it.
+          await tx
+            .select({ userId: users.userId })
+            .from(users)
+            .where(eq(users.userId, userId))
+            .for('update');
+          const [last] = await tx
+            .select({ kind: jurorEvents.kind })
+            .from(jurorEvents)
+            .where(and(eq(jurorEvents.userId, userId), inArray(jurorEvents.kind, [...BAR_KINDS])))
+            .orderBy(desc(jurorEvents.seq))
+            .limit(1);
+          if (last !== undefined && last.kind !== 'cleared') return null;
+        }
+        const rows = await tx
+          .insert(jurors)
+          .values({ ...record, wanted: true, updatedAt })
+          .onConflictDoUpdate({
+            target: [jurors.deploymentId, jurors.actorId],
+            set: { userId, walletAccountId, wanted: true, updatedAt },
+            setWhere: sql`${jurors.userId} = ${userId} OR NOT ${jurors.wanted}`,
+          })
+          .returning();
+        return rows[0] ? mapJuror(rows[0]) : null;
+      });
     } catch (error) {
       // `juror_user_uq`: this person is a juror with another wallet already.
       if (isUniqueViolation(error)) return null;
@@ -1020,10 +1080,15 @@ export class DrizzleJurorStore implements JurorStore {
     return rows.length;
   }
 
-  async claimPlace(jurorId: string, from: string | null, place: string): Promise<boolean> {
+  async claimPlace(
+    jurorId: string,
+    from: string | null,
+    place: string,
+    updatedAt: string,
+  ): Promise<boolean> {
     const rows = await this.db
       .update(jurors)
-      .set({ place })
+      .set({ place, ...(from === place ? {} : { updatedAt: new Date(updatedAt) }) })
       .where(
         and(
           eq(jurors.jurorId, jurorId),
@@ -1353,6 +1418,7 @@ export function createDrizzleTreasuryStores(db: Db) {
     voters: new DrizzleRoomVoterStore(db),
     dealFiles: new DrizzleDealFileStore(db),
     jurors: new DrizzleJurorStore(db),
+    duty: new DrizzleJuryDutyStore(db),
     challenges: new DrizzleChallengeStore(db),
     snapshots: new DrizzleSnapshotStore(db),
     attestations: new DrizzleAttestationStore(db),

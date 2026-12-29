@@ -11,23 +11,39 @@ export const DEAL_DAY_TURNS = 240n;
 export const DRAW_PERIOD_TURNS = 60n;
 /** Turns to answer the other side's offer. */
 export const ANSWER_TURNS = 3n * DEAL_DAY_TURNS;
+/** Turns that the jurors drawn first have to themselves. */
+export const FIRST_SET_TURNS = 7n * DEAL_DAY_TURNS;
+/** Turns after which more seats open, once those are over. */
+export const SPARE_TURNS = DEAL_DAY_TURNS / 2n;
 /** Turns that a jury has to decide. */
-export const JURY_TURNS = 7n * DEAL_DAY_TURNS;
+export const JURY_TURNS = 10n * DEAL_DAY_TURNS;
 /** Turns between a ruling and its becoming final, in which it can be appealed. */
 export const APPEAL_TURNS = DEAL_DAY_TURNS;
-/** Turns between joining a pool and the first case. */
+/** Turns between joining a pool and the first deal whose jury can be drawn from it. */
 export const STANDING_TURNS = 28n * DEAL_DAY_TURNS;
-/** Turns until the place of a juror who left can be given to another. */
-export const PLACE_FREE_TURNS = JURY_TURNS + DEAL_DAY_TURNS;
 
-/** Three jurors, and seven on appeal. */
-export const jurySize = (onAppeal: boolean): bigint => (onAppeal ? 7n : 3n);
+/** Three jurors, and fifteen on appeal. */
+export const jurySize = (onAppeal: boolean): bigint => (onAppeal ? 15n : 3n);
 
-/** What one juror is paid when this much is in dispute: a thirtieth of it. */
+/** The seats that are open in a turn, of a jury drawn in turn `drawnIn`: one for
+ *  each juror, and from the seventh day on a few more each half day. */
+export function openSeats(onAppeal: boolean, drawnIn: bigint, now: bigint): bigint {
+  const since = now + SPARE_TURNS - drawnIn - FIRST_SET_TURNS;
+  return jurySize(onAppeal) + (since < 0n ? 0n : (onAppeal ? 3n : 1n) * (since / SPARE_TURNS));
+}
+
+/** What a juror of the first jury is paid when this much is in dispute: a
+ *  thirtieth of it. */
 export function jurorPay(gap: bigint, minJurorPay: bigint): bigint {
   const share = gap / 30n;
   return share > minJurorPay ? share : minJurorPay;
 }
+
+/** What an appeal costs at most, when each juror of the first jury was paid `pay`. */
+export const appealBond = (pay: bigint): bigint => 7n * pay;
+
+/** What a juror of the appeal is paid: the fifteen share the bond. */
+export const appealJurorPay = (pay: bigint): bigint => appealBond(pay) / jurySize(true);
 
 /** What each side has to have on deposit: the dearest first jury. */
 export const dealDeposit = (amount: bigint, minJurorPay: bigint): bigint =>

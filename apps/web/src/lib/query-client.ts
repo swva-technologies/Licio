@@ -7,6 +7,7 @@
 // (longer stale for profile/thread, zero for feature flags) are applied at the
 // hook layer.
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import type { PurgeReason } from '../stores/auth.js';
 import { ApiClientError } from './api.js';
 import { track } from './telemetry.js';
 
@@ -53,6 +54,24 @@ export function createAppQueryClient(): QueryClient {
       },
     },
   });
+}
+
+/**
+ * Drop every answer the previous account was given.
+ *
+ * When another account takes over, the page under it stays mounted, and it still
+ * needs its data. `clear()` would cancel what that page is waiting for and tell
+ * nobody, so it would show a loading state for ever; a reset empties the same
+ * cache and asks again for whatever is on screen. After a sign-out there is no
+ * account to ask as.
+ */
+export function purgeQueries(client: QueryClient, reason: PurgeReason): void {
+  if (reason === 'signed-out') {
+    client.clear();
+    return;
+  }
+  client.getMutationCache().clear();
+  void client.resetQueries();
 }
 
 /** Per-data-class stale/gc overrides (WS-C.1.2 cache-policy table). */
