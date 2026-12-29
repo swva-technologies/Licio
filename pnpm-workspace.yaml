@@ -44,3 +44,23 @@ overrides:
   seroval: ^1.6.12
   seroval-plugins: ^1.6.12
   source-map-js: ^1.2.2
+
+# `ts-mls` names one EXACT version of each `@noble/*` package.  Dependabot moves
+# one package at a time, so every step from one matching set to the next failed
+# `strictPeerDependencies`, and no update of them could arrive, a security fix
+# included.  Any 2.x is accepted instead.  This does not change what encrypts a
+# private room: the pinned cipher suite runs on WebCrypto and `@hpke/core`, and
+# `mls-noble-independence.test.ts` fails if `ts-mls` calls into `@noble/*` for it.
+# The rule covers `ts-mls` 2.x alone, so its next major has to be looked at again.
+peerDependencyRules:
+  allowedVersions:
+    'ts-mls@2>@noble/curves': '2'
+    'ts-mls@2>@noble/hashes': '2'
+
+# `ts-mls` marks every ciphersuite-specific peer optional except this one, which
+# only its ChaCha20-Poly1305 suites import.  Licio uses none of those.
+packageExtensions:
+  'ts-mls@2':
+    peerDependenciesMeta:
+      '@noble/ciphers':
+        optional: true

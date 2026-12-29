@@ -552,7 +552,7 @@ than trusted blindly.  All in `packages/private-p2p/src/crypto/`.
 
 | Card | What shipped | Where |
 |---|---|---|
-| **WS-S.3.1a** | The minimal reviewed MLS wrapper over `ts-mls` (RFC 9420): `createGroup`/`generateMemberKeyPackage`/`addMember`/`removeMember`/`commitProposals`/`processWelcome`/`currentEpoch`/`epochAuthenticator` + group-state (de)serialization.  The cipher suite is PINNED to `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (suite 1) — a module-load assertion fails closed on registry drift, never a runtime default.  The `check:p2p-mls-wrapper` gate forbids a deep `ts-mls` import anywhere else (proven to bite), keeping the library swappable | `crypto/mls.ts`, `scripts/check-mls-wrapper.ts` |
+| **WS-S.3.1a** | The minimal reviewed MLS wrapper over `ts-mls` (RFC 9420): `createGroup`/`generateMemberKeyPackage`/`addMember`/`removeMember`/`commitProposals`/`processWelcome`/`currentEpoch`/`epochAuthenticator` + group-state (de)serialization, which also opens a group that `ts-mls` 1.x saved.  `roomAuthenticationService` refuses a leaf that names no device and an update that changes a leaf's device id.  The cipher suite is PINNED to `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (suite 1) — a module-load assertion fails closed on registry drift, never a runtime default.  The `check:p2p-mls-wrapper` gate forbids a deep `ts-mls` import anywhere else (proven to bite), keeping the library swappable | `crypto/mls.ts`, `scripts/check-mls-wrapper.ts` |
 | **WS-S.3.1b** | The epoch bridge: `room_epoch_secret = MLS-Exporter("licio.private-room.v1.epoch", canonical([room_id_commitment, epoch, manifest_commitment]), 32)` → the §10.2 five-key schedule.  `deriveEpochState` is a pure function of the current epoch, so a commit rotates all five keys atomically (§10.9); a forked manifest yields a different secret (cross-fork content unreadable) | `crypto/epoch.ts` |
 | **WS-S.3.2** | `HKDF-Expand` (RFC 5869 over WebCrypto HMAC) + the TLS-1.3/MLS `HKDF-Expand-Label` + the five per-purpose room keys (`content_wrap`/`sync_topic`/`rendezvous`/`snapshot`/`report`).  Pinned by the RFC 5869 Appendix-A vectors (incl. the empty-salt case HPKE needs) | `crypto/hkdf.ts` |
 | **WS-S.3.3a/b** | The §10.5 two-layer object AEAD (AES-256-GCM): the per-object body seal under the canonical `body_aad`, the object-key wrap under the epoch `content_wrap_key` with the canonical `wrap_aad` (the `wrapping_epoch`-bound replay defense), §25.4 size-bucket padding, and the §10.6 pad-not-compress rule | `crypto/aead.ts` |
@@ -604,8 +604,11 @@ public keys — fresh per connection, epoch-bound, replay/cross-room-proof.
 
 **Dependencies added** (vetted against §6.12.12, all MIT, no install scripts, in
 the code-split private chunk — excluded from the web `<15` budget): `ts-mls`
-(RFC-9420 MLS, 4-package tree), its `@noble/ciphers`/`@noble/curves` peers (the
-X25519/Ed25519 suite), and `@noble/hashes` (Argon2id).  `ts-mls` is not yet
+(RFC-9420 MLS, 3-package tree), `@noble/curves` (BLS12-381 for the rendezvous
+capability) and `@noble/hashes` (Argon2id).  `ts-mls` can use the `@noble/*`
+packages for other cipher suites, and names an exact version of each; under the
+pinned suite it calls none of them (`mls-noble-independence.test.ts`), so they are
+updated apart from it (`peerDependencyRules` in `pnpm-workspace.yaml`).  `ts-mls` is not yet
 formally security-audited (its own disclaimer); the one-file wrapper isolates it
 for a future swap to an audited WASM build (tracked residual).
 
@@ -667,6 +670,11 @@ persistence + UI):
   published to a public IPFS gateway) — partially covered by the shipped
   `check:no-private-cid-egress` CI gate; the runtime guard lands with the
   transport.
+- **Rooms made with `ts-mls` 1.x (before 0.10.62).**  They open, sync, and remove
+  devices.  A new device cannot join one while a leaf written by 1.x remains in it:
+  1.x gave leaves no expiry, and 2.x refuses a leaf valid for more than four months
+  (RFC 9420 §7.2 requires such a limit).  Licio was not deployed then, so only
+  development rooms are affected; make a new room.
 - **WS-S.7/8/9 — the UI, media pipeline, and migration** (the creation wizard
   consuming the WS-S.0.3 copy, the room shell/composer/invite panels, encrypted
   media, and the "new P2P room, never an in-place upgrade" migration).

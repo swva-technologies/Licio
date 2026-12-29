@@ -19,15 +19,19 @@ import {
   encodeWelcomeMessage,
   epochAuthenticator,
   generateMemberKeyPackage,
+  keyPackageIdentity,
   MLS_CIPHERSUITE_ID,
   MLS_CIPHERSUITE_NAME,
   type MlsGroup,
+  mlsRoomEpochSecret,
   processWelcome,
   ratchetTree,
   removeMember,
+  roomAuthenticationService,
   serializeGroupState,
 } from '../crypto/mls.js';
 import { utf8 } from '../crypto/runtime.js';
+import savedByV1 from './fixtures/group-state-ts-mls-1.json' with { type: 'json' };
 
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
@@ -211,5 +215,85 @@ describe('group lifecycle', () => {
     await expect(deserializeGroupState(withSuffix)).rejects.toThrow(
       /not a single complete MLS group state/,
     );
+  });
+});
+
+describe('a group saved by ts-mls 1.x', () => {
+  // Written by the wrapper over `ts-mls` 1.6.4: alice and bob at epoch 2, with carol
+  // in the group, and alice's commit that removes carol.
+  const bytes = (value: string) => new Uint8Array(Buffer.from(value, 'base64'));
+
+  it('opens with the same epoch, commitment and room secret', async () => {
+    for (const saved of [savedByV1.aliceState, savedByV1.bobState]) {
+      const group = await deserializeGroupState(bytes(saved));
+      expect(currentEpoch(group)).toBe(2n);
+      expect(epochAuthenticator(group)).toEqual(bytes(savedByV1.epochAuthenticator));
+      expect(await mlsRoomEpochSecret(group, utf8('context'))).toEqual(
+        bytes(savedByV1.roomEpochSecret),
+      );
+    }
+  });
+
+  it('applies a commit that 1.x wrote, and is saved in the current encoding from then on', async () => {
+    const bob = await deserializeGroupState(bytes(savedByV1.bobState));
+    const commit = decodeCommit(bytes(savedByV1.removeCarolCommit));
+    const advanced = await applyCommit(bob, commit, (committer) => committer === 'alice');
+    expect(currentEpoch(advanced)).toBe(3n);
+    expect(epochAuthenticator(advanced)).toEqual(bytes(savedByV1.nextEpochAuthenticator));
+
+    const restored = await deserializeGroupState(serializeGroupState(advanced));
+    expect(epochAuthenticator(restored)).toEqual(epochAuthenticator(advanced));
+  });
+
+  it('is refused with a byte too many, and so is an encoding nobody wrote', async () => {
+    const saved = bytes(savedByV1.aliceState);
+    await expect(deserializeGroupState(new Uint8Array([...saved, 0]))).rejects.toThrow();
+    await expect(deserializeGroupState(new Uint8Array([3, ...saved.slice(1)]))).rejects.toThrow(
+      /not a single complete/,
+    );
+    await expect(deserializeGroupState(new Uint8Array())).rejects.toThrow(/not a single complete/);
+  });
+});
+
+describe('the credential check of a room leaf (RFC 9420 §5.3.1)', () => {
+  const signaturePublicKey = new Uint8Array(32);
+  const basic = (identity: string) => ({ credentialType: 1, identity: utf8(identity) }) as const;
+  type Batch = Parameters<typeof roomAuthenticationService.validateCredentialBatch>[0][number];
+  const x509: Batch[number]['credential'] = { credentialType: 2, certificates: [] };
+  const check = async (item: Omit<Batch[number], 'signaturePublicKey'>) =>
+    (await roomAuthenticationService.validateCredentialBatch([[{ ...item, signaturePublicKey }]]))
+      .kind;
+  const from = (credential: Batch[number]['credential']) => ({ credential, signaturePublicKey });
+
+  it('accepts a named device, and an update that keeps the name', async () => {
+    expect(await check({ credential: basic('alice') })).toBe('ok');
+    expect(await check({ credential: basic('alice'), oldCredential: from(basic('alice')) })).toBe(
+      'ok',
+    );
+  });
+
+  it('reads a key package’s claimed identity, and none from another credential type', async () => {
+    const { publicPackage } = await generateMemberKeyPackage(utf8('alice'));
+    expect(keyPackageIdentity(publicPackage)).toEqual(utf8('alice'));
+    const leafNode = { ...publicPackage.leafNode, credential: x509 };
+    expect(keyPackageIdentity({ ...publicPackage, leafNode })).toBeUndefined();
+  });
+
+  it('refuses a leaf that names nobody or is not a basic credential', async () => {
+    expect(await check({ credential: basic('') })).toBe('error');
+    expect(await check({ credential: x509 })).toBe('error');
+  });
+
+  it('refuses an update that takes another device’s name', async () => {
+    expect(await check({ credential: basic('alice'), oldCredential: from(basic('bob')) })).toBe(
+      'error',
+    );
+    expect(await check({ credential: basic('alice'), oldCredential: from(x509) })).toBe('error');
+  });
+
+  it('is the check the group runs: a key package that names nobody cannot join', async () => {
+    const group = await createGroup(utf8('room'), await generateMemberKeyPackage(utf8('alice')));
+    const nameless = await generateMemberKeyPackage(new Uint8Array());
+    await expect(addMember(group, nameless.publicPackage)).rejects.toThrow(/basic credential/);
   });
 });
