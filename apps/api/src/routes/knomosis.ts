@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // WS-L.1/3 Knomosis routes (SPEC §23.4): GET /deployments, GET
-// /deployments/:id/manifest, POST /actions/preflight, POST /actions/submit,
+// /deployments/:id/manifest, POST /actions/check, POST /actions/preflight, POST /actions/submit,
 // GET /actions/:id, the WS-L.3.6a standing reads (per selected wallet), the
 // private-receipt export, and the kill-switch admin surface (steward+MFA,
 // two-person deactivation).
@@ -25,6 +25,8 @@ import {
   killSwitchAdminRequestSchema,
   killSwitchRegistryResponseSchema,
   knomosisActionStatusResponseSchema,
+  knomosisCheckRequestSchema,
+  knomosisCheckResponseSchema,
   knomosisDeploymentListResponseSchema,
   knomosisManifestResponseSchema,
   knomosisPreflightRequestSchema,
@@ -56,7 +58,7 @@ import {
 } from '../knomosis/killswitch.js';
 import { movedAmount } from '../knomosis/moved-amount.js';
 import { ledgerSalt, pinnedDeployment } from '../knomosis/pin.js';
-import { type PreflightDeps, runPreflight } from '../knomosis/preflight.js';
+import { actionToCheck, type PreflightDeps, runPreflight } from '../knomosis/preflight.js';
 import { getKnomosisServices, type KnomosisServices } from '../knomosis/services.js';
 import { composeStandingEtag, readBalances, readBudget } from '../knomosis/standing.js';
 import { type SubmissionDeps, submitAction } from '../knomosis/submission.js';
@@ -368,6 +370,51 @@ export function createKnomosisRoutes() {
               last_turn: limits.value.lastTurn,
             }),
           );
+        },
+      )
+
+      // --- POST /actions/check (LI.8) ---------------------------------------
+      // What the ledger asks of an action, before the wallet opens.
+      .post(
+        '/actions/check',
+        authMiddleware(),
+        requireVerifiedAccount(),
+        zValidator('json', knomosisCheckRequestSchema),
+        async (c) => {
+          const auth = requireAuth(c);
+          const services = getKnomosisServices();
+          if (!services.config().cryptoEnabled) {
+            return c.json(deny('crypto_disabled', 'Crypto features are not enabled.'), 503);
+          }
+          const deps = preflightDeps(services);
+          const gateway = services.gateway();
+          if (deps === null || gateway === null) {
+            return c.json(deny('unavailable', 'The ledger is unavailable.'), 503);
+          }
+          const body = c.req.valid('json');
+          const action = await actionToCheck(deps, {
+            userId: auth.userId,
+            actionType: body.action_type,
+            roomId: body.room_id,
+            deploymentId: body.deployment_id,
+            typedDataMessage: body.typed_data_message,
+          });
+          if (action === null) return c.json(notFound, 404);
+          const outlook = await gateway.checkAction(action);
+          if (outlook.kind !== 'ok') {
+            if (outlook.kind === 'unavailable') {
+              services.log('knomosis.check.unavailable', { detail: outlook.detail });
+            }
+            return c.json(
+              deny(
+                'unavailable',
+                'The ledger takes no actions right now. Try again in a few minutes.',
+              ),
+              503,
+            );
+          }
+          const { runs, conditions } = outlook.value;
+          return c.json(knomosisCheckResponseSchema.parse({ runs, conditions }));
         },
       )
 

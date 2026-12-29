@@ -46,7 +46,9 @@ vi.mock('../../lib/treasury-api.js', async (original) => ({
 }));
 const mockPreflight = vi.fn();
 const mockSubmit = vi.fn();
+const mockCheck = vi.fn();
 vi.mock('../../lib/wallet-api.js', () => ({
+  checkKnomosisAction: (...args: unknown[]) => mockCheck(...args),
   preflightKnomosisAction: (...args: unknown[]) => mockPreflight(...args),
   submitKnomosisAction: (...args: unknown[]) => mockSubmit(...args),
 }));
@@ -185,6 +187,7 @@ beforeEach(() => {
   });
   mockSign.mockResolvedValue(SIGNATURE);
   mockPreflight.mockResolvedValue({ result: 'pass', preflight_token: 'token-1' });
+  mockCheck.mockResolvedValue({ runs: true, conditions: [] });
   mockSubmit.mockResolvedValue({ action_record_id: DEPLOYMENT });
 });
 
@@ -537,6 +540,36 @@ describe('ProposalsPanel (WS-M.4)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Vote to approve' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Voting is over.');
     expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  it('never opens the wallet for what the ledger would refuse', async () => {
+    const refusal = {
+      runs: false,
+      conditions: [
+        { name: 'notVoted', text: 'You vote once.', holds: false, values: [], change: [] },
+      ],
+    };
+    show({});
+    const vote = () => fireEvent.click(screen.getByRole('button', { name: 'Vote approve' }));
+    // Refused from the start: the preview says why, and cannot be signed.
+    mockCheck.mockResolvedValueOnce(refusal);
+    vote();
+    expect(await screen.findByRole('alert')).toHaveTextContent('You vote once.');
+    expect(screen.getByRole('button', { name: 'Vote to approve' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    // Refused only by the time it is signed.
+    vote();
+    const sign = await screen.findByRole('button', { name: 'Vote to approve' });
+    mockCheck.mockResolvedValueOnce(refusal);
+    fireEvent.click(sign);
+    expect(await screen.findByText('You vote once.')).toBeInTheDocument();
+    expect(screen.getByText(/nothing was signed/i)).toBeInTheDocument();
+    expect(mockSign).not.toHaveBeenCalled();
+    expect(mockCheck.mock.calls[0]?.[0]).toMatchObject({ action_type: 'proposal_vote' });
+    expect(mockCheck.mock.calls[0]?.[0]).not.toHaveProperty('signature');
   });
 
   it('explains a missing wallet instead of asking for a message', async () => {

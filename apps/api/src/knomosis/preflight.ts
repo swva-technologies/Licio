@@ -33,8 +33,10 @@ import {
   type KnomosisReasonCode,
   type KnomosisSignedActionType,
   type LedgerActionMessage,
+  type LedgerUnsignedAction,
   ledgerTreasuryAccount,
   type PreflightStep,
+  parseLedgerAction,
   REAL_FUNDS_ENVIRONMENTS,
   reviewSubjectForAction,
   screeningTargetsFor,
@@ -302,6 +304,30 @@ export async function buildLedgerPayload(
   } catch {
     return null;
   }
+}
+
+/** The ledger action that somebody who can see the room is about to sign there; null
+ *  when there is none. */
+export async function actionToCheck(
+  deps: Pick<PreflightDeps, 'rooms' | 'roomTreasuries'>,
+  input: Pick<
+    PreflightRequestInput,
+    'userId' | 'actionType' | 'roomId' | 'deploymentId' | 'typedDataMessage'
+  >,
+): Promise<LedgerUnsignedAction | null> {
+  const { actionType, deploymentId, roomId, userId } = input;
+  const deployment = pinnedDeployment(deploymentId);
+  if (!isKnomosisSignedActionType(actionType) || deployment?.status !== 'active') return null;
+  // The sides and the jurors of a deal need not be members.
+  if (!isDealStep(actionType) && !(await deps.rooms.isMember(roomId, userId))) return null;
+  const payload = await buildLedgerPayload(
+    deps,
+    deployment,
+    roomId,
+    actionType,
+    input.typedDataMessage,
+  );
+  return payload === null ? null : parseLedgerAction(payload.ledger);
 }
 
 /** What the ledger says against a deposit: its signer must be the actor's account

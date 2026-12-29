@@ -23,7 +23,11 @@
 // signed the action, and its bytes are forwarded as they are.
 
 import type { LedgerVoteRule } from '@licio/governance';
-import { encodeLedgerSignedAction, type LedgerSignedAction } from '@licio/shared';
+import {
+  encodeLedgerSignedAction,
+  type LedgerSignedAction,
+  type LedgerUnsignedAction,
+} from '@licio/shared';
 import type { z } from 'zod';
 import { DevLedgerDeals, type LedgerPayment } from './dev-ledger-deals.js';
 import { DevLedgerRooms } from './dev-ledger-rooms.js';
@@ -45,6 +49,7 @@ import {
   gatewayJuryPoolSchema,
   gatewayJurySchema,
   gatewayLimitsSchema,
+  gatewayOutlookSchema,
   gatewayProposalSchema,
   gatewayRoomSchema,
   gatewayVerdictSchema,
@@ -66,6 +71,7 @@ export type GatewayEvent = z.infer<typeof gatewayEventSchema>;
 export type GatewayAccount = z.infer<typeof gatewayAccountSchema>;
 export type GatewayBudget = z.infer<typeof gatewayBudgetSchema>;
 export type GatewayLimits = z.infer<typeof gatewayLimitsSchema>;
+export type GatewayOutlook = z.infer<typeof gatewayOutlookSchema>;
 
 export type GatewayEventsResult =
   | {
@@ -92,6 +98,8 @@ export interface KnomosisGateway {
     signedAction: LedgerSignedAction;
     idempotencyKey: string;
   }): Promise<GatewaySubmitResult>;
+  /** Would the ledger run this action now?  Nobody need have signed it. */
+  checkAction(action: LedgerUnsignedAction): Promise<GatewayRead<GatewayOutlook>>;
   /** The account registered for an L1 address. */
   getAccountByAddress(address: string): Promise<GatewayRead<GatewayAccount>>;
   getAccount(actorId: string): Promise<GatewayRead<GatewayAccount>>;
@@ -280,32 +288,41 @@ export class FakeKnomosisGateway implements KnomosisGateway {
     return [...this.#accounts.values()].find((account) => account.actorId === actorId);
   }
 
-  /** The kernel's check and step: null when the action was applied. */
-  #apply({ action, signer, nonce, limits }: LedgerSignedAction): string | null {
-    const account = this.#account(signer.toString());
+  /** What the ledger's rules say: why an action is refused, or the payment it
+   *  makes, if any.  Its room or its deal has changed then. */
+  #judge(
+    { action, signer, nonce, limits }: LedgerUnsignedAction,
+    account: FakeAccount | undefined,
+  ): string | LedgerPayment | null {
     if (account === undefined) return 'unknown signer';
     if (nonce !== account.nextNonce) return 'NotAdmissible';
     if (limits.maxCharge < DEV_CHARGE || limits.lastTurn < this.rooms.turn) return 'PastLimits';
-    let payment: LedgerPayment | null = null;
     const canPay = ({ from, resource, credits }: LedgerPayment) =>
       this.#held(from, resource) >= credits.reduce((sum, { amount }) => sum + amount, 0n);
     if (action.kind === 'transfer') {
       if (action.sender !== signer) return 'not the sender';
-      payment = {
+      const payment = {
         from: account.actorId,
         resource: `${action.resource}`,
         credits: [{ recipient: `${action.recipient}`, amount: action.amount }],
       };
-      if (!canPay(payment)) return 'insufficient balance';
-    } else if ('room' in action || isDealAction(action)) {
-      const done = isDealAction(action)
-        ? this.#deals.apply(this.rooms.turn, account.actorId, action, canPay)
-        : this.rooms.apply(account.actorId, action, canPay);
-      if (typeof done === 'string') return done;
-      payment = done;
-    } else {
-      return 'unsupported action';
+      return canPay(payment) ? payment : 'insufficient balance';
     }
+    if (isDealAction(action)) {
+      return this.#deals.apply(this.rooms.turn, account.actorId, action, canPay);
+    }
+    return 'room' in action
+      ? this.rooms.apply(account.actorId, action, canPay)
+      : 'unsupported action';
+  }
+
+  /** The kernel's check and step: null when the action was applied. */
+  #apply(signed: LedgerUnsignedAction): string | null {
+    const { action, signer, nonce } = signed;
+    const account = this.#account(signer.toString());
+    const payment = this.#judge(signed, account);
+    if (typeof payment === 'string') return payment;
+    if (account === undefined) return 'unknown signer';
     for (const [of, number] of [
       ['room', 'proposal'],
       ['payer', 'deal'],
@@ -350,6 +367,17 @@ export class FakeKnomosisGateway implements KnomosisGateway {
         : { kind: 'declined', reason: refused };
     this.#verdicts.set(args.idempotencyKey, result);
     return result;
+  }
+
+  async checkAction(action: LedgerUnsignedAction): Promise<GatewayRead<GatewayOutlook>> {
+    if (this.offline) return OFFLINE;
+    const verdict = this.rooms.tried(() => this.#judge(action, this.#account(`${action.signer}`)));
+    const runs = typeof verdict !== 'string';
+    const text = runs
+      ? 'The dev ledger takes this action.'
+      : `The dev ledger refuses this action: ${verdict}.`;
+    const condition = { name: 'devLedger', text, holds: runs, values: [], change: [] };
+    return { kind: 'ok', value: { runs, conditions: [condition] } };
   }
 
   async getAccountByAddress(address: string): Promise<GatewayRead<GatewayAccount>> {
@@ -595,10 +623,21 @@ export class HttpKnomosisGateway implements KnomosisGateway {
     return { kind: 'unavailable', detail: `gateway status ${response.status}` };
   }
 
-  async #read<T>(path: string, schema: z.ZodType<T>): Promise<GatewayRead<T>> {
+  checkAction(action: LedgerUnsignedAction): Promise<GatewayRead<GatewayOutlook>> {
+    const signature = new Uint8Array(65); // which the ledger does not look at here
+    return this.#read('/v1/actions/check', gatewayOutlookSchema, {
+      signedAction: Buffer.from(encodeLedgerSignedAction({ ...action, signature })).toString(
+        'base64',
+      ),
+      encoding: 'cbe',
+    });
+  }
+
+  /** What is there, or the answer to the question that `body` asks. */
+  async #read<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<GatewayRead<T>> {
     const failure = await this.#confirm();
     if (failure !== null) return { kind: 'unavailable', detail: failure.detail };
-    const response = await this.#request('GET', path);
+    const response = await this.#request(body === undefined ? 'GET' : 'POST', path, { body });
     if ('error' in response) return { kind: 'unavailable', detail: response.error };
     if (response.status === 404) return { kind: 'missing' };
     if (response.status !== 200) {

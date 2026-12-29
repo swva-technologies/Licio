@@ -103,6 +103,9 @@ Proved in Lean, about the ledger's model:
 - Every state the ledger reaches comes from steps that were allowed
   (its workstream KR, `runtime_trace_reachable`).
 - No signed action runs twice (`nonce_never_reused`).
+- The answer to "would this run now?", which Licio shows before you sign, is what
+  then happens if you sign it at once and nothing else runs first (its workstream LI,
+  `question_right`).
 - A vote is counted once, and the tally is the votes cast (its workstream GL,
   `vote_counted_once`, `tally_eq_votes_cast`).
 - Money leaves a room's treasury only by a payment that passed its vote, and

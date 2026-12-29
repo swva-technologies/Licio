@@ -9,7 +9,7 @@
 // scarcity / hidden fee, and no auto-advance.  Accessibility (WS-L.2.6d):
 // fields announce in logical order; the risk label announces with urgency.
 
-import type { TransactionPreview } from '@licio/shared';
+import type { LedgerCondition, TransactionPreview } from '@licio/shared';
 import type React from 'react';
 import { useT } from '../../i18n/index.js';
 import { Button } from '../ui/Button/index.js';
@@ -17,6 +17,9 @@ import { Icon } from '../ui/Icon/index.js';
 
 export interface TransactionPreviewProps {
   preview: TransactionPreview;
+  /** What the ledger asks of the action.  It cannot be signed while one of them
+   *  does not hold (LI.8). */
+  conditions?: readonly LedgerCondition[];
   /** Disabled until any high-value step-up completes (WS-L.2.6e). */
   signDisabled?: boolean;
   /** Reason shown when signing is disabled (e.g. re-auth required). */
@@ -41,8 +44,35 @@ function Field({ label, value }: { label: string; value: string }): React.ReactE
   );
 }
 
+function Condition({ condition }: { condition: LedgerCondition }): React.ReactElement {
+  const t = useT();
+  const change = condition.change.map(({ label, value }) => `${label}: ${value}`).join('; ');
+  return (
+    <li className="flex flex-col gap-1">
+      <p className="text-sm text-ink">{condition.text}</p>
+      {condition.values.length > 0 ? (
+        <dl className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+          {condition.values.map(({ label, value }) => (
+            <Field
+              key={label}
+              label={label}
+              value={value ?? t('wallet.conditions.never', 'Never')}
+            />
+          ))}
+        </dl>
+      ) : null}
+      {change !== '' ? (
+        <p className="text-sm text-ink-muted">
+          {t('wallet.conditions.change', 'It would hold with')} {change}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
 export function TransactionPreviewCard({
   preview,
+  conditions = [],
   signDisabled = false,
   signDisabledReason,
   onSign,
@@ -51,6 +81,8 @@ export function TransactionPreviewCard({
 }: TransactionPreviewProps): React.ReactElement {
   const t = useT();
   const risk = RISK_TONE[preview.risk_label];
+  const unmet = conditions.filter((condition) => !condition.holds);
+  const met = conditions.filter((condition) => condition.holds);
 
   return (
     <section
@@ -137,6 +169,40 @@ export function TransactionPreviewCard({
         </div>
       ) : null}
 
+      {/* LI.8 — what the ledger asks, in its own words: first what stops the action. */}
+      {unmet.length > 0 ? (
+        <div role="alert" className="flex flex-col gap-2 rounded-md border border-line p-3">
+          <h3 className="text-sm font-semibold text-error-on-soft">
+            {t('wallet.conditions.unmet', 'The ledger would refuse this now')}
+          </h3>
+          <ul className="flex flex-col gap-3">
+            {unmet.map((condition) => (
+              <Condition key={condition.name} condition={condition} />
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {met.length > 0 ? (
+        <details className="rounded-md border border-line p-3">
+          <summary className="cursor-pointer text-sm font-medium text-ink">
+            {t('wallet.conditions.met', 'What the ledger asks, and has')} ({met.length})
+          </summary>
+          <ul className="mt-2 flex flex-col gap-3">
+            {met.map((condition) => (
+              <Condition key={condition.name} condition={condition} />
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {conditions.length > 0 ? (
+        <p className="text-xs text-ink-muted">
+          {t(
+            'wallet.conditions.units',
+            'Amounts of money are in the smallest unit, and a turn takes six minutes.',
+          )}
+        </p>
+      ) : null}
+
       {/* §19.5 durability disclosure — always shown for on-chain actions. */}
       <p className="rounded-md border border-line bg-surface-sunken p-3 text-xs text-ink-muted">
         {preview.public_visibility_disclosure}
@@ -162,7 +228,7 @@ export function TransactionPreviewCard({
           size="lg"
           className="w-full sm:flex-1"
           onClick={onSign}
-          disabled={signDisabled}
+          disabled={signDisabled || unmet.length > 0}
           loading={signing}
         >
           {preview.primary_button_label}

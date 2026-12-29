@@ -182,7 +182,7 @@ export function DepositFlow({
         displayAmount: decimals === undefined ? null : formatMinorUnits(minorUnits, decimals),
       });
       setIntentId(created.payment_intent_id);
-      signing.prepare({
+      await signing.prepare({
         request: {
           action_type: 'treasury_deposit',
           room_id: roomId,
@@ -292,6 +292,7 @@ export function DepositFlow({
       <div className="flex flex-col gap-2">
         <TransactionPreviewCard
           preview={signing.preview}
+          conditions={signing.conditions}
           onSign={() => void signAndSubmit()}
           onCancel={() => {
             signing.cancel();

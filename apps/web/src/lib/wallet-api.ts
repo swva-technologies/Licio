@@ -12,12 +12,15 @@ import {
   type ComprehensionSubmitResponse,
   comprehensionQuizResponseSchema,
   comprehensionSubmitResponseSchema,
+  type KnomosisCheckRequest,
+  type KnomosisCheckResponse,
   type KnomosisDeploymentListResponse,
   type KnomosisManifestResponse,
   type KnomosisPreflightRequest,
   type KnomosisPreflightResponse,
   type KnomosisSubmitRequest,
   type KnomosisSubmitResponse,
+  knomosisCheckResponseSchema,
   knomosisDeploymentListResponseSchema,
   knomosisManifestResponseSchema,
   knomosisPreflightResponseSchema,
@@ -126,6 +129,14 @@ export async function lookupLedgerAccount(
 ): Promise<LedgerAccountResponse> {
   const response = await client.v1.knomosis.accounts.lookup.$post({ json: input });
   return parseResponse(response, ledgerAccountResponseSchema);
+}
+
+/** What the ledger asks of an action that nobody has signed yet (LI.8). */
+export async function checkKnomosisAction(
+  input: KnomosisCheckRequest,
+): Promise<KnomosisCheckResponse> {
+  const response = await client.v1.knomosis.actions.check.$post({ json: input });
+  return parseResponse(response, knomosisCheckResponseSchema);
 }
 
 export async function preflightKnomosisAction(

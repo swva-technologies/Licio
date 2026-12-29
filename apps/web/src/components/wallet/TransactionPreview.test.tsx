@@ -116,6 +116,51 @@ describe('TransactionPreviewCard', () => {
     expect(onSign).not.toHaveBeenCalled();
   });
 
+  it('says what the ledger asks, and cannot be signed while it would refuse', async () => {
+    const onSign = vi.fn();
+    const money = {
+      name: 'enoughMoney',
+      text: 'The account that pays must have at least what the action pays out.',
+      holds: false,
+      values: [
+        { label: 'what it has', value: '49' },
+        { label: 'what it pays', value: '50' },
+      ],
+      change: [{ label: 'what it has', value: '50' }],
+    };
+    const place = {
+      name: 'placeFree',
+      text: 'The place must be free.',
+      holds: true,
+      values: [{ label: 'when it was left', value: null }],
+      change: [],
+    };
+    const card = (conditions: (typeof money | typeof place)[]) => (
+      <TransactionPreviewCard
+        preview={preview()}
+        conditions={conditions}
+        onSign={onSign}
+        onCancel={vi.fn()}
+      />
+    );
+    const { container, rerender } = render(card([money, place]));
+    const refused = screen.getByRole('alert');
+    expect(refused).toHaveTextContent(money.text);
+    expect(refused).toHaveTextContent('what it has49');
+    expect(refused).toHaveTextContent('It would hold with what it has: 50');
+    expect(refused).not.toHaveTextContent(place.text);
+    expect(screen.getByText('Never')).toBeInTheDocument();
+    const primary = () => screen.getByRole('button', { name: /contribute 10 usdc/i });
+    fireEvent.click(primary());
+    expect(onSign).not.toHaveBeenCalled();
+    expect(await checkA11y(container)).toHaveNoViolations();
+
+    rerender(card([place]));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(primary());
+    expect(onSign).toHaveBeenCalledOnce();
+  });
+
   it('has no accessibility violations', async () => {
     const { container } = render(
       <TransactionPreviewCard preview={preview('elevated')} onSign={vi.fn()} onCancel={vi.fn()} />,

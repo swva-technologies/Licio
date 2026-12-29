@@ -27,6 +27,7 @@ const mockLookup = vi.fn();
 const mockPreflightAction = vi.fn();
 const mockSubmitAction = vi.fn();
 vi.mock('../../lib/wallet-api.js', () => ({
+  checkKnomosisAction: async () => ({ runs: true, conditions: [] }),
   lookupLedgerAccount: (...args: unknown[]) => mockLookup(...args),
   preflightKnomosisAction: (...args: unknown[]) => mockPreflightAction(...args),
   submitKnomosisAction: (...args: unknown[]) => mockSubmitAction(...args),
