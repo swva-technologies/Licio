@@ -21,44 +21,46 @@
 // callers; this residual is tracked in docs/private-p2p/README.md.
 
 import {
+  type AuthenticationService,
   type CiphersuiteImpl,
   type ClientState,
   type Credential,
+  type CredentialBasic,
   ciphersuites,
+  clientStateDecoder,
+  clientStateEncoder,
   createCommit,
-  decodeGroupState,
-  decodeMlsMessage,
-  defaultAuthenticationService,
-  defaultCapabilities,
-  defaultKeyPackageEqualityConfig,
-  defaultKeyRetentionConfig,
-  defaultLifetime,
-  defaultLifetimeConfig,
-  defaultPaddingConfig,
-  emptyPskIndex,
-  encodeGroupState,
-  encodeMlsMessage,
-  getCiphersuiteFromName,
+  decodeClientStateV1,
+  defaultCredentialTypes,
+  defaultProposalTypes,
+  encode,
   getCiphersuiteImpl,
   type IncomingMessageCallback,
+  isDefaultCredential,
   joinGroup,
   type KeyPackage,
-  type MLSMessage,
+  type MlsContext,
+  type MlsMessage,
   type MlsPrivateMessage,
   type MlsPublicMessage,
   createGroup as mlsCreateGroup,
   createProposal as mlsCreateProposal,
   mlsExporter,
   generateKeyPackage as mlsGenerateKeyPackage,
+  mlsMessageDecoder,
+  mlsMessageEncoder,
+  nodeTypes,
   type PrivateKeyPackage,
   type Proposal,
   processMessage,
+  protocolVersions,
   type RatchetTree,
   type Welcome,
+  wireformats,
   zeroOutUint8Array,
 } from 'ts-mls';
 
-export type { KeyPackage, MLSMessage, RatchetTree, Welcome } from 'ts-mls';
+export type { KeyPackage, MlsMessage as MLSMessage, RatchetTree, Welcome } from 'ts-mls';
 
 /** The pinned MLS cipher suite name (§10.2 / §10.7). */
 export const MLS_CIPHERSUITE_NAME = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519' as const;
@@ -83,14 +85,51 @@ let cachedSuite: Promise<CiphersuiteImpl> | undefined;
 /** Resolve (and cache) the pinned cipher-suite implementation, asserting it is
  *  exactly the pinned suite (never a library default). */
 function resolveSuite(): Promise<CiphersuiteImpl> {
-  if (!cachedSuite) {
-    const suite = getCiphersuiteFromName(MLS_CIPHERSUITE_NAME);
-    if (suite.name !== MLS_CIPHERSUITE_NAME) {
-      throw new Error(`unexpected MLS cipher suite: ${suite.name}`);
+  cachedSuite ??= getCiphersuiteImpl(MLS_CIPHERSUITE_NAME).then((suite) => {
+    if (suite.id !== MLS_CIPHERSUITE_ID) {
+      throw new Error(`unexpected MLS cipher suite: ${suite.id}`);
     }
-    cachedSuite = getCiphersuiteImpl(suite);
-  }
+    return suite;
+  });
   return cachedSuite;
+}
+
+/** The credential as a basic one, or `undefined` for any other type. */
+function basicCredential(credential: Credential): CredentialBasic | undefined {
+  return isDefaultCredential(credential) &&
+    credential.credentialType === defaultCredentialTypes.basic
+    ? credential
+    : undefined;
+}
+
+/**
+ * The credential check RFC 9420 §5.3.1 leaves to the application.  A room leaf
+ * is a basic credential that names a device id, and `applyCommit` authorizes a
+ * commit by the id in its committer's leaf.  So a leaf of another type, or one
+ * that names nobody, is refused, and an updated leaf must keep the id it had: a
+ * member could otherwise rename its leaf to an admin's device.  WHO may be in
+ * the room is not decided here but by the §11.3 predicate and the signed ops.
+ */
+export const roomAuthenticationService: AuthenticationService = {
+  batchSize: 32,
+  async validateCredentialBatch(batches) {
+    for (const { credential, oldCredential } of batches.flat()) {
+      const current = basicCredential(credential);
+      if (current === undefined || current.identity.length === 0) {
+        return { kind: 'error', error: 'a room leaf must be a basic credential naming a device' };
+      }
+      if (oldCredential === undefined) continue;
+      const previous = basicCredential(oldCredential.credential);
+      if (previous === undefined || !bytesEqual(previous.identity, current.identity)) {
+        return { kind: 'error', error: 'a leaf update must keep its device id' };
+      }
+    }
+    return { kind: 'ok' };
+  },
+};
+
+function mlsContext(cipherSuite: CiphersuiteImpl): MlsContext {
+  return { cipherSuite, authService: roomAuthenticationService };
 }
 
 /** A member device's MLS key package: the public package to publish + the
@@ -114,21 +153,17 @@ export interface MlsGroup {
  *  (for adds) the Welcome that admits the new device. */
 export interface CommitOutcome {
   readonly group: MlsGroup;
-  readonly commit: MLSMessage;
+  readonly commit: MlsMessage;
   readonly welcome: Welcome | undefined;
 }
 
 /** Generate a member device's MLS key package under the pinned suite. */
 export async function generateMemberKeyPackage(identity: Uint8Array): Promise<KeyPackageBundle> {
   const cs = await resolveSuite();
-  const credential: Credential = { credentialType: 'basic', identity };
-  const { publicPackage, privatePackage } = await mlsGenerateKeyPackage(
-    credential,
-    defaultCapabilities(),
-    defaultLifetime,
-    [],
-    cs,
-  );
+  const { publicPackage, privatePackage } = await mlsGenerateKeyPackage({
+    credential: { credentialType: defaultCredentialTypes.basic, identity },
+    cipherSuite: cs,
+  });
   return { publicPackage, privatePackage };
 }
 
@@ -138,13 +173,12 @@ export async function createGroup(
   founder: KeyPackageBundle,
 ): Promise<MlsGroup> {
   const cs = await resolveSuite();
-  const state = await mlsCreateGroup(
+  const state = await mlsCreateGroup({
+    context: mlsContext(cs),
     groupId,
-    founder.publicPackage,
-    founder.privatePackage,
-    [],
-    cs,
-  );
+    keyPackage: founder.publicPackage,
+    privateKeyPackage: founder.privatePackage,
+  });
   return { state, cs };
 }
 
@@ -154,26 +188,30 @@ export async function commitProposals(
   group: MlsGroup,
   proposals: Proposal[],
 ): Promise<CommitOutcome> {
-  const result = await createCommit(
-    { state: group.state, cipherSuite: group.cs },
-    { extraProposals: proposals, ratchetTreeExtension: true },
-  );
+  const result = await createCommit({
+    context: mlsContext(group.cs),
+    state: group.state,
+    extraProposals: proposals,
+    ratchetTreeExtension: true,
+  });
   result.consumed.forEach(zeroOutUint8Array);
   return {
     group: { state: result.newState, cs: group.cs },
     commit: result.commit,
-    welcome: result.welcome,
+    welcome: result.welcome?.welcome,
   };
 }
 
 /** Add a device/member (an MLS Add commit → new epoch + a Welcome, §10.9). */
 export function addMember(group: MlsGroup, keyPackage: KeyPackage): Promise<CommitOutcome> {
-  return commitProposals(group, [{ proposalType: 'add', add: { keyPackage } }]);
+  return commitProposals(group, [{ proposalType: defaultProposalTypes.add, add: { keyPackage } }]);
 }
 
 /** Remove a device/member by leaf index (an MLS Remove commit → new epoch, §10.9). */
 export function removeMember(group: MlsGroup, leafIndex: number): Promise<CommitOutcome> {
-  return commitProposals(group, [{ proposalType: 'remove', remove: { removed: leafIndex } }]);
+  return commitProposals(group, [
+    { proposalType: defaultProposalTypes.remove, remove: { removed: leafIndex } },
+  ]);
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -194,13 +232,19 @@ export function findDeviceLeafIndex(group: MlsGroup, identity: Uint8Array): numb
   const tree = group.state.ratchetTree;
   for (let i = 0; i < tree.length; i += 2) {
     const node = tree[i];
-    if (node?.nodeType !== 'leaf') continue;
-    const credential = node.leaf.credential;
-    if (credential.credentialType === 'basic' && bytesEqual(credential.identity, identity)) {
+    if (node?.nodeType !== nodeTypes.leaf) continue;
+    const credential = basicCredential(node.leaf.credential);
+    if (credential !== undefined && bytesEqual(credential.identity, identity)) {
       return i / 2;
     }
   }
   return undefined;
+}
+
+/** The identity a KeyPackage's basic credential claims, or `undefined` for another
+ *  credential type.  The claim is the sender's own: check it before trusting it. */
+export function keyPackageIdentity(keyPackage: KeyPackage): Uint8Array | undefined {
+  return basicCredential(keyPackage.leafNode.credential)?.identity;
 }
 
 /**
@@ -212,9 +256,9 @@ export function findDeviceLeafIndex(group: MlsGroup, identity: Uint8Array): numb
 function leafDeviceId(group: MlsGroup, leafIndex: number | undefined): string | undefined {
   if (leafIndex === undefined) return undefined;
   const node = group.state.ratchetTree[leafIndex * 2];
-  if (node?.nodeType !== 'leaf') return undefined;
-  const credential = node.leaf.credential;
-  if (credential.credentialType !== 'basic') return undefined;
+  if (node?.nodeType !== nodeTypes.leaf) return undefined;
+  const credential = basicCredential(node.leaf.credential);
+  if (credential === undefined) return undefined;
   return new TextDecoder().decode(credential.identity);
 }
 
@@ -235,14 +279,13 @@ export async function processWelcome(
   ratchetTree?: RatchetTree,
 ): Promise<MlsGroup> {
   const cs = await resolveSuite();
-  const state = await joinGroup(
+  const state = await joinGroup({
+    context: mlsContext(cs),
     welcome,
-    bundle.publicPackage,
-    bundle.privatePackage,
-    emptyPskIndex,
-    cs,
-    ratchetTree,
-  );
+    keyPackage: bundle.publicPackage,
+    privateKeys: bundle.privatePackage,
+    ...(ratchetTree === undefined ? {} : { ratchetTree }),
+  });
   return { state, cs };
 }
 
@@ -278,36 +321,57 @@ export function mlsRoomEpochSecret(group: MlsGroup, context: Uint8Array): Promis
   );
 }
 
-/** Serialize a group's state for at-rest persistence (the key store wraps it).
- *  The `clientConfig` is static policy (not serialized); deserialize re-attaches
- *  the default config every Licio group is created with. */
+/**
+ * The first byte of a serialized group.  The `ts-mls` 1.x encoding had no version
+ * and always began `00 01` (the MLS protocol version), so this byte tells the two
+ * encodings apart without trying to decode either.
+ */
+const GROUP_STATE_VERSION = 2;
+
+/** Serialize a group's state for at-rest persistence (the key store wraps it). */
 export function serializeGroupState(group: MlsGroup): Uint8Array {
-  return encodeGroupState(group.state);
+  const state = encode(clientStateEncoder, group.state);
+  const bytes = new Uint8Array(state.length + 1);
+  bytes[0] = GROUP_STATE_VERSION;
+  bytes.set(state, 1);
+  return bytes;
 }
 
-/** The default client config every Licio group is created with (reconstructed
- *  from the library's exported config defaults — the composite
- *  `defaultClientConfig` is not re-exported from the package root). */
-const DEFAULT_CLIENT_CONFIG = {
-  keyRetentionConfig: defaultKeyRetentionConfig,
-  lifetimeConfig: defaultLifetimeConfig,
-  keyPackageEqualityConfig: defaultKeyPackageEqualityConfig,
-  paddingConfig: defaultPaddingConfig,
-  authService: defaultAuthenticationService,
-} as const;
-
-/** Restore a group handle from serialized state, re-attaching the default
- *  client config (the only config Licio groups use). */
+/** Restore a group handle from serialized state, including one that `ts-mls` 1.x
+ *  wrote.  Undecodable bytes and trailing bytes are both rejected. */
 export async function deserializeGroupState(bytes: Uint8Array): Promise<MlsGroup> {
-  const decoded = decodeGroupState(bytes, 0);
-  // Reject undecodable bytes OR trailing bytes after a complete group state
-  // (decodeGroupState returns [value, bytesConsumed]) — no silent suffix, matching
-  // decodeKeyPackage/decodeCommit/decodeWelcomeMessage.
-  if (!decoded || decoded[1] !== bytes.length) {
+  const cs = await resolveSuite();
+  if (bytes[0] === 0) {
+    return { state: await decodeClientStateV1({ encodedState: bytes, cipherSuite: cs }), cs };
+  }
+  // The decoder returns [value, bytesConsumed]; the library's own `decode` drops
+  // the count, and with it the sight of a silent suffix.
+  const decoded =
+    bytes[0] === GROUP_STATE_VERSION ? clientStateDecoder(bytes.subarray(1), 0) : undefined;
+  if (!decoded || decoded[1] !== bytes.length - 1) {
     throw new Error('deserializeGroupState: not a single complete MLS group state');
   }
-  const cs = await resolveSuite();
-  return { state: { ...decoded[0], clientConfig: DEFAULT_CLIENT_CONFIG }, cs };
+  return { state: decoded[0], cs };
+}
+
+/** Decode exactly one MLSMessage; `undefined` if undecodable or followed by more bytes. */
+function decodeWholeMessage(bytes: Uint8Array): MlsMessage | undefined {
+  const decoded = mlsMessageDecoder(bytes, 0);
+  return decoded && decoded[1] === bytes.length ? decoded[0] : undefined;
+}
+
+/** Whether a message is one that can carry a commit or a proposal. */
+function isHandshakeMessage(message: MlsMessage): message is MlsPublicMessage | MlsPrivateMessage {
+  return (
+    message.wireformat === wireformats.mls_public_message ||
+    message.wireformat === wireformats.mls_private_message
+  );
+}
+
+/** The name of a wire format, for an error message. */
+function wireformatName(message: MlsMessage): string {
+  const entry = Object.entries(wireformats).find(([, value]) => value === message.wireformat);
+  return entry?.[0] ?? String(message.wireformat);
 }
 
 /**
@@ -318,20 +382,21 @@ export async function deserializeGroupState(bytes: Uint8Array): Promise<MlsGroup
  * device with `addMember`.
  */
 export function encodeKeyPackage(keyPackage: KeyPackage): Uint8Array {
-  return encodeMlsMessage({ wireformat: 'mls_key_package', version: 'mls10', keyPackage });
+  return encode(mlsMessageEncoder, {
+    wireformat: wireformats.mls_key_package,
+    version: protocolVersions.mls10,
+    keyPackage,
+  });
 }
 
 /** Inverse of `encodeKeyPackage`; fail-closed if the bytes are not a key-package
  *  MLSMessage (wrong wireformat, trailing bytes, or undecodable). */
 export function decodeKeyPackage(bytes: Uint8Array): KeyPackage {
-  const decoded = decodeMlsMessage(bytes, 0);
-  // Reject undecodable bytes OR trailing bytes after a complete message (a
-  // ts-mls decoder returns [value, bytesConsumed]) — no silent suffix.
-  if (!decoded || decoded[1] !== bytes.length) {
+  const message = decodeWholeMessage(bytes);
+  if (!message) {
     throw new Error('decodeKeyPackage: not a single complete MLSMessage');
   }
-  const message = decoded[0];
-  if (message.wireformat !== 'mls_key_package') {
+  if (message.wireformat !== wireformats.mls_key_package) {
     throw new Error('decodeKeyPackage: not an mls_key_package MLSMessage');
   }
   return message.keyPackage;
@@ -363,13 +428,12 @@ export function decodeKeyPackage(bytes: Uint8Array): KeyPackage {
  */
 export async function applyCommit(
   group: MlsGroup,
-  commit: MLSMessage,
+  commit: MlsMessage,
   authorize: CommitAuthorization,
 ): Promise<MlsGroup> {
-  if (commit.wireformat !== 'mls_public_message' && commit.wireformat !== 'mls_private_message') {
-    throw new Error(`applyCommit: expected a handshake message, got ${commit.wireformat}`);
+  if (!isHandshakeMessage(commit)) {
+    throw new Error(`applyCommit: expected a handshake message, got ${wireformatName(commit)}`);
   }
-  const message: MlsPublicMessage | MlsPrivateMessage = commit;
   // The §11.3 gate as the ts-mls `IncomingMessageCallback`.  A COMMIT is authorized by its
   // committer's device id (resolved from the leaf credential); a bare PROPOSAL is let through so the
   // epoch-advance guard below still rejects it as "not a commit" (a proposal advances nothing and
@@ -380,13 +444,12 @@ export async function applyCommit(
       : authorize(leafDeviceId(group, incoming.senderLeafIndex))
         ? 'accept'
         : 'reject';
-  const result = await processMessage(
-    message,
-    group.state,
-    emptyPskIndex,
-    authorizeCommit,
-    group.cs,
-  );
+  const result = await processMessage({
+    context: mlsContext(group.cs),
+    state: group.state,
+    message: commit,
+    callback: authorizeCommit,
+  });
   if (result.kind !== 'newState') {
     throw new Error(`applyCommit: expected a newState transition, got ${result.kind}`);
   }
@@ -419,52 +482,56 @@ export async function applyCommit(
  * relays one in an `mls_commit` slot) must NOT mistake it for an epoch advance — this is
  * the constructor `applyCommit`'s fail-closed epoch-advance guard is tested against.
  */
-export async function proposeAdd(group: MlsGroup, keyPackage: KeyPackage): Promise<MLSMessage> {
-  const result = await mlsCreateProposal(
-    group.state,
-    true, // a public handshake message (the same wireformat `applyCommit` accepts)
-    { proposalType: 'add', add: { keyPackage } },
-    group.cs,
-  );
+export async function proposeAdd(group: MlsGroup, keyPackage: KeyPackage): Promise<MlsMessage> {
+  const result = await mlsCreateProposal({
+    context: mlsContext(group.cs),
+    state: group.state,
+    wireAsPublicMessage: true, // a public handshake message, which `applyCommit` accepts
+    proposal: { proposalType: defaultProposalTypes.add, add: { keyPackage } },
+  });
   result.consumed.forEach(zeroOutUint8Array);
   return result.message;
 }
 
 /** Serialize a commit MLSMessage for the wire (the §10.9 epoch-rotation broadcast). */
-export function encodeCommit(commit: MLSMessage): Uint8Array {
-  if (commit.wireformat !== 'mls_public_message' && commit.wireformat !== 'mls_private_message') {
-    throw new Error(`encodeCommit: not a handshake message (${commit.wireformat})`);
+export function encodeCommit(commit: MlsMessage): Uint8Array {
+  if (!isHandshakeMessage(commit)) {
+    throw new Error(`encodeCommit: not a handshake message (${wireformatName(commit)})`);
   }
-  return encodeMlsMessage(commit);
+  return encode(mlsMessageEncoder, commit);
 }
 
 /** Inverse of `encodeCommit`; fail-closed (undecodable / trailing bytes / non-handshake). */
-export function decodeCommit(bytes: Uint8Array): MLSMessage {
-  const decoded = decodeMlsMessage(bytes, 0);
-  if (!decoded || decoded[1] !== bytes.length) {
+export function decodeCommit(bytes: Uint8Array): MlsMessage {
+  const message = decodeWholeMessage(bytes);
+  if (!message) {
     throw new Error('decodeCommit: not a single complete MLSMessage');
   }
-  const message = decoded[0];
-  if (message.wireformat !== 'mls_public_message' && message.wireformat !== 'mls_private_message') {
-    throw new Error(`decodeCommit: not a handshake MLSMessage (${message.wireformat})`);
+  if (!isHandshakeMessage(message)) {
+    throw new Error(`decodeCommit: not a handshake MLSMessage (${wireformatName(message)})`);
   }
   return message;
 }
 
 /** Serialize a Welcome for the wire (wrapped as an `mls_welcome` MLSMessage, §6). */
 export function encodeWelcomeMessage(welcome: Welcome): Uint8Array {
-  return encodeMlsMessage({ wireformat: 'mls_welcome', version: 'mls10', welcome });
+  return encode(mlsMessageEncoder, {
+    wireformat: wireformats.mls_welcome,
+    version: protocolVersions.mls10,
+    welcome,
+  });
 }
 
 /** Inverse of `encodeWelcomeMessage`; fail-closed if not a single `mls_welcome` message. */
 export function decodeWelcomeMessage(bytes: Uint8Array): Welcome {
-  const decoded = decodeMlsMessage(bytes, 0);
-  if (!decoded || decoded[1] !== bytes.length) {
+  const message = decodeWholeMessage(bytes);
+  if (!message) {
     throw new Error('decodeWelcomeMessage: not a single complete MLSMessage');
   }
-  const message = decoded[0];
-  if (message.wireformat !== 'mls_welcome') {
-    throw new Error(`decodeWelcomeMessage: not an mls_welcome MLSMessage (${message.wireformat})`);
+  if (message.wireformat !== wireformats.mls_welcome) {
+    throw new Error(
+      `decodeWelcomeMessage: not an mls_welcome MLSMessage (${wireformatName(message)})`,
+    );
   }
   return message.welcome;
 }

@@ -360,12 +360,11 @@ dependency:
 4. License — must be AGPL-3.0-or-later compatible (MIT, ISC, BSD, Apache-2.0)
 5. Web-API alternative — can a built-in browser/Node.js API replace it?
 
-**Pinned dependencies (`pnpm-workspace.yaml` `overrides` + exact peers).**
-A few versions are pinned to keep the `audit:advisories` gate clean or to
-satisfy an exact peer; drop each once upstream ships the fix (per-CVE
-rationale lives in the commit that added the pin, not here).  The overrides
-live in `pnpm-workspace.yaml` — pnpm >= 10 no longer reads the `pnpm` field
-in `package.json`, so an override placed there is silently ignored.
+**Pinned dependencies (`pnpm-workspace.yaml` `overrides`).**
+A few versions are pinned to keep the `audit:advisories` gate clean; drop each
+once upstream ships the fix (per-CVE rationale lives in the commit that added the
+pin, not here).  The overrides live in `pnpm-workspace.yaml` — pnpm >= 10 no longer
+reads the `pnpm` field in `package.json`, so an override placed there is silently ignored.
 `lint:lockfile` fails when an override has no row below, or a row names a
 range the workspace file does not.
 
@@ -382,7 +381,13 @@ range the workspace file does not.
 | `seroval` + `seroval-plugins ^1.6.12` | runtime (TanStack router-core's SSR serializer); three `fromJSON` DoS / callable-invocation advisories through `<=1.6.7` | `@tanstack/router-core` requires `seroval >= 1.6.8` |
 | `source-map-js ^1.2.2` | build/test-only (postcss, tailwind, css-tree, magicast); GHSA-68fv-2mgg-jv7q section-offset DoS `<1.2.2` | postcss/css-tree resolve `source-map-js >= 1.2.2` |
 | `esbuild ^0.28.1` | dev-only toolchain; dedupes onto one audited line | bump with the Vite major |
-| `@noble/curves 2.0.1` + `@noble/ciphers 2.1.1` (EXACT) | `ts-mls@1.6.4` declares them as exact peers (KAT cross-checks guard the pin) | `ts-mls` widens its `@noble/*` peer range |
+
+`ts-mls` names one exact version of each `@noble/*` package it can use.
+`peerDependencyRules` in the same file accepts any 2.x instead, so that Dependabot,
+which moves one package at a time, can update them.  That is sound only while
+`ts-mls` never calls them under the pinned cipher suite, which
+`mls-noble-independence.test.ts` checks: if it fails, bring back exact pins rather
+than change the test.
 
 ## Reading and editing large files
 

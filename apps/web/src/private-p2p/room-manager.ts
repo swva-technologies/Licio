@@ -1767,6 +1767,29 @@ export class PrivateRoomSession {
     // invitee must have something to retry against.
     let durablyAdmitted = false;
     try {
+      // SECURITY: the reducer device id is DERIVED from the proof-bound signing key, NOT
+      // taken from the joiner-chosen KeyPackage credential identity (which the joiner fully
+      // controls + MLS dedups only by signature key, so a joiner could otherwise collide an
+      // existing device_id, desyncing the reducer from MLS and mis-targeting removal).  The
+      // joiner set its KeyPackage identity to this SAME derived value (prepareJoinRequest),
+      // so `utf8(deviceId)` still resolves the leaf for §10.9 removal.  Fail-closed: reject
+      // a KeyPackage whose credential identity does not match the derived id, or a collision
+      // with an existing device.
+      const newDeviceId = await deviceIdFromSigningKey(this.p2p, verdict.deviceSigningPublicKey);
+      const keyPackageId = this.p2p.keyPackageIdentity(verdict.keyPackage);
+      const credIdentity = keyPackageId === undefined ? '' : this.p2p.fromUtf8(keyPackageId);
+      if (credIdentity !== newDeviceId || this.engine.state().devices.has(newDeviceId)) {
+        // A REJECTION RELEASES THE CLAIM, like every other one. This arm returns
+        // rather than throwing, so it slipped past the catch below and burned a
+        // single-use invite for a request that created no member and no grant —
+        // the opposite of the "NO state changes on rejection" this method
+        // promises. The verdict is a rejection wherever it is decided.
+        //
+        // This comes BEFORE the MLS add, so a refused request never advances the
+        // group or installs an epoch key.
+        if (claimed !== null) await inviteStore.releaseInviteUse(invite.invite_id);
+        return { verdict: { ok: false, reason: 'malformed_key_package' } };
+      }
       const group = await this.p2p.deserializeGroupState(this.session.mlsGroupState);
       const invited = await this.p2p.inviteDevice(group, verdict.keyPackage);
       const newEpochState = await this.p2p.deriveEpochState(
@@ -1778,31 +1801,6 @@ export class PrivateRoomSession {
       this.engine.addEpochKeys(epoch, this.p2p.heldKeysOf(newEpochState));
 
       const newMemberId = globalThis.crypto.randomUUID();
-      // SECURITY: the reducer device id is DERIVED from the proof-bound signing key, NOT
-      // taken from the joiner-chosen KeyPackage credential identity (which the joiner fully
-      // controls + MLS dedups only by signature key, so a joiner could otherwise collide an
-      // existing device_id, desyncing the reducer from MLS and mis-targeting removal).  The
-      // joiner set its KeyPackage identity to this SAME derived value (prepareJoinRequest),
-      // so `utf8(deviceId)` still resolves the leaf for §10.9 removal.  Fail-closed: reject
-      // a KeyPackage whose credential identity does not match the derived id, or a collision
-      // with an existing device.
-      const newDeviceId = await deviceIdFromSigningKey(this.p2p, verdict.deviceSigningPublicKey);
-      const cred = verdict.keyPackage.leafNode.credential;
-      const credIdentity = cred.credentialType === 'basic' ? this.p2p.fromUtf8(cred.identity) : '';
-      if (credIdentity !== newDeviceId || this.engine.state().devices.has(newDeviceId)) {
-        // A REJECTION RELEASES THE CLAIM, like every other one. This arm returns
-        // rather than throwing, so it slipped past the catch below and burned a
-        // single-use invite for a request that created no member and no grant —
-        // the opposite of the "NO state changes on rejection" this method
-        // promises. The verdict is a rejection wherever it is decided.
-        //
-        // Defensive rather than reachable from outside: a duplicate device is
-        // refused by MLS first (which throws, and the catch releases), and a
-        // mismatched credential identity requires a forged KeyPackage. It is
-        // released here for the same reason the check exists at all.
-        if (claimed !== null) await inviteStore.releaseInviteUse(invite.invite_id);
-        return { verdict: { ok: false, reason: 'malformed_key_package' } };
-      }
       const { op, sealParams } = await this.p2p.buildMemberAddOp(
         {
           roomId: this.session.roomId,
