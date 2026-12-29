@@ -40,7 +40,7 @@ describe('seedMeriRankingEnforcement', () => {
     // tryAcquire === false ⇒ another replica holds the LIVE lease and will write
     // the row; this replica must NOT append (that would defeat the serialize).
     const graph = await buildSimTestGraph();
-    const denyLease: JobLeaseStore = { tryAcquire: async () => false };
+    const denyLease: JobLeaseStore = { extend: async () => true, tryAcquire: async () => false };
     await seedMeriRankingEnforcement(graph.invariants, denyLease);
     const rows = await graph.invariants.promotions.listForInvariant('MERI');
     expect(rows).toHaveLength(0); // yielded to the (simulated) holder
@@ -49,7 +49,7 @@ describe('seedMeriRankingEnforcement', () => {
   it('a NON-holder still returns fast when the row already exists', async () => {
     const graph = await buildSimTestGraph();
     await seedMeriRankingEnforcement(graph.invariants); // holder writes it
-    const denyLease: JobLeaseStore = { tryAcquire: async () => false };
+    const denyLease: JobLeaseStore = { extend: async () => true, tryAcquire: async () => false };
     await seedMeriRankingEnforcement(graph.invariants, denyLease); // sees row, returns
     const rows = await graph.invariants.promotions.listForInvariant('MERI');
     expect(rows.filter((r) => r.toStatus === 'soft_constraint')).toHaveLength(1);
@@ -61,6 +61,7 @@ describe('seedMeriRankingEnforcement', () => {
     // ensure the row; the durable pre-check keeps a re-run from duplicating it.
     const graph = await buildSimTestGraph();
     const throwLease: JobLeaseStore = {
+      extend: async () => true,
       tryAcquire: async () => {
         throw new Error('lease store unavailable');
       },

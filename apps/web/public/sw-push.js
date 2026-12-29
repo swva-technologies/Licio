@@ -2,9 +2,9 @@
 //
 // Service-worker push + activation handlers (WS-C.2.4b / WS-C.2.1c). Plain SW
 // code imported by the Workbox-generated service worker via importScripts —
-// SAME-ORIGIN ONLY, no remote code, no eval (WS-C.2.1d). The push payload carries
-// no sensitive content; the worker shows a minimal, explainable notification
-// (SPEC §6.7) and groups same-thread notifications by tag (WS-C.2.4c).
+// SAME-ORIGIN ONLY, no remote code, no eval (WS-C.2.1d). A push carries no payload;
+// the worker asks the server what it was about, shows a minimal, explainable
+// notification (SPEC §6.7) and groups same-thread ones by tag (WS-C.2.4c).
 
 /* global self, clients */
 
@@ -100,10 +100,11 @@ self.addEventListener('fetch', (event) => {
 // Notification budget meter (WS-C.2.4c): a per-UTC-day count of notifications
 // shown, kept in a tiny dedicated IndexedDB the settings UI reads. Counts only —
 // never contents. Mirrors offline/notification-meter.ts (v2 adds the
-// quiet-topics store for the WS-H.6.1c quiet-notification policy).
+// quiet-topics store for the WS-H.6.1c quiet-notification policy, v3 the time of
+// the last reply alert this device showed).
 function openMeterDb() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('licio-meter', 2);
+    const request = indexedDB.open('licio-meter', 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains('counts')) {
@@ -111,6 +112,9 @@ function openMeterDb() {
       }
       if (!db.objectStoreNames.contains('quiet-topics')) {
         db.createObjectStore('quiet-topics', { keyPath: 'topicClusterId' });
+      }
+      if (!db.objectStoreNames.contains('alerts')) {
+        db.createObjectStore('alerts', { keyPath: 'kind' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -125,18 +129,21 @@ function meterRequest(request) {
   });
 }
 
+// Count one notification, and return how many were shown today before it.  One
+// transaction reads and writes, so two pushes at once cannot both be the last one
+// that the daily budget allows.
 async function recordNotificationShown() {
   try {
     const db = await openMeterDb();
     const day = new Date().toISOString().slice(0, 10);
-    const existing = await meterRequest(db.transaction('counts').objectStore('counts').get(day));
-    const count = (existing && typeof existing.count === 'number' ? existing.count : 0) + 1;
-    await meterRequest(
-      db.transaction('counts', 'readwrite').objectStore('counts').put({ day, count }),
-    );
+    const store = db.transaction('counts', 'readwrite').objectStore('counts');
+    const existing = await meterRequest(store.get(day));
+    const before = existing && typeof existing.count === 'number' ? existing.count : 0;
+    await meterRequest(store.put({ day, count: before + 1 }));
     db.close();
+    return before;
   } catch {
-    // Non-fatal: the budget indicator is best-effort.
+    return 0; // The budget is best-effort.
   }
 }
 
@@ -157,9 +164,38 @@ async function isTopicQuiet(topicClusterId) {
   }
 }
 
-// Coerce a push-payload URL to a SAME-ORIGIN in-app path; anything cross-origin,
-// non-http(s), or malformed (e.g. a `javascript:` URL in a future encrypted
-// payload) collapses to '/'. The result drives notificationclick navigation.
+// The replies this device has already announced: true, and noted, only for an alert
+// sent after the last one shown.  A push does not say what it is about, so this is
+// what keeps one about something else from repeating the last reply.
+async function isNewAlert(alertedAt) {
+  try {
+    const db = await openMeterDb();
+    const store = db.transaction('alerts', 'readwrite').objectStore('alerts');
+    const last = await meterRequest(store.get('replies'));
+    const fresh = !(last && last.alertedAt >= alertedAt);
+    if (fresh) await meterRequest(store.put({ kind: 'replies', alertedAt }));
+    db.close();
+    return fresh;
+  } catch {
+    return true;
+  }
+}
+
+// Quiet hours on this device's own clock.  The same arithmetic as
+// `isWithinQuietHours` in packages/shared, which a worker script cannot import; a
+// test compares the two.
+function isQuietNow(quietHours) {
+  if (quietHours?.enabled !== true) return false;
+  const start = quietHours.start_minute;
+  const end = quietHours.end_minute;
+  const now = new Date();
+  const minute = now.getHours() * 60 + now.getMinutes();
+  if (start === end) return false;
+  return start < end ? minute >= start && minute < end : minute >= start || minute < end;
+}
+
+// A same-origin in-app path; anything else collapses to '/'.  The result drives
+// notificationclick navigation.
 function safeNavigationUrl(value) {
   if (typeof value !== 'string') return '/';
   try {
@@ -173,35 +209,43 @@ function safeNavigationUrl(value) {
   return '/';
 }
 
-self.addEventListener('push', (event) => {
-  let payload = {};
-  if (event.data) {
-    try {
-      payload = event.data.json();
-    } catch {
-      payload = {};
-    }
+// A push carries nothing (WS-T.6.2a), so ask the server what it was about.  Null
+// when signed out, offline or refused: the reader then gets the general notice.
+async function fetchAlert() {
+  try {
+    const res = await fetch('/v1/notifications/alert', {
+      credentials: 'include',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
   }
-  const title = typeof payload.title === 'string' ? payload.title : 'Licio';
-  event.waitUntil(
-    (async () => {
-      const quiet = await isTopicQuiet(payload.topic);
-      const options = {
-        body: typeof payload.body === 'string' ? payload.body : 'You have a new update.',
-        // Same tag collapses repeated same-thread notifications (grouping default).
-        tag: typeof payload.tag === 'string' ? payload.tag : 'licio-notification',
-        icon: '/assets/light_192.png',
-        badge: '/assets/light_192.png',
-        // WS-H.6.1c: looped topics deliver silently (no sound/vibration).
-        silent: quiet,
-        data: { url: safeNavigationUrl(payload.url) },
-      };
-      await Promise.all([
-        self.registration.showNotification(title, options),
-        recordNotificationShown(),
-      ]);
-    })(),
-  );
+}
+
+// A browser expects every push to show something, so quiet hours, a spent daily
+// budget and a circled topic make the notification silent; they never drop it.  So
+// does not knowing the reader's settings.
+async function showPush() {
+  const answer = await fetchAlert();
+  const alert = answer?.alert && (await isNewAlert(answer.alert.alerted_at)) ? answer.alert : null;
+  const topics = alert ? await Promise.all(alert.topic_ids.map(isTopicQuiet)) : [];
+  const shownBefore = await recordNotificationShown();
+  const spent = answer === null || shownBefore >= answer.budget_limit;
+  await self.registration.showNotification(alert ? alert.title : 'Licio', {
+    body: alert ? alert.body : 'You have a new update.',
+    // An alert with the same tag replaces the one on screen (grouping).
+    tag: alert ? alert.tag : 'licio-notification',
+    icon: '/assets/light_192.png',
+    badge: '/assets/light_192.png',
+    silent: spent || topics.includes(true) || isQuietNow(answer?.quiet_hours),
+    data: { url: safeNavigationUrl(alert?.path) },
+  });
+}
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(showPush());
 });
 
 // Convert a base64url VAPID key to the Uint8Array `applicationServerKey` wants.

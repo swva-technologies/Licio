@@ -52,6 +52,7 @@ import {
   useUpdateNotificationPreferencesMutation,
   useUpdateSettingsMutation,
 } from '../../lib/queries.js';
+import { useRepliesQuery } from '../../lib/replies.js';
 import { raisedInteractive, raisedSurface } from '../../lib/surfaces.js';
 import { track } from '../../lib/telemetry.js';
 import { hhmmToMinutes, minutesToHHMM } from '../../lib/time.js';
@@ -101,7 +102,7 @@ function PushNotificationsSection(): React.ReactElement {
       <p className="text-sm text-ink-muted">
         {t(
           'settings.push.desc',
-          'Get notified about replies and threads you follow — grouped, and quiet-hours aware.',
+          'Get an alert when somebody replies to you. It says who, never what.',
         )}
       </p>
       {readiness === 'unsupported' ? (
@@ -148,6 +149,7 @@ export function ProfilePage(): React.ReactElement {
   usePageFocus(t('nav.profile', 'Profile'));
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
+  const unseenReplies = (useRepliesQuery().data?.unread_count ?? 0) > 0;
 
   // Grouped so the surface reads as a small, scannable set of intents rather than a
   // flat wall of nine links: what you've done, how the app behaves, your account, and
@@ -163,6 +165,14 @@ export function ProfilePage(): React.ReactElement {
     {
       heading: t('profile.group.activity', 'Your activity'),
       links: [
+        {
+          to: '/profile/replies',
+          label: t('profile.replies', 'Replies'),
+          description: unseenReplies
+            ? t('profile.replies.unseen', 'You have new replies.')
+            : t('profile.replies.desc', 'What people answered to your comments.'),
+          icon: 'bell',
+        },
         {
           to: '/profile/signal-ledger',
           label: t('profile.signalLedger', 'Signal Ledger'),
@@ -538,20 +548,31 @@ export function SettingsPage(): React.ReactElement {
           <p className="text-sm text-ink-muted">
             {t(
               'settings.notifications.desc',
-              'Choose how replies and thread updates reach you — grouped, digested, or held during quiet hours.',
+              'Choose how replies reach you: one by one, grouped, once a day, and silently during quiet hours. Your replies page always has them all.',
             )}
           </p>
+          <Switch
+            label={t('settings.replyAlerts', 'Replies')}
+            description={t('settings.replyAlerts.desc', 'Alert me when somebody replies to me.')}
+            checked={prefs.data?.reply_notifications ?? true}
+            disabled={!prefs.data}
+            onCheckedChange={(checked) => updatePrefs.mutate({ reply_notifications: checked })}
+          />
           <Switch
             label={t('settings.grouping', 'Group notifications')}
             description={t('settings.grouping.desc', 'Collapse multiple updates per thread.')}
             checked={prefs.data?.grouping ?? true}
-            disabled={!prefs.data}
+            // One alert a day is grouped as it is.
+            disabled={!prefs.data || prefs.data.daily_digest}
             onCheckedChange={(checked) => updatePrefs.mutate({ grouping: checked })}
           />
           <Switch
             label={t('settings.dailyDigest', 'Daily digest')}
-            description={t('settings.dailyDigest.desc', 'One summary a day instead of real-time.')}
-            checked={prefs.data?.daily_digest ?? false}
+            description={t(
+              'settings.dailyDigest.desc',
+              'At most one alert a day, for all your replies.',
+            )}
+            checked={prefs.data?.daily_digest ?? true}
             disabled={!prefs.data}
             onCheckedChange={(checked) => updatePrefs.mutate({ daily_digest: checked })}
           />

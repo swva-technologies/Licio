@@ -19,6 +19,7 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../crypto.js';
 import { DrizzleAuditStore, DrizzleIdentityStore, DrizzleJobLeaseStore } from '../drizzle-store.js';
+import { InMemoryJobLeaseStore } from '../job-lease.js';
 import type { StoredUser } from '../store.js';
 
 const DB_URL = process.env['DATABASE_URL'];
@@ -601,6 +602,20 @@ describe.skipIf(!DB_URL)('Drizzle identity/audit store integration (WS-D)', () =
     expect(await lease.tryAcquire(job, 1000, 'instance-b', t0 + 1000)).toBe(true); // expired ⇒ stolen
     const row = await db.execute(sql`SELECT holder FROM job_leases WHERE job_name = ${job}`);
     expect(row[0]).toMatchObject({ holder: 'instance-b' });
+  });
+
+  it('extends a lease for its holder only, and gives one back early', async () => {
+    const job = `it_${randomUUID().slice(0, 8)}`;
+    const t0 = Date.now();
+    for (const lease of [new DrizzleJobLeaseStore(db), new InMemoryJobLeaseStore()]) {
+      expect(await lease.tryAcquire(job, 1_000, 'a', t0)).toBe(true);
+      expect(await lease.extend(job, 'b', t0 + 9_000)).toBe(false);
+      expect(await lease.extend(job, 'a', t0 + 3_000)).toBe(true);
+      expect(await lease.tryAcquire(job, 1_000, 'b', t0 + 2_000)).toBe(false);
+      expect(await lease.extend(job, 'a', t0 + 2_000)).toBe(true);
+      expect(await lease.tryAcquire(job, 1_000, 'b', t0 + 2_000)).toBe(true);
+      expect(await lease.extend(job, 'a', t0 + 9_000)).toBe(false);
+    }
   });
 
   it('grants EXACTLY ONE of many concurrent claims (atomic insert-or-steal)', async () => {

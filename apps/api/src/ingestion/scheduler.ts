@@ -14,9 +14,8 @@
 //     (WS-F.3.2f)
 //   • runtime-config reload (steward writes on OTHER instances converge
 //     within one tick).
-import { hostname } from 'node:os';
 import type { EventPipelineServices } from '../events/services.js';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { runBackfillStep } from './embeddings.js';
 import { sweepFreshness } from './freshness.js';
 import { sweepLowActivity } from './lifecycle.js';
@@ -107,23 +106,14 @@ export function startIngestionScheduler(
   events: EventPipelineServices,
   onError: (err: unknown, task: IngestionSchedulerTask) => void = () => {},
   intervalMs: number = INGESTION_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        if (!(await runner.lease.tryAcquire(INGESTION_JOB_LEASE, leaseTtlMs, holder))) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return; // fail closed: skip the tick; idempotent tasks catch up next time
-      }
-    }
-    await runIngestionTick(ingestion, events, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-  void tick();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: INGESTION_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runIngestionTick(ingestion, events, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

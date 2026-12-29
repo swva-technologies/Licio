@@ -5,12 +5,12 @@
 // per-state-key notification preferences behind the `PushStateStore` boundary:
 // the in-memory adapter serves dev/tests, and the production boot swaps in the
 // Drizzle adapter (lib/drizzle-push-store.ts) so subscriptions survive restarts
-// and every replica can wake any user's endpoints. Server-side preference
-// enforcement (quiet hours, mute, budget) lives here so a push is never sent
-// that violates the user's settings (SPEC §6.7).
+// and every replica can wake any user's endpoints. Whether to wake somebody at all
+// (alerts off, a muted room, the daily digest) is decided by the caller; quiet
+// hours and the daily budget are applied by the device, which alone has the
+// reader's clock and knows what it has shown (`public/sw-push.js`, SPEC §6.7).
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
-  isWithinQuietHours,
   type NotificationPreferences,
   type PushSubscriptionJson,
 } from '@licio/shared';
@@ -152,13 +152,15 @@ export async function subscriptionsForUser(userId: string): Promise<StoredSubscr
   return store.listForUser(userId);
 }
 
+/** Wake every device of a user, and count the ones that were reached.  Throws only
+ *  when a device could not be tried and no other was reached. */
 export async function sendBodylessWakeToUser(
   userId: string,
   config: VapidConfig,
   fetchImpl?: typeof fetch,
 ): Promise<number> {
   const targets = await store.listForUser(userId);
-  const deliveries = await Promise.all(
+  const deliveries = await Promise.allSettled(
     targets.map(async (stored) => {
       const result = await sendWebPush(stored.subscription, config, {
         ...(fetchImpl ? { fetchImpl } : {}),
@@ -167,7 +169,10 @@ export async function sendBodylessWakeToUser(
       return result.ok ? 1 : 0;
     }),
   );
-  return deliveries.reduce<number>((sum, value) => sum + value, 0);
+  const reached = deliveries.filter((d) => d.status === 'fulfilled' && d.value === 1).length;
+  const failed = deliveries.find((d) => d.status === 'rejected');
+  if (reached === 0 && failed !== undefined) throw failed.reason;
+  return reached;
 }
 
 /** Read a state key's notification preferences, or the privacy-safe defaults. */
@@ -181,34 +186,6 @@ export async function setPreferences(
   prefs: NotificationPreferences,
 ): Promise<void> {
   await store.setPreferences(stateKey, prefs);
-}
-
-/**
- * Server-side gate: may a notification for `topic` be sent to this session right
- * now? Honors per-topic mute and quiet hours (evaluated in the user's local
- * minute-of-day, computed by the caller). The budget cap is enforced by the
- * caller against its own counter. Returns the reason it is suppressed, or null.
- */
-export function suppressionReason(
-  prefs: NotificationPreferences,
-  options: { topic?: string; minuteOfDay: number },
-): 'muted' | 'quiet-hours' | null {
-  if (options.topic && prefs.muted_topics.includes(options.topic)) return 'muted';
-  if (isWithinQuietHours(options.minuteOfDay, prefs.quiet_hours)) return 'quiet-hours';
-  return null;
-}
-
-/** Wake the user's devices, unless they asked not to be disturbed now. */
-export async function wakeUnlessSuppressed(
-  userId: string,
-  vapid: VapidConfig,
-  prefs: NotificationPreferences,
-  topic?: string,
-): Promise<void> {
-  const now = new Date();
-  const minuteOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
-  const about = topic === undefined ? { minuteOfDay } : { topic, minuteOfDay };
-  if (suppressionReason(prefs, about) === null) await sendBodylessWakeToUser(userId, vapid);
 }
 
 /** Account-deletion purge (WS-D.2.4): subscriptions + user-keyed preferences. */

@@ -154,7 +154,7 @@ export function createInvariantsAdminRoutes(
             invariant_type: service.invariantType,
             shadow_status: await invariants.promotionService.statusOf(service.invariantType),
             tiers: service.tiers,
-            health: service.getHealthMetrics(),
+            health: await service.getHealthMetrics(),
             recent_runs: await invariants.runMetadata.listRecent(service.invariantType, 5),
             card: service.getCard(),
           })),

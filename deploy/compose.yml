@@ -20,6 +20,16 @@ x-hardened: &hardened
 
 x-database-url: &database-url "postgresql://licio:${POSTGRES_APP_PASSWORD:?set it in deploy/.env}@postgres:5432/licio"
 
+# The API and the worker: one image, two roles.
+x-app: &app
+  <<: *hardened
+  image: licio-api
+  read_only: true
+  tmpfs: [/tmp]
+  env_file: [api.env]
+  networks: [data, edge]
+  stop_grace_period: 30s
+
 services:
   postgres:
     <<: *hardened
@@ -88,28 +98,45 @@ services:
       postgres: { condition: service_healthy }
 
   api:
-    <<: *hardened
+    <<: *app
     build:
       context: ..
       dockerfile: deploy/Dockerfile
       target: api
       args:
         APP_ORIGIN: &origin "https://${LICIO_DOMAIN:?set it in deploy/.env}${HTTPS_PORT:+:$HTTPS_PORT}"
-    image: licio-api
-    read_only: true
-    tmpfs: [/tmp]
-    env_file: [api.env]
-    environment:
+    environment: &app-environment
       NODE_ENV: production
+      LICIO_ROLE: api
       PORT: "3001"
       DATABASE_URL: *database-url
       REDIS_URL: "redis://:${REDIS_PASSWORD:?set it in deploy/.env}@redis:6379"
       CORS_ORIGIN: *origin
       SESSION_SECRET: "${SESSION_SECRET:?set it in deploy/.env}"
-    networks: [data, edge]
-    stop_grace_period: 30s
     depends_on:
       migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # The background jobs: the same image and settings, no requests.  It starts
+  # after the API, which rebuilds the live counters from the event log first.
+  worker:
+    <<: *app
+    pull_policy: never # `api` builds it
+    environment:
+      <<: *app-environment
+      LICIO_ROLE: worker
+      WORKER_ALIVE_FILE: /tmp/licio-worker-alive # this container's own /tmp
+    healthcheck:
+      # The worker touches this file every 30 s while its event loop turns.
+      test: ["CMD-SHELL", 'find "$$WORKER_ALIVE_FILE" -mmin -2 | grep -q .']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    depends_on:
+      api: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
 

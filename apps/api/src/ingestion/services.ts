@@ -26,6 +26,7 @@ import type { AuditStore } from '../identity/audit.js';
 import { getIdentityServices } from '../identity/services.js';
 import { rollbacksOf } from '../lib/in-memory-rollback.js';
 import { InMemoryUnitOfWork } from '../lib/in-memory-unit-of-work.js';
+import { SharedCounters } from '../lib/shared-counters.js';
 import { type ClaimExtractor, HeuristicClaimExtractor } from './claims.js';
 import {
   DEFAULT_INGESTION_CONFIG,
@@ -68,20 +69,14 @@ import {
   type TakedownStore,
 } from './stores.js';
 
-/** In-process ingestion counters (ids/counts only — never content values). */
-export class IngestionMetrics implements LifecycleMetricsSink {
-  readonly counters = new Map<string, number>();
-
-  increment(name: string, by = 1): void {
-    this.counters.set(name, (this.counters.get(name) ?? 0) + by);
+/** Ingestion counters (ids/counts only — never content values). */
+export class IngestionMetrics extends SharedCounters implements LifecycleMetricsSink {
+  constructor() {
+    super('ingestion');
   }
 
   onTransition(from: string, to: string): void {
     this.increment(`lifecycle.${from}->${to}`);
-  }
-
-  snapshot(): Record<string, number> {
-    return Object.fromEntries(this.counters);
   }
 }
 

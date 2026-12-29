@@ -801,7 +801,7 @@ describe('Test 10 — product-health metrics separate from revenue metrics (WS-I
     // The metric registries behind the operational dashboards.
     const metricNames = [
       ...Object.keys(fixture.events.metrics.snapshot().counters),
-      ...Object.keys(fixture.ingestion.metrics.snapshot()),
+      ...Object.keys(await fixture.ingestion.metrics.snapshot()),
     ];
     const financial = metricNames.filter((name) => isFinancialFieldName(name));
     expect(financial).toEqual([]);

@@ -15,7 +15,7 @@
 import type { CommentItem } from '@licio/shared';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { focusMainHeading, useSpaFocus } from '../../components/a11y/index.js';
+import { focusMainHeading, usePageTitle, useSpaFocus } from '../../components/a11y/index.js';
 import {
   CommentComposer,
   CommentHeader,
@@ -53,6 +53,7 @@ import {
   useStoryDebatesQuery,
   useStoryQuery,
 } from '../../lib/queries.js';
+import { useReplySeen } from '../../lib/replies.js';
 import { storySearchScopes } from '../../lib/search-api.js';
 import { raisedSurface } from '../../lib/surfaces.js';
 import { isValidUuidParam } from '../../routing/guards.js';
@@ -197,6 +198,9 @@ function StoryCommentsContent({
   const [shownUnchecked, setShownUnchecked] = useState<string | null>(null);
   const checked = story.data !== undefined || shownUnchecked === storyId;
   const onScreen = checked && warnings.length === 0;
+  usePageTitle(
+    onScreen && story.data ? `${t('comments.title', 'Comments')}: ${story.data.title}` : undefined,
+  );
 
   // Mark this story the active item so deep-thread reading on THIS dedicated
   // page records the §5.3 reply-depth traversal: CommentNode calls
@@ -249,6 +253,8 @@ function StoryCommentsContent({
 
   const anchor = comments.data?.anchor ?? null;
   const list = comments.data?.comments ?? [];
+  // A reply to the reader is read once it is on screen here, however they came.
+  useReplySeen(onScreen ? (anchor?.contribution_id ?? null) : null);
   const threadId = story.data?.thread_id ?? anchor?.thread_id ?? list[0]?.thread_id ?? null;
   const storyTitle = story.data?.title ?? null;
 

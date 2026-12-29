@@ -34,6 +34,15 @@ describe('BottomNav (WS-B.1.5)', () => {
     expect(screen.getByRole('link', { name: /Profile/ })).not.toHaveAttribute('aria-current');
   });
 
+  it('marks a tab with something unseen, in words as well as with a dot', async () => {
+    const items = [{ id: 'profile', label: 'Profile', icon: 'user' as const, href: '/profile' }];
+    const { container, rerender } = render(<BottomNav items={items} />);
+    expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument();
+    rerender(<BottomNav items={items.map((item) => ({ ...item, notice: 'new replies' }))} />);
+    expect(screen.getByRole('link', { name: /^Profile\s*\(new replies\)$/ })).toBeInTheDocument();
+    await checkA11y(container);
+  });
+
   it('colours the prominent Submit tab with a canvas-accessible token (≥4.5:1 in dark mode)', () => {
     render(<Nav />);
     // `text-primary` is only ~3.3:1 on the dark canvas; the prominent tab must use

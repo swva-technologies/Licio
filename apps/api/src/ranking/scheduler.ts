@@ -11,8 +11,7 @@
 //      evidence that a deploy changed ranking arithmetic.
 //   4. Runtime-config reload (picks up validated steward writes).
 
-import { hostname } from 'node:os';
-import type { JobLeaseStore } from '../identity/job-lease.js';
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { runFeatureBatch } from './features.js';
 import { replayDecision } from './service.js';
 import type { RankingServices } from './services.js';
@@ -100,25 +99,14 @@ export function startRankingScheduler(
   services: RankingServices,
   onError: (err: unknown, task: RankingSchedulerTask) => void = () => {},
   intervalMs: number = RANKING_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        const acquired = await runner.lease.tryAcquire(
-          RANKING_JOB_LEASE,
-          Math.ceil(intervalMs * 0.9),
-          runner.holder ?? hostname(),
-        );
-        if (!acquired) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return; // fail closed: skip the tick; idempotent tasks catch up next time
-      }
-    }
-    await runRankingTick(services, onError);
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  timer.unref();
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: RANKING_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: false,
+    run: () => runRankingTick(services, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

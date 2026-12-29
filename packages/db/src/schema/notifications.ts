@@ -12,7 +12,8 @@
 // recipients' inboxes where the deleted account was the ACTOR are anonymized
 // (actor_user_id nulled, actor_handle replaced) so the erased handle stops
 // appearing anywhere.
-import { index, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { boolean, index, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { instant } from './_custom.js';
 import { users } from './user.js';
 
@@ -34,8 +35,16 @@ export const replyNotifications = pgTable(
     actorHandle: text('actor_handle').notNull(),
     createdAt: instant('created_at').notNull(),
     readAt: instant('read_at'),
+    /** Whether a push may still announce this reply; false once one is ruled out
+     *  (alerts off, the room muted, the reply no longer readable). */
+    alertWanted: boolean('alert_wanted').notNull().default(false),
+    /** When a push announced it; null while it waits, as in a daily digest. */
+    alertedAt: instant('alerted_at'),
   },
   (t) => [
+    index('reply_notifications_waiting_idx')
+      .on(t.recipientUserId)
+      .where(sql`${t.alertWanted} AND ${t.alertedAt} IS NULL AND ${t.readAt} IS NULL`),
     uniqueIndex('reply_notifications_comment_idx').on(t.commentId),
     index('reply_notifications_recipient_idx').on(t.recipientUserId, t.createdAt),
     index('reply_notifications_actor_idx').on(t.actorUserId),

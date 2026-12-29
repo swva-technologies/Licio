@@ -61,7 +61,7 @@ export interface InvariantService {
   /** Near-real-time approximation for ranking integration. */
   computeRealtime(target: InvariantTarget): Promise<InvariantComputation>;
   getCard(): InvariantCard;
-  getHealthMetrics(): HealthMetrics;
+  getHealthMetrics(): Promise<HealthMetrics>;
 }
 
 export function emptyHealthMetrics(): HealthMetrics {

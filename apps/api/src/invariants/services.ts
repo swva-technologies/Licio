@@ -271,7 +271,8 @@ export function createInMemoryInvariantServices(
       log,
       undefined,
       // Server-measured shadow evidence: shadow duration from the first retained run,
-      // coverage/confidence from the invariant's rolling health.  Lazy so it reads the
+      // coverage/confidence from the invariant's rolling health (both durable: the worker
+      // computes, this process decides).  Lazy so it reads the
       // populated services (constructed below) at apply() time.  null (no observations
       // yet) fails an upward promotion CLOSED.
       async (invariantType) => {
@@ -279,7 +280,7 @@ export function createInMemoryInvariantServices(
         if (firstRun === null) return null;
         const service = services.all().find((s) => s.invariantType === invariantType);
         if (!service) return null;
-        const health = service.getHealthMetrics();
+        const health = await service.getHealthMetrics();
         if (health.outputCount === 0) return null;
         return {
           shadowDurationDays: (services.now() - Date.parse(firstRun)) / 86_400_000,
@@ -363,6 +364,7 @@ export function createInMemoryInvariantServices(
     mfciMargins: () => services.mfciMargins,
     mfciRiskStates: () => services.mfciRiskStates,
     config: services.config,
+    runMetadata: () => services.runMetadata,
     now,
   };
   services.meri = new MeriService(deps);

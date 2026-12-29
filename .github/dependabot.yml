@@ -10,6 +10,27 @@ updates:
           - "minor"
           - "patch"
     open-pull-requests-limit: 10
+    # Updates held back, each with what releases it in WS-0.6.2 of
+    # docs/planning/01-repository-foundation.md.  Without these the weekly group
+    # proposes them again and fails CI.  Only the held versions are ignored.
+    # `versions` also silences Dependabot's security pull requests for them; the
+    # advisory gate (`pnpm audit:advisories`, weekly on main) still reports those.
+    # Delete a rule in the pull request that lands its update.
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">=7.1.0"]
+      - dependency-name: "react"
+        versions: [">=19.3.0"]
+      - dependency-name: "react-dom"
+        versions: [">=19.3.0"]
+      - dependency-name: "@types/react"
+        versions: [">=19.3.0"]
+      - dependency-name: "@types/react-dom"
+        versions: [">=19.3.0"]
+      - dependency-name: "@capacitor/*"
+        versions: [">=9.0.0"]
+      - dependency-name: "jsdom"
+        versions: [">=30.1.0"]
     labels:
       - "dependencies"
     # NO AUTO-MERGE.  Dependency updates land through the same human review as

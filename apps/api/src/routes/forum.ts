@@ -115,8 +115,9 @@ import { readSessionToken, validateSession } from '../identity/sessions.js';
 import { getIngestionServices } from '../ingestion/services.js';
 import type { ThreadShellRecord } from '../ingestion/stores.js';
 import { makeMediaUrlMinter, verifyMediaToken } from '../lib/media-urls.js';
-import { getPreferences, getVapidConfig, wakeUnlessSuppressed } from '../lib/push-service.js';
+import { getVapidConfig } from '../lib/push-service.js';
 import { rateLimit } from '../lib/rate-limit.js';
+import { announceReplies } from '../lib/reply-alerts.js';
 import { replyNotifications } from '../lib/reply-notifications.js';
 import { zValidator } from '../lib/validate.js';
 import {
@@ -788,7 +789,7 @@ export function createForumRoutes() {
               ) {
                 bundle.forum.trackBackground(
                   (async () => {
-                    const notification = await replyNotifications.enqueue({
+                    await replyNotifications.enqueue({
                       recipientUserId,
                       storyId: story.storyId,
                       threadId: thread.threadId,
@@ -797,16 +798,8 @@ export function createForumRoutes() {
                       actorUserId: auth.userId,
                       actorHandle: contribution.author_handle ?? 'deleted-user',
                     });
-                    const prefs = await getPreferences(recipientUserId);
                     const vapid = getVapidConfig();
-                    if (notification && prefs.reply_notifications && vapid) {
-                      await wakeUnlessSuppressed(
-                        recipientUserId,
-                        vapid,
-                        prefs,
-                        story.roomId ?? undefined,
-                      );
-                    }
+                    if (vapid) await announceReplies(bundle, recipientUserId, vapid);
                   })(),
                 );
               }
@@ -1305,8 +1298,8 @@ export function createForumRoutes() {
           return c.json({ config: forum.config() });
         },
       )
-      .get('/forum/admin/metrics', authMiddleware(), requireSteward(), (c) => {
-        return c.json({ counters: getForumServices().metrics.snapshot() });
+      .get('/forum/admin/metrics', authMiddleware(), requireSteward(), async (c) => {
+        return c.json({ counters: await getForumServices().metrics.snapshot() });
       })
       // --- WS-T challenge policy ---------------------------------------------
       // The caller's OWN challenge standing (+ an optional target probe): the

@@ -26,6 +26,7 @@ export const ROUTE_PATTERNS = [
   '/profile_/notices',
   '/profile_/offline',
   '/profile_/privacy',
+  '/profile_/replies',
   '/profile_/safety',
   '/profile_/saved',
   '/profile_/security',

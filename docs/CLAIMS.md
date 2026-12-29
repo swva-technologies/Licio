@@ -146,7 +146,7 @@ followed on 2026-12-26, when Licio became adults-only.
 | CL-87 | The packages keep to their stated boundaries and dependency budgets | README: Workspace map | Gate | `check:workspace-deps`, `check:deps` |
 | CL-88 | Every gate runs on every pull request, and each can fail | README: Doctrine enforcement | Gate | `scripts/gate-fixtures.test.ts`, `.github/workflows/ci.yml` |
 | CL-89 | The source is open under the AGPL, and dependency licences are checked | README: Licensing and security; SPEC §2.4 | Gate | `scripts/generate-sbom.ts`, run by `.github/workflows/ci.yml` |
-| CL-90 | Nothing on the site is shown until the reader says they are 18 or older | README: Platform foundations | Gate | `apps/web/e2e/adult-gate.spec.ts` |
+| CL-90 | Nothing on the site is shown until the reader says they are 18 or older, except that a link to a public story shows its headline, and not even that when the story carries a content warning | README: Platform foundations | Gate | `apps/web/e2e/adult-gate.spec.ts`, `apps/web/e2e/story-link.bff.spec.ts`, `apps/api/src/__tests__/story-page.test.ts` |
 
 ## Sections that make no claim of their own
 

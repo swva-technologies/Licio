@@ -76,13 +76,16 @@ vi.mock('@tanstack/react-router', () => ({
   },
 }));
 
-vi.mock('../../components/a11y/index.js', () => ({
+vi.mock('../../components/a11y/index.js', async (actual) => ({
+  ...(await actual<typeof import('../../components/a11y/index.js')>()),
   useSpaFocus: vi.fn(),
   focusMainHeading: vi.fn(),
 }));
 vi.mock('../../signals/runtime.js', () => ({
   getSignalProcessor: () => ({ recordReplyDepth, setActiveStory }),
 }));
+const useReplySeen = vi.fn();
+vi.mock('../../lib/replies.js', () => ({ useReplySeen: (id: string | null) => useReplySeen(id) }));
 vi.mock('../../lib/queries.js', () => ({
   useStoryQuery: () => storyState,
   useStoryCommentsQuery: () => ({
@@ -248,14 +251,17 @@ describe('StoryCommentsPage (dedicated comment page)', () => {
         dispute_status: 'none',
       },
     };
+    document.title = 'Comments · Licio';
     render(<StoryCommentsPage />);
     expect(screen.getByRole('region', { name: 'Content warning' })).toBeInTheDocument();
+    expect(document.title).toBe('Comments · Licio');
     expect(screen.queryByText('What it showed.')).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Write a comment' })).toBeNull();
     expect(setActiveStory).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show story' }));
     expect(screen.getByText('What it showed.')).toBeInTheDocument();
+    expect(document.title).toBe('Comments: Footage released · Licio');
     expect(setActiveStory).toHaveBeenCalledWith(STORY_ID);
   });
 
@@ -282,6 +288,27 @@ describe('StoryCommentsPage (dedicated comment page)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show comments' }));
     expect(screen.getByText('What it showed.')).toBeInTheDocument();
     expect(setActiveStory).toHaveBeenCalledWith(STORY_ID);
+  });
+
+  it('counts a reply as read once it is on screen, not behind a warning', () => {
+    useUIStore.setState({ revealedStories: new Set() });
+    const anchor = node('77777777-7777-4777-8777-777777777777', { body: 'The reply.' });
+    commentsState = { data: { comments: [], anchor, next_cursor: null } };
+    storyState = {
+      data: {
+        story_id: STORY_ID,
+        content_warnings: ['graphic'],
+        title: 'Footage released',
+        thread_id: THREAD_ID,
+        room_id: ROOM_ID,
+        dispute_status: 'none',
+      },
+    };
+    search = { root: anchor.contribution_id };
+    render(<StoryCommentsPage />);
+    expect(useReplySeen).toHaveBeenLastCalledWith(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Show story' }));
+    expect(useReplySeen).toHaveBeenLastCalledWith(anchor.contribution_id);
   });
 
   it('renders the focused anchor with breadcrumbs when rooted', () => {

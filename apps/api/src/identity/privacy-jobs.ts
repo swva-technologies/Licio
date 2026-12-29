@@ -7,9 +7,9 @@
 // directory stubs).  It EXCLUDES other
 // users' data, reporter identities, address hashes (truncated display only), model
 // weights, and any IP/location (none is ever stored, §19.1).
-import { hostname } from 'node:os';
+
+import { type JobRunner, type StopJob, startLeasedInterval } from '../lib/leased-interval.js';
 import { sha256Hex } from './crypto.js';
-import type { JobLeaseStore } from './job-lease.js';
 import { EXPORT_DOWNLOAD_TTL_MS, mintDownloadToken } from './object-store.js';
 import type { IdentityServices } from './services.js';
 import { revokeAllForUser } from './sessions.js';
@@ -240,8 +240,32 @@ export async function runDeletionPurge(
 
 export const PRIVACY_SCHEDULER_INTERVAL_MS = 60 * 60_000; // hourly
 
+export type PrivacySchedulerTask = 'sweep' | 'purge' | 'lease' | 'revoke_reconcile';
+
 /** The single lease name guarding a whole privacy tick (sweep + purge). */
 export const PRIVACY_JOB_LEASE = 'privacy_hourly';
+
+/** One full tick: each task runs even when the one before it failed. */
+async function runPrivacyTick(
+  services: IdentityServices,
+  onError: (err: unknown, task: PrivacySchedulerTask) => void,
+): Promise<void> {
+  try {
+    await sweepExpiredExports(services);
+  } catch (err) {
+    onError(err, 'sweep');
+  }
+  try {
+    await runDeletionPurge(services);
+  } catch (err) {
+    onError(err, 'purge');
+  }
+  try {
+    await reconcileDeletionRevocations(services);
+  } catch (err) {
+    onError(err, 'revoke_reconcile');
+  }
+}
 
 /**
  * Start the privacy scheduler: an hourly tick running the 72-hour export sweep
@@ -261,42 +285,16 @@ export const PRIVACY_JOB_LEASE = 'privacy_hourly';
  */
 export function startPrivacyScheduler(
   services: IdentityServices,
-  onError: (
-    err: unknown,
-    task: 'sweep' | 'purge' | 'lease' | 'revoke_reconcile',
-  ) => void = () => {},
+  onError: (err: unknown, task: PrivacySchedulerTask) => void = () => {},
   intervalMs: number = PRIVACY_SCHEDULER_INTERVAL_MS,
-  runner?: { lease: JobLeaseStore; holder?: string },
-): () => void {
-  const holder = runner?.holder ?? `${hostname()}:${process.pid}`;
-  const leaseTtlMs = Math.max(1, Math.floor(intervalMs * 0.9));
-  const tick = async (): Promise<void> => {
-    if (runner) {
-      try {
-        if (!(await runner.lease.tryAcquire(PRIVACY_JOB_LEASE, leaseTtlMs, holder))) return;
-      } catch (err) {
-        onError(err, 'lease');
-        return;
-      }
-    }
-    try {
-      await sweepExpiredExports(services);
-    } catch (err) {
-      onError(err, 'sweep');
-    }
-    try {
-      await runDeletionPurge(services);
-    } catch (err) {
-      onError(err, 'purge');
-    }
-    try {
-      await reconcileDeletionRevocations(services);
-    } catch (err) {
-      onError(err, 'revoke_reconcile');
-    }
-  };
-  const timer = setInterval(() => void tick(), intervalMs);
-  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-  void tick(); // run once at startup so overdue work is not deferred a full interval
-  return () => clearInterval(timer);
+  runner?: JobRunner,
+): StopJob {
+  return startLeasedInterval({
+    jobName: PRIVACY_JOB_LEASE,
+    intervalMs,
+    runner,
+    runAtStart: true,
+    run: () => runPrivacyTick(services, onError),
+    onError: (err) => onError(err, 'lease'),
+  });
 }

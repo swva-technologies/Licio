@@ -11,8 +11,7 @@ import {
   registerSubscription,
   removeSubscription,
   resetPushState,
-  suppressionReason,
-  wakeUnlessSuppressed,
+  sendBodylessWakeToUser,
 } from '../lib/push-service.js';
 
 const { sendWebPush } = vi.hoisted(() => ({ sendWebPush: vi.fn() }));
@@ -29,44 +28,21 @@ const sub = (endpoint: string): PushSubscriptionJson => ({
   keys: { p256dh: 'p', auth: 'a' },
 });
 
-describe('suppressionReason', () => {
-  const prefs = {
-    ...DEFAULT_NOTIFICATION_PREFERENCES,
-    muted_topics: ['room-1'],
-    quiet_hours: { enabled: true, start_minute: 1320, end_minute: 480 }, // 22:00–08:00 (crosses midnight)
-  };
-
-  it('suppresses a muted topic', () => {
-    expect(suppressionReason(prefs, { topic: 'room-1', minuteOfDay: 600 })).toBe('muted');
-  });
-
-  it('suppresses inside quiet hours (crossing midnight)', () => {
-    expect(suppressionReason(prefs, { topic: 'room-2', minuteOfDay: 60 })).toBe('quiet-hours'); // 01:00
-    expect(suppressionReason(prefs, { topic: 'room-2', minuteOfDay: 1380 })).toBe('quiet-hours'); // 23:00
-  });
-
-  it('allows an unmuted topic outside quiet hours', () => {
-    expect(suppressionReason(prefs, { topic: 'room-2', minuteOfDay: 600 })).toBeNull(); // 10:00
-  });
-});
-
-describe('wakeUnlessSuppressed', () => {
-  afterEach(() => vi.useRealTimers());
-
-  it('leaves somebody alone in their quiet hours', async () => {
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-27T01:00:00Z') });
-    sendWebPush.mockResolvedValue({ ok: true, gone: false });
+describe('sendBodylessWakeToUser', () => {
+  it('wakes every device of that user alone, and forgets one that is gone', async () => {
+    const gone = 'https://push.example/gone';
+    sendWebPush.mockImplementation(async (to: PushSubscriptionJson) =>
+      to.endpoint === gone ? { ok: false, gone: true } : { ok: true, gone: false },
+    );
     await registerSubscription(sub('https://push.example/a'), 'session-a', 'user-a');
+    await registerSubscription(sub(gone), 'session-b', 'user-a');
+    await registerSubscription(sub('https://push.example/c'), 'session-c', 'user-c');
     const vapid = { publicKey: 'p', privateKey: 'k', subject: 'mailto:a@b.example' };
-    const prefs = {
-      ...DEFAULT_NOTIFICATION_PREFERENCES,
-      quiet_hours: { enabled: true, start_minute: 0, end_minute: 480 },
-    };
-    await wakeUnlessSuppressed('user-a', vapid, prefs);
-    expect(sendWebPush).not.toHaveBeenCalled();
-    vi.setSystemTime(new Date('2026-12-27T09:00:00Z'));
-    await wakeUnlessSuppressed('user-a', vapid, prefs);
-    expect(sendWebPush).toHaveBeenCalledTimes(1);
+    expect(await sendBodylessWakeToUser('user-a', vapid)).toBe(1);
+    expect(sendWebPush).toHaveBeenCalledTimes(2);
+    expect((await getSubscriptions()).map((stored) => stored.subscription.endpoint)).not.toContain(
+      gone,
+    );
   });
 });
 

@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-/** The parts of `node:http`'s server a shutdown uses. */
-interface ClosableServer {
-  close(callback: (error?: Error) => void): unknown;
-}
-
 export interface ShutdownOptions {
-  /** How long open requests get before the process stops anyway. */
+  /** How long the work in progress gets before the process stops anyway. */
   readonly graceMs: number;
   readonly exit: (code: number) => void;
   readonly log: (event: string, meta: Record<string, unknown>) => void;
 }
 
 /**
- * A signal handler that stops taking connections, lets open requests finish and
- * then exits.  In a container the server is process 1, where Linux ignores a
- * signal nobody handles: without this, each deploy waited out the supervisor's
- * grace period and then cut every open request.
+ * A signal handler that lets the work in progress finish and then exits.  In a
+ * container this process is number 1, where Linux ignores a signal nobody
+ * handles: without this, each deploy waited out the supervisor's grace period
+ * and then cut every open request.
+ *
+ * `drain` starts nothing new and resolves when nothing is left: closing the HTTP
+ * server, stopping the background jobs, or both.
  */
 export function createShutdownHandler(
-  server: ClosableServer,
+  drain: () => Promise<unknown>,
   { graceMs, exit, log }: ShutdownOptions,
 ): (signal: string) => void {
   let stopping = false;
@@ -27,14 +25,15 @@ export function createShutdownHandler(
     if (stopping) return;
     stopping = true;
     log('server.stopping', { signal });
-    const deadline = setTimeout(() => {
-      log('server.stopped', { drained: false });
-      exit(0);
-    }, graceMs);
-    server.close(() => {
+    const stopped = (drained: boolean): void => {
       clearTimeout(deadline);
-      log('server.stopped', { drained: true });
+      log('server.stopped', { drained });
       exit(0);
-    });
+    };
+    const deadline = setTimeout(() => stopped(false), graceMs);
+    drain().then(
+      () => stopped(true),
+      () => stopped(false),
+    );
   };
 }

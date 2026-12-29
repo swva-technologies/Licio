@@ -157,7 +157,7 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 
 ### PF: serving performance
 
-**Problem.** A feed request issues about 1,500 sequential queries by the register's estimate. The threads directory can issue 15,000. Thirteen schedulers run inside the API process, and no load figure has ever been measured. PF.6 comes first, because the worker image in OB.1 needs it, and the other units wait for the hosted environment (decision 24): a target met on a laptop or a CI runner says little about the server that readers will use.
+**Problem.** A feed request issues about 1,500 sequential queries by the register's estimate. The threads directory can issue 15,000. Fifteen background jobs ran inside the API process, and no load figure has ever been measured. PF.6 came first, because the stack in OB.1 needs the worker, and the other units wait for the hosted environment (decision 24): a target met on a laptop or a CI runner says little about the server that readers will use.
 
 | Unit | Deliverable | Acceptance |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ Phase 1 makes the unfrozen product safe, fast and observable enough to put in fr
 | PF.3 | `invariant_outputs`: an index for `latest()`, a bounded read for `attentionVelocity`, paged admin dashboards | Done on main. No query sorts or loads a story's full history |
 | PF.4 | Forum: the threads directory and the comment reply forest fetched in a bounded number of queries; author resolution batched | The comments page is done on main; the threads directory is open. Query-count tests on both routes |
 | PF.5 | Unbounded work: a `LIMIT` on MinHash candidate retrieval, a cap on LCAP `/exchange` probes, batched retention and treasury sweeps that survive one room's failure | The sweeps and the exchange cap are done on main; MinHash retrieval and the join-request queue remain. Each has a test at the bound |
-| PF.6 | Schedulers out of the request process: a worker entry point runs the thirteen schedulers under their existing leases | The API process starts no timer; two workers never double-run a job |
+| PF.6 | Schedulers out of the request process: a worker runs all fifteen under their leases, which it renews for as long as a run lasts. The admin health figures and runtime settings that a job used to refresh in memory come from Postgres | Done (`LICIO_ROLE`). The API process starts no job; two workers never double-run one |
 | PF.7 | Client budget: initial JavaScript was 209.6 KB at the audit, and the budget has since been raised from 216 to 224 KB. Measure it again, then find 15 KB of headroom or re-justify the budget | `check-bundle-size` passes with stated margin |
 | PF.8 | Re-measure against PF.1, on the same server | p95 targets met and published in `docs/` |
 
@@ -530,7 +530,7 @@ Three things change the date of the public launch:
 
 1. Weeks 0 to 2: TB and SG. Engage counsel (LR.0) in the first week, because it is the longest lead time in the plan.
 2. Week 2 to nearly week 3: what is left of CR. Finished on 2026-12-28. The owner chooses the hosting provider and the beta community now, because the next two steps wait on them.
-3. Next: PF.6, then OB.1 and OB.6, so the hosted environment exists before anything is measured. BC.1 starts beside it and runs until the beta opens.
+3. Next: OB.6 (PF.6 and the OB.1 stack are done), so the hosted environment exists before anything is measured. BC.1 starts beside it and runs until the beta opens.
 4. To about week 8: the rest of PF, measured on that environment, then the rest of OB.
 5. Weeks 8 to 10: XP.0 to XP.3. Send AM.3 to the reviewer.
 6. Weeks 10 to 11: AB, ending with invite-only sign-up.
