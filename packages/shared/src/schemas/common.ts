@@ -72,3 +72,10 @@ export const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 /** The HTTP methods that change state: the client attaches a CSRF token to
  *  these, and the server demands one for them. */
 export const STATE_CHANGING_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const;
+
+/** Carries a write's single-use CSRF token, and on the answer the next write's. */
+export const CSRF_TOKEN_HEADER = 'x-csrf-token';
+/** On a 403: the token was the reason, and no handler has seen the write. */
+export const CSRF_REFUSED_HEADER = 'x-csrf-refused';
+/** How long an unused CSRF token stays good. */
+export const CSRF_TOKEN_TTL_MS = 3_600_000;

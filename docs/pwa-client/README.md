@@ -303,7 +303,10 @@ story or room once it has loaded. A story behind its warning is not named.
   from the server contract is a `tsc` failure. One fetch interceptor attaches
   credentials (the HttpOnly cookie — the raw token is never read in JS) and a
   single-use CSRF token on mutations, normalizes errors to a typed
-  `ApiClientError`, and transitions auth to session-expired on a 401.
+  `ApiClientError`, and transitions auth to session-expired on a 401. The answer to
+  a mutation carries the next token (`x-csrf-token`), so only the first one of a
+  page load asks for a token beforehand. File uploads (`lib/media-upload.ts`) use
+  the same tokens but not the queue, so a comment does not wait for a video.
 - **Zod on every response:** `parseResponse` validates each payload before it can
   enter the cache; a malformed-but-ok body is rejected as `invalid_response`
   (surfaces `ErrorState`, never cached as data).
@@ -498,8 +501,10 @@ uploaded (to `attention.aggregate`).
 - **Aggregate uploader (4.4):** an item's §22.1 aggregate is captured on the "done
   attending" boundary (switching away, session rollover, or durable page-hide), so
   per-item attention is buffered as the reader navigates. The buffer is uploaded in
-  **batches on a configurable interval** (not per-event); a failed or page-hide
-  flush durably enqueues to the pending queue. The dwell tick AND the flush interval
+  **batches on a configurable interval** (not per-event); a failed flush durably
+  enqueues to the pending queue. A page-hide flush sends the batch at once
+  (`keepalive`, with a token `prepareWrite` fetched earlier) and also enqueues it
+  until the server confirms it. The dwell tick AND the flush interval
   both pause while the page is hidden. Attention aggregates are idempotent, durable
   **hints** (§25.5), so the client honours the ingestion endpoint's backpressure: a
   `429` arms a shared **Retry-After cooldown** (`signals/attention-cooldown.ts`)
@@ -577,8 +582,10 @@ acknowledges the accepted count.
 ## Security posture
 
 - Credentials in an HttpOnly cookie, never in JS. CSRF: per-session single-use
-  nonces with constant-time compare; the client **serializes mutations**, each
-  acquiring its own fresh token, so concurrent mutations never share/clobber a nonce.
+  tokens, stored as hashes. A session holds up to 16 unused ones, so tabs do not use
+  up each other's. A write refused over its token (`x-csrf-refused`, before any
+  handler runs) is sent once more with a fresh one. The client **serializes
+  mutations**, so they reach the server in the order the reader made them.
 - Zod at every trust boundary: API responses (incl. the BFF re-validating its own
   read-model responses), IndexedDB reads/writes, store rehydration, search params,
   the attention aggregate. `url` fields are constrained to **http(s)** so

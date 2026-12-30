@@ -662,8 +662,8 @@ Working rules that follow from it:
 - **Trusted Types**: three named policies (`default`, `dompurify`,
   `licio-ugc`); the default policy validates script URLs by ORIGIN
   comparison, and `licio-ugc`'s `createScriptURL` throws unconditionally.
-- **CSRF**: per-session single-use tokens; the web client SERIALIZES
-  mutations (each fetches a fresh token).  Exempt paths are session-less
+- **CSRF**: per-session single-use tokens; each write's answer carries the
+  next one, and the web client SERIALIZES mutations.  Exempt paths are session-less
   and individually rate-limited; `/v1/auth/*` + `/v1/privacy/*` are
   token-exempt but still Origin-checked.
 - **Identity-free rate limiting (SPEC §19.1)**: the application never reads

@@ -30,7 +30,7 @@ import { getSignalProcessor } from '../signals/runtime.js';
 import { initAuthSync, selectCollectionUserId, useAuthStore } from '../stores/auth.js';
 import { useFeatureFlagStore } from '../stores/feature-flags.js';
 import { initUIStore, useUIStore } from '../stores/ui.js';
-import { fetchAuthStatus, fetchFeatureFlags, fetchSettings } from './api.js';
+import { fetchAuthStatus, fetchFeatureFlags, fetchSettings, prepareWrite } from './api.js';
 import { warmLinkSafety } from './link-safety.js';
 import { fetchPrivacySettings } from './privacy-api.js';
 import { flushTelemetry, initTelemetry, track } from './telemetry.js';
@@ -143,7 +143,10 @@ export async function applySignalPolicy(): Promise<void> {
     // Use the safe defaults (personalization on, standard privacy) when offline.
   }
   const userId = selectCollectionUserId(useAuthStore.getState());
-  getSignalProcessor().setCollectionPolicy(resolveCollectionPolicy(settings, userId));
+  const policy = resolveCollectionPolicy(settings, userId);
+  getSignalProcessor().setCollectionPolicy(policy);
+  // What was read last is sent as the page closes, which leaves no time for a token.
+  if (policy.collect) void prepareWrite();
 }
 
 function onEvicted(result: ProbeResult): void {

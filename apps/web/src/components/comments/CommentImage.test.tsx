@@ -14,9 +14,9 @@ const mocks = vi.hoisted(() => ({
   enqueue: vi.fn(),
 }));
 
+vi.mock('../../lib/media-upload.js', () => ({ uploadMedia: mocks.uploadMedia }));
 vi.mock('../../lib/api.js', async (original) => ({
   ...(await original<typeof import('../../lib/api.js')>()),
-  uploadMedia: mocks.uploadMedia,
 }));
 vi.mock('../../lib/queries.js', () => ({
   useCreateCommentMutation: () => ({ mutate: mocks.mutate, isPending: false, isError: false }),

@@ -584,6 +584,9 @@ export interface UploadStore {
    */
   getRecords(uploadIds: readonly string[]): Promise<Map<string, UploadRecord>>;
   getBytes(uploadId: string): Promise<Uint8Array | null>;
+  /** The bytes from `start` up to but not including `end`, without reading the rest.
+   *  `end` is at most the record's `byteSize`. */
+  getByteRange(uploadId: string, start: number, end: number): Promise<Uint8Array | null>;
   setScanState(uploadId: string, state: UploadRecord['scanState']): Promise<void>;
   /** WS-Q.5.2c — link an upload to the story it is media for (idempotent). */
   setOwnerStory(uploadId: string, storyId: string): Promise<void>;
@@ -1590,6 +1593,10 @@ export class InMemoryUploadStore implements UploadStore {
 
   async getBytes(uploadId: string): Promise<Uint8Array | null> {
     return this.#bytes.get(uploadId) ?? null;
+  }
+
+  async getByteRange(uploadId: string, start: number, end: number): Promise<Uint8Array | null> {
+    return this.#bytes.get(uploadId)?.slice(start, end) ?? null;
   }
 
   async setScanState(uploadId: string, state: UploadRecord['scanState']): Promise<void> {

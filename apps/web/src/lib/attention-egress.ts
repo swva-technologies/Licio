@@ -51,6 +51,11 @@ function retryAfterSeconds(response: Response): number {
 /** The wire cap on one attention batch (`attentionAggregateBatchSchema.max`). */
 const MAX_ATTENTION_BATCH = 200;
 
+/** The largest batch the browser is asked to finish sending after its page closes
+ *  (`keepalive`).  It refuses such a request over 64 KiB, and an aggregate is under
+ *  half a kilobyte. */
+const MAX_KEEPALIVE_AGGREGATES = 100;
+
 // Attention uploads are SERIALIZED through this chain so a 429's Retry-After —
 // armed by the prior upload — is observed by the next BEFORE it leaves: apiFetch's
 // generic mutation queue advances when the Response returns, which is too early to
@@ -73,9 +78,10 @@ async function sendAttention(payload: AttentionPayload): Promise<Response> {
     let response: Response;
     if ('aggregates' in payload) {
       for (const aggregate of payload.aggregates) assertNoRawEgress(aggregate);
-      response = await attentionClient.v1.attention.aggregates.$post({
-        json: attentionAggregateBatchSchema.parse(payload),
-      });
+      response = await attentionClient.v1.attention.aggregates.$post(
+        { json: attentionAggregateBatchSchema.parse(payload) },
+        { init: { keepalive: payload.aggregates.length <= MAX_KEEPALIVE_AGGREGATES } },
+      );
     } else {
       response = await attentionClient.v1.events.attention.$post({
         json: contentSavedAggregateEventSchema.parse(payload.saved),

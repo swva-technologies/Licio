@@ -515,7 +515,8 @@ descriptive, but visibility is now **binary** and join/posting are
   neutralization (MP4 `udta`→`free`, WebM `Tags`→`Void`) so sample-offset
   tables / cue points stay valid with no re-encode.  The gated upload-serving
   path advertises `Accept-Ranges` and honors single byte-range requests (206)
-  for native `<video>` seeking.
+  for native `<video>` seeking.  It reads 1 MB of the file at a time, as the
+  player takes it (`getByteRange`), so a seek never loads the whole video.
 - **Data-rights across both tiers (`forum/data-rights.ts`, WS-Q.3.5).**
   `exportUserContent` returns the user's own stories/contributions regardless of
   visibility (room_only included), each tagged `room_ref`+`visibility`, plus
